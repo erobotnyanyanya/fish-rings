@@ -12,7 +12,7 @@ function usageOf(x){
 }
 // Only this bridge calls the selected DSH adapter. It does not register tools,
 // system-prompt callbacks or listeners on the user's existing sessions.
-export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000}={}){
+export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,listen=true}={}){
  if(!Number.isInteger(port)||port<0||port>65535||!/^\w{64}$/.test(pairCode??'')||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>120000)throw Error('invalid_link_config');
  const attempts=new Map(),active=new Set();let origin,closing=false;
  async function dispatch(b){
@@ -53,6 +53,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000}={}){
   const promise=Promise.race([work,aborted]).finally(()=>clearTimeout(timer));
   attempts.set(b.attemptId,{signature,promise,controller});return promise;
  }
+ async function models(){const providers=llm.listProviders(),routes=[];for(const p of providers.slice(0,30)){const provider=p.id??p.name;try{for(const m of (await llm.listModels(provider)).slice(0,100))routes.push({provider,model:m.id??m.name,label:m.name??m.id});}catch{}}return {ok:true,routes};}
  const server=createServer(async(req,res)=>{
   const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(data));};
   const auth=req.headers.authorization??'',expected='Bearer '+pairCode;
@@ -72,7 +73,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000}={}){
   }catch(e){return send(400,{ok:false,code:['invalid_request','attempt_conflict','link_busy','link_ledger_full'].includes(e.message)?e.message:'link_failed'});}
  });
  server.requestTimeout=130000;server.headersTimeout=10000;
- await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});origin='http://127.0.0.1:'+server.address().port;
- return {origin,async close(){closing=true;for(const c of active)c.abort();server.closeIdleConnections();await new Promise(r=>server.close(r));}};
+ if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});origin=listen?'http://127.0.0.1:'+server.address().port:null;
+ return {origin,call:dispatch,models,cancel(id){attempts.get(id)?.controller.abort();},async close(){closing=true;for(const c of active)c.abort();if(listen){server.closeIdleConnections();await new Promise(r=>server.close(r));}}};
 }
 export async function apply(ctx,config){const bridge=await startBridge(ctx.llm,config);ctx.effect(()=>()=>bridge.close());}

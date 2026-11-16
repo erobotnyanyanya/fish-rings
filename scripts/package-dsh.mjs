@@ -1,0 +1,28 @@
+import {mkdirSync,readFileSync,writeFileSync,copyFileSync,readdirSync} from 'node:fs';
+import {join,dirname,resolve,relative,isAbsolute} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {ROOT} from './check-environment.mjs';
+const output=join(ROOT,'runs','dsh-package-'+new Date().toISOString().replaceAll(':','-')+'-'+randomUUID().slice(0,6));
+mkdirSync(output,{recursive:true});
+const files=new Set(['baseline/core-build.json','common-input/fixtures/fixture-data.json']);
+for(const f of JSON.parse(readFileSync(join(ROOT,'baseline/core-build.json'),'utf8')).builtFiles)files.add('claude-code/'+f.path);
+for(const dir of ['claude-code/product/memory-tree','integrations/dsh','integrations/dsh-cognition-plugin','integrations/dsh-plugin']){
+ for(const f of readdirSync(join(ROOT,dir),{withFileTypes:true})){
+  if(f.isFile()&&/\.(mjs|cjs|js|html|css|yml)$/.test(f.name)&&!f.name.endsWith('.test.mjs')&&!['demo.mjs','boundary-demo.mjs'].includes(f.name))files.add(dir+'/'+f.name);
+ }
+}
+const main=JSON.parse(readFileSync(join(ROOT,'integrations/dsh-plugin/package.json'),'utf8'));
+main.main='./integrations/dsh-plugin/index.mjs';
+main.exports={'.':main.main,'./client':'./integrations/dsh-plugin/client.cjs'};
+main.dsh.bundle.patch='./integrations/dsh-plugin/cordis.patch.yml';
+const rootPackage=JSON.parse(readFileSync(join(ROOT,'package.json'),'utf8'));
+main.dependencies={...rootPackage.dependencies,...JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).dependencies};
+main.overrides=rootPackage.overrides;main.engines.node='>=24 <25';main.license='UNLICENSED';
+main.files=[...files,'PACKAGE-MANIFEST.json','README.md'];
+writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag:'wx'});
+copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
+for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const manifest={label:'DSH-FISH-RINGS-P0-09',dsh:'0.2.2-rc.1',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
+console.log(output);

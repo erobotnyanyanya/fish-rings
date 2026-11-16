@@ -10,7 +10,7 @@ const text=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)fail('cognition
 const activeStates=['queued','understand','retrieve','respond'];
 const meta=j=>({id:j.id,sessionId:j.sessionId,status:j.status,createdAt:j.createdAt,mode:j.mode,stage:j.stage,error:j.error??null,revision:j.revision??0});
 
-export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoModel}={}){
+export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoModel,companion}={}){
  db.exec('CREATE TABLE IF NOT EXISTS cognition_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cognition_jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cognition_attempts(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
  db.exec("CREATE INDEX IF NOT EXISTS cognition_operation ON cognition_jobs(json_extract(data,'$.operationId')); CREATE INDEX IF NOT EXISTS cognition_session ON cognition_jobs(json_extract(data,'$.sessionId')); CREATE INDEX IF NOT EXISTS cognition_attempt_job ON cognition_attempts(json_extract(data,'$.jobId'));");
  const read=(table,id)=>{const row=db.prepare('SELECT data FROM '+table+' WHERE id=?').get(id);if(!row)fail('cognition_missing');return JSON.parse(row.data);};
@@ -23,7 +23,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
  // dispatched calls on startup. Received output is separately durable.
  db.prepare("UPDATE cognition_attempts SET data=json_set(data,'$.status','unknown','$.recoveredAt',?) WHERE json_extract(data,'$.status')='dispatched'").run(now());
  db.exec("UPDATE cognition_jobs SET data=json_set(data,'$.status','interrupted','$.error','process_interrupted') WHERE json_extract(data,'$.status') IN ('queued','understand','retrieve','respond')");
- async function guard(j){await tree.validateRequest(j.snapshotId,j.controlHead);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');}
+ async function guard(j){await tree.validateRequest(j.snapshotId,j.controlHead);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');if(companion&&j.material.companionState?.revision!==(await companion()).revision)fail('request_stale');}
  async function publication(j){if(!j.preview)return null;return tree.run(()=>{const p=tree.db.prepare("SELECT snapshot_id,generation,commit_sha FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(j.preview.candidateId);return p?{snapshotId:p.snapshot_id,generation:p.generation,commit:p.commit_sha}:null;});}
  function receipt(j){return { ...meta(j),attempts:attempts(j.id).map(a=>({id:a.id,stage:a.stage,status:a.status,createdAt:a.createdAt,finishedAt:a.finishedAt,route:a.route,usage:a.usage??null,simulated:a.simulated??false,resolvedRoute:a.resolvedRoute??null,error:a.error??null,inputSha256:a.inputSha256,requestSha256:a.requestSha256})),cost:'费用未换算；未返回用量时显示未知，不按零计。'};}
  async function inspect(id){const j=job(id),r=receipt(j),p=await publication(j);try{await guard(j);}catch{return {...r,contentUnavailable:true,publication:p,notice:'记忆或来源已变化，旧回答与输入不再显示；调用回执和原始证据仍保留。'};}
@@ -61,13 +61,13 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
    j.status='retrieve';j.stage='retrieve';save(j);
    const memories=[],retrieval=[];let used=0;
    for(const query of j.understanding.queries){
-    signal.throwIfAborted();const found=await tree.requestMaterial(query);if(found.status!=='ready'||found.snapshotId!==j.snapshotId||found.controlHead!==j.controlHead)fail('request_stale');retrieval.push(found.retrieval);
+    signal.throwIfAborted();const found=await tree.requestMaterial(query,{related:true});if(found.status!=='ready'||found.snapshotId!==j.snapshotId||found.controlHead!==j.controlHead)fail('request_stale');retrieval.push(found.retrieval);
     for(const m of found.memories){if(memories.some(x=>x.path===m.path)||memories.length>=4)continue;
      const originals=[];for(const id of m.sourceIds){const o=await tree.original(id);if(o.corrected)fail('request_stale');originals.push({eventId:id,text:o.text.slice(0,2000),truncated:o.text.length>2000});}
      const n={...m,ref:'M'+(memories.length+1),originals};if(used+json(n).length>12000)continue;used+=json(n).length;memories.push(n);
     }
    }
-   await guard(j);j.memories=memories;j.retrieval={queries:retrieval,method:'model keywords + literal matching; max 4 memories / 12000 characters',notFoundIsNotAbsent:true};save(j);
+   await guard(j);j.memories=memories;j.retrieval={queries:retrieval,method:'model keywords + related-lexical-v1; max 4 separate memories / 12000 characters',notFoundIsNotAbsent:true};save(j);
    j.status='respond';j.stage='respond';save(j);j.result=await stageCall(j,'respond',signal);await guard(j);signal.throwIfAborted();
    j.status='completed';j.stage='done';j.finishedAt=now();j.error=null;save(j);
   }catch(e){j=job(id);j.status=signal.aborted?'cancelled':'failed';j.error=['request_stale','model_output_invalid','model_unknown_source','cognition_budget','cognition_retry_limit','link_route_changed','link_route_missing','link_unavailable','model_timeout','model_failed','incomplete_output','cognition_assembly'].includes(e.message)?e.message:signal.aborted?'call_cancelled':'call_failed';save(j);}
@@ -79,6 +79,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
   if(running.size)fail('cognition_busy');
   if(session.seq!==b.expectedSeq)fail('cognition_session_stale');
   const material=await tree.requestMaterial('');if(material.status!=='ready')fail('cognition_identity_required');
+  if(companion)material.companionState=await companion();
   const route=b.mode==='demo'?{provider:'local-rehearsal',model:'deterministic-fixture'}:link?.state().route;if(!route)fail('link_route_missing');
   const history=[];
   for(const prev of rows('cognition_jobs',"json_extract(data,'$.sessionId')=?",[session.id],5).reverse()){if(prev.status!=='completed')continue;try{await guard(prev);history.push({role:'user',content:prev.input},{role:'assistant',content:prev.result.reply,modelSource:prev.route});}catch{/* Never replay a stale assistant answer as evidence. */}}

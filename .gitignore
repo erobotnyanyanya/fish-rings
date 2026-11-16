@@ -13,6 +13,7 @@ memory.git/
 *.db-*
 *.zip
 *.tar*
+*.tgz
 *.log
 *.jsonl
 *.trace

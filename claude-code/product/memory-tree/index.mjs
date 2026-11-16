@@ -6,6 +6,7 @@ import {mkdirSync,existsSync,readFileSync,writeFileSync,openSync,writeSync,fsync
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import Database from 'better-sqlite3';
 import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
+import {relatedEntries} from './recall.mjs';
 
 export const PROJECT=resolve(import.meta.dirname,'../..');
 export const CORE=join(PROJECT,'dist/acceptance-entry.js');
@@ -46,10 +47,11 @@ class Archive {
 }
 
 export class MemoryTree {
- static async create(root){return this.start(root,true);}
- static async open(root){return this.start(root,false);}
- static async start(root,create){
-  root=resolve(root);if(!inside(RUNS,root)||root===RUNS)fail('synthetic_run_directory_required');
+ static async create(root,options){return this.start(root,true,options);}
+ static async open(root,options){return this.start(root,false,options);}
+ static async start(root,create,{dataHome=RUNS}={}){
+  if(typeof dataHome!=='string'||!isAbsolute(dataHome))fail('invalid_data_home');
+  dataHome=resolve(dataHome);root=resolve(root);if(!inside(dataHome,root)||root===dataHome)fail('synthetic_run_directory_required');
   const marker=join(root,'prototype.json');
   if(create&&existsSync(marker))fail('already_exists');
   if(!create&&!existsSync(marker))fail('not_initialized');
@@ -132,7 +134,7 @@ export class MemoryTree {
  });}
  // One coordinated publication/control view for the offline host. Identity and
  // memories cannot accidentally come from different publication generations.
- requestMaterial(query=''){return this.run(async()=>{
+ requestMaterial(query='',{related=false}={}){return this.run(async()=>{
   browseOptions({query});const p=this.latest();if(!p)return {status:'identity_required'};
   const manifest=this.manifest(p),profile=manifest.profile;if(!profile)return {status:'identity_required'};
   const controlHead=await this.head(),pinned=await this.pin();let identitySources;
@@ -143,12 +145,12 @@ export class MemoryTree {
    const readable=[];let roleCardsSkipped=0;
    for(const n of manifest.nodes){if(n.path==='identity/companion.md')continue;const r=await this.readEntry(viewId,n.path);if(r.status!=='ready')continue;
     if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}readable.push({path:n.path,...r});}
-   const matches=query.trim()?browseEntries(readable,{query,includeOriginals:false,limit:50}):{items:[],total:0},found=matches.items;
+   const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
    for(const match of found){const n=readable.find(x=>x.path===match.path);if(memories.length>=4||n.body.length>4000||used+n.body.length>8000){omitted++;continue;}
-    used+=n.body.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:n.body,sourceIds:n.originals.map(o=>o.eventId),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof'});}
+    used+=n.body.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:n.body,sourceIds:n.originals.map(o=>o.eventId),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
    if(await this.head()!==controlHead)fail('request_stale');
-   return {status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,profile,memories,retrieval:{query,method:'literal title/topic/body; no model',omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
+   return {status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,profile,memories,retrieval:{query,method:related?'related-lexical-v1; separate sources; no semantic proof':'literal title/topic/body; no model',omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
   }finally{this.views.delete(viewId);}
  });}
  validateRequest(snapshotId,controlHead){return this.run(async()=>{

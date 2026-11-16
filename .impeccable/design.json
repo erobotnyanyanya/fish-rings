@@ -1,0 +1,423 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-16T17:55:43Z",
+  "title": "Design System: 鱼的年轮",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "海底蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0238 263.27)",
+          "oklch(25% 0.0371 263.27)",
+          "oklch(35% 0.0468 263.27)",
+          "oklch(45% 0.0519 263.27)",
+          "oklch(60% 0.0500 263.27)",
+          "oklch(73% 0.0394 263.27)",
+          "oklch(85% 0.0238 263.27)",
+          "oklch(95% 0.0082 263.27)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "面板蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0254 259.28)",
+          "oklch(25% 0.0396 259.28)",
+          "oklch(35% 0.0499 259.28)",
+          "oklch(45% 0.0554 259.28)",
+          "oklch(60% 0.0533 259.28)",
+          "oklch(73% 0.0420 259.28)",
+          "oklch(85% 0.0254 259.28)",
+          "oklch(95% 0.0088 259.28)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "线条蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0319 257.26)",
+          "oklch(25% 0.0497 257.26)",
+          "oklch(35% 0.0626 257.26)",
+          "oklch(45% 0.0694 257.26)",
+          "oklch(60% 0.0668 257.26)",
+          "oklch(73% 0.0527 257.26)",
+          "oklch(85% 0.0319 257.26)",
+          "oklch(95% 0.0110 257.26)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "次级蓝灰",
+        "tonalRamp": [
+          "oklch(15% 0.0210 258.76)",
+          "oklch(25% 0.0327 258.76)",
+          "oklch(35% 0.0411 258.76)",
+          "oklch(45% 0.0456 258.76)",
+          "oklch(60% 0.0439 258.76)",
+          "oklch(73% 0.0346 258.76)",
+          "oklch(85% 0.0210 258.76)",
+          "oklch(95% 0.0072 258.76)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "正文白",
+        "tonalRamp": [
+          "oklch(15% 0.0088 260.17)",
+          "oklch(25% 0.0138 260.17)",
+          "oklch(35% 0.0173 260.17)",
+          "oklch(45% 0.0192 260.17)",
+          "oklch(60% 0.0185 260.17)",
+          "oklch(73% 0.0146 260.17)",
+          "oklch(85% 0.0088 260.17)",
+          "oklch(95% 0.0030 260.17)"
+        ]
+      },
+      "mint": {
+        "role": "primary",
+        "displayName": "记忆浅蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0472 256.74)",
+          "oklch(25% 0.0735 256.74)",
+          "oklch(35% 0.0926 256.74)",
+          "oklch(45% 0.1026 256.74)",
+          "oklch(60% 0.0988 256.74)",
+          "oklch(73% 0.0780 256.74)",
+          "oklch(85% 0.0472 256.74)",
+          "oklch(95% 0.0163 256.74)"
+        ]
+      },
+      "gold": {
+        "role": "secondary",
+        "displayName": "来源金",
+        "tonalRamp": [
+          "oklch(15% 0.0382 82.33)",
+          "oklch(25% 0.0596 82.33)",
+          "oklch(35% 0.0750 82.33)",
+          "oklch(45% 0.0832 82.33)",
+          "oklch(60% 0.0801 82.33)",
+          "oklch(73% 0.0632 82.33)",
+          "oklch(85% 0.0382 82.33)",
+          "oklch(95% 0.0132 82.33)"
+        ]
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "柔和蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0338 257.18)",
+          "oklch(25% 0.0527 257.18)",
+          "oklch(35% 0.0663 257.18)",
+          "oklch(45% 0.0735 257.18)",
+          "oklch(60% 0.0708 257.18)",
+          "oklch(73% 0.0559 257.18)",
+          "oklch(85% 0.0338 257.18)",
+          "oklch(95% 0.0116 257.18)"
+        ]
+      },
+      "button-bg": {
+        "role": "neutral",
+        "displayName": "控件蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0272 256.80)",
+          "oklch(25% 0.0423 256.80)",
+          "oklch(35% 0.0533 256.80)",
+          "oklch(45% 0.0591 256.80)",
+          "oklch(60% 0.0569 256.80)",
+          "oklch(73% 0.0449 256.80)",
+          "oklch(85% 0.0272 256.80)",
+          "oklch(95% 0.0094 256.80)"
+        ]
+      },
+      "button-primary-bg": {
+        "role": "primary",
+        "displayName": "操作蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0701 260.84)",
+          "oklch(25% 0.1092 260.84)",
+          "oklch(35% 0.1376 260.84)",
+          "oklch(45% 0.1525 260.84)",
+          "oklch(60% 0.1468 260.84)",
+          "oklch(73% 0.1158 260.84)",
+          "oklch(85% 0.0701 260.84)",
+          "oklch(95% 0.0241 260.84)"
+        ]
+      },
+      "button-hover-bg": {
+        "role": "primary",
+        "displayName": "悬停蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0345 254.95)",
+          "oklch(25% 0.0538 254.95)",
+          "oklch(35% 0.0678 254.95)",
+          "oklch(45% 0.0751 254.95)",
+          "oklch(60% 0.0723 254.95)",
+          "oklch(73% 0.0571 254.95)",
+          "oklch(85% 0.0345 254.95)",
+          "oklch(95% 0.0119 254.95)"
+        ]
+      },
+      "button-selected-bg": {
+        "role": "primary",
+        "displayName": "选中蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0379 256.71)",
+          "oklch(25% 0.0590 256.71)",
+          "oklch(35% 0.0743 256.71)",
+          "oklch(45% 0.0824 256.71)",
+          "oklch(60% 0.0794 256.71)",
+          "oklch(73% 0.0626 256.71)",
+          "oklch(85% 0.0379 256.71)",
+          "oklch(95% 0.0131 256.71)"
+        ]
+      },
+      "input-bg": {
+        "role": "neutral",
+        "displayName": "输入深蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0239 259.01)",
+          "oklch(25% 0.0373 259.01)",
+          "oklch(35% 0.0470 259.01)",
+          "oklch(45% 0.0521 259.01)",
+          "oklch(60% 0.0501 259.01)",
+          "oklch(73% 0.0396 259.01)",
+          "oklch(85% 0.0239 259.01)",
+          "oklch(95% 0.0082 259.01)"
+        ]
+      },
+      "nav-current-bg": {
+        "role": "neutral",
+        "displayName": "当前导航蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0342 257.62)",
+          "oklch(25% 0.0533 257.62)",
+          "oklch(35% 0.0672 257.62)",
+          "oklch(45% 0.0745 257.62)",
+          "oklch(60% 0.0717 257.62)",
+          "oklch(73% 0.0566 257.62)",
+          "oklch(85% 0.0342 257.62)",
+          "oklch(95% 0.0118 257.62)"
+        ]
+      },
+      "canvas-bg": {
+        "role": "neutral",
+        "displayName": "画布深蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0226 258.69)",
+          "oklch(25% 0.0351 258.69)",
+          "oklch(35% 0.0443 258.69)",
+          "oklch(45% 0.0491 258.69)",
+          "oklch(60% 0.0473 258.69)",
+          "oklch(73% 0.0373 258.69)",
+          "oklch(85% 0.0226 258.69)",
+          "oklch(95% 0.0078 258.69)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "焦点浅蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0328 256.23)",
+          "oklch(25% 0.0511 256.23)",
+          "oklch(35% 0.0644 256.23)",
+          "oklch(45% 0.0714 256.23)",
+          "oklch(60% 0.0688 256.23)",
+          "oklch(73% 0.0543 256.23)",
+          "oklch(85% 0.0328 256.23)",
+          "oklch(95% 0.0113 256.23)"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "按钮白",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(25% 0.0000 0.00)",
+          "oklch(35% 0.0000 0.00)",
+          "oklch(45% 0.0000 0.00)",
+          "oklch(60% 0.0000 0.00)",
+          "oklch(73% 0.0000 0.00)",
+          "oklch(85% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "页面标题",
+        "purpose": "当前记忆树标题；不超过 800px 时局部调整为 25px。"
+      },
+      "title": {
+        "displayName": "区域标题",
+        "purpose": "主题目录与功能区域。"
+      },
+      "reading-title": {
+        "displayName": "阅读标题",
+        "purpose": "右侧记忆标题。"
+      },
+      "body": {
+        "displayName": "正文段落",
+        "purpose": "15px 系统字体基准；1.8 行距来自段落规则。"
+      },
+      "reading-body": {
+        "displayName": "原话正文",
+        "purpose": "宽松行距用于核对来源。"
+      },
+      "label": {
+        "displayName": "辅助标签",
+        "purpose": "状态、选项等辅助文案。"
+      },
+      "button": {
+        "displayName": "按钮文字",
+        "purpose": "常规操作；主要按钮另使用 650 字重。"
+      },
+      "node-label": {
+        "displayName": "树节点文字",
+        "purpose": "SVG 内独立的中文系统字体栈。"
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "control-color",
+        "value": "140ms",
+        "purpose": "基础按钮与链接的 background-color、border-color 过渡；减少动态时关闭。"
+      },
+      {
+        "name": "branch-arrive",
+        "value": "240ms ease-out",
+        "purpose": "新绘制枝条由虚线与半透明进入实线；不是持续漂浮。"
+      },
+      {
+        "name": "detail-reveal",
+        "value": "180ms ease-out",
+        "purpose": "详情从横向 8px 回到原位；减少动态时关闭。"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "garden-compact-max",
+        "value": "800px"
+      },
+      {
+        "name": "base-shell-stacked-max",
+        "value": "900px"
+      },
+      {
+        "name": "garden-reading-below-max",
+        "value": "1200px"
+      },
+      {
+        "name": "garden-wide-min",
+        "value": "1650px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "常规按钮",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "用于清空等普通操作；保持焦点、悬停与禁用状态。",
+      "html": "<button class=\"ds-btn\" type=\"button\">清空</button>",
+      "css": ".ds-btn{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:14px;border:1px solid #395577;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;transition:background-color 140ms,border-color 140ms;background:#172c49;color:var(--text,#eaf2ff)}.ds-btn:hover{background:#29486f}.ds-btn:disabled{opacity:.5;cursor:default}.ds-btn:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-btn{transition:none!important}}"
+    },
+    {
+      "name": "主要按钮",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "用于找回记忆等页面主要操作。",
+      "html": "<button class=\"ds-btn\" type=\"button\">找回记忆</button>",
+      "css": ".ds-btn{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:14px;border:1px solid #395577;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;transition:background-color 140ms,border-color 140ms;background:#3468c4;border-color:#6e9de5;color:#fff;font-weight:650}.ds-btn:hover{background:#29486f}.ds-btn:disabled{opacity:.5;cursor:default}.ds-btn:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-btn{transition:none!important}}"
+    },
+    {
+      "name": "选中按钮",
+      "kind": "button",
+      "refersTo": "button-selected",
+      "description": "通过文字、底色和 aria-pressed 共同标出当前选择。",
+      "html": "<button class=\"ds-btn\" type=\"button\" aria-pressed=\"true\">我的记忆</button>",
+      "css": ".ds-btn{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:14px;border:1px solid #395577;border-radius:8px;padding:10px 14px;min-height:40px;cursor:pointer;transition:background-color 140ms,border-color 140ms;background:#2b4b77;border-color:#80a9df;color:#e3edff}.ds-btn:hover{background:#29486f}.ds-btn:disabled{opacity:.5;cursor:default}.ds-btn:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-btn{transition:none!important}}"
+    },
+    {
+      "name": "搜索输入",
+      "kind": "input",
+      "refersTo": "input-search",
+      "description": "保留可访问标签，使用中文提示、浅蓝光标与清晰焦点。",
+      "html": "<label class=\"ds-input-label\" for=\"ds-memory-search\">找回记忆</label><input class=\"ds-input-search\" id=\"ds-memory-search\" placeholder=\"记不清原话也没关系，试试“海边拍照”…\" maxlength=\"200\">",
+      "css": ".ds-input-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.ds-input-search{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:15px;background:#102039;color:var(--text,#eaf2ff);border:1px solid #3d587e;border-radius:9px;padding:12px;width:100%;height:46px;min-height:44px;caret-color:#91bfff}.ds-input-search::placeholder{color:#9db3d1}.ds-input-search:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}"
+    },
+    {
+      "name": "主要导航",
+      "kind": "nav",
+      "refersTo": "nav-current",
+      "description": "中文入口，当前项保留 aria-current；片段链接仅锚定本地示例。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"主要功能\"><a class=\"ds-nav-link\" href=\"#ds-memory-tree\" aria-current=\"page\">记忆树</a><a class=\"ds-nav-link\" href=\"#ds-memory-manage\">整理记忆</a></nav>",
+      "css": ".ds-nav{display:grid;gap:3px;font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:15px;background:#0e1e38}.ds-nav-link{color:var(--muted,#adc0dd);border-radius:9px;padding:12px 10px;text-decoration:none;text-underline-offset:4px;transition:background-color 140ms,border-color 140ms}.ds-nav-link[aria-current=page]{background:#243f66;color:#edf3ff}.ds-nav-link:hover{text-decoration:underline}.ds-nav-link:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}@media(max-width:900px){.ds-nav{display:flex;overflow:auto}.ds-nav-link{white-space:nowrap;font-size:14px}}@media(prefers-reduced-motion:reduce){.ds-nav-link{transition:none!important}}"
+    },
+    {
+      "name": "来源标记",
+      "kind": "chip",
+      "refersTo": "chip-source",
+      "description": "阅读栏的来源金文字标记，本身不是核验结论。",
+      "html": "<span class=\"ds-chip-source\">原话可核对</span>",
+      "css": ".ds-chip-source{display:inline-block;font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:12px;border:0;border-radius:20px;padding:0;color:var(--gold,#e5c58a)}"
+    },
+    {
+      "name": "记忆列表行",
+      "kind": "card",
+      "refersTo": "memory-row",
+      "description": "行式浏览备用入口；用标题、摘要与标签区分信息。示例内容不是真实记忆。",
+      "html": "<button class=\"ds-memory-row\" type=\"button\"><span class=\"ds-memory-tag\">示例主题</span><strong class=\"ds-memory-title\">示例记忆</strong><span class=\"ds-memory-preview\">选中后可以查看这段记忆的原话。</span><span class=\"ds-memory-bottom\">示例内容</span></button>",
+      "css": ".ds-memory-row{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:14px;color:var(--text,#eaf2ff);width:100%;text-align:left;min-height:120px;padding:18px 8px;border:0;border-bottom:1px solid var(--line,#314b70);border-radius:0;background:transparent;display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:background-color 140ms,border-color 140ms}.ds-memory-row:hover{background:#142b48}.ds-memory-row:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}.ds-memory-tag{font-size:12px;color:var(--gold,#e5c58a)}.ds-memory-title{font-size:17px;font-weight:550}.ds-memory-preview{font-size:13px;line-height:1.7;color:var(--muted,#adc0dd);overflow-wrap:anywhere}.ds-memory-bottom{font-size:11px;color:#acc9f6;margin-top:auto}@media(prefers-reduced-motion:reduce){.ds-memory-row{transition:none!important}}"
+    },
+    {
+      "name": "记忆树节点",
+      "kind": "custom",
+      "refersTo": "tree-canvas",
+      "description": "提取主题实线、来源虚线、圆形节点和命中框。片段仅示意外观与焦点，不连接业务事件。",
+      "html": "<div class=\"ds-tree-canvas\"><svg class=\"ds-tree-svg\" viewBox=\"0 0 440 160\" role=\"group\" aria-label=\"记忆树外观示例\"><path class=\"ds-branch-line\" d=\"M50 80 C160 80 160 80 250 80\"></path><path class=\"ds-source-link\" d=\"M50 80 Q230 20 250 80\"></path><g class=\"ds-branch-node ds-root\" transform=\"translate(50 80)\" tabindex=\"0\" role=\"button\" aria-label=\"我们的记忆，外观示例\"><rect class=\"ds-node-hit\" x=\"-22\" y=\"-25\" width=\"190\" height=\"50\" rx=\"10\"></rect><circle class=\"ds-node-dot\" r=\"14\"></circle><circle class=\"ds-root-ring\" r=\"21\"></circle><circle class=\"ds-root-ring\" r=\"29\"></circle><text class=\"ds-node-title\" x=\"38\" y=\"5\">我们的记忆</text></g><g class=\"ds-branch-node ds-selected\" transform=\"translate(250 80)\" tabindex=\"0\" role=\"button\" aria-label=\"示例记忆，外观示例\"><rect class=\"ds-node-hit\" x=\"-22\" y=\"-25\" width=\"190\" height=\"50\" rx=\"10\"></rect><circle class=\"ds-node-dot\" r=\"7\"></circle><text class=\"ds-node-title\" x=\"18\" y=\"5\">示例记忆</text></g></svg></div>",
+      "css": ".ds-tree-canvas{overflow:hidden;background:#0c1b32;border-radius:12px}.ds-tree-svg{width:100%;height:160px;user-select:none}.ds-branch-line{fill:none;stroke:#426794;stroke-width:1.5;stroke-linecap:round;animation:ds-branch-arrive .24s ease-out}.ds-source-link{fill:none;stroke:#e5c58a;stroke-width:1.5;stroke-dasharray:5 6}.ds-branch-node{cursor:pointer;outline:none}.ds-node-hit{fill:transparent;stroke:transparent}.ds-node-dot{fill:#9dc6ff;stroke:#132d4c;stroke-width:3}.ds-root .ds-node-dot{fill:#75a6ee}.ds-root-ring{fill:none;stroke:#557eaf;stroke-width:1}.ds-node-title{font:13px 'Microsoft YaHei UI','Segoe UI',sans-serif;fill:#e6efff}.ds-root .ds-node-title{font-size:14px;font-weight:600}.ds-branch-node:hover .ds-node-hit,.ds-branch-node:focus-visible .ds-node-hit{fill:#1c3556;stroke:#759ccc}.ds-selected .ds-node-hit{fill:#213f68;stroke:#b3d4ff}@keyframes ds-branch-arrive{from{stroke-dasharray:12 3;stroke-opacity:.5}to{stroke-dasharray:none;stroke-opacity:1}}@media(prefers-reduced-motion:reduce){.ds-branch-line{animation:none!important}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "鱼的年轮",
+    "overview": "深蓝是用户已确认的品牌底色，也承接与 DeepSeek 的关联。年轮、枝条和有出处的记忆沿用产品已有名称与实现；这里没有新增品牌命名。界面使用中文系统字体和直白的动作词，帮助不熟悉电脑操作的人辨认入口、状态和结果。\n\n这是一份从当前本地源码提取的设计记录。以记忆树页面加载的 `visual.css` 与随后加载的 `memory-garden.css` 的层叠结果为依据，结合 `memory.html`、`memory-map.js` 和 `PRODUCT.md`。前置区保存当前记忆树主题的规范值；旧页面仍使用基础样式，不据此宣称它们已经统一。具体页面任务和布局策略见 [记忆插件界面](docs/MEMORY-SURFACE-P0-09.md)。\n\n本轮未获图形浏览器 origin 的自动批准，因此只做源码提取，没有访问或绕过该限制，也没有取得渲染验收结论。记录用于本地版准备；2026-11-18 的 ENGCORE 核验仍需检查实际字体、尺寸、缩放、交互和插件容器。本文不表示已经通过视觉发布验收。\n",
+    "keyCharacteristics": [
+      "深蓝底色、浅蓝操作提示，来源信息用暖金强调。",
+      "通过细分隔线与明度差组织层次，当前实现不使用投影。",
+      "中文名称、明确文字状态、图形与列表并存。",
+      "动效短暂且由操作触发，尊重减少动态效果偏好。"
+    ],
+    "rules": [
+      {
+        "name": "The 文字与形状共同说明 Rule",
+        "body": "颜色需要与文字、线型、边框或可访问状态共同表达含义；不能把来源关系和选中状态仅交给颜色。",
+        "section": "colors"
+      },
+      {
+        "name": "The 中文操作词 Rule",
+        "body": "面向使用者的入口说清楚动作，例如“找回记忆”“放大”“适合窗口”；内部实现名不充当操作名称。",
+        "section": "typography"
+      },
+      {
+        "name": "The 平面层次 Rule",
+        "body": "延续已实现的色层和细线来组织层次；没有新的设计决定时，不额外为每个区域添加悬浮投影。",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** 沿用深蓝、中文系统字体与有出处的记忆意象。",
+      "**Do** 用文字、线型和可访问状态共同说明关系、焦点与选择。",
+      "**Do** 保留列表入口、键盘操作和减少动态效果规则。",
+      "**Do** 先复用现有细线、色层、圆角和间距，再决定是否需要新样式。",
+      "**Do** 在 ENGCORE 实际容器中核验窄屏、中文字体、缩放与来源阅读。"
+    ],
+    "donts": [
+      "**Don't** 因为变量名叫 mint 就把用户确认的浅蓝改成绿色。",
+      "**Don't** 让装饰动画持续运行，或忽略减少动态效果偏好。",
+      "**Don't** 把颜色、树枝或“原话可核对”标签单独当成事实可信度证明。",
+      "**Don't** 把本次源码提取说成渲染验收，也不要宣称旧页面已全部统一。"
+    ]
+  }
+}

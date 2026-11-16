@@ -1,0 +1,29 @@
+import {readFileSync,writeFileSync,copyFileSync,constants,existsSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+
+// Freeze the standalone installation's transitive dependencies for delivery.
+// Verify every prepared byte before adding the lock; never reseal a changed
+// source tree as if it were the package that was originally prepared.
+if(!process.argv[2])throw Error('Pass a newly prepared and installed package directory');
+const root=resolve(process.argv[2]),path=join(root,'PACKAGE-MANIFEST.json');
+const old=readFileSync(path),manifest=JSON.parse(old),sha=b=>createHash('sha256').update(b).digest('hex');
+assert.equal(manifest.label,'DSH-FISH-RINGS-P0-09');
+assert.ok(!manifest.dependencyLock,'Package already sealed');
+assert.ok(!existsSync(join(root,'npm-shrinkwrap.json')),'Do not overwrite a dependency seal');
+for(const f of manifest.files)assert.equal(sha(readFileSync(join(root,f.path))),f.sha256,f.path);
+const pkg=JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
+const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8'));
+assert.deepEqual(lock.packages[''].dependencies,pkg.dependencies);
+assert.equal(lock.lockfileVersion,3);
+copyFileSync(join(root,'package-lock.json'),join(root,'npm-shrinkwrap.json'),constants.COPYFILE_EXCL);
+writeFileSync(join(root,'PACKAGE-MANIFEST.preinstall.json'),old,{flag:'wx'});
+pkg.files.push('npm-shrinkwrap.json');
+writeFileSync(join(root,'package.json'),JSON.stringify(pkg,null,2)+'\n');
+manifest.preinstallManifestSha256=sha(old);
+manifest.dependencyLock='npm-shrinkwrap.json';
+const files=[...manifest.files.map(f=>f.path),'npm-shrinkwrap.json'].sort();
+manifest.files=files.map(file=>({path:file,sha256:sha(readFileSync(join(root,file)))}));
+writeFileSync(path,JSON.stringify(manifest,null,2)+'\n');
+console.log(JSON.stringify({root,files:manifest.files.length,manifestSha256:sha(readFileSync(path)),dependencyLock:manifest.dependencyLock}));

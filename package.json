@@ -32,7 +32,8 @@
     "test:candidates": "node scripts/tasks.mjs candidates",
     "demo": "node scripts/tasks.mjs demo",
     "demo:boundary": "node scripts/tasks.mjs boundary",
-    "check:export": "node scripts/check-export.mjs"
+    "check:export": "node scripts/check-export.mjs",
+    "package:dsh": "node scripts/package-dsh.mjs"
   },
   "license": "UNLICENSED",
   "description": "Local memory-tree prototype with an offline DSH input inspector"

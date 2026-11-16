@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
+import {createMaintenance} from './maintenance.mjs';
+import {createCompanionWork} from './companion-work.mjs';
+import {relatedEntries} from './recall.mjs';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+const entry=(path,body)=>({path,title:body,body,topic:'生活/出行',status:'ready',originals:[{eventId:path,text:body}]});
+test('related recall finds paraphrases but preserves distinct dates and people; unrelated phrases do not match',()=>{
+ const entries=[entry('a','周日和小林去看海，带相机。'),entry('b','周一和小陈在海边拍照。'),entry('c','晚上做数学题。')];
+ const r=relatedEntries(entries,'礼拜天去海滩照相');
+ assert.equal(r.items[0].path,'a');assert.deepEqual(new Set(r.items.map(x=>x.path)),new Set(['a','b']));
+ assert.ok(r.items.every(x=>x.recall.caution.includes('分别')));
+ assert.equal(relatedEntries(entries,'购买火车票').total,0);
+});
+test('related material uses current source controls and discloses its matching basis',async t=>{
+ const x=await createOfflineExample();t.after(()=>x.close());
+ assert.equal((await x.tree.requestMaterial('海边拍照')).memories.length,0);
+ const r=await x.tree.requestMaterial('海边拍照',{related:true});assert.ok(r.memories.length>0);assert.ok(r.memories[0].recall.reasons.length);
+ await x.tree.restrict(r.memories[0].sourceIds[0]);
+ const hidden=await x.tree.requestMaterial('海边拍照',{related:true});assert.equal(hidden.memories.length,0);
+ writeFileSync(join(x.root,'RELATED-RECALL.json'),JSON.stringify({r,hidden},null,2));
+});
+test('durable work only processes selected sources, survives restart, deduplicates enqueue and does not publish or spend',async t=>{
+ let x=await createOfflineExample(),closed=false;let at=10000;
+ t.after(async()=>{if(!closed)await x.close();});
+ let work=createCompanionWork(x.tree,x.db,createMaintenance(x.tree,x.db),{clock:()=>at});
+ const source=await x.tree.appendOriginal('今天试着画了一条小鱼。'),before=await x.tree.current();
+ const b={kind:'reflect',sourceIds:[source.eventId],delayMinutes:1,operationId:randomUUID()};
+ const j=await work.enqueue(b);assert.deepEqual(await work.enqueue(b),j);
+ await assert.rejects(work.enqueue({...b,kind:'organize'}),/work_conflict/);
+ await work.tick();assert.equal((await work.inspect(j.id)).status,'queued');await work.close();await x.close();closed=true;
+ x=await openOfflineExample(x.root);closed=false;work=createCompanionWork(x.tree,x.db,createMaintenance(x.tree,x.db),{clock:()=>at});at+=60000;
+ await work.tick();const result=await work.inspect(j.id);assert.equal(result.status,'ready');assert.equal(result.result.modelUsed,false);assert.equal(result.result.questions.length,3);
+ assert.deepEqual(await x.tree.current(),before);assert.equal(work.state().modelCalls,0);await work.close();
+ writeFileSync(join(x.root,'WORK-RECOVERY.json'),JSON.stringify(result,null,2));
+});
+test('restricted queued source fails closed; followups require enabled setting and remain unsent drafts; temporary tone expires',async t=>{
+ const x=await createOfflineExample();t.after(()=>x.close());let at=100;
+ const work=createCompanionWork(x.tree,x.db,createMaintenance(x.tree,x.db),{clock:()=>at});t.after(()=>work.close());
+ const a=await x.tree.appendOriginal('想过几天再看看摄影这件事。'),b={kind:'organize',sourceIds:[a.eventId],delayMinutes:0,operationId:randomUUID()};
+ const j=await work.enqueue(b);await x.tree.restrict(a.eventId);await work.tick();assert.equal((await work.inspect(j.id)).contentUnavailable,true);
+ const c=await x.tree.appendOriginal('周末想画画。'),follow={...b,kind:'followup',sourceIds:[c.eventId],operationId:randomUUID()};
+ await assert.rejects(work.enqueue(follow),/work_followup_disabled/);
+ await work.configure({expectedRevision:0,tone:'安静倾听',interests:['画画'],note:'先听完再回答',hours:1,allowDraftFollowup:true});
+ const f=await work.enqueue(follow);await work.tick();assert.equal((await work.inspect(f.id)).result.sent,false);
+ const context=await work.context();at+=3600000;assert.equal((await work.context()).tone,'自然');assert.notEqual((await work.context()).revision,context.revision);
+});

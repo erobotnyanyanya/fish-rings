@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {browseEntries} from './retrieval.mjs';
+import {relatedEntries} from './recall.mjs';
 
 // Current control checks apply to every historical node too. The graph only
 // represents topic membership and shared readable sources, never guessed links.
@@ -8,6 +9,13 @@ export async function visualOverview(tree,options={}){
  if(view.status==='empty')return {status:'empty',viewId:null,items:[],topics:[],links:[],history:[],total:0};
  try{
   const entries=await tree.entries(view.viewId),browse=browseEntries(entries,{query:options.query??'',topic:options.topic??'',offset:options.offset??0,includeOriginals:true,limit:50});
+  if(options.related===true&&options.query?.trim()){
+   const filtered=entries.filter(e=>!options.topic||e.topic===options.topic||e.topic?.startsWith(options.topic+'/'));
+   const match=relatedEntries(filtered,options.query);
+   browse.items=match.items.slice(options.offset??0,(options.offset??0)+50);browse.total=match.total;
+   // Related search currently ranks at most one 50-record result window.
+   browse.nextOffset=null;browse.coverage.method=match.method;browse.coverage.rankedWindow=50;
+  }
   const selected=entries.filter(e=>browse.items.some(x=>x.path===e.path));
   const links=[];
   for(let a=0;a<selected.length;a++)for(let b=a+1;b<selected.length;b++){

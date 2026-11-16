@@ -1,3 +1,4 @@
+import {createCompanionWork} from './companion-work.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -24,12 +25,13 @@ Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已�
 function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
 Object.assign(messages,{maintenance_invalid:'请选择原话，并检查标题、正文与设置范围。',maintenance_missing:'这份整理任务不存在，请重新准备。',maintenance_stale:'记忆版本或来源已变化，请重新准备候选；旧任务保留。',maintenance_confirmation:'请先检查预览，再明确确认发布或应用。',maintenance_locked:'这份候选已进入发布阶段，请重试原发布或新建任务。',maintenance_unknown_command:'未识别这个快捷命令；请从下方功能列表选择。'});
 function id(x){return required(x,200);}
+Object.assign(messages,{work_invalid:'请检查原话选择和设置范围。',work_missing:'没有找到这项任务。',work_stale:'来源、版本或设置已变化，请重新选择。',work_followup_disabled:'请先允许准备近况草稿；草稿不会自动发送。',work_conflict:'同次任务的内容已变化，请重新提交。',work_retry_invalid:'这项任务不能继续重试，请保留记录并重新准备。',work_running:'正在准备，请等待结果。'});
 messages.maintenance_identity_source='这是初始身份，请到“初始身份”修改；不会重复整理成人生经历。';
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
-export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}={}){
- mkdirSync(RUNS,{recursive:true});
- const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root):await MemoryTree.create(root);
+export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
+ mkdirSync(dataHome,{recursive:true});
+ const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
  const db=new Database(join(root,'workbench.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
  db.exec('CREATE TABLE IF NOT EXISTS draft_pointer(slot INTEGER PRIMARY KEY CHECK(slot=1), data TEXT NOT NULL)');
  const getDraft=()=>{const r=db.prepare('SELECT data FROM draft_pointer WHERE slot=1').get();return r?JSON.parse(r.data):null;};
@@ -38,17 +40,19 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  const offline=createOfflineRecorder(tree,db);let example;
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
- const cognitionLink=createCognitionLink(db,root),cognition=createCognition(tree,db,{link:cognitionLink});let exampleCognition;
+ const work=createCompanionWork(tree,db,maintenance);let exampleWork;
+ const cognitionLink=linkFactory(db,root),cognition=createCognition(tree,db,{link:cognitionLink,companion:()=>work.context()});let exampleCognition;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
   if(b.workspace!=='example')throw Error('offline_invalid');
-  if(!example){const pointer=join(root,'offline-example-pointer.json');example=existsSync(pointer)?await openOfflineExample(JSON.parse(readFileSync(pointer,'utf8')).root):await createOfflineExample();if(!existsSync(pointer))writeFileSync(pointer,JSON.stringify({root:example.root,synthetic:true}),{flag:'wx'});}
+  if(!example){const pointer=join(root,'offline-example-pointer.json');example=existsSync(pointer)?await openOfflineExample(JSON.parse(readFileSync(pointer,'utf8')).root,{dataHome}):await createOfflineExample({dataHome});if(!existsSync(pointer))writeFileSync(pointer,JSON.stringify({root:example.root,synthetic:true}),{flag:'wx'});}
   return example.recorder;
  }
  async function selectedTree(b){await offlineFor(b);return b.workspace==='example'?example.tree:tree;}
  async function dshFor(b){await offlineFor(b);return b.workspace==='example'?(exampleDsh??=createOfflineRecorder(example.tree,example.db,{engine:'dsh',receive:receiveDsh})):dsh;}
  async function maintenanceFor(b){await offlineFor(b);return b.workspace==='example'?(exampleMaintenance??=createMaintenance(example.tree,example.db)):maintenance;}
- async function cognitionFor(b){await offlineFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink})):cognition;}
+ async function workFor(b){await offlineFor(b);return b.workspace==='example'?(exampleWork??=createCompanionWork(example.tree,example.db,exampleMaintenance??=createMaintenance(example.tree,example.db))):work;}
+ async function cognitionFor(b){await workFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:()=>exampleWork.context()})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
@@ -56,6 +60,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  const dshPage=readFileSync(join(import.meta.dirname,'dsh.html'),'utf8').replaceAll('__TOKEN__',token);
  const maintenancePage=readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8').replaceAll('__TOKEN__',token);
  const talkPage=readFileSync(join(import.meta.dirname,'talk.html'),'utf8').replaceAll('__TOKEN__',token);
+ const companionPage=readFileSync(join(import.meta.dirname,'companion.html'),'utf8').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
@@ -70,6 +75,12 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  }
  async function action(route,b){
   switch(route){
+   case '/api/work/state':return (await workFor(b)).state();
+   case '/api/work/settings':return (await workFor(b)).configure(b);
+   case '/api/work/enqueue':return (await workFor(b)).enqueue(b);
+   case '/api/work/inspect':return (await workFor(b)).inspect(b.id);
+   case '/api/work/retry':return (await workFor(b)).retry(b.id);
+   case '/api/work/cancel':return (await workFor(b)).cancel(b.id);
    case '/api/talk/state':return (await cognitionFor(b)).state();
    case '/api/talk/session':return (await cognitionFor(b)).create(b.label);
    case '/api/talk/start':return (await cognitionFor(b)).start(b);
@@ -153,14 +164,15 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
   if(req.method==='GET'&&req.url==='/workbench')return send(200,page,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/dsh')return send(200,dshPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/manage')return send(200,maintenancePage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/companion')return send(200,companionPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
-  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&req.url==='/visual.css')return send(200,readFileSync(join(import.meta.dirname,'visual.css'),'utf8'),'text/css; charset=utf-8');
+  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&['/visual.css','/memory-garden.css'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline-ui.js')return send(200,readFileSync(join(import.meta.dirname,'offline-ui.js'),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready',app:'fish-rings',pid:process.pid,ui:'P0-08'});
+  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready',app:'fish-rings',pid:process.pid,ui:'P0-09'});
   if(req.method!=='POST'||!req.url?.startsWith('/api/'))return send(404,{error:'not_found'});
   // No cross-site writes or reads, and no arbitrary filesystem routes.
   if(req.headers['x-memfs-token']!==token||(req.headers.origin&&req.headers.origin!==origin))return send(403,{error:'origin_not_allowed'});
@@ -174,10 +186,16 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
   }catch(e){writeFileSync(join(root,'workbench-errors.log'),JSON.stringify({time:new Date().toISOString(),route:req.url,code:e.message})+'\n',{flag:'a'});send(400,{error:messages[e.message]??'操作未完成，已保存的原话与版本仍保留。请刷新后重试。',code:Object.hasOwn(messages,e.message)?e.message:'operation_failed'});}
  });
  server.requestTimeout=15000;server.headersTimeout=10000;
- await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
- origin='http://127.0.0.1:'+server.address().port;
- function close(){return closing??=(async()=>{await new Promise(r=>server.close(r));await tail;await cognition.close();await exampleCognition?.close();await example?.close();db.close();await tree.close();})();}
- return {origin,root,close,server};
+ if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
+ origin=listen?'http://127.0.0.1:'+server.address().port:null;
+ const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});},1000);ticker.unref();
+ function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await example?.close();db.close();await tree.close();})();}
+ const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage};
+ return {origin,root,close,server,
+  page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
+  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
+ };
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

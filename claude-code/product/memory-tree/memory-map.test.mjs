@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import './memory-map.js';
+test('topic tree preserves every leaf, supports nested collapse and does not invent source relations',()=>{
+ const entries=[{path:'a',title:'看海',topic:'生活/旅行',kind:'memory'},{path:'b',title:'相机',topic:'兴趣/摄影',kind:'memory'},{path:'c',title:'另一次看海',topic:'生活/旅行',kind:'memory'}];
+ const a=FishMemoryMap.layout(entries);assert.deepEqual(a.nodes.filter(x=>x.path).map(x=>x.path).sort(),['a','b','c']);
+ assert.equal(a.edges.length,a.nodes.length-1);assert.equal(new Set(a.nodes.filter(x=>x.path).map(x=>x.y)).size,3);
+ const b=FishMemoryMap.layout(entries,new Set(['topic:生活']));assert.deepEqual(b.nodes.filter(x=>x.path).map(x=>x.path),['b']);
+ assert.ok(b.nodes.find(x=>x.id==='topic:生活').collapsed);assert.ok(a.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)));
+});
+test('selecting a memory retains the user viewport and keyboard focus (DOM contract, not a rendered screenshot)',()=>{
+ const oldDocument=globalThis.document;
+ class Element{
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.events={};}
+  setAttribute(k,v){this.attributes[k]=String(v);}
+  getAttribute(k){return this.attributes[k];}
+  append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n);}}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  addEventListener(type,fn){this.events[type]=fn;}
+  getBoundingClientRect(){return {width:1000};}
+  setPointerCapture(){}
+  querySelectorAll(){return this.children.flatMap(n=>[...(n.dataset.nodeId?[n]:[]),...n.querySelectorAll()]);}
+  focus(){document.activeElement=this;}
+ }
+ globalThis.document={activeElement:null,createElement:t=>new Element(t),createElementNS:(_,t)=>new Element(t)};
+ try{
+  const parent=new Element('div'),view={viewId:'same-view',items:[{path:'a',title:'旅行',topic:'生活',kind:'memory'}],links:[]};
+  const select=selected=>FishMemoryMap.render(parent,view,{select,selected});
+  FishMemoryMap.render(parent,view,{select});parent.children[1].children[0].onclick();
+  const svg=parent.children[0].children[0];
+  svg.events.pointerdown({target:{closest:()=>null},clientX:50,clientY:20,pointerId:1});
+  svg.events.pointermove({clientX:110,clientY:45});svg.events.pointerup();
+  const moved=svg.getAttribute('viewBox'),leaf=parent.querySelectorAll().find(n=>n.dataset.nodeId==='memory:a');leaf.focus();
+  leaf.events.keydown({key:'Enter',preventDefault(){}});
+  assert.equal(parent.children[0].children[0].getAttribute('viewBox'),moved);
+  assert.equal(document.activeElement.dataset.nodeId,'memory:a');assert.notEqual(document.activeElement,leaf);
+ }finally{globalThis.document=oldDocument;}
+});

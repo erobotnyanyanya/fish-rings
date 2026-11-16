@@ -1,0 +1,39 @@
+// A rebuildable ranking of already-authorized records. It never creates facts,
+// joins two experiences, reads a second archive, or bypasses source controls.
+const groups=[
+ ['看海','海边','海滨','海滩'],['摄影','拍照','照相','相机','照片'],
+ ['周日','星期日','星期天','礼拜天'],['周一','星期一','礼拜一'],
+ ['周二','星期二','礼拜二'],['周三','星期三','礼拜三'],
+ ['周四','星期四','礼拜四'],['周五','星期五','礼拜五'],['周六','星期六','礼拜六'],
+ ['吃饭','用餐','吃东西'],['散步','走走','溜达'],['睡觉','休息','睡眠'],
+ ['工作','上班'],['旅行','出游','旅游'],['约定','约好','计划']
+];
+const fold=s=>String(s).normalize('NFKC').toLowerCase();
+const stop=new Set(['什么','怎么','时候','我们','你们','他们','那个','这个','记得','记忆','一下','以前','能否','可以','有关','想起','还有','哪里','哪些','是不是']);
+const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
+function terms(text){
+ const input=fold(text),tokens=new Set();
+ for(const x of segmenter.segment(input))if(x.isWordLike&&x.segment.length>=2&&!stop.has(x.segment))tokens.add(x.segment);
+ for(const group of groups)if(group.some(x=>input.includes(x)))tokens.add('@'+group[0]);
+ return tokens;
+}
+function overlap(a,b){return [...a].filter(x=>b.has(x));}
+export function relatedEntries(entries,query,{limit=50,includeOriginals=true}={}){
+ if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>50)throw Error('invalid_search');
+ const q=fold(query).trim();if(!q)return {items:[],total:0,method:'related-lexical-v1'};
+ const qt=terms(q),ranked=[];
+ for(const e of entries){
+  if(e.status!=='ready')continue;
+  const fields=[e.title,e.topic,e.body,...(includeOriginals?e.originals.map(o=>o.text):[])].map(fold);
+  const direct=fields.some(f=>f.includes(q)),matches=overlap(qt,terms(fields.join('\n')));
+  if(!direct&&!matches.length)continue;
+  const reason=matches.map(x=>x.startsWith('@')?'近义词：'+x.slice(1):'词语：'+x);
+  const score=(direct?30:0)+matches.reduce((n,x)=>n+(x.startsWith('@')?6:3),0)+overlap(qt,terms(e.title)).length*2;
+  ranked.push({path:e.path,title:e.title,topic:e.topic,status:e.status,preview:e.body.slice(0,150),sourceCount:e.originals.length,
+   matches:[],score,recall:{method:direct?'exact':'related',reasons:direct?['原文包含检索文字',...reason]:reason,
+    caution:'相关经历分别呈现；日期、人物和当前适用性需要核对原话。'}});
+ }
+ ranked.sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
+ return {items:ranked.slice(0,limit).map(({score,...x})=>x),total:ranked.length,method:'related-lexical-v1',
+  limitation:'分词与公开近义词表；不是向量语义理解，不保证所有改写都能找回。'};
+}

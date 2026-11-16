@@ -20,3 +20,5 @@
 后续底座变更应明确升级基线并补回归，不能静默改 `core-build.json` 来掩盖差异。首推白名单是本版指纹；未来新增源码也应先检查资料范围，再更新清单并提交新版本。
 
 P0-08 在 ENGCORE 实跑后新增 CORE-P0-08-R1，只修 Windows 协调者锁的进程身份判断。见 [修补与证据边界](CORE-P0-08-R1.md)。上文“底座源码未修改”描述首推时点，不用于声称本轮仍与 seal-v18 字节相同。旧构建摘要保存在 `baseline/core-build-seal-v18.json`；新修订单独列清单。
+
+P0-09 增加 DSH 原生插件、相近回忆、产品任务队列与伙伴表达设置，并重做记忆树浏览。CORE-P0-08-R1、common-input、common-runner 及历史源码清单不改。P0-08 当前清单另存 baseline/source-release-P0-08.json，新的 source-release.json 描述本轮源码，不用新字节改写旧证据。新插件安装包与本机原始验证记录不进 Git；真实 DSH 桌面、模型、QQ 与正式验收仍分别记为未测。

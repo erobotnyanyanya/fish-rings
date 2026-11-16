@@ -61,9 +61,9 @@ export function createMaintenance(tree,db){
   commands:Object.entries(COMMANDS).map(([command,v])=>({command,...v})),
   modules:[{name:'原话与记忆树',status:'可用',detail:'本机原型；逐条来源、版本及控制检查'},
    {name:'整理与体检',status:'本地可用',detail:'摘录 / 人工理解；语义深检查尚未接模型'},
-   {name:'DSH 输入接头',status:'隔离验证',detail:'真实 DSH 组件，本地记录器，尚未接桌面插件入口'},
-   {name:'模型反思与自动整理',status:'尚未接入',detail:'需要模型、费用账本和失败恢复；当前仅积压提醒'},
-   {name:'情绪、主动交流、探索、语音、QQ',status:'尚未接入',detail:'沿用六模块边界，未安装第三方运行插件'}]};}
+   {name:'DSH 记忆插件',status:'本地集成已验证',detail:'原生侧栏与宿主通信；ENGCORE 桌面组合待核'},
+   {name:'后台整理与反思准备',status:'本地可用',detail:'指定原话、持久队列、失败恢复、人工核对；后台模型反思未接入'},
+   {name:'伙伴表达与主动关心',status:'可控偏好与草稿',detail:'临时表达偏好和兴趣可调整；近况草稿不发送。情绪学习、探索、语音、QQ 未接入'}]};}
  async function prepare(b){
   const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
   const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});
