@@ -45,7 +45,9 @@ export async function assembleDsh({parts,conversation}){
   for(const m of conversation.slice(0,-1)){
    const content=[{type:'text',text:m.content}];
    if(m.role==='user')agent.session.append('user/message',createUserMessage({content,source:{kind:'user'}}),{surfaceOp:'append'});
-   else agent.session.append('assistant/message',{turn:0,step:0,message:createAssistantMessage({content,source:{provider:'fish-manual-history',model:'user-supplied-simulation'}}),stream:[]},{surfaceOp:'append'});
+   else {const source=m.modelSource?{provider:m.modelSource.provider,model:m.modelSource.model}:{provider:'fish-manual-history',model:'user-supplied-simulation'};
+    if(typeof source.provider!=='string'||source.provider.length>200||typeof source.model!=='string'||source.model.length>200)throw Error('dsh_invalid');
+    agent.session.append('assistant/message',{turn:0,step:0,message:createAssistantMessage({content,source}),stream:[]},{surfaceOp:'append'});}
   }
   agent.send(createUserMessage({content:[{type:'text',text:conversation.at(-1).content}],source:{kind:'user'}}),'next-turn',true);
   await agent.whenIdle();
@@ -54,8 +56,8 @@ export async function assembleDsh({parts,conversation}){
   const expectedSystem=parts.filter(p=>p.slot==='section').sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id)).map(p=>p.text).join('\n\n');
   const system=capture.messages.filter(m=>m.role==='system').map(m=>m.content.map(b=>b.text??'').join('')).join('\n\n');
   if(system!==expectedSystem)throw Error('dsh_system_mismatch');
-  const dialogue=capture.messages.filter(m=>m.source.kind==='user'||m.source.provider==='fish-manual-history').map(m=>({role:m.role,content:m.content.map(b=>b.text??'').join('')}));
-  if(JSON.stringify(dialogue)!==JSON.stringify(conversation))throw Error('dsh_conversation_mismatch');
+  const dialogue=capture.messages.filter(m=>m.source.kind==='user'||m.role==='assistant').map(m=>({role:m.role,content:m.content.map(b=>b.text??'').join('')}));
+  if(JSON.stringify(dialogue)!==JSON.stringify(conversation.map(({role,content})=>({role,content}))))throw Error('dsh_conversation_mismatch');
   const sections=capture.messages.filter(m=>m.source.kind==='runtime-context').flatMap(m=>m.source.sections??[]);
   const expected=parts.filter(p=>p.slot==='context'&&p.text).sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id)).map(p=>({name:p.id,text:p.text}));
   if(JSON.stringify(sections)!==JSON.stringify(expected))throw Error('dsh_memory_mismatch');

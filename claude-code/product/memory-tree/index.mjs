@@ -1,4 +1,4 @@
-// Local synthetic vertical slice. Rebuilds and checks the Claude seal-v18 E0 process.
+// Local product slice. Pins the separately documented seal-v18-derived core repair.
 // No model, real chat, host integration, or automatic publication policy.
 import {spawn,spawnSync} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
@@ -13,7 +13,7 @@ export const RUNS=join(import.meta.dirname,'runs');
 const FIXTURE=JSON.parse(readFileSync(join(PROJECT,'../common-input/fixtures/fixture-data.json'),'utf8'));
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const coreSeal=JSON.parse(readFileSync(join(PROJECT,'../baseline/core-build.json'),'utf8'));
-if(coreSeal.implementationRevision!=='fb3ea9007a99d9f2804826e44b70719f3baec233fabba2fdfccf2bf9c1d9484d')throw new Error('unexpected_core_baseline');
+if(coreSeal.implementationRevision!=='2f68785d45de0f7cc74d39d7fd321f738ec533b9beb0071f456f1ec331b10a63')throw new Error('unexpected_core_baseline');
 for(const f of coreSeal.builtFiles)if(hash(readFileSync(join(PROJECT,f.path)))!==f.sha256)throw new Error('core_baseline_changed');
 const context=(purpose,refs)=>({principalRef:'actor-owner',scopeId:'owner-test',purpose,capabilityRefs:refs,logicalSessionId:'prototype-session',decisionTick:10,recoveryEvidenceRefs:[]});
 const ARCHIVE=context('archive',['owner-save']),READ=context('history',['owner-read']),INSPECT=context('diagnostic',['owner-inspect']),CONTROL=context('control',['owner-control']);
@@ -61,7 +61,7 @@ export class MemoryTree {
    const result=await tree.archive.call(create?'create':'open',{},create?{databasePath:join(root,'archive.sqlite'),storeId:'tree-prototype',streamId:'tree-originals',schemaVersion:1,fixtureAuthority:{capabilities:FIXTURE.capabilities,sourceBindings:FIXTURE.sourceBindings,behaviorPolicies:FIXTURE.behaviorPolicies}}:{databasePath:join(root,'archive.sqlite')});
    if(result.status!==(create?'created':'opened'))fail('archive_'+result.status);
    tree.db=new Database(join(root,'publication.sqlite'),{fileMustExist:!create});tree.db.pragma('journal_mode=DELETE');tree.db.pragma('synchronous=EXTRA');
-   if(create){tree.db.exec('CREATE TABLE publications(generation INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE NOT NULL, commit_sha TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_sha TEXT NOT NULL)');tree.git(['init','--bare',tree.repo]);persistNew(marker,JSON.stringify({format:1,syntheticOnly:true,coreSeal:'seal-v18'}));}
+   if(create){tree.db.exec('CREATE TABLE publications(generation INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE NOT NULL, commit_sha TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_sha TEXT NOT NULL)');tree.git(['init','--bare',tree.repo]);persistNew(marker,JSON.stringify({format:1,syntheticOnly:true,coreSeal:coreSeal.label}));}
    else if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');
    const p=tree.latest();if(p)tree.manifest(p); // Existing corrupt publication is never EMPTY.
    return tree;

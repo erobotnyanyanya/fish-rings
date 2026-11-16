@@ -1,0 +1,251 @@
+{
+  "label": "CORE-P0-08-R1",
+  "parent": "seal-v18",
+  "parentRevision": "fb3ea9007a99d9f2804826e44b70719f3baec233fabba2fdfccf2bf9c1d9484d",
+  "implementationRevision": "2f68785d45de0f7cc74d39d7fd321f738ec533b9beb0071f456f1ec331b10a63",
+  "revisionAlgorithm": "SHA-256 of UTF-8 JSON.stringify(files), ordered as stored; paths relative to claude-code",
+  "scope": "Windows process-creation identity in coordinator lock; no log layout or protocol changes",
+  "files": [
+    {
+      "path": "acceptance-entry.ts",
+      "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a",
+      "bytes": 9710
+    },
+    {
+      "path": "dist/acceptance-entry.js",
+      "sha256": "b8819bf8df2c7644646c8b79acc586b1d171cc7165547fb6238fbb46ddf8ab9c",
+      "bytes": 10415
+    },
+    {
+      "path": "dist/src/authority.js",
+      "sha256": "7dfa6c00f8fdce7d684ce90b71e533d19d8a9ad898ddd9bd6fbbcbb582d7baa3",
+      "bytes": 28574
+    },
+    {
+      "path": "dist/src/canonical.js",
+      "sha256": "489a8b037f71f1db4cd974d91f2b691e42d774cd163568e80e3a00b8d92d0f27",
+      "bytes": 2569
+    },
+    {
+      "path": "dist/src/hooks.js",
+      "sha256": "e853695fc1a242fbd04d9230f7b783482ba90157b2daa0d6bd9af6d7d9b748c5",
+      "bytes": 8834
+    },
+    {
+      "path": "dist/src/kernel.js",
+      "sha256": "0d09ccf825ac2c1e72963b54f532b9d634ab6086681e890f26e2edc3eaf7cd27",
+      "bytes": 138057
+    },
+    {
+      "path": "dist/src/store.js",
+      "sha256": "26d8c3e4ec518d3b209c4e49dcf2fc46ff9b7cff9f09bcec3d71322ea0f37334",
+      "bytes": 42077
+    },
+    {
+      "path": "dist/src/types.js",
+      "sha256": "83dd4ce340dd75d0142d680cdfd7eaf220f8695c1ef4af66f8612f2ec6d76bf9",
+      "bytes": 1255
+    },
+    {
+      "path": "package.json",
+      "sha256": "dd14d5715d7e6d7e497595b5c99747c4f3a7d8cd9ac20a1a3b0f0a263b7f94db",
+      "bytes": 642
+    },
+    {
+      "path": "src/authority.ts",
+      "sha256": "2917ddd0c8fb99cfe0370c73a3225c0899f5dc95b643e6ce806085dc0edc9972",
+      "bytes": 31101
+    },
+    {
+      "path": "src/canonical.ts",
+      "sha256": "7634cb3af9bb22588268dc10d0612ad4d1ee4c41d9cfc64c2190cf4dfe8c8e89",
+      "bytes": 2664
+    },
+    {
+      "path": "src/hooks.ts",
+      "sha256": "e332c44adbdd4e94528400e706dfe64a142961e746da8ea860e0dc5952b2d282",
+      "bytes": 9706
+    },
+    {
+      "path": "src/kernel.ts",
+      "sha256": "ba14ab169ac9e30549cb2f212ab1ae13e6701fedc7cf0aaffa5bbd6105707a8c",
+      "bytes": 133325
+    },
+    {
+      "path": "src/store.ts",
+      "sha256": "ee9f59e12b0d07fb4ce3d7b84fa8deb1bcf77f713f8c2a842dd9dcf4e8630eb1",
+      "bytes": 42249
+    },
+    {
+      "path": "src/types.ts",
+      "sha256": "b0d6a11fd1a875dba49849beaef10bae0b990522bdb8105acc8fc74665d29177",
+      "bytes": 6368
+    },
+    {
+      "path": "storage-layout.json",
+      "sha256": "e993da5141378bf284ce6bf8d675feda8fdc25d28af7af8b40c97d174feeaa2e",
+      "bytes": 15952
+    },
+    {
+      "path": "tests/harness.ts",
+      "sha256": "ff18fca7043c5b42d60d84082732ea788a12fcda54b3ba9fbe6d748686dfff05",
+      "bytes": 18335
+    },
+    {
+      "path": "tests/t01-retention.test.ts",
+      "sha256": "fd5a4e8e929ec9a9c1f1c15f59c9a9eed0229142fc20a87e59b8b4b17e9c1bf6",
+      "bytes": 7194
+    },
+    {
+      "path": "tests/t02-identity.test.ts",
+      "sha256": "81eae62f5c7279bee43de1b6a7b3b2d2cc369ac03a47cbb8b5d779200cff07c5",
+      "bytes": 9500
+    },
+    {
+      "path": "tests/t03-faults.test.ts",
+      "sha256": "cd9a3b8b36e681f2e29e3dee0f26817106d1289075b4c7a1c0f65146f255efdc",
+      "bytes": 16101
+    },
+    {
+      "path": "tests/t04-control.test.ts",
+      "sha256": "e49cb0663c22c52018c4a25575a7238c404ff7dcaa5f219236de7e584b966afb",
+      "bytes": 19407
+    },
+    {
+      "path": "tests/t05-progress.test.ts",
+      "sha256": "1057f20651325a539f3c10c9ada138c0bd46a3b85ddb14224b2d9317bc1d4354",
+      "bytes": 4917
+    },
+    {
+      "path": "tests/t06-scope.test.ts",
+      "sha256": "619966c416eeb740f7122687d18ee222f3cdd3586d75ccddee493638f1eccaf7",
+      "bytes": 18697
+    },
+    {
+      "path": "tests/t07-subjects.test.ts",
+      "sha256": "0beadbac3474f018f47288441e3deb4a93d18940b8330cb15bf88a5d8ae72cc1",
+      "bytes": 7546
+    },
+    {
+      "path": "tests/t08-relations.test.ts",
+      "sha256": "6728764ddb94b09b81b956503130a8f4895d948cca06169593dd75c6f4c8c6d7",
+      "bytes": 11841
+    },
+    {
+      "path": "tests/t09-recovery.test.ts",
+      "sha256": "19b04c54fed2c720abc4a1e57ef3360bed62a4391f6bcde4ab027571f5cf1e0c",
+      "bytes": 31813
+    },
+    {
+      "path": "tests/t10-disagreement.test.ts",
+      "sha256": "a2dad6377ee9c21e9fbc3325917bc9e7c5db1b8b4b8a75adb07bd5518d6358a9",
+      "bytes": 19105
+    },
+    {
+      "path": "tests/t11-audit-replies.test.ts",
+      "sha256": "ee5ecbf4ff04654017a3ee08c2518505400968da7f9fd5fd8092208777e69c8f",
+      "bytes": 25706
+    },
+    {
+      "path": "tests/t12-audit-c2.test.ts",
+      "sha256": "9dd188e46dca20daa7c5b01c2b8df460af14e8906ede9dc1f200a537ae79b675",
+      "bytes": 29844
+    },
+    {
+      "path": "tests/t13-audit-c3.test.ts",
+      "sha256": "39e0fa9c0bee00a9ddf76037b93db686663a66b1c0f90544e6832d2c90dba747",
+      "bytes": 23953
+    },
+    {
+      "path": "tests/t14-audit-r03.test.ts",
+      "sha256": "194e6d43a38697718720e4f22385674dd0909b995c8c36362d48536ff699ec79",
+      "bytes": 15337
+    },
+    {
+      "path": "tests/t15-audit-c4.test.ts",
+      "sha256": "13ba192e9cd1c336d619ed653b45ae54d9009c6e8aa4634088ae9cfb5d82581d",
+      "bytes": 14172
+    },
+    {
+      "path": "tests/t16-audit-gemini-v5.test.ts",
+      "sha256": "5143d1b3c583d2709a18611c9ae364b0081b7ce897b1c3a4c3dc9cf659149523",
+      "bytes": 15049
+    },
+    {
+      "path": "tests/t17-frozen-fixture.test.ts",
+      "sha256": "95f66ab008c6e5af4286f2e728b5936648887a6b912373358a9470df03b205a6",
+      "bytes": 6932
+    },
+    {
+      "path": "tests/t18-gop-coexistence.test.ts",
+      "sha256": "8ccdb40ca1a622d74dd1a4bb5a58ada44ec29410b3d7dcf154bd1cdde949aee0",
+      "bytes": 11654
+    },
+    {
+      "path": "tests/t19-decisions-d2-d6.test.ts",
+      "sha256": "a35f400d4f8c8006f2f0825ca1c7df6577d3714855bf88cbaf681ab471d86bbe",
+      "bytes": 17573
+    },
+    {
+      "path": "tests/t20-audit-bv9.test.ts",
+      "sha256": "cfd9dce33a0cdc28a11315ee80b2e7bb23115f1512f023c1696e09af1d14257d",
+      "bytes": 10679
+    },
+    {
+      "path": "tests/t21-common-text-ct.test.ts",
+      "sha256": "5521eb243942503167dd800b4551d081179f68c5524bb683870f9af4cf0e278e",
+      "bytes": 20451
+    },
+    {
+      "path": "tests/t22-ct14-rule-domain.test.ts",
+      "sha256": "615e03a04d5e56c9223e9d5f7251ec8b46209e43acc42db22160be56ebc45c3f",
+      "bytes": 8086
+    },
+    {
+      "path": "tests/t23-gemini-v10-new-01.test.ts",
+      "sha256": "5ffd2d37b639ef342a83cba78767519054fd33b95fdef6dbaeb1af532c044462",
+      "bytes": 10740
+    },
+    {
+      "path": "tests/t24-codex-ct-v13-01.test.ts",
+      "sha256": "73365a559eb68ed820bfdebd6a9d6ccc06e92aefb8ccb352ba3796ca4ba065e3",
+      "bytes": 11978
+    },
+    {
+      "path": "tests/t25-gemini-v13-new-01.test.ts",
+      "sha256": "373ee34cbdfbb72ae22aa2b3dffc439ab977dd8df23966b0c2ec46800e9864ca",
+      "bytes": 15501
+    },
+    {
+      "path": "tests/t26-gemini-v14-new-01.test.ts",
+      "sha256": "4d8b00e4039fe9661eba672ccada261b248bd9b3160dcf53e778e0a40043d583",
+      "bytes": 29468
+    },
+    {
+      "path": "tests/t27-ct-17-18.test.ts",
+      "sha256": "3e481cec0469d4d89ae2bd782c434755bf7bc906414fa5abc63748d516be500f",
+      "bytes": 16580
+    },
+    {
+      "path": "tests/t28-gemini-v16-new.test.ts",
+      "sha256": "c6909f16ccdea4b69fff6a909eac0c01d585a384dd7a29915e513a69e2ca4147",
+      "bytes": 59550
+    },
+    {
+      "path": "tests/t29-scoped-diagnostics.test.ts",
+      "sha256": "bfd27b0027ede1e88a21543fce044fbc7cf7ff63c4572109620c958206fc079c",
+      "bytes": 3145
+    },
+    {
+      "path": "tests/t31-process-lock.test.ts",
+      "sha256": "7d8c5e85f3c94fe8dae3f4c020b8e0ceaab2c9ba374498e2907b56b0ba03d6eb",
+      "bytes": 1771
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "de4adf5fa56ff8ab7e11d7ab07600bf22c350c5f7ea8f4632cad0dbe73da3b5a",
+      "bytes": 663
+    }
+  ],
+  "formalAcceptance": "not_run"
+}

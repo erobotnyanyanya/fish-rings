@@ -37,8 +37,8 @@ if($Prepare){
     $uri=[Uri]$saved.url
     if($uri.Scheme -eq 'http' -and $uri.Host -eq '127.0.0.1'){
      $health=Invoke-RestMethod -Uri ($saved.url+'/health') -TimeoutSec 2
-     if($health.app -eq 'fish-rings' -and $health.ui -eq 'P0-07' -and $health.pid -eq $saved.pid){Save-Progress '已打开，正在回到记忆页面。' 'ready' $saved.url;exit 0}
-     if($health.app -eq 'fish-rings' -and $health.pid -eq $saved.pid -and $health.ui -ne 'P0-07'){
+     if($health.app -eq 'fish-rings' -and $health.ui -eq 'P0-08' -and $health.pid -eq $saved.pid){Save-Progress '已打开，正在回到记忆页面。' 'ready' $saved.url;exit 0}
+     if($health.app -eq 'fish-rings' -and $health.pid -eq $saved.pid -and $health.ui -ne 'P0-08'){
       Save-Progress '正在保存并关闭旧版本，随后打开新版…'
       $html=(Invoke-WebRequest -UseBasicParsing -Uri $saved.url -TimeoutSec 3).Content
       $match=[regex]::Match($html,"const token='([a-f0-9]+)'")
@@ -96,7 +96,7 @@ if($Prepare){
     $s=Get-Content -LiteralPath $sessionPath -Raw -Encoding UTF8|ConvertFrom-Json
     if(([Uri]$s.url).Host -ne '127.0.0.1' -or ([Uri]$s.url).Scheme -ne 'http'){continue}
     $health=Invoke-RestMethod -Uri ($s.url+'/health') -TimeoutSec 1
-    if($health.app -eq 'fish-rings' -and $health.pid -eq $s.pid -and $health.ui -eq 'P0-07'){Save-Progress '准备好了。' 'ready' $s.url;exit 0}
+    if($health.app -eq 'fish-rings' -and $health.pid -eq $s.pid -and $health.ui -eq 'P0-08'){Save-Progress '准备好了。' 'ready' $s.url;exit 0}
    }catch{}
   }
   throw '页面启动超时。资料仍在本机，请查看准备日志。'

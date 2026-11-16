@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {Context} from '@deepseek-ai/cordis';
+import * as Llm from '@deepseek-ai/dsh-llm';
+import {startBridge} from '../dsh-cognition-plugin/index.mjs';
+
+test('configured DSH adapter receives exact bounded messages once; pairing rejects browser origins; no tools/history injected',async()=>{
+ const ctx=new Context();await ctx.plugin(Llm.default??Llm,{});const calls=[];
+ class Adapter extends Llm.LlmAdapter{
+  async listModels(){return [{provider:'existing-route',id:'existing-model',name:'Configured fake model'}];}
+  async *stream(options){calls.push(options);yield {type:'text-delta',index:0,text:'{"reply":"fixture"}'};yield {type:'usage',usage:{inputTokens:20,cacheReadTokens:10,outputTokens:8}};yield {type:'finish',reason:{kind:'stop'}};}
+ }
+ ctx.llm.registerAdapter(['existing-route'],new Adapter());const pairCode='a'.repeat(64),bridge=await startBridge(ctx.llm,{port:0,pairCode});
+ const post=(path,body,headers={})=>fetch(bridge.origin+path,{method:'POST',headers:{Authorization:'Bearer '+pairCode,'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+ try{
+  const routes=await(await post('/models',{})).json();assert.ok(routes.routes.some(r=>r.model==='existing-model'));
+  const b={attemptId:randomUUID(),provider:'existing-route',model:'existing-model',maxTokens:1024,messages:[Llm.createUserMessage({content:[{type:'text',text:'Only explicitly supplied input'}],source:{kind:'user'}})],tools:[]};
+  const a=await(await post('/call',b)).json(),same=await(await post('/call',b)).json();assert.equal(a.ok,true,JSON.stringify(a));assert.deepEqual(a,same);assert.equal(calls.length,1);assert.deepEqual(calls[0].messages,b.messages);assert.deepEqual(calls[0].tools,[]);assert.equal(a.usage.inputTokens,20);assert.equal(a.usage.cacheReadTokens,10);
+  assert.equal((await post('/call',b,{Origin:'http://malicious.invalid'})).status,403);assert.equal((await post('/models',{}, {Authorization:'Bearer wrong'})).status,403);
+  assert.equal((await post('/call',{...b,model:'different'})).status,400);assert.equal(calls.length,1);
+ }finally{await bridge.close();await ctx.fiber.dispose();}
+});
+test('non-cooperative adapter times out without freeing the dispatch slot for a second charge',async()=>{
+ let calls=0;const llm={prepareCall:async config=>({config,async *stream(){calls++;await new Promise(()=>{});}})},pairCode='c'.repeat(64),bridge=await startBridge(llm,{port:0,pairCode,timeoutMs:100});
+ const body=()=>({attemptId:randomUUID(),provider:'p',model:'m',maxTokens:128,messages:[{role:'user',content:[{type:'text',text:'test'}]}]});
+ const post=()=>fetch(bridge.origin+'/call',{method:'POST',headers:{Authorization:'Bearer '+pairCode,'Content-Type':'application/json'},body:JSON.stringify(body())});
+ try{const a=await(await post()).json();assert.equal(a.code,'model_timeout');const b=await(await post()).json();assert.equal(b.code,'link_busy');assert.equal(calls,1);}finally{await bridge.close();}
+});
+test('bridge reports timeout as unknown spending, discards reasoning, and never retries the provider',async()=>{
+ let calls=0;const llm={prepareCall:async config=>({config,async *stream({signal}){calls++;yield {type:'reasoning-delta',text:'PRIVATE-REASONING'};yield {type:'usage',usage:{inputTokens:12}};await new Promise(r=>signal.addEventListener('abort',r,{once:true}));signal.throwIfAborted();}})};
+ const pairCode='b'.repeat(64),bridge=await startBridge(llm,{port:0,pairCode,timeoutMs:100});
+ try{const r=await(await fetch(bridge.origin+'/call',{method:'POST',headers:{Authorization:'Bearer '+pairCode,'Content-Type':'application/json'},body:JSON.stringify({attemptId:randomUUID(),provider:'p',model:'m',maxTokens:128,messages:[{role:'user',content:[{type:'text',text:'test'}]}]})})).json();assert.equal(r.ok,false);assert.equal(r.dispatched,true);assert.equal(r.code,'model_timeout');assert.equal(r.usage.inputTokens,12);assert.equal(calls,1);assert.ok(!JSON.stringify(r).includes('PRIVATE-REASONING'));}finally{await bridge.close();}
+});

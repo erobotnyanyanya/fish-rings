@@ -1,7 +1,8 @@
 {
-  "label": "seal-v18",
-  "implementationRevision": "fb3ea9007a99d9f2804826e44b70719f3baec233fabba2fdfccf2bf9c1d9484d",
-  "note": "Reference build hashes only; this file is not the complete historical seal.",
+  "label": "CORE-P0-08-R1",
+  "implementationRevision": "2f68785d45de0f7cc74d39d7fd321f738ec533b9beb0071f456f1ec331b10a63",
+  "parentRevision": "fb3ea9007a99d9f2804826e44b70719f3baec233fabba2fdfccf2bf9c1d9484d",
+  "note": "Windows lock identity repair; seal-v18 reference hashes retained in core-build-seal-v18.json. See CORE-P0-08-R1.json and docs/CORE-P0-08-R1.md.",
   "builtFiles": [
     {
       "path": "dist/acceptance-entry.js",
@@ -15,8 +16,8 @@
     },
     {
       "path": "dist/src/store.js",
-      "sha256": "ef73e07e5b769778e8e69452bd50e6167c916b7d6acc00ef357e132894ddd8d6",
-      "bytes": 40350
+      "sha256": "26d8c3e4ec518d3b209c4e49dcf2fc46ff9b7cff9f09bcec3d71322ea0f37334",
+      "bytes": 42077
     },
     {
       "path": "dist/src/authority.js",

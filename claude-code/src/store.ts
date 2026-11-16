@@ -3,6 +3,8 @@
 import Database from 'better-sqlite3';
 import { closeSync, existsSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { canonicalJson, sha256Hex, sha256Json } from './canonical.js';
 import {
   CONTROL_KINDS,
@@ -286,10 +288,30 @@ export function envelopeSha(
 interface LockInfo {
   pid: number;
   token: string;
+  // Windows can recycle a PID while an old lock file still exists.
+  processStart?: string;
 }
 
-function pidAlive(pid: number): boolean {
+type ProcessIdentity = { state: 'alive'; start: string } | { state: 'gone' | 'unknown' };
+let selfIdentity: ProcessIdentity | undefined;
+function windowsIdentity(pid: number): ProcessIdentity {
+  if (pid === process.pid && selfIdentity !== undefined) return selfIdentity;
+  const script = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';try{$p=[Diagnostics.Process]::GetProcessById(" + String(pid) + ");try{if($p.HasExited){'gone'}else{'alive:'+$p.StartTime.ToUniversalTime().Ticks}}finally{$p.Dispose()}}catch [ArgumentException]{'gone'}catch{'unknown'}";
+  const result = spawnSync(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 4096 });
+  const value = result.status === 0 ? result.stdout.trim() : 'unknown';
+  const identity: ProcessIdentity = /^alive:[0-9]+$/.test(value) ? { state: 'alive', start: value.slice(6) } : { state: value === 'gone' ? 'gone' : 'unknown' };
+  if (pid === process.pid && identity.state === 'alive') selfIdentity = identity;
+  return identity;
+}
+function pidAlive(info: LockInfo): boolean {
+  const pid = info.pid;
   if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === 'win32') {
+    const identity = windowsIdentity(pid);
+    if (identity.state === 'alive') return info.processStart === undefined || info.processStart === identity.start;
+    return identity.state === 'unknown'; // Cannot prove stale: never steal.
+  }
   if (pid === process.pid) return true;
   try {
     process.kill(pid, 0);
@@ -481,10 +503,12 @@ export class Store {
 
   private acquireLock(): void {
     const token = randomUUID();
+    const identity = process.platform === 'win32' ? windowsIdentity(process.pid) : undefined;
+    const lock: LockInfo = { pid: process.pid, token, ...(identity?.state === 'alive' ? { processStart: identity.start } : {}) };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const fd = openSync(this.lockPath, 'wx');
-        writeSync(fd, JSON.stringify({ pid: process.pid, token } satisfies LockInfo));
+        writeSync(fd, JSON.stringify(lock));
         closeSync(fd);
         this.lockToken = token;
         return;
@@ -497,8 +521,9 @@ export class Store {
           info = null;
         }
         // A live holder is a live holder whether it is another process or another Store instance inside this process;
-        // only a lock whose recorded pid is gone is stale (audit supplement: same-process double holder was taken over).
-        if (info !== null && pidAlive(info.pid)) {
+        // On Windows compare creation time as well: a recycled PID is a different owner.
+        // Legacy PID-only locks remain conservative when the PID is still live.
+        if (info !== null && pidAlive(info)) {
           throw new KernelError(
             'second_writer_rejected',
             info.pid === process.pid

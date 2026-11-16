@@ -9,8 +9,8 @@
 | `npm run check:env` | Node、依赖版本、Git 可执行与 SQLite 内存库加载 |
 | `npm run test:core` | 原底座自测；合成现场在 `claude-code/runs/selftest` |
 | `npm run test:runner` | 校准、输入/封存校验、中断和断言等测试；现场在 `common-runner/runs` |
-| `npm run test:product` | 58 项：既有 48 项，加 10 项整理、体检、恢复、来源身份与对话窗口回归；现场在产品 `runs` |
-| `npm run test:dsh` | 3 项：真实宿主文本保真、非法输入拒绝、旧动态记忆残留与新路径成对核验；现场在接头 `runs` |
+| `npm run test:product` | 67 项：既有 58 项，加 9 项理解/候选/重试/恢复/HTTP 隔离回归；现场在产品 `runs` |
+| `npm run test:dsh` | 6 项：既有真实宿主 3 项，加模型桥路由/去重/超时/非协作取消测试；现场在接头 `runs` |
 | `npm run test:candidates` | 共同候选诊断复跑；终端打印本轮 `report.html` 路径 |
 | `npm run demo` | 五步正常演示，使用新建合成库 |
 | `npm run demo:boundary` | 独立的限制/撤回边界演示，使用新建合成库 |
@@ -26,3 +26,5 @@
 - **底座哈希不符**：确认源码和锁文件未被修改，重新构建；仍不符则停止并保留输出。
 - **网页打不开**：重新双击启动入口；若有错误，点击准备窗口的日志按钮。维护者也可运行 `npm start`，端口会变化。
 - **测试失败**：保存命令输出及对应本机 `runs` 路径，勿把原始现场直接推到仓库。
+
+P0-08 实际部署测试目标为 ENGCORE。在目标机独立目录准备固定运行时后，执行 `scripts/test-engcore.ps1 -ExpectedComputerName FELIX-ENGCORE`。结果写入新的 `runs/engcore-validation/` 子目录，不覆盖历史。该脚本运行合成回归；真实模型、桌面点击、QQ 与正式验收分别记账，不混称通过。
