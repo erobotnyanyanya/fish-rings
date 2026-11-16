@@ -1,4 +1,8 @@
+// DSH loads a classic script which registers a lazy CJS factory. The page
+// does not provide Node's require/exports; require comes from DSH at import time.
+window.__ModuleLoader__.load({id:'dsh-fish-rings',factory(require){
 'use strict';
+const exports={};
 const React=require('react');
 const h=React.createElement;
 exports.inject=['slots','connection','layout'];
@@ -34,3 +38,5 @@ exports.apply=function(ctx){
  ctx.effect(()=>ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'fish-rings'},Panel)));
  ctx.effect(()=>ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'fish-rings',order:25,label:'鱼的年轮'},Icon)));
 };
+return exports;
+}});

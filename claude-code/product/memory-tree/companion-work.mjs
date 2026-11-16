@@ -15,10 +15,11 @@ export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now()}={
  const save=j=>db.prepare('INSERT INTO companion_tasks VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,JSON.stringify(j));
  const get=id=>{const r=db.prepare('SELECT data FROM companion_tasks WHERE id=?').get(clean(id,80));if(!r)fail('work_missing');return JSON.parse(r.data);};
  const meta=j=>({id:j.id,kind:j.kind,status:j.status,createdAt:j.createdAt,dueAt:j.dueAt,attempts:j.attempts,error:j.error??null,maintenanceId:j.maintenanceId??null,sourceCount:j.sourceIds.length});
- async function context(){
-  const p=read(),expired=p.until!==null&&clock()>=p.until;
-  return {...p,...(expired?{tone:'自然',note:'',until:null}:{}),revision:String(p.revision)+(expired?':expired':''),origin:'owner-selected-expression-preference',subjectiveFeeling:false,sendPermission:false};
+ function effective(p){
+  const expired=p.until!==null&&clock()>=p.until;
+  return {...p,...(expired?{tone:'自然',note:'',until:null}:{}),expired,revision:String(p.revision)+(expired?':expired':''),origin:'owner-selected-expression-preference',subjectiveFeeling:false,sendPermission:false};
  }
+ async function context(){return effective(read());}
  function configure(b){
   if(!tones.includes(b.tone)||!Array.isArray(b.interests)||b.interests.length>8||typeof b.allowDraftFollowup!=='boolean'||![0,1,4,12,24].includes(b.hours))fail('work_invalid');
   const old=read();if(b.expectedRevision!==old.revision)fail('work_stale');
@@ -68,7 +69,7 @@ export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now()}={
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)fail('work_retry_invalid');await sources(j);j.status='queued';j.dueAt=clock();j.error=null;save(j);return meta(j);}
  function cancel(id){const j=get(id);if(j.status==='running')fail('work_running');if(['queued','failed','interrupted'].includes(j.status)){j.status='cancelled';save(j);}return meta(j);}
  return {context,configure:serial(configure),enqueue:serial(enqueue),tick:serial(tick),inspect:serial(inspect),retry:serial(retry),cancel:serial(cancel),
-  state(){return {preferences:read(),tasks:db.prepare('SELECT data FROM companion_tasks ORDER BY rowid DESC LIMIT 50').all().map(r=>meta(JSON.parse(r.data))),modelCalls:0,automaticPublish:false,automaticSend:false};},
+  state(){const preferences=read();return {preferences,effectivePreferences:effective(preferences),tasks:db.prepare('SELECT data FROM companion_tasks ORDER BY rowid DESC LIMIT 50').all().map(r=>meta(JSON.parse(r.data))),modelCalls:0,automaticPublish:false,automaticSend:false};},
   async close(){closing=true;await tail;await running;}
  };
 }

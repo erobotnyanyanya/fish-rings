@@ -6,7 +6,7 @@
 
 在 DSH 的“插件 → 添加插件”选择本版准备好的本地包目录或 tgz，安装后启用。侧栏打开“鱼的年轮”，先选“先看示例”，在“对话与理解”保留“本地演练”。准备接模型时读取 DSH 已有模型列表并选择；不重新填写密钥，实际模型请求仍按提供方计费。
 
-本轮在本机固定 DSH 0.2.2-rc.1 的真实通信组件上验证。ENGCORE 桌面组合、实际模型和 QQ 仍待单独验证。宿主需 Node 24 与 Git；原件子进程和原有 SQLite 底座不变。若 DSH 实际宿主是 Electron 主进程而不是独立 Node，需要目标机确认子进程运行方式及 SQLite ABI；不能将本地模块测试当成已完成桌面安装。
+本版针对 DSH Desktop 0.2.2-rc.3。实际桌面安装和显示结果以 P0-10 安装回执为准；不能将本地模块测试当成已完成桌面安装。宿主需 Node 24 与 Git；原件子进程和原有 SQLite 底座不变。Desktop 的宿主使用 Electron RunAsNode，隔离记录器子进程也保留这个运行模式。
 
 默认数据位置 Windows 为用户目录下 AppData/Local/FishRings，其他平台为 .local/share/fish-rings。本版只验证 Windows。数据与插件安装目录分离。停用、升级插件不删除资料。不会自动接管旧验证目录；迁移旧资料须单独核对，不能暗中搬库。
 
@@ -24,4 +24,8 @@
 
 插件 Host 使用 DSH Connection /api 的具名拦截器，检查 owner Peer；Client 注册 sidebar.panellist/main。面板使用无网络权限的隔离 iframe，消息绑定窗口及随机 nonce；用户内容使用 textContent。插件不改 DSH 内置人设、不订阅旧聊天、不增加第二套模型凭据。
 
-接口依据：[DSH 侧栏扩展](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-sidebar/README.zh.md)、[客户端模块](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/client-modules.zh.md)、[Connection](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/connection/README.zh.md)。实现测试固定 0.2.2-rc.1，不把 master 文档当作目标机实测。
+客户端导出是调用 `window.__ModuleLoader__.load` 的惰性 CJS factory；React 来自 DSH 的共享模块表，不另带一份页面 React。Host 通过注入的 `ctx.connection` / `ctx.llm` 使用宿主服务，不从包里的隔离依赖新建服务。包中固定 0.2.2-rc.1 的 DSH 依赖只供独立记录器子进程和离线测试，不能混作宿主版本。它不读取 DSH 配置、凭据或会话。
+
+维护者验证 Desktop 时使用安装目录里的 `resources/runtime/cli/bin/dsh.cmd`。系统 PATH 的 `dsh` 可能是另一版。隔离验证设置独立 `DSH_HOME` 和 profile；不覆盖用户的 desktop profile。正式修改 desktop profile 按官方流程先退出 Desktop，再使用其内置命令安装；普通用户可在应用的插件页面安装。
+
+接口依据：[打包与安装](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md)、[插件生命周期](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/framework/index.zh.md)、[DSH 侧栏扩展](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-sidebar/README.zh.md)、[客户端模块](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/client-modules.zh.md)、[Connection](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/connection/README.zh.md)、[Desktop 运行时](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.zh.md#bundled-command-runtime)。不把 master 文档当作目标机实测。

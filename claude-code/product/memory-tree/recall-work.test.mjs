@@ -5,6 +5,7 @@ import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {createMaintenance} from './maintenance.mjs';
 import {createCompanionWork} from './companion-work.mjs';
 import {relatedEntries} from './recall.mjs';
+import {visualOverview} from './visual-memory.mjs';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 const entry=(path,body)=>({path,title:body,body,topic:'生活/出行',status:'ready',originals:[{eventId:path,text:body}]});
@@ -22,6 +23,18 @@ test('related material uses current source controls and discloses its matching b
  await x.tree.restrict(r.memories[0].sourceIds[0]);
  const hidden=await x.tree.requestMaterial('海边拍照',{related:true});assert.equal(hidden.memories.length,0);
  writeFileSync(join(x.root,'RELATED-RECALL.json'),JSON.stringify({r,hidden},null,2));
+});
+test('related search pages past 50 without duplicates, respects topic normalization and excludes unusable entries',async()=>{
+ const entries=Array.from({length:63},(_,i)=>entry('memory/'+String(i).padStart(3,'0'),'周日去海边拍照。'));
+ entries.push({...entry('hidden','海边拍照。'),status:'needs_revision'}, {...entry('other','海边拍照。'),topic:'另一个主题'});
+ const tree={beginView:async()=>({status:'ready',viewId:'view'}),entries:async()=>entries,release:async()=>{},run:async fn=>fn(),db:{prepare:()=>({all:()=>[]})},pin:async()=>({readHandle:'test'})};
+ const first=await visualOverview(tree,{query:'海滩照相',related:true,topic:' 生活 / 出行 '}),second=await visualOverview(tree,{query:'海滩照相',related:true,topic:first.topic,offset:first.nextOffset});
+ assert.equal(first.total,63);assert.equal(first.items.length,50);assert.equal(first.nextOffset,50);assert.equal(second.items.length,13);assert.equal(second.nextOffset,null);
+ assert.deepEqual([...first.items,...second.items].map(x=>x.path),entries.slice(0,63).map(x=>x.path));
+ assert.equal(relatedEntries(entries,'海滩照相',{offset:100}).items.length,0);
+ assert.throws(()=>relatedEntries(entries,'海滩照相',{offset:-1}),/invalid_search/);
+ assert.throws(()=>relatedEntries(entries,'海滩照相',{offset:0.5}),/invalid_search/);
+ assert.equal(relatedEntries(entries,'   ').nextOffset,null);
 });
 test('durable work only processes selected sources, survives restart, deduplicates enqueue and does not publish or spend',async t=>{
  let x=await createOfflineExample(),closed=false;let at=10000;
@@ -47,4 +60,7 @@ test('restricted queued source fails closed; followups require enabled setting a
  await work.configure({expectedRevision:0,tone:'安静倾听',interests:['画画'],note:'先听完再回答',hours:1,allowDraftFollowup:true});
  const f=await work.enqueue(follow);await work.tick();assert.equal((await work.inspect(f.id)).result.sent,false);
  const context=await work.context();at+=3600000;assert.equal((await work.context()).tone,'自然');assert.notEqual((await work.context()).revision,context.revision);
+ const after=work.state();assert.equal(after.preferences.tone,'安静倾听');assert.equal(after.preferences.note,'先听完再回答');assert.equal(after.effectivePreferences.expired,true);assert.equal(after.effectivePreferences.note,'');assert.deepEqual(after.effectivePreferences.interests,['画画']);assert.deepEqual(after.effectivePreferences,await work.context());
+ await work.configure({expectedRevision:after.preferences.revision,tone:'认真讨论',interests:['画画'],note:'先核对依据',hours:0,allowDraftFollowup:true});
+ assert.equal(work.state().effectivePreferences.expired,false);assert.equal((await work.context()).tone,'认真讨论');
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync,mkdirSync,existsSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,existsSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import vm from 'node:vm';
 import {Context} from '@deepseek-ai/cordis';
@@ -9,6 +9,18 @@ import {HostConnectionService} from '@deepseek-ai/dsh-client-connection';
 import * as Llm from '@deepseek-ai/dsh-llm';
 import {activate} from '../dsh-plugin/index.mjs';
 import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+
+test('client script registers a lazy DSH factory without Node globals, then uses shared React and owned slots',()=>{
+ const registrations=[],required=[],slots=[],cleaned=[],effects=[];
+ const context=vm.createContext({window:{__ModuleLoader__:{load:r=>registrations.push(r)}}});
+ new vm.Script(readFileSync(new URL('../dsh-plugin/client.cjs',import.meta.url),'utf8')).runInContext(context);
+ assert.equal(registrations.length,1);assert.equal(registrations[0].id,'dsh-fish-rings');assert.equal(required.length,0);
+ const face=registrations[0].factory(name=>{required.push(name);assert.equal(name,'react');return {createElement(){}};});
+ assert.deepEqual(required,['react']);assert.equal(typeof face.apply,'function');
+ face.apply({effect:fn=>effects.push(fn()),slots:{inject:(_name,fn)=>fn(),register:definition=>{slots.push(definition);return()=>cleaned.push(definition.name);}}});
+ assert.deepEqual(slots.map(s=>[s.name,s.key??s.id]),[['main','fish-rings'],['sidebar.panellist','fish-rings']]);
+ for(const dispose of effects.reverse())dispose();assert.deepEqual(cleaned,['sidebar.panellist','main']);
+});
 
 test('native plugin uses real DSH RPC, owner-only panel, no listener, durable data and unload cleanup',async()=>{
  mkdirSync(RUNS,{recursive:true});const dataHome=mkdtempSync(join(RUNS,'native-dsh-')),ctx=new Context();let plugin;

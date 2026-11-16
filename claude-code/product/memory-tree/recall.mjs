@@ -18,9 +18,9 @@ function terms(text){
  return tokens;
 }
 function overlap(a,b){return [...a].filter(x=>b.has(x));}
-export function relatedEntries(entries,query,{limit=50,includeOriginals=true}={}){
- if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>50)throw Error('invalid_search');
- const q=fold(query).trim();if(!q)return {items:[],total:0,method:'related-lexical-v1'};
+export function relatedEntries(entries,query,{limit=50,offset=0,includeOriginals=true}={}){
+ if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||typeof includeOriginals!=='boolean')throw Error('invalid_search');
+ const q=fold(query).trim();if(!q)return {items:[],total:0,offset,nextOffset:null,method:'related-lexical-v1'};
  const qt=terms(q),ranked=[];
  for(const e of entries){
   if(e.status!=='ready')continue;
@@ -33,7 +33,7 @@ export function relatedEntries(entries,query,{limit=50,includeOriginals=true}={}
    matches:[],score,recall:{method:direct?'exact':'related',reasons:direct?['原文包含检索文字',...reason]:reason,
     caution:'相关经历分别呈现；日期、人物和当前适用性需要核对原话。'}});
  }
- ranked.sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
- return {items:ranked.slice(0,limit).map(({score,...x})=>x),total:ranked.length,method:'related-lexical-v1',
+ ranked.sort((a,b)=>b.score-a.score||(a.path<b.path?-1:a.path>b.path?1:0));
+ return {items:ranked.slice(offset,offset+limit).map(({score,...x})=>x),total:ranked.length,offset,nextOffset:offset+limit<ranked.length?offset+limit:null,method:'related-lexical-v1',
   limitation:'分词与公开近义词表；不是向量语义理解，不保证所有改写都能找回。'};
 }

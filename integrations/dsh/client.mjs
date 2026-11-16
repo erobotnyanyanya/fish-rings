@@ -1,10 +1,22 @@
 import {spawn} from 'node:child_process';
-import {existsSync,readFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
+import {readFileSync,realpathSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {join,resolve,dirname,basename} from 'node:path';
 const dir=import.meta.dirname;
+const require=createRequire(import.meta.url);
+function recorderPackage(){try{return realpathSync(require.resolve('@deepseek-ai/dsh-agent-loop/package.json'));}catch{return null;}}
+function readRoots(){
+ const roots=new Set([dir,resolve(dir,'../../package.json'),resolve(dir,'../../node_modules')]);
+ // pnpm puts packages beside one another inside a node_modules store. Grant
+ // code trees only, never the containing profile, DSH home or data directory.
+ for(const path of [realpathSync(dir),recorderPackage()])if(path){
+  for(let p=dirname(path);;p=dirname(p)){if(basename(p)==='node_modules')roots.add(p);if(dirname(p)===p)break;}
+ }
+ return [...roots];
+}
 export function dshStatus(){
- const packagePath=[join(dir,'node_modules/@deepseek-ai/dsh-agent-loop/package.json'),resolve(dir,'../../node_modules/@deepseek-ai/dsh-agent-loop/package.json')].find(existsSync);
- if(!packagePath)return {ready:false,message:'尚未准备 DSH 组件。请关闭页面后双击“打开鱼的年轮”完成准备。'};
+ const packagePath=recorderPackage();
+ if(!packagePath)return {ready:false,message:'DSH 组件尚未安装完整。请在 DSH 插件管理中重新安装鱼的年轮；资料目录会保留。开发者可按测试说明准备依赖。'};
  const version=JSON.parse(readFileSync(packagePath,'utf8')).version;
  return {ready:version==='0.2.2-rc.1',version,message:version==='0.2.2-rc.1'?'DSH 隔离宿主已准备好；真实模型与 QQ 均未连接。':'DSH 版本不符，请重新准备。'};
 }
@@ -12,7 +24,10 @@ export async function receiveDsh(_unused,{parts,conversation}){
  if(!dshStatus().ready)throw Error('dsh_not_ready');
  return new Promise((resolvePromise,reject)=>{
   const env={SystemRoot:process.env.SystemRoot??'',WINDIR:process.env.WINDIR??'',PATH:process.env.PATH??'',LANG:'zh_CN.UTF-8'};
-  const child=spawn(process.execPath,['--permission','--allow-fs-read='+dir,'--allow-fs-read='+resolve(dir,'../../package.json'),'--allow-fs-read='+resolve(dir,'../../node_modules'),join(dir,'worker.mjs')],{cwd:dir,env,stdio:['pipe','pipe','pipe'],windowsHide:true});
+  // Desktop's Host is Electron RunAsNode. Keep this single runtime switch;
+  // never inherit provider keys, NODE_OPTIONS, or the user's DSH home.
+  if(process.versions.electron)env.ELECTRON_RUN_AS_NODE='1';
+  const child=spawn(process.execPath,['--permission',...readRoots().map(p=>'--allow-fs-read='+p),join(dir,'worker.mjs')],{cwd:dir,env,stdio:['pipe','pipe','pipe'],windowsHide:true});
   let out='',err='',settled=false;
   const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolvePromise(value);};
   const timer=setTimeout(()=>{child.kill();finish(Error('dsh_timeout'));},20000);

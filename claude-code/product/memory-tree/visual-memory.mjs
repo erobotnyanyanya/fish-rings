@@ -10,11 +10,10 @@ export async function visualOverview(tree,options={}){
  try{
   const entries=await tree.entries(view.viewId),browse=browseEntries(entries,{query:options.query??'',topic:options.topic??'',offset:options.offset??0,includeOriginals:true,limit:50});
   if(options.related===true&&options.query?.trim()){
-   const filtered=entries.filter(e=>!options.topic||e.topic===options.topic||e.topic?.startsWith(options.topic+'/'));
-   const match=relatedEntries(filtered,options.query);
-   browse.items=match.items.slice(options.offset??0,(options.offset??0)+50);browse.total=match.total;
-   // Related search currently ranks at most one 50-record result window.
-   browse.nextOffset=null;browse.coverage.method=match.method;browse.coverage.rankedWindow=50;
+   const filtered=entries.filter(e=>!browse.topic||e.topic===browse.topic||e.topic?.startsWith(browse.topic+'/'));
+   const match=relatedEntries(filtered,browse.query,{offset:browse.offset});
+   browse.items=match.items;browse.total=match.total;
+   browse.nextOffset=match.nextOffset;browse.coverage.method=match.method;browse.coverage.pageSize=50;
   }
   const selected=entries.filter(e=>browse.items.some(x=>x.path===e.path));
   const links=[];
