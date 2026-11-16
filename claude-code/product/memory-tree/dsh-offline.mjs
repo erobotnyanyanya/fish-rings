@@ -64,6 +64,22 @@ export function createOfflineRecorder(tree,db,{engine='offline',receive=receiveO
   db={exec:sql=>original.exec(sql.replaceAll('offline_','dsh_')),prepare:sql=>original.prepare(sql.replaceAll('offline_','dsh_')),transaction:fn=>original.transaction(fn)};
  }
  db.exec('CREATE TABLE IF NOT EXISTS offline_sessions(id TEXT PRIMARY KEY,label TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS offline_attempts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,input_hash TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL)');
+ db.exec('CREATE TABLE IF NOT EXISTS offline_context(session_id TEXT PRIMARY KEY,start INTEGER NOT NULL,revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS offline_compactions(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
+ const context=id=>db.prepare('SELECT start,revision FROM offline_context WHERE session_id=?').get(id)??{start:0,revision:0};
+ function compactPreview(b){
+  const s=session(b.sessionId),c=context(s.id),keep=b.keep??4;
+  if(!Number.isInteger(keep)||keep<2||keep>12)throw Error('offline_invalid');
+  let start=Math.max(c.start,s.messages.length-keep);if(s.messages[start]?.role==='assistant'&&start>c.start)start--;
+  const p={sessionId:s.id,sequence:s.seq,revision:c.revision,keep,start,archivedMessages:s.messages.length,omitted:start,kept:s.messages.slice(start),method:'sliding_window_no_summary',originalsDeleted:0};
+  return {...p,previewHash:sha(json(p))};
+ }
+ function compactApply(b){
+  if(b.confirm!==true||typeof b.previewHash!=='string')throw Error('maintenance_confirmation');
+  const old=db.prepare('SELECT data FROM offline_compactions WHERE id=?').get(b.previewHash);if(old){const r=JSON.parse(old.data);if(r.sessionId!==b.sessionId)throw Error('offline_invalid');return {...r,repeated:true};}
+  const p=compactPreview(b);if(p.previewHash!==b.previewHash)throw Error('offline_session_stale');
+  const result={...p,kept:undefined,applied:true};
+  db.transaction(()=>{db.prepare('INSERT INTO offline_context VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET start=excluded.start,revision=excluded.revision').run(p.sessionId,p.start,p.revision+1);db.prepare('INSERT INTO offline_compactions VALUES(?,?)').run(p.previewHash,json(result));})();return result;
+ }
  const session=id=>{const row=db.prepare('SELECT * FROM offline_sessions WHERE id=?').get(validId(id));if(!row)throw Error('offline_session_missing');return {...row,messages:JSON.parse(row.data)};};
  const create=label=>{const id=randomUUID();db.prepare('INSERT INTO offline_sessions VALUES(?,?,0,?)').run(id,text(label,80),'[]');return {id,label,seq:0};};
  function sessions(){return db.prepare('SELECT id,label,seq FROM offline_sessions ORDER BY rowid DESC').all();}
@@ -78,13 +94,14 @@ export function createOfflineRecorder(tree,db,{engine='offline',receive=receiveO
   if(input.manualAssistant&&!s.messages.length)throw Error('offline_no_previous_turn');
   const material=await tree.requestMaterial(input.query||input.message.slice(0,200));
   if(material.status!=='ready')return {status:'blocked',diagnostics:[{level:'block',code:material.status,message:'先在 /init 发布可用的初始身份，或点击“使用隔离示例库”。'}],receipt:null};
-  const full=[...s.messages,...(input.manualAssistant?[{role:'assistant',content:input.manualAssistant}]:[]),{role:'user',content:input.message}],conversation=full.slice(-12);
+  const c=context(s.id),full=[...s.messages,...(input.manualAssistant?[{role:'assistant',content:input.manualAssistant}]:[]),{role:'user',content:input.message}],conversation=full.slice(c.start).slice(-12);
   const frame=buildFrame(material,conversation,input.scenario);await tree.validateRequest(material.snapshotId,material.controlHead);
   const receipt=frame.wire?await receive(frame.wire,{parts:frame.parts,conversation}):null;
   await tree.validateRequest(material.snapshotId,material.controlHead);
+  if(session(s.id).seq!==s.seq||context(s.id).revision!==c.revision)throw Error('offline_session_stale');
   const result={id:input.operationId,sessionId:s.id,sessionLabel:s.label,status:frame.wire?'recorded':'blocked',sequence:frame.wire?s.seq+1:s.seq,snapshotId:material.snapshotId,generation:material.generation,controlHead:material.controlHead,companionId:material.profile.id,scenario:input.scenario,retrieval:material.retrieval,conversation,historyOmitted:full.length-conversation.length,manualAssistant:!!input.manualAssistant,parts:frame.parts,proposed:frame.proposed,diagnostics:frame.diagnostics,receipt,engine,compatibility:engine==='dsh'?'Real DSH 0.2.2-rc.1 core, local recorder, isolated fresh physical session; no desktop plugin loader or provider HTTP serializer':'contract-shaped offline host; not installed or tested in real DSH',createdAt:new Date().toISOString()};
   db.transaction(()=>{db.prepare('INSERT INTO offline_attempts VALUES(?,?,?,?,?)').run(input.operationId,s.id,fingerprint,json(result),result.createdAt);if(frame.wire)db.prepare('UPDATE offline_sessions SET seq=?,data=? WHERE id=?').run(s.seq+1,json(full),s.id);})();
   return result;
  }
- return {state,create,run,inspect};
+ return {state,create,run,inspect,compactPreview,compactApply};
 }

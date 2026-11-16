@@ -1,0 +1,123 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {browseEntries,normalizeTopic} from './retrieval.mjs';
+
+const json=JSON.stringify;
+const hash=x=>createHash('sha256').update(json(x)).digest('hex');
+const fail=code=>{throw Error(code);};
+const bounded=(v,n)=>{if(typeof v!=='string'||!v.trim()||v.length>n)fail('maintenance_invalid');return v;};
+const COMMANDS={
+ '/init':{label:'初始身份',url:'/init'},'/memory':{label:'记忆总览',url:'/'},
+ '/palace':{label:'关联地图',url:'/#map'},'/memfs':{label:'记忆目录',tab:'files'},
+ '/doctor':{label:'检查记忆',tab:'doctor'},'/sleep':{label:'整理经历',tab:'organize'},
+ '/dream':{label:'整理经历（本地摘录，模型尚未接通）',tab:'organize',mode:'excerpt'},
+ '/reflect':{label:'记录有出处的理解（人工）',tab:'organize',mode:'interpretation'},
+ '/sleeptime':{label:'整理提醒',tab:'settings'},'/mods':{label:'功能状态',tab:'settings'},
+ '/recompile':{label:'重建记忆目录',tab:'files'},'/compact':{label:'收起旧对话',tab:'context'},
+};
+export function resolveCommand(input){
+ bounded(input,200);const command=input.trim().toLowerCase();const canonical=command==='/relfect'?'/reflect':command;
+ if(!COMMANDS[canonical])fail('maintenance_unknown_command');
+ return {command:canonical,...COMMANDS[canonical],...(canonical!==command?{alias:command}:{})};
+}
+
+// A product-layer coordinator. No model calls, kernel edits, or filesystem scans.
+// Durable jobs bind a full source selection, a publication and current controls.
+// The publication's candidateId is the recovery receipt; a crash between the two
+// SQLite commits cannot silently publish twice or advance a processed watermark.
+export function createMaintenance(tree,db){
+ db.exec(`CREATE TABLE IF NOT EXISTS maintenance_jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS maintenance_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS maintenance_catalog(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS maintenance_checks(id TEXT PRIMARY KEY,data TEXT NOT NULL);`);
+ let tail=Promise.resolve();const serial=fn=>(...args)=>{const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
+ const settings=()=>{const r=db.prepare('SELECT data FROM maintenance_settings WHERE slot=1').get();return r?JSON.parse(r.data):{remind:true,threshold:10,automaticModel:false};};
+ const save=j=>db.prepare('INSERT INTO maintenance_jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,json(j));
+ const job=id=>{const r=db.prepare('SELECT data FROM maintenance_jobs WHERE id=?').get(bounded(id,80));if(!r)fail('maintenance_missing');return JSON.parse(r.data);};
+ const receipt=j=>tree.run(()=>{if(!j.candidateId)return null;const p=tree.db.prepare("SELECT * FROM publications WHERE json_extract(manifest_json,'$.candidateId')=? ORDER BY generation LIMIT 1").get(j.candidateId);if(!p)return null;tree.manifest(p);return {snapshotId:p.snapshot_id,generation:p.generation,commit:p.commit_sha};});
+ async function guard(j){
+  const current=await tree.current();if((current?.snapshotId??null)!==j.baseSnapshotId||await tree.head()!==j.controlHead)fail('maintenance_stale');
+  for(const id of j.sourceIds){const s=await tree.original(id);if(s.corrected)fail('source_corrected_needs_revision');}
+ }
+ async function snapshot(){
+  const current=await tree.current(),controlHead=await tree.head(),v=await tree.beginView();let entries=[];
+  try{if(v.status==='ready')entries=await tree.entries(v.viewId);}finally{if(v.viewId)await tree.release(v.viewId);}
+  const originals=[];let cursor=null,complete=false;
+  for(let i=0;i<100;i++){const page=await tree.originalPage(cursor);originals.push(...page.items);cursor=page.next;if(!cursor){complete=true;break;}}
+  const after=await tree.current();if((current?.snapshotId??null)!==(after?.snapshotId??null)||await tree.head()!==controlHead)fail('maintenance_stale');
+  const covered=new Set(entries.filter(n=>n.status==='ready').flatMap(n=>n.originals.map(o=>o.eventId)));
+  // Origin classification survives later edits and identity revisions. Reading
+  // these internal IDs grants no content access; originals still use current controls.
+  const origins=await tree.run(()=>({identities:tree.db.prepare("SELECT json_extract(manifest_json,'$.profile.sourceEventId') AS id FROM publications").all(),
+   roles:tree.db.prepare("SELECT n.value AS node FROM publications p,json_each(p.manifest_json,'$.nodes') n WHERE json_extract(n.value,'$.provenance.kind')='role_card'").all()}));
+  const identitySources=new Set(origins.identities.map(x=>x.id).filter(Boolean));
+  const roleSources=new Set(origins.roles.flatMap(x=>JSON.parse(x.node).sourceIds));
+  return {snapshotId:current?.snapshotId??null,generation:current?.generation??0,controlHead,entries,originals,complete,identitySources,roleSources,
+   pending:originals.filter(o=>!o.corrected&&!covered.has(o.eventId)&&!identitySources.has(o.eventId))};
+ }
+ async function state(){const s=await snapshot(),cfg=settings();return {snapshotId:s.snapshotId,generation:s.generation,complete:s.complete,
+  originals:s.originals.map(o=>({...o,organized:!s.pending.some(p=>p.eventId===o.eventId),organizable:!s.identitySources.has(o.eventId)})),pending:s.pending.length,
+  reminder:cfg.remind&&s.pending.length>=cfg.threshold,settings:cfg,
+  jobs:db.prepare('SELECT id,data FROM maintenance_jobs ORDER BY rowid DESC LIMIT 20').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,createdAt:j.createdAt,status:j.status,mode:j.mode};}),
+  commands:Object.entries(COMMANDS).map(([command,v])=>({command,...v})),
+  modules:[{name:'原话与记忆树',status:'可用',detail:'本机原型；逐条来源、版本及控制检查'},
+   {name:'整理与体检',status:'本地可用',detail:'摘录 / 人工理解；语义深检查尚未接模型'},
+   {name:'DSH 输入接头',status:'隔离验证',detail:'真实 DSH 组件，本地记录器，尚未接桌面插件入口'},
+   {name:'模型反思与自动整理',status:'尚未接入',detail:'需要模型、费用账本和失败恢复；当前仅积压提醒'},
+   {name:'情绪、主动交流、探索、语音、QQ',status:'尚未接入',detail:'沿用六模块边界，未安装第三方运行插件'}]};}
+ async function prepare(b){
+  const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
+  const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});
+  const id=randomUUID();const j={id,status:'prepared',mode,createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
+   nodes:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:o.text.split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
+  await guard(j);save(j);return {...j,sources};
+ }
+ async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:await Promise.all(j.sourceIds.map(id=>tree.original(id)))};}
+ async function preview(b){
+  const j=job(b.id);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');await guard(j);
+  if(!Array.isArray(b.nodes)||!b.nodes.length||b.nodes.length>20)fail('maintenance_invalid');
+  const nodes=b.nodes.map((n,i)=>{bounded(n.title,150);bounded(n.text,65536);if(!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(id=>!j.sourceIds.includes(id))||new Set(n.sourceIds).size!==n.sourceIds.length)fail('maintenance_invalid');
+   return {path:'experiences/'+j.id+'-'+i+'.md',title:n.title,text:n.text,topic:normalizeTopic(n.topic),sourceIds:n.sourceIds,provenance:{kind:n.sourceIds.some(id=>j.roleSourceIds?.includes(id))?'role_card':'manual_interpretation',transformation:'人工整理；只核来源完整性，事实与推断由发布人核对',maintenanceJob:j.id}};});
+  const previous=await tree.run(()=>{const p=tree.latest();return p?tree.manifest(p).nodes:[];});
+  // Preserve other leaves and identity, including original provenance.
+  const candidate=await tree.draft([...previous.map(({sha256,...n})=>n),...nodes],j.baseSnapshotId);
+  const review=await tree.review(candidate.candidateId);await guard(j);
+  j.nodes=nodes;j.candidateId=candidate.candidateId;j.reviewId=review.reviewId;j.status='previewed';j.previewHash=hash({candidateId:j.candidateId,reviewId:j.reviewId,controlHead:j.controlHead});save(j);
+  return {...j,sources:await Promise.all(j.sourceIds.map(id=>tree.original(id))),checks:{sources:'passed',structure:'passed',meaning:'human_review_required',modelUsed:false}};
+ }
+ async function publish(b){
+  const j=job(b.id);if(b.confirm!==true||b.previewHash!==j.previewHash||!j.reviewId)fail('maintenance_confirmation');
+  const old=await receipt(j);if(old)return {status:'published',publication:old,repeated:true};await guard(j);
+  j.status='publishing';save(j);const p=await tree.publish(j.reviewId,j.generation);
+  j.status='published';save(j);return {status:'published',publication:p,repeated:false};
+ }
+ async function doctor({query='',expectedSourceId=''}={}){
+  if(typeof query!=='string'||query.length>200||typeof expectedSourceId!=='string')fail('maintenance_invalid');
+  const s=await snapshot(),issues=[];let integrity='ok';
+  try{await tree.run(()=>{if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');tree.git(['fsck','--no-reflogs']);});}catch{integrity='failed';issues.push({kind:'storage',message:'发布索引或记忆版本校验未通过，保留现场后检查。'});}
+  for(const n of s.entries)if(n.status==='needs_revision')issues.push({kind:'corrected',path:n.path,message:'来源已更正，这条旧理解需要修订。'});
+  const ready=s.entries.filter(n=>n.status==='ready'),groups=new Map();for(const n of ready){const h=hash({body:n.body,sourceIds:n.originals.map(o=>o.eventId).sort()});if(groups.has(h))issues.push({kind:'duplicate',paths:[groups.get(h),n.path],message:'相同来源与文字重复整理，未自动删除。'});else groups.set(h,n.path);}
+  let replay=null;
+  if(query.trim()){
+   const expected=s.originals.find(o=>o.eventId===expectedSourceId);if(expectedSourceId&&!expected)fail('source_unavailable');
+   const matches=browseEntries(ready,{query,includeOriginals:true,limit:50});
+   const raw=s.originals.filter(o=>!o.corrected&&o.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+   const found=expected&&matches.items.some(m=>ready.find(n=>n.path===m.path)?.originals.some(o=>o.eventId===expectedSourceId));
+   replay={query,expectedSourceId:expected?.eventId??null,status:expected?(expected.corrected?'source_corrected':found?'found':raw.some(o=>o.eventId===expectedSourceId)?'source_present_not_in_results':'not_recalled'):'unscored',
+    matched:matches.items.map(n=>({path:n.path,title:n.title})),rawMatches:raw.map(o=>({eventId:o.eventId,text:o.text})),expectedText:expected?.text??null,
+    basis:'期望来源由使用者独立选择；不由待测摘要生成标准答案。未命中不等于没有保存。'};
+  }
+  const report={id:randomUUID(),createdAt:new Date().toISOString(),snapshotId:s.snapshotId,controlHead:s.controlHead,integrity,coverage:s.complete?'complete-visible-window':'partial',
+   readableMemories:ready.length,readableOriginals:s.originals.length,pending:s.pending.length,issues,replay,
+   untested:['语义失真、错误归人和时间冲突的模型深检查','真实多用户权限与灾难备份恢复','模糊语义召回与回答忠实度']};
+  db.prepare('INSERT INTO maintenance_checks VALUES(?,?)').run(report.id,json(report));return report;
+ }
+ async function files(rebuild=false){const s=await snapshot(),nodes=s.entries.filter(n=>n.status==='ready').map(n=>({path:n.path,title:n.title,topic:n.topic,sourceCount:n.originals.length}));
+  const signature=hash({snapshotId:s.snapshotId,controlHead:s.controlHead,nodes});const old=db.prepare('SELECT data FROM maintenance_catalog WHERE slot=1').get();let cache=old?JSON.parse(old.data):null;
+  if(rebuild){cache={signature,createdAt:new Date().toISOString(),count:nodes.length};db.prepare('INSERT INTO maintenance_catalog VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(cache));}
+  const safe=s=>s.replace(/[\r\n\[\]<>]/g,' ');return {nodes,snapshotId:s.snapshotId,generation:s.generation,recompiled:rebuild,cache:cache?.signature===signature?'current':'needs_rebuild',rebuiltAt:cache?.signature===signature?cache.createdAt:null,
+   markdown:'# MEMORY\n\n'+nodes.map(n=>'- ['+safe(n.title)+']('+n.path+') — '+safe(n.topic)).join('\n')+'\n',
+   note:'目录由当前可读版本生成；重建只刷新目录校验记录，不改原话、身份或发布内容。'};
+ }
+ function configure(b){if(typeof b.remind!=='boolean'||!Number.isInteger(b.threshold)||b.threshold<1||b.threshold>1000)fail('maintenance_invalid');const v={remind:b.remind,threshold:b.threshold,automaticModel:false};db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;}
+ return Object.fromEntries(Object.entries({state,prepare,inspect,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
+}

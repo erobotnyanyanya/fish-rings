@@ -1,0 +1,34 @@
+{
+  "readAt": "2026-11-17",
+  "threadId": "01a17452-a4d9-7fa3-98cb-5f4db69c0ca9",
+  "sources": [
+    {
+      "name": "CURRENT-memfs.md",
+      "sha256": "dfe7b92721cc05a68f952d6c2a7343e845353cad4e7c4771e600bae1c89c0a8e",
+      "bytes": 88506
+    },
+    {
+      "name": "GOAL.md",
+      "sha256": "6a0818c3930e5d12361320ac5c088906aeaa678300d18d4b3549ef7730bb93d4",
+      "bytes": 4636
+    },
+    {
+      "name": "OPEN-QUESTIONS.md",
+      "sha256": "f386a1fd3fbd8d5f5fa28e4ef2a0058681ab8e4f173c39f6c5680e5c0445fb98",
+      "bytes": 14327
+    }
+  ],
+  "mutated": false,
+  "skills": [
+    {
+      "name": "frontend-design",
+      "source": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+      "skillSha256": "b8009ae690dfa69edc7f08bb8715f32db8817112cfa4388741dbaf876c237df8"
+    },
+    {
+      "name": "impeccable",
+      "source": "https://github.com/pbakaus/impeccable/tree/main/.agents/skills/impeccable",
+      "skillSha256": "42b5a68857c8651b5bddfe748abf2f8affbbb64c4d7633e36bad2dd7250a9145"
+    }
+  ]
+}

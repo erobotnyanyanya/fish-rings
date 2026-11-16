@@ -1,8 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-06-2026-11-16",
-  "previousCommit": "dd38600bb3d6bc09c9c3d76cc34be4baef470972",
+  "exportId": "FISH-RINGS-P0-07-2026-11-17",
+  "previousCommit": "e62ee12cd6fd8937d39fbcdd4e7911dc9c4618f1",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
+  "previousManifestSha256": "156a3df28905828644e794a146310c87f65672e96db1aee77fadd70e642d805c",
   "core": "Claude seal-v18 unchanged",
   "formalAcceptance": "not_run",
   "files": [
@@ -33,8 +34,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "f3ca2afe0ca48f3cd9d3c6be38c985e99d00610799859b11f8a0f767b7866437",
-      "bytes": 4519
+      "sha256": "b56010c2bf17b2af4bac5844601d66c25b11270ad8770133620ea8ceff425cdb",
+      "bytes": 5061
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -55,6 +56,11 @@
       "path": "baseline/source-provenance.json",
       "sha256": "098c9b557a9f716927115893022f87f289b23a771ea3c2f3c341674c30d37f22",
       "bytes": 18661
+    },
+    {
+      "path": "baseline/source-release-P0-06.json",
+      "sha256": "156a3df28905828644e794a146310c87f65672e96db1aee77fadd70e642d805c",
+      "bytes": 24093
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -98,8 +104,8 @@
     },
     {
       "path": "claude-code/product/memory-tree/dsh-offline.mjs",
-      "sha256": "f732e5954cc64455977118955ec532705cb218f6f80809faa2b6e040cb3f27a4",
-      "bytes": 10199
+      "sha256": "a30be5d2d90bed94fa8997700e65b2bf8545a93ab99b58d40c1042e63bba1c07",
+      "bytes": 12059
     },
     {
       "path": "claude-code/product/memory-tree/dsh-ui.js",
@@ -108,8 +114,8 @@
     },
     {
       "path": "claude-code/product/memory-tree/dsh.html",
-      "sha256": "1e246084dde24d8110fe40669de6cf68124312b03d51baade64ee839c168707b",
-      "bytes": 4063
+      "sha256": "5e4fe3f564a08e2c30cbc6ca4a3f4e5f0f5dd9c7b599e2a65fe2ceae80ad83c8",
+      "bytes": 4097
     },
     {
       "path": "claude-code/product/memory-tree/index.mjs",
@@ -132,19 +138,39 @@
       "bytes": 10659
     },
     {
+      "path": "claude-code/product/memory-tree/maintenance-ui.js",
+      "sha256": "5ff49e6ba9ec68740354118a0aac0c19eaeabba18259c52188075b794597e2fd",
+      "bytes": 12111
+    },
+    {
+      "path": "claude-code/product/memory-tree/maintenance.html",
+      "sha256": "e25039f941e45852702de2c8159a59296a6d516085c29cc8d0023a96073cd494",
+      "bytes": 6507
+    },
+    {
+      "path": "claude-code/product/memory-tree/maintenance.mjs",
+      "sha256": "3e5665ebba9bfb6d0c34c60b0a4e66edee8f905703635786004d33204a431baf",
+      "bytes": 13826
+    },
+    {
+      "path": "claude-code/product/memory-tree/maintenance.test.mjs",
+      "sha256": "79dccc7176918cfdc2aeea0f7a8c9925aa2b9568bb6f5ee472b64962865f3505",
+      "bytes": 12591
+    },
+    {
       "path": "claude-code/product/memory-tree/memory-tree.test.mjs",
       "sha256": "e539e115cd51dc1b37ba52a7bca4e5047d4113b14bec3dc5a4dd320cd493d787",
       "bytes": 6126
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "bba95255292ecb7d71e38b735ea549b4b5e45edb70ef4517e0c22c0bd6e6f5dd",
-      "bytes": 8473
+      "sha256": "919a203d0edf1e95727fd6249a83d46a69c2daabc10800cbeeeaab640c396776",
+      "bytes": 8518
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
-      "sha256": "eb6b1bffe739e2edb422bacc09dc1341ce2938734d9ffda575e776765cf12735",
-      "bytes": 4017
+      "sha256": "546ac36d5cfe774a68adc331bf83ab6b00a3ac394237f79497d0edb2b3d2f586",
+      "bytes": 4051
     },
     {
       "path": "claude-code/product/memory-tree/offline-example.mjs",
@@ -178,8 +204,8 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "b30f7f4d4837d80eab5392849434027ebc0650bb4f9ce923410cb25505a7847b",
-      "bytes": 14950
+      "sha256": "a9e61bfa61f3c489972165533936b2d985047eef16448356a75c6f62992a3ca1",
+      "bytes": 17012
     },
     {
       "path": "claude-code/product/memory-tree/visual-dsh.test.mjs",
@@ -193,13 +219,13 @@
     },
     {
       "path": "claude-code/product/memory-tree/visual.css",
-      "sha256": "1f284ac67c7f236fa11b2be5c690c9a68fdc67d5f33cea143cc3b145de82d68f",
-      "bytes": 7799
+      "sha256": "31239a7d1485b8cb631024fdbcaac87090a761a6ecc0202ceb88e4d5b6fbdc74",
+      "bytes": 9024
     },
     {
       "path": "claude-code/product/memory-tree/workbench.html",
-      "sha256": "558f8a5d472f1f8197808b781e22f22436ce421b7d7fd166dc09994943d35ef0",
-      "bytes": 26926
+      "sha256": "add12732673bd49eb8836e7e07f54ffac37eff18265673d3130158cfb8fe3102",
+      "bytes": 26964
     },
     {
       "path": "claude-code/product/memory-tree/workbench.test.mjs",
@@ -597,9 +623,19 @@
       "bytes": 663
     },
     {
+      "path": "docs/ARCHITECTURE-GAPS-P0-07.md",
+      "sha256": "24a1e574d04f14ea8d5510e5fc7ed40b62a737f751b0cd4f798c2324055c0571",
+      "bytes": 4619
+    },
+    {
+      "path": "docs/ARCHITECTURE-SOURCES-P0-07.json",
+      "sha256": "bce5ce1f221053df3231c204a0b9ff09c140a6124dc9f5b93cacaba9f6145097",
+      "bytes": 1032
+    },
+    {
       "path": "docs/ARCHITECTURE.md",
-      "sha256": "7cc48ce3829e3604f995b4186fa1ba13098a7e9446744a9bbd8c00ee6308e031",
-      "bytes": 1638
+      "sha256": "b815489689a701a3d5323602680c2ba75243827c3731ed104dd42cb4c7c176bb",
+      "bytes": 1869
     },
     {
       "path": "docs/COGNITIVE-LOOP-NEXT.md",
@@ -617,6 +653,16 @@
       "bytes": 5235
     },
     {
+      "path": "docs/MAINTENANCE-DESIGN.md",
+      "sha256": "139d391644c565b36e6a0f80fb793357a73a93e3de1a73de89902a10f9d5fd06",
+      "bytes": 1648
+    },
+    {
+      "path": "docs/MEMORY-MANAGEMENT.md",
+      "sha256": "64679d88f16c6d09c1a381b1f022d57b11afb866fd440923057e820921e042ed",
+      "bytes": 4247
+    },
+    {
       "path": "docs/PROVENANCE.md",
       "sha256": "229f5b857e8a07352d747d41b926d5dd35076f56bdfc8ce2831e1071d886f7ba",
       "bytes": 2384
@@ -627,9 +673,14 @@
       "bytes": 2350
     },
     {
+      "path": "docs/RELEASE-P0-07.md",
+      "sha256": "c72ae8797f6cd3fb241428054fc3735ca57f3d4cb29e609893d9eb2d8a5a4970",
+      "bytes": 2608
+    },
+    {
       "path": "docs/TESTING.md",
-      "sha256": "c8962b9d000c5a4d8cbf5a2020bf9dff63df350a8c1574b9e73dbb137dfe1734",
-      "bytes": 2501
+      "sha256": "8b5c94121c62c5863b924ef9375f19d4c059effc12cf97f8e28b9295ca482354",
+      "bytes": 2529
     },
     {
       "path": "docs/VALIDATION.md",
@@ -693,8 +744,8 @@
     },
     {
       "path": "scripts/open-windows.ps1",
-      "sha256": "1aa8e44f7a884d24bf78bdbc2aa2d05f125e2cb95a85ce91df65b7f253d45e99",
-      "bytes": 9356
+      "sha256": "2591d5080f0f62b6e01051c4992f9836cf31a1c5158d053ff21d9c4e14e22dec",
+      "bytes": 10165
     },
     {
       "path": "scripts/tasks.mjs",

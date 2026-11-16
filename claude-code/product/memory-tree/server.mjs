@@ -11,6 +11,7 @@ import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
 import {visualOverview} from './visual-memory.mjs';
+import {createMaintenance,resolveCommand} from './maintenance.mjs';
 
 const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
@@ -19,7 +20,9 @@ messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览�
 Object.assign(messages,{dsh_not_ready:'DSH 组件还没准备好，请双击“打开鱼的年轮”完成准备。',dsh_timeout:'这次组装时间过长，请重试；已保存的记录仍保留。'});
 Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已改变；这份旧输入不能继续使用，请重新组装。',offline_invalid:'请检查会话、输入长度和示例选项。',offline_session_missing:'这份会话不存在，请新建一个离线会话。',offline_session_stale:'这份会话已有新一轮，请刷新会话后重试。',offline_operation_conflict:'同次重试的内容已变化，请重新组装。',offline_no_previous_turn:'还没有上一轮；先留空“模拟上一轮助手回复”。',offline_missing:'未找到这次离线记录。',offline_hook_conflict:'发现重复注册的注入位置，已停止本轮。'});
 function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
+Object.assign(messages,{maintenance_invalid:'请选择原话，并检查标题、正文与设置范围。',maintenance_missing:'这份整理任务不存在，请重新准备。',maintenance_stale:'记忆版本或来源已变化，请重新准备候选；旧任务保留。',maintenance_confirmation:'请先检查预览，再明确确认发布或应用。',maintenance_locked:'这份候选已进入发布阶段，请重试原发布或新建任务。',maintenance_unknown_command:'未识别这个快捷命令；请从下方功能列表选择。'});
 function id(x){return required(x,200);}
+messages.maintenance_identity_source='这是初始身份，请到“初始身份”修改；不会重复整理成人生经历。';
 
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}={}){
  mkdirSync(RUNS,{recursive:true});
@@ -31,6 +34,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  const initializer=createInitializer(tree,db);
  const offline=createOfflineRecorder(tree,db);let example;
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
+ const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
   if(b.workspace!=='example')throw Error('offline_invalid');
@@ -39,11 +43,13 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  }
  async function selectedTree(b){await offlineFor(b);return b.workspace==='example'?example.tree:tree;}
  async function dshFor(b){await offlineFor(b);return b.workspace==='example'?(exampleDsh??=createOfflineRecorder(example.tree,example.db,{engine:'dsh',receive:receiveDsh})):dsh;}
+ async function maintenanceFor(b){await offlineFor(b);return b.workspace==='example'?(exampleMaintenance??=createMaintenance(example.tree,example.db)):maintenance;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const visualPage=readFileSync(join(import.meta.dirname,'memory.html'),'utf8').replaceAll('__TOKEN__',token);
  const dshPage=readFileSync(join(import.meta.dirname,'dsh.html'),'utf8').replaceAll('__TOKEN__',token);
+ const maintenancePage=readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
@@ -58,6 +64,17 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  }
  async function action(route,b){
   switch(route){
+   case '/api/manage/state':return (await maintenanceFor(b)).state();
+   case '/api/manage/prepare':return (await maintenanceFor(b)).prepare(b);
+   case '/api/manage/inspect':return (await maintenanceFor(b)).inspect(b.id);
+   case '/api/manage/preview':return (await maintenanceFor(b)).preview(b);
+   case '/api/manage/publish':return (await maintenanceFor(b)).publish(b);
+   case '/api/manage/doctor':return (await maintenanceFor(b)).doctor(b);
+   case '/api/manage/files':return (await maintenanceFor(b)).files(b.rebuild===true);
+   case '/api/manage/settings':return (await maintenanceFor(b)).configure(b);
+   case '/api/manage/command':return resolveCommand(b.command);
+   case '/api/manage/compact-preview':return (await dshFor(b)).compactPreview(b);
+   case '/api/manage/compact-apply':return (await dshFor(b)).compactApply(b);
    case '/api/visual/state':{
     const selected=await selectedTree(b);await expireVisual();
     const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
@@ -118,13 +135,14 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
   if(req.method==='GET'&&['/','/memory'].includes(req.url))return send(200,visualPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/workbench')return send(200,page,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/dsh')return send(200,dshPage,'text/html; charset=utf-8');
-  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/manage')return send(200,maintenancePage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/visual.css')return send(200,readFileSync(join(import.meta.dirname,'visual.css'),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline-ui.js')return send(200,readFileSync(join(import.meta.dirname,'offline-ui.js'),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready',app:'fish-rings',pid:process.pid,ui:'P0-06'});
+  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready',app:'fish-rings',pid:process.pid,ui:'P0-07'});
   if(req.method!=='POST'||!req.url?.startsWith('/api/'))return send(404,{error:'not_found'});
   // No cross-site writes or reads, and no arbitrary filesystem routes.
   if(req.headers['x-memfs-token']!==token||(req.headers.origin&&req.headers.origin!==origin))return send(403,{error:'origin_not_allowed'});
