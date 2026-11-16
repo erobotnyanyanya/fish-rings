@@ -1,0 +1,42 @@
+{
+  "label": "seal-v18",
+  "implementationRevision": "fb3ea9007a99d9f2804826e44b70719f3baec233fabba2fdfccf2bf9c1d9484d",
+  "note": "Reference build hashes only; this file is not the complete historical seal.",
+  "builtFiles": [
+    {
+      "path": "dist/acceptance-entry.js",
+      "sha256": "b8819bf8df2c7644646c8b79acc586b1d171cc7165547fb6238fbb46ddf8ab9c",
+      "bytes": 10415
+    },
+    {
+      "path": "dist/src/kernel.js",
+      "sha256": "0d09ccf825ac2c1e72963b54f532b9d634ab6086681e890f26e2edc3eaf7cd27",
+      "bytes": 138057
+    },
+    {
+      "path": "dist/src/store.js",
+      "sha256": "ef73e07e5b769778e8e69452bd50e6167c916b7d6acc00ef357e132894ddd8d6",
+      "bytes": 40350
+    },
+    {
+      "path": "dist/src/authority.js",
+      "sha256": "7dfa6c00f8fdce7d684ce90b71e533d19d8a9ad898ddd9bd6fbbcbb582d7baa3",
+      "bytes": 28574
+    },
+    {
+      "path": "dist/src/hooks.js",
+      "sha256": "e853695fc1a242fbd04d9230f7b783482ba90157b2daa0d6bd9af6d7d9b748c5",
+      "bytes": 8834
+    },
+    {
+      "path": "dist/src/canonical.js",
+      "sha256": "489a8b037f71f1db4cd974d91f2b691e42d774cd163568e80e3a00b8d92d0f27",
+      "bytes": 2569
+    },
+    {
+      "path": "dist/src/types.js",
+      "sha256": "83dd4ce340dd75d0142d680cdfd7eaf220f8695c1ef4af66f8612f2ec6d76bf9",
+      "bytes": 1255
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+// A deterministic view over already-authorized entries. No independent truth store.
+export const UNCLASSIFIED='未分类';
+export function normalizeTopic(value=UNCLASSIFIED){
+ if(typeof value!=='string')throw Error('invalid_topic');
+ const parts=value.normalize('NFC').split('/').map(x=>x.trim());
+ if(parts.length>4||parts.some(x=>!x||x==='.'||x==='..'||x.length>40||/[\\\u0000-\u001f\u007f]/.test(x))||value.length>160)throw Error('invalid_topic');
+ return parts.join('/');
+}
+const fold=x=>x.normalize('NFKC').toLowerCase();
+const compare=(a,b)=>a<b?-1:a>b?1:0;
+export function browseOptions({query='',topic='',includeOriginals=true,offset=0,limit=20}={}){
+ if(typeof query!=='string'||query.length>200||typeof includeOriginals!=='boolean'||!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>50)throw Error('invalid_search');
+ const tokens=[...new Set(fold(query).trim().split(/\s+/u).filter(Boolean))];if(tokens.length>12)throw Error('invalid_search');
+ return {query,tokens,topic:topic===''?'':normalizeTopic(topic),includeOriginals,offset,limit};
+}
+function excerpt(text,tokens){
+ const index=tokens.reduce((best,t)=>{const at=fold(text).indexOf(t);return at<0?best:Math.min(best,at);},Infinity);
+ const start=Number.isFinite(index)?Math.max(0,index-24):0;
+ return (start?'…':'')+text.slice(start,start+150)+(text.length>start+150?'…':'');
+}
+export function browseEntries(entries,options){
+ const o=browseOptions(options),counts=new Map(),found=[];
+ for(const entry of entries){
+  const topic=normalizeTopic(entry.topic??UNCLASSIFIED),parts=topic.split('/');
+  for(let i=1;i<=parts.length;i++){const key=parts.slice(0,i).join('/');counts.set(key,(counts.get(key)??0)+1);}
+  if(o.topic&&topic!==o.topic&&!topic.startsWith(o.topic+'/'))continue;
+  const fields=[{field:'title',text:entry.title,weight:5},{field:'topic',text:topic,weight:2}];
+  if(entry.status==='ready')fields.push({field:'body',text:entry.body,weight:3});
+  if(o.includeOriginals)for(const source of entry.originals)fields.push({field:'original',sourceId:source.eventId,text:source.text,weight:1});
+  if(!o.tokens.every(t=>fields.some(f=>fold(f.text).includes(t))))continue;
+  const matches=o.tokens.length?fields.filter(f=>o.tokens.some(t=>fold(f.text).includes(t))).map(f=>({field:f.field,...(f.sourceId?{sourceId:f.sourceId}:{}),excerpt:excerpt(f.text,o.tokens)})):[];
+  const score=o.tokens.reduce((sum,t)=>sum+Math.max(0,...fields.filter(f=>fold(f.text).includes(t)).map(f=>f.weight)),0);
+  found.push({path:entry.path,title:entry.title,topic,status:entry.status,preview:entry.status==='ready'?excerpt(entry.body,o.tokens):entry.message,sourceCount:entry.originals.length,matches,score});
+ }
+ found.sort((a,b)=>b.score-a.score||compare(a.path,b.path));
+ return {query:o.query,topic:o.topic,includeOriginals:o.includeOriginals,topics:[...counts].sort(([a],[b])=>compare(a,b)).map(([path,count])=>({path,label:path.split('/').at(-1),depth:path.split('/').length,count})),total:found.length,visibleTotal:entries.length,offset:o.offset,items:found.slice(o.offset,o.offset+o.limit).map(({score,...x})=>x),nextOffset:o.offset+o.limit<found.length?o.offset+o.limit:null,coverage:{method:'literal-keyword-v1',publishedReadableEntries:entries.length,unpublishedDrafts:false,allRawArchive:false}};
+}

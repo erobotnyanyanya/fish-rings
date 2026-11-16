@@ -1,0 +1,38 @@
+{
+  "name": "memfs-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.22.1",
+    "npm": "11.19.1"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.0.3"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "24.10.1",
+    "@types/better-sqlite3": "7.6.13"
+  },
+  "overrides": {
+    "node-addon-api": "8.5.0",
+    "undici-types": "7.16.0",
+    "@types/node": "24.10.1"
+  },
+  "scripts": {
+    "check:env": "node scripts/check-environment.mjs",
+    "build": "node scripts/tasks.mjs build",
+    "start": "node scripts/tasks.mjs start",
+    "test": "node scripts/tasks.mjs test",
+    "test:core": "node scripts/tasks.mjs core",
+    "test:runner": "node scripts/tasks.mjs runner",
+    "test:product": "node scripts/tasks.mjs product",
+    "test:candidates": "node scripts/tasks.mjs candidates",
+    "demo": "node scripts/tasks.mjs demo",
+    "demo:boundary": "node scripts/tasks.mjs boundary",
+    "check:export": "node scripts/check-export.mjs"
+  },
+  "license": "UNLICENSED",
+  "description": "Local memory-tree prototype with an offline DSH input inspector"
+}

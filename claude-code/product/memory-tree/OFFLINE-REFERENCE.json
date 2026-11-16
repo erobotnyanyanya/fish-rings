@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-16",
+  "repository": "Yuuyuko-uu/dsh-fish-memory",
+  "commit": "5d110380ea52ecc0e310f11eea51dc95ba01b1aa",
+  "file": "lib/index.js",
+  "observed": [
+    "systemPrompt.section near 4457",
+    "systemPrompt.context near 4503",
+    "system-prompt/assemble near 4937"
+  ],
+  "access": "public read-only via GitHub connector",
+  "upstreamExecuted": false,
+  "actualDshInstalledOrRead": false,
+  "actualDshCompatibility": "not_run",
+  "adapter": "independently written contract-shaped offline host"
+}

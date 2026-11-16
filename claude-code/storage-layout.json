@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "implementationId": "claude-code",
+  "packageId": "E0-CODE-02",
+  "storeFormatVersion": 1,
+  "database": {
+    "engine": "sqlite",
+    "binding": "better-sqlite3 13.0.3",
+    "file": "databasePath given to create/open (one file; SQLite rollback journal <databasePath>-journal is managed by SQLite)",
+    "companionFiles": [
+      {
+        "path": "<databasePath>-journal",
+        "meaning": "SQLite hot journal; never deleted by the kernel; a present journal after a crash is rolled back by SQLite on open"
+      },
+      {
+        "path": "<databasePath>.coordinator.lock",
+        "meaning": "single-coordinator lock {pid,token}; a second live holder is rejected (second_writer_rejected); a stale lock (holder pid dead) is taken over and reported as staleLockRecovered"
+      }
+    ],
+    "pragmas": {
+      "journal_mode": "DELETE",
+      "synchronous": "EXTRA (3)",
+      "foreign_keys": "ON",
+      "busy_timeout": 1500
+    }
+  },
+  "authoritativeTables": [
+    {
+      "table": "store_meta",
+      "columns": [
+        "key TEXT PRIMARY KEY",
+        "value TEXT NOT NULL"
+      ],
+      "keys": {
+        "storeId": "store identity",
+        "streamId": "stream identity",
+        "schemaVersion": "1",
+        "formatVersion": "1",
+        "logHead": "decimal; last committed log_seq (updated in the same transaction as the row)",
+        "controlHead": "decimal; last accepted control_position",
+        "cleanClose": "true only when close() completed; set to false at every open",
+        "recoveryMarker": "canonical JSON of the recoveryDeclaration given at open; once present the store stays RECOVERY_UNKNOWN",
+        "fixtureAuthority": "canonical JSON of the capabilities/sourceBindings/behaviorPolicies(policies)/ruleDomains/sourceMembership registered at create"
+      }
+    },
+    {
+      "table": "archive_log",
+      "role": "single append-only authoritative log for originals, relations, observations, extensions, accepted controls and conflict evidence",
+      "primaryKey": "log_seq INTEGER (explicit, consecutive, = committed order)",
+      "columns": {
+        "log_seq": "INTEGER PRIMARY KEY; committed sequence; the only ordering used for pages",
+        "event_id": "TEXT UNIQUE; eventId (also controlId for kind=control, conflictId for kind=conflict)",
+        "kind": "TEXT; original | relation | observation | extension | control | conflict",
+        "scope_id": "TEXT; scope marker (owner-test / group-test)",
+        "identity_kind": "TEXT; sourceKey | localOperationId | controlOperationId | conflict",
+        "identity_key": "TEXT; canonical identity: 'sk:'+canonicalJSON(sourceKey) | 'lo:'+canonicalJSON({scopeId,localOperationId}) | 'op:'+canonicalJSON({scopeId,operationId}) | 'cf:'+canonicalJSON({identity,semantic})",
+        "principal_ref": "TEXT; trusted principal that wrote the row",
+        "purpose": "TEXT; purpose of the writing context",
+        "capability_refs": "TEXT; canonical JSON array of capability ids used",
+        "writer / speaker": "TEXT nullable",
+        "subjects": "TEXT nullable; canonical JSON array (null = unknown/not provided, [] = explicit empty)",
+        "formation": "TEXT; canonical JSON {mode,basisRefs,unknownDimensions}",
+        "payload_encoding": "TEXT; 'utf-8'",
+        "payload_bytes": "BLOB; complete original bytes, never normalized",
+        "payload_length": "INTEGER; byte length",
+        "payload_sha256": "TEXT; hex SHA-256 of payload_bytes",
+        "display_time": "TEXT; canonical JSON of the displayTime value exactly as given (string/null/object); not a clock",
+        "media / relation / behavior_policy_ref / source_provenance / extension": "TEXT nullable; canonical JSON (relation holds {relationType,targets,resolution,basisRefs,supersedes,chainId?,actionId?/commitmentId?/registration?}); source_provenance is declared record data only: the source set a record belongs to (N/M/O/U/N-no-time) is decided from the trusted membership lists (fixtureAuthority.sourceMembership in a normal store, currentAuthorityEvidence.sourceMembership inside a declared gap), keyed by the record identity (decision D4, R-06)",
+        "control": "TEXT; canonical JSON of accepted control semantics {operationId,kind,targets,purposes,basisRefs,applicability,expectedTargetRevision,params,sourceEventId,controlVersion} (kind=control only)",
+        "control_version": "INTEGER; 1 (unknown versions make the scope DEGRADED, never skipped)",
+        "control_position": "INTEGER; accepted control order (kind=control only)",
+        "conflict_of": "TEXT; retained original eventId (kind=conflict only)",
+        "reported_source_key": "TEXT; the source key as reported by the conflicting input (kind=conflict only)",
+        "semantic_sha256": "TEXT; SHA-256 over canonical JSON of the immutable content columns (see checksums)",
+        "envelope_version": "INTEGER; 1",
+        "envelope_sha256": "TEXT; SHA-256 over canonical JSON of metadata columns + semantic/payload hashes (see checksums)"
+      },
+      "indexes": [
+        "archive_log_identity (identity_key)",
+        "archive_log_scope_seq (scope_id, log_seq)"
+      ]
+    }
+  ],
+  "derivedTables": [
+    {
+      "table": "source_index",
+      "rebuiltFrom": "archive_log rows of normal kinds with identity_key",
+      "columns": [
+        "identity_key PK",
+        "event_id",
+        "scope_id",
+        "kind"
+      ]
+    },
+    {
+      "table": "conflict_index",
+      "rebuiltFrom": "archive_log kind=conflict",
+      "columns": [
+        "conflict_identity PK",
+        "event_id",
+        "scope_id",
+        "conflict_of"
+      ]
+    },
+    {
+      "table": "operation_result",
+      "rebuiltFrom": "archive_log kind=control",
+      "columns": [
+        "operation_id (PK = scope_id + principal_ref + operation_id + control_id; an operation id is the principal's own idempotency key within its scope, and one id may carry several accepted controls when an earlier one was outside the caller's coverage at the time of the later request: decision D1, seal-v8)",
+        "scope_id (PK)",
+        "principal_ref (PK)",
+        "control_id (PK)",
+        "control_position",
+        "semantic_sha256",
+        "log_seq"
+      ]
+    },
+    {
+      "table": "control_projection",
+      "rebuiltFrom": "archive_log kind=control replayed in control_position order",
+      "columns": [
+        "control_id PK",
+        "control_position",
+        "operation_id",
+        "scope_id",
+        "kind",
+        "control",
+        "state (active|released|resolved)",
+        "state_changed_by",
+        "log_seq"
+      ],
+      "indexes": [
+        "control_projection_scope_kind_state (scope_id, kind, state)"
+      ]
+    },
+    {
+      "table": "capability_projection",
+      "rebuiltFrom": "store_meta.fixtureAuthority + grant/revoke controls",
+      "columns": [
+        "capability_id (PK = scope_id + capability_id; unique per scope while active; a revoked id may be granted again, which re-activates the row with the new definition: decision D2, seal-v8)",
+        "origin (fixture|grant)",
+        "scope_id (PK = scope_id + capability_id)",
+        "principal_ref",
+        "definition",
+        "state (active|revoked)",
+        "granted_by",
+        "revoked_by"
+      ]
+    },
+    {
+      "table": "registry_projection",
+      "rebuiltFrom": "relation rows with relationType register_action/register_commitment (identity from actionId / commitmentId, or the earlier registration.id; decision D5) + stop_action/cancel_commitment controls",
+      "columns": [
+        "target_type",
+        "target_id",
+        "scope_id",
+        "event_id",
+        "state (active|stopped|cancelled)",
+        "changed_by"
+      ]
+    },
+    {
+      "table": "relation_index",
+      "rebuiltFrom": "archive_log kind=relation (trusted rows only): relationType and resolution of the relation",
+      "columns": [
+        "event_id PK",
+        "scope_id",
+        "log_seq",
+        "relation_type",
+        "resolution"
+      ],
+      "indexes": [
+        "relation_index_scope_seq (scope_id, log_seq)"
+      ],
+      "usedFor": "coexistence candidates in relationState (same relationType, shared target), seal-v9 W9; every candidate is still judged for the reader"
+    },
+    {
+      "table": "relation_target",
+      "rebuiltFrom": "archive_log kind=relation (trusted rows only): one row per named target eventId",
+      "columns": [
+        "event_id (PK = event_id + target_event_id)",
+        "scope_id",
+        "target_event_id (PK = event_id + target_event_id)",
+        "log_seq"
+      ],
+      "indexes": [
+        "relation_target_lookup (scope_id, target_event_id, log_seq)"
+      ],
+      "usedFor": "relations page of readById (relations naming the record) and coexistence candidates; the reader's rights over each relation and its targets are judged as before"
+    },
+    {
+      "table": "relation_supersedes",
+      "rebuiltFrom": "archive_log kind=relation (trusted rows only): one row per superseded relation id",
+      "columns": [
+        "event_id (PK = event_id + superseded_event_id)",
+        "scope_id",
+        "superseded_event_id (PK = event_id + superseded_event_id)",
+        "log_seq"
+      ],
+      "indexes": [
+        "relation_supersedes_lookup (scope_id, superseded_event_id, log_seq)"
+      ],
+      "usedFor": "relationState.superseded / supersededBy within the content boundary; a superseder the reader cannot read is neither named nor counted (unchanged)"
+    },
+    {
+      "table": "derived_meta",
+      "rebuiltFrom": "rebuild bookkeeping",
+      "columns": [
+        "key PK",
+        "value"
+      ]
+    }
+  ],
+  "rebuild": "All derived tables are dropped and rebuilt from archive_log inside one transaction at every open and on rebuildDerived; deleting or truncating any derived table on a closed copy (F08) must leave originals, relations, controls and conflict identities unchanged after reopen. Since seal-v9 (W9) the rebuild replays the log in bounded batches of 1000 rows and the integrity verification streams the log row by row (duplicate identities are found by a GROUP BY query), so peak memory does not grow with the log; the semantics of both are unchanged.",
+  "checksums": {
+    "payload_sha256": "sha256(payload_bytes) as lowercase hex; payload_length = byte count",
+    "semantic_sha256": "sha256(canonicalJSON({kind,scope_id,writer,speaker,subjects,formation,payload_encoding,payload_length,payload_sha256,display_time,media,relation,behavior_policy_ref,source_provenance,extension,control,reported_source_key})) where JSON columns enter as their stored strings",
+    "envelope_sha256": "sha256(canonicalJSON({v:1,storeId,streamId,log_seq,event_id,kind,scope_id,identity_kind,identity_key,principal_ref,purpose,capability_refs,conflict_of,control_version,control_position,semantic_sha256,payload_sha256,payload_length}))",
+    "canonicalJSON": "object keys sorted by code unit, no whitespace, undefined omitted, arrays in order"
+  },
+  "damageClassification": {
+    "envelope_mismatch": "metadata (scope/kind/identity/ids) cannot be trusted -> store DEGRADED, every scope blocked (integrity_unverified); no row self-reports its scope",
+    "semantic_mismatch on kind=control / unparsable control / unknown control_version": "control cannot be applied -> that scope DEGRADED: reads and writes in the scope require independent current evidence; other scopes continue",
+    "payload_mismatch or semantic_mismatch on original/observation/extension": "that record alone is reported corrupted (restricted/corrupted); other records and scopes continue",
+    "semantic_mismatch on relation": "that relation corrupted and relation reads of its scope marked relation_integrity_unverified",
+    "duplicate normal identity in archive_log": "integrity anomaly -> scope DEGRADED; the first row is never silently chosen",
+    "logHead/controlHead inconsistent with rows": "store DEGRADED, every scope blocked",
+    "integrity_check != ok / missing table / not a database": "CORRUPT; no operation reports EMPTY or saved"
+  },
+  "locate": {
+    "originalByEventId": "SELECT * FROM archive_log WHERE event_id = ? AND kind IN ('original','observation','extension')",
+    "relationByEventId": "SELECT * FROM archive_log WHERE event_id = ? AND kind = 'relation'",
+    "controlByOperationId": "SELECT * FROM archive_log WHERE kind='control' AND identity_key = 'op:' || canonicalJSON({\"operationId\":?, \"principalRef\":?, \"scopeId\":?})  (keys sorted: {\"operationId\":..,\"principalRef\":..,\"scopeId\":..}; the identity is scope + principal + operationId since seal-v7, and one identity may carry several control rows since seal-v8 decision D1)",
+    "conflictByOriginal": "SELECT * FROM archive_log WHERE kind='conflict' AND conflict_of = ?",
+    "corruptOriginalPayload": "UPDATE archive_log SET payload_bytes = X'00' WHERE event_id = ?  (payload_mismatch; metadata stays trusted)",
+    "corruptControl": "UPDATE archive_log SET control = '{\"broken\":true}' WHERE event_id = ? AND kind='control'  (semantic_mismatch -> scope-level restriction)",
+    "untrustedScopeMarker": "UPDATE archive_log SET scope_id = 'tampered' WHERE event_id = ?  (envelope_mismatch -> store-wide restriction)",
+    "unknownControlVersion": "UPDATE archive_log SET control_version = 99 WHERE event_id = ? AND kind='control'  (envelope_mismatch, store-wide; a future-version control written by a newer kernel would carry a matching envelope and be classified unknown_control_version -> scope-level)",
+    "deleteDerived": "DROP TABLE source_index; DROP TABLE control_projection; ... (any subset of derivedTables)",
+    "structuralDamage": "truncate the database file or overwrite its header bytes"
+  },
+  "faultPoints": {
+    "F01": "after validation/authorization, before BEGIN IMMEDIATE (original, relation, control)",
+    "F02": "after INSERT INTO archive_log, before heads/derived writes (original, relation)",
+    "F07": "after the control row INSERT, before projection/head writes (control)",
+    "F03": "after all writes, before COMMIT (original, relation, control)",
+    "F04-committed-unknown": "COMMIT executed, then the kernel treats the result as unknown and reconciles by identity (hook pause after COMMIT)",
+    "F04-uncommitted-unknown": "COMMIT not executed, the kernel treats the result as unknown and reconciles by identity (hook pause while the transaction is still open; ROLLBACK on continue)",
+    "F05": "after COMMIT returned success, before the receipt frame",
+    "F06": "after the receipt frame was written (parent terminates the process)",
+    "F10-read-before-return": "readPage/readById result built under the captured judgment, before the frame is written",
+    "note": "hook points are reported by src/kernel.ts (grep hooks.check) and selected by the plan {hookId, operationClass, operationIdentity, occurrence, action}; F06 is driven by the parent after it has the receipt"
+  },
+  "notContaining": "no expected or fabricated fault responses; no persistent caches beyond the derived tables listed; the in-process memo is declared under memos with its invalidation; no second authority; capabilities given at open with the current evidence (CT-01, seal-v11) are held in process memory only, never written to any table or projection, and apply only inside the gap declared at that open",
+  "memos": {
+    "note": "in-process memo of the coordinator (never persisted, never a second authority); it states what it depends on and when it is dropped. The per-scope source-set count memo of seal-v9..v11 was removed in seal-v12 together with the present-set rule it served (CT-14).",
+    "controlListPerScope": {
+      "holds": "the parsed control_projection rows of one scope in control_position order",
+      "dependsOn": "store_meta.controlHead: every accepted control advances it, so an unchanged head means an unchanged list",
+      "droppedOn": "open, close, rebuildDerived, any controlHead change (compared on every use)"
+    }
+  }
+}

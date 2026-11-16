@@ -1,0 +1,43 @@
+{
+  "format": "standalone-source-export-input-v1",
+  "originalFullManifestSha256": "cb9d41826ed31170b826ca2b2c9ef471f73e3c43c7050fb929bded4e6c9d331a",
+  "formalAcceptance": "not_run",
+  "note": "Normative text and synthetic fixtures copied byte-for-byte. Private history/evidence excluded. This subset is not the original full manifest.",
+  "files": [
+    {
+      "path": "fixtures/fixture-data.json",
+      "sha256": "7f9e1cee3885c13ab8c9e4758d267d1072d7d74737fb4fa2a516ee774213bc74",
+      "bytes": 287460
+    },
+    {
+      "path": "fixtures/case-catalog.json",
+      "sha256": "2f3140443c6c8b5302916d726dbf1080dcf0f69403566c9cf9ca719cdc1a2ef9",
+      "bytes": 66624
+    },
+    {
+      "path": "FIXTURES.md",
+      "sha256": "806b91d40052b4625042efb0c1b00142d375d66c1941343de71a1c0153238d7c",
+      "bytes": 4006
+    },
+    {
+      "path": "ACCEPTANCE-INTERFACE.md",
+      "sha256": "f60f7d633bbe40a83b3e159b479fd84025e077122f04ab6fde8fa9bd2e744651",
+      "bytes": 18443
+    },
+    {
+      "path": "source/specs/E0-FC-04/REVIEW.md",
+      "sha256": "29c32d2296237ae70f40bbee2bb833b9be3a11f1f866d59c0b9c96486582c1ad",
+      "bytes": 24503
+    },
+    {
+      "path": "source/specs/E0-FC-04/STORAGE.md",
+      "sha256": "4b0730b3eba9b9345336240420920ff24cea4390c5aa881186f5ae34bdd5e1ac",
+      "bytes": 28073
+    },
+    {
+      "path": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sha256": "28aa64ec1c0296ce11dd5ace630d047be082b980c28da0d732f8bcc5809c52b7",
+      "bytes": 29009
+    }
+  ]
+}

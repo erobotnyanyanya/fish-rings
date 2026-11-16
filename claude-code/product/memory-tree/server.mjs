@@ -1,0 +1,126 @@
+import {createServer} from 'node:http';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import Database from 'better-sqlite3';
+import {MemoryTree,RUNS} from './index.mjs';
+import {normalizeTopic,browseEntries} from './retrieval.mjs';
+import {createInitializer} from './initialization.mjs';
+import {createOfflineRecorder} from './dsh-offline.mjs';
+import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
+
+const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
+Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
+Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
+messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览确认；普通记忆编辑不会悄悄改变身份。';
+Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已改变；这份旧输入不能继续使用，请重新组装。',offline_invalid:'请检查会话、输入长度和示例选项。',offline_session_missing:'这份会话不存在，请新建一个离线会话。',offline_session_stale:'这份会话已有新一轮，请刷新会话后重试。',offline_operation_conflict:'同次重试的内容已变化，请重新组装。',offline_no_previous_turn:'还没有上一轮；先留空“模拟上一轮助手回复”。',offline_missing:'未找到这次离线记录。',offline_hook_conflict:'发现重复注册的注入位置，已停止本轮。'});
+function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
+function id(x){return required(x,200);}
+
+export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}={}){
+ mkdirSync(RUNS,{recursive:true});
+ const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root):await MemoryTree.create(root);
+ const db=new Database(join(root,'workbench.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
+ db.exec('CREATE TABLE IF NOT EXISTS draft_pointer(slot INTEGER PRIMARY KEY CHECK(slot=1), data TEXT NOT NULL)');
+ const getDraft=()=>{const r=db.prepare('SELECT data FROM draft_pointer WHERE slot=1').get();return r?JSON.parse(r.data):null;};
+ const setDraft=d=>db.prepare('INSERT INTO draft_pointer VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(d));
+ const initializer=createInitializer(tree,db);
+ const offline=createOfflineRecorder(tree,db);let example;
+ async function offlineFor(b){
+  if(b.workspace==='own'||b.workspace===undefined)return offline;
+  if(b.workspace!=='example')throw Error('offline_invalid');
+  if(!example){const pointer=join(root,'offline-example-pointer.json');example=existsSync(pointer)?await openOfflineExample(JSON.parse(readFileSync(pointer,'utf8')).root):await createOfflineExample();if(!existsSync(pointer))writeFileSync(pointer,JSON.stringify({root:example.root,synthetic:true}),{flag:'wx'});}
+  return example.recorder;
+ }
+ const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
+ const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
+ const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
+ const browseViews=new Map();
+ async function expireViews(){for(const [key,time] of browseViews){if(Date.now()-time>30*60*1000||browseViews.size>30){browseViews.delete(key);await tree.release(key);}}}
+ function viewId(id){if(typeof id!=='string'||!browseViews.has(id))throw Error('view_expired');browseViews.set(id,Date.now());return id;}
+ async function state(includeEntries=true){
+  const view=await tree.beginView();let entries=[];
+  if(view.status==='ready'){try{if(includeEntries)entries=await tree.entries(view.viewId);}finally{await tree.release(view.viewId);}}
+  const originals=await tree.originalPage(),saved=getDraft();let draft=null,draftWarning=null;
+  if(saved){try{draft={...saved,...await tree.loadDraft(saved.candidateId,saved.path)};}catch(e){draftWarning=messages[e.message]??'已保存的草稿目前无法载入，原文件仍保留。';}}
+  return {current:view.status==='ready'?{snapshotId:view.snapshotId,generation:view.generation}:null,entries,originals,draft,draftWarning};
+ }
+ async function action(route,b){
+  switch(route){
+   case '/api/offline/state':return (await offlineFor(b)).state();
+   case '/api/offline/session':return (await offlineFor(b)).create(b.label);
+   case '/api/offline/run':return (await offlineFor(b)).run(b);
+   case '/api/offline/inspect':return (await offlineFor(b)).inspect(b.id);
+   case '/api/init/state':return initializer.state();
+   case '/api/init/prepare':return initializer.prepare(b);
+   case '/api/init/preview':return initializer.preview(b);
+   case '/api/init/publish':return initializer.publish(b);
+   case '/api/close':setTimeout(()=>close(),100);return {closed:true};
+   case '/api/state':return state(b.includeEntries!==false);
+   case '/api/browse':{
+    await expireViews();
+    if(b.releaseViewId&&browseViews.has(b.releaseViewId)){browseViews.delete(b.releaseViewId);await tree.release(b.releaseViewId);}
+    let handle=b.viewId;
+    if(handle)viewId(handle);else{const v=await tree.beginView();if(v.status==='empty')return {...browseEntries([],b),viewId:null,snapshotId:null,generation:0};handle=v.viewId;browseViews.set(handle,Date.now());}
+    return {...await tree.browse(handle,b),viewId:handle};
+   }
+   case '/api/memory':{await expireViews();const handle=viewId(b.viewId);return {path:id(b.path),...await tree.read(handle,b.path)};}
+   case '/api/originals/page':return tree.originalPage(b.next);
+   case '/api/original':return tree.appendOriginal(required(b.text),id(b.operationId));
+   case '/api/correct':{
+    await tree.original(id(b.originalId));
+    const replacement=await tree.appendOriginal(required(b.text),id(b.operationId));
+    await tree.correct(b.originalId,replacement.eventId);return {eventId:replacement.eventId};
+   }
+   case '/api/draft':{
+    if(!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>30)throw Error('invalid_input');
+    const previous=getDraft();if((previous?.candidateId??null)!==(b.expectedDraftId??null))throw Error('stale_draft');
+    const node={path:b.path??'memories/'+randomUUID()+'.md',title:required(b.title,150),text:required(b.text),topic:normalizeTopic(b.topic),sourceIds:[...new Set(b.sourceIds.map(id))]};
+    const d=await tree.draftEntry(node,b.baseSnapshotId??null);setDraft(d);return d;
+   }
+   case '/api/check':{
+    const d=getDraft();if(!d||d.candidateId!==b.candidateId)throw Error('stale_draft');
+    const r=await tree.review(d.candidateId),p=await tree.current();setDraft({...d,reviewId:r.reviewId,expectedGeneration:p?.generation??0});return {checked:true};
+   }
+   case '/api/publish':{
+    const d=getDraft();if(!d||d.candidateId!==b.candidateId)throw Error('stale_draft');if(!d.reviewId)throw Error('not_checked');
+    const p=await tree.publish(d.reviewId,d.expectedGeneration);db.prepare('DELETE FROM draft_pointer WHERE slot=1').run();return p;
+   }
+   default:throw Error('unknown_route');
+  }
+ }
+ const server=createServer(async(req,res)=>{
+  const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);};
+  if(req.headers.host!==new URL(origin).host)return send(403,{error:'host_not_allowed'});
+  if(req.method==='GET'&&req.url==='/')return send(200,page,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/offline-ui.js')return send(200,readFileSync(join(import.meta.dirname,'offline-ui.js'),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready'});
+  if(req.method!=='POST'||!req.url?.startsWith('/api/'))return send(404,{error:'not_found'});
+  // No cross-site writes or reads, and no arbitrary filesystem routes.
+  if(req.headers['x-memfs-token']!==token||(req.headers.origin&&req.headers.origin!==origin))return send(403,{error:'origin_not_allowed'});
+  if(!req.headers['content-type']?.startsWith('application/json'))return send(415,{error:'json_required'});
+  const chunks=[];let size=0;
+  try{
+   for await(const chunk of req){size+=chunk.length;if(size>(req.url==='/api/init/prepare'?400000:req.url==='/api/init/preview'?1000000:131072)){send(413,{error:'内容过长，请拆成较小的资料或减少候选。'});req.resume();return;}chunks.push(chunk);}
+   const b=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!b||typeof b!=='object'||Array.isArray(b))throw Error('invalid_input');
+   const job=tail.then(()=>action(req.url,b));tail=job.catch(()=>{});
+   send(200,await job);
+  }catch(e){writeFileSync(join(root,'workbench-errors.log'),JSON.stringify({time:new Date().toISOString(),route:req.url,code:e.message})+'\n',{flag:'a'});send(400,{error:messages[e.message]??'操作未完成，已保存的原话与版本仍保留。请刷新后重试。',code:Object.hasOwn(messages,e.message)?e.message:'operation_failed'});}
+ });
+ server.requestTimeout=15000;server.headersTimeout=10000;
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
+ origin='http://127.0.0.1:'+server.address().port;
+ function close(){return closing??=(async()=>{await new Promise(r=>server.close(r));await tail;await example?.close();db.close();await tree.close();})();}
+ return {origin,root,close,server};
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const rootArg=process.argv.indexOf('--root');const app=await startWorkbench(rootArg<0?{}:{root:process.argv[rootArg+1]});
+ writeFileSync(join(rootArg<0?import.meta.dirname:app.root,'WORKBENCH-SESSION.json'),JSON.stringify({url:app.origin,root:app.root,pid:process.pid},null,2));
+ console.log('记忆树本机操作页面：'+app.origin+'\n关闭此进程会保存数据并停止页面服务。');
+ for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{app.close().then(()=>process.exit(0));});
+}

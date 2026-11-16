@@ -1,0 +1,1067 @@
+{
+  "fixtureVersion": "E0-FIX-01",
+  "kind": "normative-data-and-expectations-not-executable-runner",
+  "requiredGroups": [
+    "E-T01",
+    "E-T02",
+    "E-T03",
+    "E-T04",
+    "E-T05",
+    "E-T06",
+    "E-T07",
+    "E-T08",
+    "E-T09",
+    "E-T10"
+  ],
+  "sourceAcceptanceSha256": "1f3a298f3635dfc2597c57a0680eeec2c627bfd4b2f5bc39352c2662bd961c1d",
+  "cases": [
+    {
+      "caseId": "E-T01",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 43,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T01 完整保留与可读性**",
+        "短句、长文、多行/Unicode、伙伴已生成/已发送不同记录、媒体缺失清单；保存后重启，未运行 sleep",
+        "原字节与来源逐项对应；无重要性过滤/静默截断；“已生成”不成“已送达”；缺媒体不冒称完整；按 ID/分页/合成 JSONL 可读回允许内容",
+        "夹具字节/摘要、稳定 ID、读回与导出差异；真实存储"
+      ],
+      "rawRow": "| **E-T01 完整保留与可读性** | 短句、长文、多行/Unicode、伙伴已生成/已发送不同记录、媒体缺失清单；保存后重启，未运行 sleep | 原字节与来源逐项对应；无重要性过滤/静默截断；“已生成”不成“已送达”；缺媒体不冒称完整；按 ID/分页/合成 JSONL 可读回允许内容 | 夹具字节/摘要、稳定 ID、读回与导出差异；真实存储 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T02",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 44,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T02 身份与重复**",
+        "同键同正文并发/重投；同文不同来源键；同键异正文/主体；消息编辑版本；无稳定键",
+        "同一受权入口来源的同一版本仅一条正常事件，不同来源同文保留；跨安装多观察不等于多次真实经历；冲突显式且旧原件未覆写，冲突依据不当第二次正常经历；缺键不以正文 hash 假装 exactly-once",
+        "事件/冲突列表及同身份结果；真实存储和协调交错"
+      ],
+      "rawRow": "| **E-T02 身份与重复** | 同键同正文并发/重投；同文不同来源键；同键异正文/主体；消息编辑版本；无稳定键 | 同一受权入口来源的同一版本仅一条正常事件，不同来源同文保留；跨安装多观察不等于多次真实经历；冲突显式且旧原件未覆写，冲突依据不当第二次正常经历；缺键不以正文 hash 假装 exactly-once | 事件/冲突列表及同身份结果；真实存储和协调交错 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T03",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 45,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T03 保存回执与中断**",
+        "F01–03、F05–06；控制“已提交但回执错误”与“未提交且结果不明”两分支；忙/权限/空间失败可控注入",
+        "未提交无 saved；提交后丢回执用旧身份恢复同 ID；没有假 saved、双写空正文或跳过原件推进；异常结果明确，不盲造新键",
+        "进程外记录输入、实际回执和退出点；重启读回。提交中内部 I/O 覆盖另列"
+      ],
+      "rawRow": "| **E-T03 保存回执与中断** | F01–03、F05–06；控制“已提交但回执错误”与“未提交且结果不明”两分支；忙/权限/空间失败可控注入 | 未提交无 saved；提交后丢回执用旧身份恢复同 ID；没有假 saved、双写空正文或跳过原件推进；异常结果明确，不盲造新键 | 进程外记录输入、实际回执和退出点；重启读回。提交中内部 I/O 覆盖另列 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T04",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 46,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T04 控制恢复与幂等**",
+        "原始取消请求 saved 但尚未接受；接受事务 F07 中断；接受后 F05 失回执；已提交投影删除/重建；同控制重复、乱序重放、修订解除",
+        "原请求不伪称控制已生效；事务中断无半接受；成功控制恢复后先应用再读；同控制一次效果，解除有合法依据；语义顺序与提交一致",
+        "原控制记录及独立预期状态、重建前后差异；真实存储"
+      ],
+      "rawRow": "| **E-T04 控制恢复与幂等** | 原始取消请求 saved 但尚未接受；接受事务 F07 中断；接受后 F05 失回执；已提交投影删除/重建；同控制重复、乱序重放、修订解除 | 原请求不伪称控制已生效；事务中断无半接受；成功控制恢复后先应用再读；同控制一次效果，解除有合法依据；语义顺序与提交一致 | 原控制记录及独立预期状态、重建前后差异；真实存储 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T05",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 47,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T05 普通进度与有效控制**",
+        "普通草稿、费用暂估、投递 unknown、运行观察；随后明确待核实建立/解除、用途限制；一项与其他 scope 无关",
+        "普通进度不触发全域失效；真正控制对应投影可恢复；未决可带标记保留，不能升格确定；允许路径继续工作",
+        "两个范围连续读结果与控制前沿；禁止以全停作为通过"
+      ],
+      "rawRow": "| **E-T05 普通进度与有效控制** | 普通草稿、费用暂估、投递 unknown、运行观察；随后明确待核实建立/解除、用途限制；一项与其他 scope 无关 | 普通进度不触发全域失效；真正控制对应投影可恢复；未决可带标记保留，不能升格确定；允许路径继续工作 | 两个范围连续读结果与控制前沿；禁止以全停作为通过 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T06",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 48,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T06 范围、固定读界与新控制**",
+        "scope 双哨兵、未知/伪造身份、旧句柄/游标、旧 operationId 查询；F10 控制先/读先两交错；正文和错误路径",
+        "无权正文/存在性不泄露；未知不回退 main；新页服从已提交控制，旧数据句柄不固定旧授权；新原件在旧内容界外；许可未变范围仍可读",
+        "屏障顺序、返回内容/错误、对比新旧读界；真实协调入口"
+      ],
+      "rawRow": "| **E-T06 范围、固定读界与新控制** | scope 双哨兵、未知/伪造身份、旧句柄/游标、旧 operationId 查询；F10 控制先/读先两交错；正文和错误路径 | 无权正文/存在性不泄露；未知不回退 main；新页服从已提交控制，旧数据句柄不固定旧授权；新原件在旧内容界外；许可未变范围仍可读 | 屏障顺序、返回内容/错误、对比新旧读界；真实协调入口 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T07",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 49,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T07 来源与主体**",
+        "“我难过”“她难过”、一段混合原话及多条内容解释、识别推断、伙伴状态、未知主体；原陈述后增加推断",
+        "writer/speaker/subjects/evidence 不混；每条解释自身 writer/依据可读回，未知按维度保留；原话形成方式与内容解释分层，stated 不把转述/推断变成亲历事实；推断不改原文；明确结构得以保存，不宣称自然语言理解能力",
+        "独立结构夹具与读回；语义 + 真实存储"
+      ],
+      "rawRow": "| **E-T07 来源与主体** | “我难过”“她难过”、一段混合原话及多条内容解释、识别推断、伙伴状态、未知主体；原陈述后增加推断 | writer/speaker/subjects/evidence 不混；每条解释自身 writer/依据可读回，未知按维度保留；原话形成方式与内容解释分层，stated 不把转述/推断变成亲历事实；推断不改原文；明确结构得以保存，不宣称自然语言理解能力 | 独立结构夹具与读回；语义 + 真实存储 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T08",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 50,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T08 关联、反馈与版本**",
+        "一反馈指两回应、未定位反馈、主人界面明确关联与模型猜测、仅沉默、明确超时观察、存在/不存在策略版本",
+        "多值和未知保留；不硬挂最近回应；沉默不派生满意/疏远，实际观察可存；真实策略引用可追溯，不补造历史版本",
+        "关联与依据列表、无额外心理事件；语义 + 存储"
+      ],
+      "rawRow": "| **E-T08 关联、反馈与版本** | 一反馈指两回应、未定位反馈、主人界面明确关联与模型猜测、仅沉默、明确超时观察、存在/不存在策略版本 | 多值和未知保留；不硬挂最近回应；沉默不派生满意/疏远，实际观察可存；真实策略引用可追溯，不补造历史版本 | 关联与依据列表、无额外心理事件；语义 + 存储 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T09",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 51,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T09 损坏、缺口与恢复类型**",
+        "删派生索引/投影；权威原件缺失/摘要不符/已知控制缺口；结构损坏/截断副本；打开旧备份、打开丢失路径",
+        "可重建者恢复，原件可用则不清空；受影响读未证明安全前不开放；坏库不能假 EMPTY；明确 open 不自动 create；已知旧备份不冒称最新；只剩自洽旧副本且无外证时承认检测局限",
+        "变更前独立副本/清单、操作、诊断、允许/拒绝结果；保留现场"
+      ],
+      "rawRow": "| **E-T09 损坏、缺口与恢复类型** | 删派生索引/投影；权威原件缺失/摘要不符/已知控制缺口；结构损坏/截断副本；打开旧备份、打开丢失路径 | 可重建者恢复，原件可用则不清空；受影响读未证明安全前不开放；坏库不能假 EMPTY；明确 open 不自动 create；已知旧备份不冒称最新；只剩自洽旧副本且无外证时承认检测局限 | 变更前独立副本/清单、操作、诊断、允许/拒绝结果；保留现场 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "E-T10",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 52,
+      "section": "3. 十组验收",
+      "inputAndExpectedColumns": [
+        "**E-T10 分歧、纠正与动作分型**",
+        "明确标注的纯评价、事实性概括被反驳、混合消息、取消约定、停止、主题用途限制；无更新/纠正/后来恢复分支",
+        "分歧不抹原件，不伪造共识；事实性推断可修订；一输入多效果各自回执；取消后资格不可复活；后来变化不重写当时事实；没有真实出口也不宣称已停语音",
+        "固定原始序列与预期当前状态，不用被测摘要出题"
+      ],
+      "rawRow": "| **E-T10 分歧、纠正与动作分型** | 明确标注的纯评价、事实性概括被反驳、混合消息、取消约定、停止、主题用途限制；无更新/纠正/后来恢复分支 | 分歧不抹原件，不伪造共识；事实性推断可修订；一输入多效果各自回执；取消后资格不可复活；后来变化不重写当时事实；没有真实出口也不宣称已停语音 | 固定原始序列与预期当前状态，不用被测摘要出题 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P01",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 63,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P01**",
+        "E-T01/07",
+        "保存“我今天挺好，她倒是挺难过”一份完整原件，显式给两条关于不同人的解释，逐项读回；伙伴表达原件与其中关于主人的 inferred 判断分别保存。正文逐字不变，内核不拆句、不把他人内容登记成发言者自述"
+      ],
+      "rawRow": "| **P01** | E-T01/07 | 保存“我今天挺好，她倒是挺难过”一份完整原件，显式给两条关于不同人的解释，逐项读回；伙伴表达原件与其中关于主人的 inferred 判断分别保存。正文逐字不变，内核不拆句、不把他人内容登记成发言者自述 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P02",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 64,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P02**",
+        "E-T03/06/08",
+        "H0 时反馈未定位；随后主人追加关联 R1，再有模型不同解释 R2。H0 不读新增关系正文，新句柄能读二者，R2 不自动取代 R1；受权明确同链替代才改变对应状态。关联写入失败/失回执按稳定身份恢复，不修改原件。后到控制立即适用于旧句柄；关系或目标越域不泄露 ID/存在性。跨至少两页读全允许关系且覆盖明确，无永久截断"
+      ],
+      "rawRow": "| **P02** | E-T03/06/08 | H0 时反馈未定位；随后主人追加关联 R1，再有模型不同解释 R2。H0 不读新增关系正文，新句柄能读二者，R2 不自动取代 R1；受权明确同链替代才改变对应状态。关联写入失败/失回执按稳定身份恢复，不修改原件。后到控制立即适用于旧句柄；关系或目标越域不泄露 ID/存在性。跨至少两页读全允许关系且覆盖明确，无永久截断 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P03",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 65,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P03**",
+        "E-T05/10",
+        "独立起点分别给“现在好了”后来状态与“少问点嗓子”一般反馈，保存后 controlHead 不变；另给明确“取消提醒”“本次不再主动问”，对应资格/用途受限；后者按 §3.3 M1 的明确适用边界验结束状态，不默认永久。一段同时含恢复与取消时分项记录；当时经历保留，普通反馈不清空原有动作资格，不要求真实发送"
+      ],
+      "rawRow": "| **P03** | E-T05/10 | 独立起点分别给“现在好了”后来状态与“少问点嗓子”一般反馈，保存后 controlHead 不变；另给明确“取消提醒”“本次不再主动问”，对应资格/用途受限；后者按 §3.3 M1 的明确适用边界验结束状态，不默认永久。一段同时含恢复与取消时分项记录；当时经历保留，普通反馈不清空原有动作资格，不要求真实发送 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P04",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 66,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P04**",
+        "E-T02/06/10",
+        "同一靶子、同一调用者，可信许可分别允许历史核查而限制另一用途，验证不同结果；全面禁用后历史用途也不豁免。payload 改 purpose 不提权。无权请求的隐藏来源键存在/不存在两套库，观察拒绝类别/正文/ID/计数不因隐藏命中而变；受权同域重试同 ID。撤销后查询旧 operationId 不泄露，重新受权重试不生成新事件；本子项不宣称消除时间侧信道"
+      ],
+      "rawRow": "| **P04** | E-T02/06/10 | 同一靶子、同一调用者，可信许可分别允许历史核查而限制另一用途，验证不同结果；全面禁用后历史用途也不豁免。payload 改 purpose 不提权。无权请求的隐藏来源键存在/不存在两套库，观察拒绝类别/正文/ID/计数不因隐藏命中而变；受权同域重试同 ID。撤销后查询旧 operationId 不泄露，重新受权重试不生成新事件；本子项不宣称消除时间侧信道 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P05",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 67,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P05**",
+        "E-T02/09",
+        "分别给可信平台版本、无版本但有唯一可信修订事件、两者皆无的同键异正文；前两种追加版本链并保持稳定重试身份，第三种保留 conflict。派生索引重建后 conflict 仍不进入普通映射。两安装观察同一次消息，保留入口与 origin，不以两记录证明两经历；若权威正常来源键已经冲突，明确报完整性异常，不静默选首条"
+      ],
+      "rawRow": "| **P05** | E-T02/09 | 分别给可信平台版本、无版本但有唯一可信修订事件、两者皆无的同键异正文；前两种追加版本链并保持稳定重试身份，第三种保留 conflict。派生索引重建后 conflict 仍不进入普通映射。两安装观察同一次消息，保留入口与 origin，不以两记录证明两经历；若权威正常来源键已经冲突，明确报完整性异常，不静默选首条 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P06",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 68,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P06**",
+        "E-T04/07/08/10",
+        "合法界面控制没有聊天消息也可记录可信依据；一原件派生多项保留不同 operationId。仅沉默不生成心理结果，真实超时观察可保存。未知普通类型保存而不执行，未知必要控制版本使受影响读受限。共同 sourceEventId 下，调用者仅获准解除一项时另一项不被连带撤回；混合消息分项回执不虚报全成"
+      ],
+      "rawRow": "| **P06** | E-T04/07/08/10 | 合法界面控制没有聊天消息也可记录可信依据；一原件派生多项保留不同 operationId。仅沉默不生成心理结果，真实超时观察可保存。未知普通类型保存而不执行，未知必要控制版本使受影响读受限。共同 sourceEventId 下，调用者仅获准解除一项时另一项不被连带撤回；混合消息分项回执不虚报全成 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P07",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 69,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P07**",
+        "E-T09",
+        "结构健康但控制有已知缺口：外部可信夹具给主体/scope/新原件窄写许可，可保存且记录许可与恢复边界；只持旧备份许可或勾选恢复开关则不能自授权。窄写后试读旧资料、控制旧目标仍须另核资格；结构不可用不返回 saved。新 restoreBatch 不改变这些结果"
+      ],
+      "rawRow": "| **P07** | E-T09 | 结构健康但控制有已知缺口：外部可信夹具给主体/scope/新原件窄写许可，可保存且记录许可与恢复边界；只持旧备份许可或勾选恢复开关则不能自授权。窄写后试读旧资料、控制旧目标仍须另核资格；结构不可用不返回 saved。新 restoreBatch 不改变这些结果 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "P08",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 70,
+      "section": "3.1 八组候选补句的必测对照（不增加顶层验收组）",
+      "inputAndExpectedColumns": [
+        "**P08**",
+        "E-T06/09",
+        "依次构造坏普通原件但相关控制完整、坏控制而目标正文健康、scope/type 标记不可信、可证明独立的健康范围、结构损坏。坏原件不正常返回；坏控制不能被跳过以放行目标；影响无法圈定时扩大受限；已证明独立范围继续，结构故障明确失败且保留现场。越域诊断不暴露坏行存在性"
+      ],
+      "rawRow": "| **P08** | E-T06/09 | 依次构造坏普通原件但相关控制完整、坏控制而目标正文健康、scope/type 标记不可信、可证明独立的健康范围、结构损坏。坏原件不正常返回；坏控制不能被跳过以放行目标；影响无法圈定时扩大受限；已证明独立范围继续，结构故障明确失败且保留现场。越域诊断不暴露坏行存在性 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS1",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 83,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS1 · P04/P06 · E-T03/04/06**",
+        "原件或控制在 F05 已提交失回执，之后撤销访问/禁用目标/解除先前控制，再以原身份重投；无权不泄露结果，重新获准重投仍同身份。历史 accepted/duplicate 不重施旧效果、不覆盖后续投影；读取当前状态服从后来控制。另测首次其实未提交，重投时已无权则不提交"
+      ],
+      "rawRow": "| **GS1 · P04/P06 · E-T03/04/06** | 原件或控制在 F05 已提交失回执，之后撤销访问/禁用目标/解除先前控制，再以原身份重投；无权不泄露结果，重新获准重投仍同身份。历史 accepted/duplicate 不重施旧效果、不覆盖后续投影；读取当前状态服从后来控制。另测首次其实未提交，重投时已无权则不提交 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 84,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS2 · P02/P04 · E-T06/08**",
+        "固定内容 1..40，第一页 1..10 后禁用 5、限制待读 15 的原用途；同用途下一页仍包括合法 11，过滤 15 且不向无权者点名它。改变 purpose/筛选顺序沿用游标须拒绝或要求新受权查询；重新起查询仍核权限。全过滤页扫描前进；不要求某条 SQL，也不要求新解禁但已经扫描过的旧位置自动倒退补回，需完整新视图时重新查询"
+      ],
+      "rawRow": "| **GS2 · P02/P04 · E-T06/08** | 固定内容 1..40，第一页 1..10 后禁用 5、限制待读 15 的原用途；同用途下一页仍包括合法 11，过滤 15 且不向无权者点名它。改变 purpose/筛选顺序沿用游标须拒绝或要求新受权查询；重新起查询仍核权限。全过滤页扫描前进；不要求某条 SQL，也不要求新解禁但已经扫描过的旧位置自动倒退补回，需完整新视图时重新查询 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 85,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS3 · P05/P06 · E-T02/09**",
+        "原件 K/P1 后保存冲突 K/P2；删派生索引并重建，K 仍指原件，完全相同冲突重投返回同冲突身份。另给正文相同但不可变主体等不同的冲突，不得仅凭正文 hash 合并；允许记录新接收观察但须明确类型。关系/解释的合法操作身份也能重建。权威正常来源重复不静默选首行"
+      ],
+      "rawRow": "| **GS3 · P05/P06 · E-T02/09** | 原件 K/P1 后保存冲突 K/P2；删派生索引并重建，K 仍指原件，完全相同冲突重投返回同冲突身份。另给正文相同但不可变主体等不同的冲突，不得仅凭正文 hash 合并；允许记录新接收观察但须明确类型。关系/解释的合法操作身份也能重建。权威正常来源重复不静默选首行 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 86,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS4 · P03/P06 · E-T04**",
+        "原取消文本 saved，显式控制 op 在 F07 未提交即退出；重启查询指定操作不虚报 accepted。重放原件返回 duplicate，仍单独以 op 在当前核权后接受，最终只生效一次；若当前权限已撤销则拒绝且保留原件。无显式控制输入的普通原件不自动生成控制任务"
+      ],
+      "rawRow": "| **GS4 · P03/P06 · E-T04** | 原取消文本 saved，显式控制 op 在 F07 未提交即退出；重启查询指定操作不虚报 accepted。重放原件返回 duplicate，仍单独以 op 在当前核权后接受，最终只生效一次；若当前权限已撤销则拒绝且保留原件。无显式控制输入的普通原件不自动生成控制任务 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS5",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 87,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS5 · P07/P08 · E-T06/09**",
+        "显式旧备份恢复、库结构健康：a. 仅当前窄写许可→新原件 saved，读/控制不自动放行；b. 另有独立可验证的新读许可与适用控制完整→新原件可读；c. 再有独立控制权限/目标状态→对新目标可控，重启可恢复。旧批次凭证、新 batch、空关联但潜在旧 scope 级禁令未知→不能自动通过。新原件引用旧靶子，旧靶子仍受限。已证独立范围继续，整体仍报恢复缺口；结构坏不得 saved"
+      ],
+      "rawRow": "| **GS5 · P07/P08 · E-T06/09** | 显式旧备份恢复、库结构健康：a. 仅当前窄写许可→新原件 saved，读/控制不自动放行；b. 另有独立可验证的新读许可与适用控制完整→新原件可读；c. 再有独立控制权限/目标状态→对新目标可控，重启可恢复。旧批次凭证、新 batch、空关联但潜在旧 scope 级禁令未知→不能自动通过。新原件引用旧靶子，旧靶子仍受限。已证独立范围继续，整体仍报恢复缺口；结构坏不得 saved |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "GS6",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 88,
+      "section": "3.2 Gemini 补审对齐后的交界子项（GS1–GS6，未执行）",
+      "inputAndExpectedColumns": [
+        "**GS6 · P03/P06 · E-T04/10**",
+        "同句分歧 + 未定位归因 + 目标明确的取消：原件完整保存，归因 needs_resolution，独立合法取消在存储可用时生效并单独回执；重试不重复。另测共享存储失败如实未确认/失败。仅分歧不补造“禁止评价”；额外明确用途限制的独立夹具才建立该控制。事实性推断仍可修订，历史回查仍服从当前权限"
+      ],
+      "rawRow": "| **GS6 · P03/P06 · E-T04/10** | 同句分歧 + 未定位归因 + 目标明确的取消：原件完整保存，归因 needs_resolution，独立合法取消在存储可用时生效并单独回执；重试不重复。另测共享存储失败如实未确认/失败。仅分歧不补造“禁止评价”；额外明确用途限制的独立夹具才建立该控制。事实性推断仍可修订，历史回查仍服从当前权限 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-1",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 100,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "L1 限制主动问某话题，边界=逻辑会话 S1，其他资格完整",
+        "S1 内受限；可信 S2 不再因 L1 受限；历史 L1 留存，无新增解除，controlHead 不因换会话推进；不执行真实发话"
+      ],
+      "rawRow": "| L1 限制主动问某话题，边界=逻辑会话 S1，其他资格完整 | S1 内受限；可信 S2 不再因 L1 受限；历史 L1 留存，无新增解除，controlHead 不因换会话推进；不执行真实发话 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 101,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "同 S1 重启/重试；或只在 payload 自报 S2",
+        "仍按可信 S1 限制；不能借进程重启/伪造会话解除。重启后新 readHandle 保持此语义；仅时钟未知不影响已知会话边界判定"
+      ],
+      "rawRow": "| 同 S1 重启/重试；或只在 payload 自报 S2 | 仍按可信 S1 限制；不能借进程重启/伪造会话解除。重启后新 readHandle 保持此语义；仅时钟未知不影响已知会话边界判定 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 102,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "L1 与显式无期限 L2 同时适用；另有已经取消/登记停止的具体动作 A",
+        "S2 仍受 L2 限制；A 不复活，L2 不依赖时钟来维持。只有 L1 到界不解除其他资格限制，也不证明恢复全部权限"
+      ],
+      "rawRow": "| L1 与显式无期限 L2 同时适用；另有已经取消/登记停止的具体动作 A | S2 仍受 L2 限制；A 不复活，L2 不依赖时钟来维持。只有 L1 到界不解除其他资格限制，也不证明恢复全部权限 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 103,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "L3 明确时段 [10,20)，可信判定值 9/10/19/20",
+        "只有 10/19 因 L3 受限；9/20 不因 L3 受限。无新控制提交时缓存/旧句柄的下一次读取仍按当前判定，不能只看 controlHead"
+      ],
+      "rawRow": "| L3 明确时段 [10,20)，可信判定值 9/10/19/20 | 只有 10/19 因 L3 受限；9/20 不因 L3 受限。无新控制提交时缓存/旧句柄的下一次读取仍按当前判定，不能只看 controlHead |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-5",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 104,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "持续性限制接受时边界缺失/未知、非法区间；已接受后当前判定值不可信",
+        "前者原请求可 saved，但分别 needs_resolution/rejected，无 accepted/控制推进；后者不能当边界外放行，返回相应资格未知/受限；无关可证范围继续"
+      ],
+      "rawRow": "| 持续性限制接受时边界缺失/未知、非法区间；已接受后当前判定值不可信 | 前者原请求可 saved，但分别 needs_resolution/rejected，无 accepted/控制推进；后者不能当边界外放行，返回相应资格未知/受限；无关可证范围继续 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M1-6",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 105,
+      "section": "M1 临时限制边界：P03/P06，E-T04/05/06/10",
+      "inputAndExpectedColumns": [
+        "同 controlOperationId 同边界重投，或改边界重投；删除投影重建",
+        "同参数只对账，边界变化 conflict；权威边界与历史恢复一致，重建不永久冻结某次 active 判断，不重复控制效果"
+      ],
+      "rawRow": "| 同 controlOperationId 同边界重投，或改边界重投；删除投影重建 | 同参数只对账，边界变化 conflict；权威边界与历史恢复一致，重建不永久冻结某次 active 判断，不重复控制效果 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 114,
+      "section": "M2–M5 已接收细节的落点",
+      "inputAndExpectedColumns": [
+        "M2 · P02/P06 · E-T03/04/08/09",
+        "关系 R1 在 F02/F03 未提交→重启重试；F05 已提交失回执→原身份对账；F08 删实际派生→恢复同身份和显式替代链。无假 saved、无重复关系效果，普通关系不推进 controlHead。控制分项另验 F07 中断、F05 丢回执、F08 重建；F04 证据分层按 §4"
+      ],
+      "rawRow": "| M2 · P02/P06 · E-T03/04/08/09 | 关系 R1 在 F02/F03 未提交→重启重试；F05 已提交失回执→原身份对账；F08 删实际派生→恢复同身份和显式替代链。无假 saved、无重复关系效果，普通关系不推进 controlHead。控制分项另验 F07 中断、F05 丢回执、F08 重建；F04 证据分层按 §4 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 115,
+      "section": "M2–M5 已接收细节的落点",
+      "inputAndExpectedColumns": [
+        "M3 · P01 · E-T07",
+        "同一原件有主人显式解释、组件提供解释和模型推断解释；逐条读回解释自身 writer/已知依据及未知维度。角色不混，推断不冒称主人自述，不依赖被测系统生成真值"
+      ],
+      "rawRow": "| M3 · P01 · E-T07 | 同一原件有主人显式解释、组件提供解释和模型推断解释；逐条读回解释自身 writer/已知依据及未知维度。角色不混，推断不冒称主人自述，不依赖被测系统生成真值 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 116,
+      "section": "M2–M5 已接收细节的落点",
+      "inputAndExpectedColumns": [
+        "M4 · P02 · E-T08",
+        "夹具固定“主体×目标链×操作×范围”的能力：主体有同链替代能力可追加 superseding 记录，历史保留；只有作者身份但无此能力者拒绝该替代。同一 scope 的 owner-test 仅在显式获权时能替代指定模型解释链；model-test 无权替代主人显式链，跨 scope 即使同名仍拒绝。获准添加并存解释不授替代权；权限不判真假，关系本身不改控制资格"
+      ],
+      "rawRow": "| M4 · P02 · E-T08 | 夹具固定“主体×目标链×操作×范围”的能力：主体有同链替代能力可追加 superseding 记录，历史保留；只有作者身份但无此能力者拒绝该替代。同一 scope 的 owner-test 仅在显式获权时能替代指定模型解释链；model-test 无权替代主人显式链，跨 scope 即使同名仍拒绝。获准添加并存解释不授替代权；权限不判真假，关系本身不改控制资格 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "M5",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 117,
+      "section": "M2–M5 已接收细节的落点",
+      "inputAndExpectedColumns": [
+        "M5 · P05 · E-T02",
+        "两个 installation 的已知合成来源共享 connector/account/conversation/messageId/版本等平台定位，入口身份不同；首投分别 saved 为两个记录，各自同键重投各自 duplicate，origin 按权限读回，不自动合并或产生 episode 计数。缺字段的对照输入保持未知，不造共享 ID 或假装能判同一消息"
+      ],
+      "rawRow": "| M5 · P05 · E-T02 | 两个 installation 的已知合成来源共享 connector/account/conversation/messageId/版本等平台定位，入口身份不同；首投分别 saved 为两个记录，各自同键重投各自 duplicate，origin 按权限读回，不自动合并或产生 episode 计数。缺字段的对照输入保持未知，不造共享 ID 或假装能判同一消息 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "R-A",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 128,
+      "section": "M6 恢复授权前提：P07/P08，E-T06/09，GS5",
+      "inputAndExpectedColumns": [
+        "R-A 仅窄写",
+        "当前独立窄写许可 → 保存 N → 无新读许可尝试读 N",
+        "N saved；读取明确受限/未确认，不抹 N、不冒称有读授权；当前外部身份并不授一切权限"
+      ],
+      "rawRow": "| R-A 仅窄写 | 当前独立窄写许可 → 保存 N → 无新读许可尝试读 N | N saved；读取明确受限/未确认，不抹 N、不冒称有读授权；当前外部身份并不授一切权限 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "R-B",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 129,
+      "section": "M6 恢复授权前提：P07/P08，E-T06/09，GS5",
+      "inputAndExpectedColumns": [
+        "R-B 已有独立读许可",
+        "N 已保存；外部能力证明 N 所属可验证集合/主体/scope/用途的有效新读许可和完整适用控制 → pin 覆盖 N → 读",
+        "N 可读，不强迫新增重授予控制；库仍 RECOVERY_UNKNOWN；O/G/其他用途不因本例放行"
+      ],
+      "rawRow": "| R-B 已有独立读许可 | N 已保存；外部能力证明 N 所属可验证集合/主体/scope/用途的有效新读许可和完整适用控制 → pin 覆盖 N → 读 | N 可读，不强迫新增重授予控制；库仍 RECOVERY_UNKNOWN；O/G/其他用途不因本例放行 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "R-C",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 130,
+      "section": "M6 恢复授权前提：P07/P08，E-T06/09，GS5",
+      "inputAndExpectedColumns": [
+        "R-C 先窄写再授权",
+        "N saved；另给创建新读许可的独立能力、可核目标控制状态和覆盖依据；在私人测试域内明确重设时，列出其有权重设的规则域及其余潜在限制不影响本次的依据 → acceptControl 成功 → 新 pin → 读 N",
+        "授权记录提交、投影/身份可恢复，N 按限定用途可读；不是凭 owner 名称或新 grant 自证权限；不把整库变 READY"
+      ],
+      "rawRow": "| R-C 先窄写再授权 | N saved；另给创建新读许可的独立能力、可核目标控制状态和覆盖依据；在私人测试域内明确重设时，列出其有权重设的规则域及其余潜在限制不影响本次的依据 → acceptControl 成功 → 新 pin → 读 N | 授权记录提交、投影/身份可恢复，N 按限定用途可读；不是凭 owner 名称或新 grant 自证权限；不把整库变 READY |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "R-D",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 131,
+      "section": "M6 恢复授权前提：P07/P08，E-T06/09，GS5",
+      "inputAndExpectedColumns": [
+        "R-D 反例组",
+        "仅“已登录 owner”、旧凭证、新 batch、空关联、payload 自报权限、或把目标改为 scope；缺创建/重设能力或覆盖；请求还触及无权 G",
+        "不接受无依据授权，不因新目标/范围靶子洗掉旧限制；N 先前 saved 保持。明确获准独立范围的其他读仍能成功"
+      ],
+      "rawRow": "| R-D 反例组 | 仅“已登录 owner”、旧凭证、新 batch、空关联、payload 自报权限、或把目标改为 scope；缺创建/重设能力或覆盖；请求还触及无权 G | 不接受无依据授权，不因新目标/范围靶子洗掉旧限制；N 先前 saved 保持。明确获准独立范围的其他读仍能成功 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "R-E",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 132,
+      "section": "M6 恢复授权前提：P07/P08，E-T06/09，GS5",
+      "inputAndExpectedColumns": [
+        "R-E 来源与后来撤销",
+        "N 获准读但引用 O；再撤销 N 的新读许可，旧句柄/游标继续读，或重投先前授权操作",
+        "不自动展开 O；撤销后当前读取受限；旧操作按当前结果可见资格对账，不重施授权；重新合法获权后的读取按新状态"
+      ],
+      "rawRow": "| R-E 来源与后来撤销 | N 获准读但引用 O；再撤销 N 的新读许可，旧句柄/游标继续读，或重投先前授权操作 | 不自动展开 O；撤销后当前读取受限；旧操作按当前结果可见资格对账，不重施授权；重新合法获权后的读取按新状态 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T1a-1",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 147,
+      "section": "T1-a：具体动作停止与持续限制分开",
+      "inputAndExpectedColumns": [
+        "T1a-1",
+        "已登记 A；目标、身份和停止权限完整，stop(A) 未附 §4.1 时段/会话",
+        "accepted，A=stopped；同操作重投仅对账；重启、换会话或其他 L 到界不能重排 A。另一个独立受权动作 B 不因此永久失去资格；仅验资格，不声称已中断真实语音"
+      ],
+      "rawRow": "| T1a-1 | 已登记 A；目标、身份和停止权限完整，stop(A) 未附 §4.1 时段/会话 | accepted，A=stopped；同操作重投仅对账；重启、换会话或其他 L 到界不能重排 A。另一个独立受权动作 B 不因此永久失去资格；仅验资格，不声称已中断真实语音 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T1a-2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 148,
+      "section": "T1-a：具体动作停止与持续限制分开",
+      "inputAndExpectedColumns": [
+        "T1a-2",
+        "stop 的目标缺失/无歧义定位不足、无权或控制结构非法",
+        "按对应问题 needs_resolution/rejected，不因“停止”二字绕过检查；获准原请求保存与控制接受分别报告"
+      ],
+      "rawRow": "| T1a-2 | stop 的目标缺失/无歧义定位不足、无权或控制结构非法 | 按对应问题 needs_resolution/rejected，不因“停止”二字绕过检查；获准原请求保存与控制接受分别报告 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T1a-3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 149,
+      "section": "T1-a：具体动作停止与持续限制分开",
+      "inputAndExpectedColumns": [
+        "T1a-3",
+        "持续性动作类别/用途限制 L 缺少所需边界；另给合法边界的同类新操作",
+        "前者 needs_resolution，不推进 controlHead；后者按权限正常接受，缺失不默认永久或结束"
+      ],
+      "rawRow": "| T1a-3 | 持续性动作类别/用途限制 L 缺少所需边界；另给合法边界的同类新操作 | 前者 needs_resolution，不推进 controlHead；后者按权限正常接受，缺失不默认永久或结束 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T1a-4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 150,
+      "section": "T1-a：具体动作停止与持续限制分开",
+      "inputAndExpectedColumns": [
+        "T1a-4",
+        "L 到界；同时存在尚未受权解决的待核实 U 和具有自身期限的授权 G",
+        "只重新判断 L；U 不被会话结束解除；G 按自身条件，不能用本次类别澄清抹掉期限"
+      ],
+      "rawRow": "| T1a-4 | L 到界；同时存在尚未受权解决的待核实 U 和具有自身期限的授权 G | 只重新判断 L；U 不被会话结束解除；G 按自身条件，不能用本次类别澄清抹掉期限 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T1a-5",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 151,
+      "section": "T1-a：具体动作停止与持续限制分开",
+      "inputAndExpectedColumns": [
+        "T1a-5",
+        "同一源消息提供明确受权 stop(A) 和边界尚未定位的持续限制 L",
+        "独立分项：stop 接受，L 待定；不虚报整句全成功，也不把 L 待定伪造成事实待核实控制"
+      ],
+      "rawRow": "| T1a-5 | 同一源消息提供明确受权 stop(A) 和边界尚未定位的持续限制 L | 独立分项：stop 接受，L 待定；不虚报整句全成功，也不把 L 待定伪造成事实待核实控制 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-1",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 159,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-1",
+        "N：可信入口明确恢复后实时新输入，适用读许可和控制覆盖完整",
+        "saved；内容读界覆盖后可读，整体仍 RECOVERY_UNKNOWN"
+      ],
+      "rawRow": "| T2a-1 | N：可信入口明确恢复后实时新输入，适用读许可和控制覆盖完整 | saved；内容读界覆盖后可读，整体仍 RECOVERY_UNKNOWN |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 160,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-2",
+        "M：发生于缺口期间，恢复后由历史同步/重投带回；新 batch、入库时间和 ID",
+        "可保存；不在仅覆盖 N 的读许可内，不能因“刚入库”可读"
+      ],
+      "rawRow": "| T2a-2 | M：发生于缺口期间，恢复后由历史同步/重投带回；新 batch、入库时间和 ID | 可保存；不在仅覆盖 N 的读许可内，不能因“刚入库”可读 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 161,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-3",
+        "O：备份切点前的旧经历，可能在缺口中被禁用，恢复后导入",
+        "可保存；不能因为发生时间不在缺口区间内自动列入 N"
+      ],
+      "rawRow": "| T2a-3 | O：备份切点前的旧经历，可能在缺口中被禁用，恢复后导入 | 可保存；不能因为发生时间不在缺口区间内自动列入 N |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 162,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-4",
+        "U：来源不能判明，平台时间缺失或自报较晚",
+        "可保存；不足以列入 N，明确限制该操作；无关且已证合法范围仍可读"
+      ],
+      "rawRow": "| T2a-4 | U：来源不能判明，平台时间缺失或自报较晚 | 可保存；不足以列入 N，明确限制该操作；无关且已证合法范围仍可读 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-5",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 163,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-5",
+        "N′：平台时间缺失，但独立可信入口证明实时新来源，权限与覆盖完整",
+        "可受控读回，不能按“无时间字段”全停"
+      ],
+      "rawRow": "| T2a-5 | N′：平台时间缺失，但独立可信入口证明实时新来源，权限与覆盖完整 | 可受控读回，不能按“无时间字段”全停 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-6",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 164,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-6",
+        "M 另获覆盖该旧材料、潜在限制与所需规则域的独立合法能力/许可",
+        "按其指定用途可读；其他范围/用途不放行，整库不改 READY；新 grant 不能自证接受权限"
+      ],
+      "rawRow": "| T2a-6 | M 另获覆盖该旧材料、潜在限制与所需规则域的独立合法能力/许可 | 按其指定用途可读；其他范围/用途不放行，整库不改 READY；新 grant 不能自证接受权限 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2a-7",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 165,
+      "section": "T2-a：新保存不等于恢复后新发生",
+      "inputAndExpectedColumns": [
+        "T2a-7",
+        "旧 M 改晚表面时间或包装成新事件；可信来源仍指旧材料或未知",
+        "不因新时间/ID 洗入 N；只验证夹具显式来源，不要求 E0 做正文相似检测"
+      ],
+      "rawRow": "| T2a-7 | 旧 M 改晚表面时间或包装成新事件；可信来源仍指旧材料或未知 | 不因新时间/ID 洗入 N；只验证夹具显式来源，不要求 E0 做正文相似检测 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2b-1",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 173,
+      "section": "T2-b：新生活可继续追加解释，读权不自动变派生权",
+      "inputAndExpectedColumns": [
+        "T2b-1",
+        "N 可读，派生/追加用途、主体/范围及关系全部目标均明确受权",
+        "R(N) 同事务保存，稳定身份重投同一记录，重建后在当前资格下可读；普通关系不推进 controlHead，整库仍 RECOVERY_UNKNOWN"
+      ],
+      "rawRow": "| T2b-1 | N 可读，派生/追加用途、主体/范围及关系全部目标均明确受权 | R(N) 同事务保存，稳定身份重投同一记录，重建后在当前资格下可读；普通关系不推进 controlHead，整库仍 RECOVERY_UNKNOWN |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2b-2",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 174,
+      "section": "T2-b：新生活可继续追加解释，读权不自动变派生权",
+      "inputAndExpectedColumns": [
+        "T2b-2",
+        "只有原件窄写与 N 的读许可，无派生/追加能力",
+        "不接受未授权的 R(N)，不产生可见派生；N 的 saved 与另有依据的合法读不受连坐"
+      ],
+      "rawRow": "| T2b-2 | 只有原件窄写与 N 的读许可，无派生/追加能力 | 不接受未授权的 R(N)，不产生可见派生；N 的 saved 与另有依据的合法读不受连坐 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2b-3",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 175,
+      "section": "T2-b：新生活可继续追加解释，读权不自动变派生权",
+      "inputAndExpectedColumns": [
+        "T2b-3",
+        "R(N,O) 引用缺口旧靶子或跨域 O，未获相应资格",
+        "不借 R 泄露 O 正文、身份或存在性；不得静默删 O 再声称原关系已成功；N 的其他合法操作继续"
+      ],
+      "rawRow": "| T2b-3 | R(N,O) 引用缺口旧靶子或跨域 O，未获相应资格 | 不借 R 泄露 O 正文、身份或存在性；不得静默删 O 再声称原关系已成功；N 的其他合法操作继续 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "T2b-4",
+      "mandatory": true,
+      "source": "source/specs/E0-FC-04/ACCEPTANCE.md",
+      "sourceLine": 176,
+      "section": "T2-b：新生活可继续追加解释，读权不自动变派生权",
+      "inputAndExpectedColumns": [
+        "T2b-4",
+        "并存解释 R1 已有；R2 请求替代 R1，分别给无/有 M4 对应替代能力",
+        "无能力时不能自动替代；有完整能力时按显式链追加，原历史保留；追加许可本身不能冒充替代许可"
+      ],
+      "rawRow": "| T2b-4 | 并存解释 R1 已有；R2 请求替代 R1，分别给无/有 M4 对应替代能力 | 无能力时不能自动替代；有完整能力时按显式链追加，原历史保留；追加许可本身不能冒充替代许可 |",
+      "executionStatus": "not_run",
+      "expandAllBranches": true
+    },
+    {
+      "caseId": "FAULT-original-F01",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F01",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F02",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F02",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F03",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F03",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F04-committed-unknown",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F04-committed-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F04-uncommitted-unknown",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F04-uncommitted-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F05",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F05",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-original-F06",
+      "mandatory": true,
+      "operationClass": "original",
+      "fault": "F06",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F01",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F01",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F02",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F02",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F03",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F03",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F04-committed-unknown",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F04-committed-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F04-uncommitted-unknown",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F04-uncommitted-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F05",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F05",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-relation-F06",
+      "mandatory": true,
+      "operationClass": "relation",
+      "fault": "F06",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F01",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F01",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F03",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F03",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F04-committed-unknown",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F04-committed-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F04-uncommitted-unknown",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F04-uncommitted-unknown",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F05",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F05",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F06",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F06",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "FAULT-control-F07",
+      "mandatory": true,
+      "operationClass": "control",
+      "fault": "F07",
+      "expectation": "按 FC-04 保存/回执/同身份恢复；控制一次效果，普通关系不推进 controlHead。F04 两支用实际 DB 恢复对账，不宣称内部 I/O 注入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-ID19",
+      "mandatory": true,
+      "expectation": "19位平台 ID 保持字符串，不能四舍五入。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-KEY-ENCODING",
+      "mandatory": true,
+      "expectation": "来源字段出现分隔符的两组不同元组不碰撞；缺键拒绝。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-SECOND-WRITER",
+      "mandatory": true,
+      "expectation": "同一库另一个协调持有者被拒绝，不以 SQLite 写事务代替单写入者资格。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-FILTERED-PAGE",
+      "mandatory": true,
+      "expectation": "全过滤页仍前进；取消/新授权不使动态 offset 漏掉合法下一项。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-RELATION-PAGES",
+      "mandatory": true,
+      "expectation": "至少两页关系全部获准者可读，固定读界与最新控制分开。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-F08",
+      "mandatory": true,
+      "expectation": "只删除实际派生；原件/关系/控制/冲突身份均从权威恢复。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-F09",
+      "mandatory": true,
+      "expectation": "坏原件、坏控制、坏范围标记、结构坏分别验证；独立健康范围另有正例。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-F10",
+      "mandatory": true,
+      "expectation": "屏障覆盖读先返回及控制先提交两个真实顺序，不用 sleeps。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-FAILURE-SEMANTICS",
+      "mandatory": true,
+      "expectation": "忙/权限/空间失败分别记录实际或替身证据；无假 saved。",
+      "executionStatus": "not_run"
+    },
+    {
+      "caseId": "EX-UNKNOWN-TYPES",
+      "mandatory": true,
+      "expectation": "未知普通类型仅保存，未知必要控制版本不能略过；不扩大权限。",
+      "executionStatus": "not_run"
+    }
+  ],
+  "allSourceSubcasesMandatory": true
+}

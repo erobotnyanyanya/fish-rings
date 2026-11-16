@@ -1,0 +1,28 @@
+{
+  "name": "memfs-e0-common-environment",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.22.1",
+    "npm": "11.19.1"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.0.3"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "24.10.1",
+    "@types/better-sqlite3": "7.6.13"
+  },
+  "overrides": {
+    "node-addon-api": "8.5.0",
+    "undici-types": "7.16.0",
+    "@types/node": "24.10.1"
+  },
+  "scripts": {
+    "env:check": "node tools/check-environment.mjs",
+    "build": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "test": "node tools/run-tests.mjs"
+  }
+}
