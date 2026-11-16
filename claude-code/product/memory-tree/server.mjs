@@ -9,11 +9,14 @@ import {normalizeTopic,browseEntries} from './retrieval.mjs';
 import {createInitializer} from './initialization.mjs';
 import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
+import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
+import {visualOverview} from './visual-memory.mjs';
 
 const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
 Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
 messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览确认；普通记忆编辑不会悄悄改变身份。';
+Object.assign(messages,{dsh_not_ready:'DSH 组件还没准备好，请双击“打开鱼的年轮”完成准备。',dsh_timeout:'这次组装时间过长，请重试；已保存的记录仍保留。'});
 Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已改变；这份旧输入不能继续使用，请重新组装。',offline_invalid:'请检查会话、输入长度和示例选项。',offline_session_missing:'这份会话不存在，请新建一个离线会话。',offline_session_stale:'这份会话已有新一轮，请刷新会话后重试。',offline_operation_conflict:'同次重试的内容已变化，请重新组装。',offline_no_previous_turn:'还没有上一轮；先留空“模拟上一轮助手回复”。',offline_missing:'未找到这次离线记录。',offline_hook_conflict:'发现重复注册的注入位置，已停止本轮。'});
 function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
 function id(x){return required(x,200);}
@@ -27,15 +30,22 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  const setDraft=d=>db.prepare('INSERT INTO draft_pointer VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(d));
  const initializer=createInitializer(tree,db);
  const offline=createOfflineRecorder(tree,db);let example;
+ const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
   if(b.workspace!=='example')throw Error('offline_invalid');
   if(!example){const pointer=join(root,'offline-example-pointer.json');example=existsSync(pointer)?await openOfflineExample(JSON.parse(readFileSync(pointer,'utf8')).root):await createOfflineExample();if(!existsSync(pointer))writeFileSync(pointer,JSON.stringify({root:example.root,synthetic:true}),{flag:'wx'});}
   return example.recorder;
  }
+ async function selectedTree(b){await offlineFor(b);return b.workspace==='example'?example.tree:tree;}
+ async function dshFor(b){await offlineFor(b);return b.workspace==='example'?(exampleDsh??=createOfflineRecorder(example.tree,example.db,{engine:'dsh',receive:receiveDsh})):dsh;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
+ const visualPage=readFileSync(join(import.meta.dirname,'memory.html'),'utf8').replaceAll('__TOKEN__',token);
+ const dshPage=readFileSync(join(import.meta.dirname,'dsh.html'),'utf8').replaceAll('__TOKEN__',token);
+ const visualViews=new Map();
+ async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
  async function expireViews(){for(const [key,time] of browseViews){if(Date.now()-time>30*60*1000||browseViews.size>30){browseViews.delete(key);await tree.release(key);}}}
  function viewId(id){if(typeof id!=='string'||!browseViews.has(id))throw Error('view_expired');browseViews.set(id,Date.now());return id;}
@@ -48,6 +58,18 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  }
  async function action(route,b){
   switch(route){
+   case '/api/visual/state':{
+    const selected=await selectedTree(b);await expireVisual();
+    const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
+    const result=await visualOverview(selected,b);if(result.viewId)visualViews.set(result.viewId,{tree:selected,time:Date.now()});return result;
+   }
+   case '/api/visual/detail':{
+    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return v.tree.read(b.viewId,id(b.path));
+   }
+   case '/api/dsh/state':return {...await(await dshFor(b)).state(),host:dshStatus()};
+   case '/api/dsh/session':return (await dshFor(b)).create(b.label);
+   case '/api/dsh/run':return (await dshFor(b)).run(b);
+   case '/api/dsh/inspect':return (await dshFor(b)).inspect(b.id);
    case '/api/offline/state':return (await offlineFor(b)).state();
    case '/api/offline/session':return (await offlineFor(b)).create(b.label);
    case '/api/offline/run':return (await offlineFor(b)).run(b);
@@ -93,12 +115,16 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0}=
  const server=createServer(async(req,res)=>{
   const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);};
   if(req.headers.host!==new URL(origin).host)return send(403,{error:'host_not_allowed'});
-  if(req.method==='GET'&&req.url==='/')return send(200,page,'text/html; charset=utf-8');
+  if(req.method==='GET'&&['/','/memory'].includes(req.url))return send(200,visualPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/workbench')return send(200,page,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/dsh')return send(200,dshPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/visual.css')return send(200,readFileSync(join(import.meta.dirname,'visual.css'),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline-ui.js')return send(200,readFileSync(join(import.meta.dirname,'offline-ui.js'),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready'});
+  if(req.method==='GET'&&req.url==='/health')return send(200,{status:'ready',app:'fish-rings',pid:process.pid,ui:'P0-06'});
   if(req.method!=='POST'||!req.url?.startsWith('/api/'))return send(404,{error:'not_found'});
   // No cross-site writes or reads, and no arbitrary filesystem routes.
   if(req.headers['x-memfs-token']!==token||(req.headers.origin&&req.headers.origin!==origin))return send(403,{error:'origin_not_allowed'});

@@ -55,7 +55,14 @@ export function buildFrame(material,conversation,scenario='normal'){
 // A local recorder, not a language model. No generated reply is fabricated.
 export function receiveOffline(wire){const bytes=json(wire);return {provider:'local-offline-recorder',received:true,networkUsed:false,generated:false,wire:JSON.parse(bytes),wireSha256:sha(bytes),utf8Bytes:Buffer.byteLength(bytes),characters:bytes.length};}
 
-export function createOfflineRecorder(tree,db){
+export function createOfflineRecorder(tree,db,{engine='offline',receive=receiveOffline}={}){
+ if(!['offline','dsh'].includes(engine))throw Error('offline_invalid');
+ // Separate tables keep original offline receipts immutable and prevent a
+ // contract-host receipt from masquerading as a real DSH dispatch.
+ if(engine==='dsh'){
+  const original=db;
+  db={exec:sql=>original.exec(sql.replaceAll('offline_','dsh_')),prepare:sql=>original.prepare(sql.replaceAll('offline_','dsh_')),transaction:fn=>original.transaction(fn)};
+ }
  db.exec('CREATE TABLE IF NOT EXISTS offline_sessions(id TEXT PRIMARY KEY,label TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS offline_attempts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,input_hash TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL)');
  const session=id=>{const row=db.prepare('SELECT * FROM offline_sessions WHERE id=?').get(validId(id));if(!row)throw Error('offline_session_missing');return {...row,messages:JSON.parse(row.data)};};
  const create=label=>{const id=randomUUID();db.prepare('INSERT INTO offline_sessions VALUES(?,?,0,?)').run(id,text(label,80),'[]');return {id,label,seq:0};};
@@ -73,7 +80,9 @@ export function createOfflineRecorder(tree,db){
   if(material.status!=='ready')return {status:'blocked',diagnostics:[{level:'block',code:material.status,message:'先在 /init 发布可用的初始身份，或点击“使用隔离示例库”。'}],receipt:null};
   const full=[...s.messages,...(input.manualAssistant?[{role:'assistant',content:input.manualAssistant}]:[]),{role:'user',content:input.message}],conversation=full.slice(-12);
   const frame=buildFrame(material,conversation,input.scenario);await tree.validateRequest(material.snapshotId,material.controlHead);
-  const result={id:input.operationId,sessionId:s.id,sessionLabel:s.label,status:frame.wire?'recorded':'blocked',sequence:frame.wire?s.seq+1:s.seq,snapshotId:material.snapshotId,generation:material.generation,controlHead:material.controlHead,companionId:material.profile.id,scenario:input.scenario,retrieval:material.retrieval,conversation,historyOmitted:full.length-conversation.length,manualAssistant:!!input.manualAssistant,parts:frame.parts,proposed:frame.proposed,diagnostics:frame.diagnostics,receipt:frame.wire?receiveOffline(frame.wire):null,compatibility:'contract-shaped offline host; not installed or tested in real DSH',createdAt:new Date().toISOString()};
+  const receipt=frame.wire?await receive(frame.wire,{parts:frame.parts,conversation}):null;
+  await tree.validateRequest(material.snapshotId,material.controlHead);
+  const result={id:input.operationId,sessionId:s.id,sessionLabel:s.label,status:frame.wire?'recorded':'blocked',sequence:frame.wire?s.seq+1:s.seq,snapshotId:material.snapshotId,generation:material.generation,controlHead:material.controlHead,companionId:material.profile.id,scenario:input.scenario,retrieval:material.retrieval,conversation,historyOmitted:full.length-conversation.length,manualAssistant:!!input.manualAssistant,parts:frame.parts,proposed:frame.proposed,diagnostics:frame.diagnostics,receipt,engine,compatibility:engine==='dsh'?'Real DSH 0.2.2-rc.1 core, local recorder, isolated fresh physical session; no desktop plugin loader or provider HTTP serializer':'contract-shaped offline host; not installed or tested in real DSH',createdAt:new Date().toISOString()};
   db.transaction(()=>{db.prepare('INSERT INTO offline_attempts VALUES(?,?,?,?,?)').run(input.operationId,s.id,fingerprint,json(result),result.createdAt);if(frame.wire)db.prepare('UPDATE offline_sessions SET seq=?,data=? WHERE id=?').run(s.seq+1,json(full),s.id);})();
   return result;
  }

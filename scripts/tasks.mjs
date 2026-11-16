@@ -41,9 +41,10 @@ try{
   verifyCore();
   const tests={core:()=>run(['tools/run-tests.mjs'],join(ROOT,'claude-code')),
    runner:()=>run(['tools/run-tests.mjs'],join(ROOT,'common-runner')),product:productTests,
+   dsh:()=>run(['--test',join(ROOT,'integrations/dsh/host.test.mjs')]),
    candidates:()=>run(['dist/acceptance-entry.js','claude-code','--diagnostic-unsealed','--no-publish-latest'],join(ROOT,'common-runner')),
    demo:()=>run([join(product,'demo.mjs')]),boundary:()=>run([join(product,'boundary-demo.mjs')])};
-  if(action==='test'){tests.core();tests.runner();tests.product();}
+  if(action==='test'){tests.core();tests.runner();tests.product();tests.dsh();}
   else if(Object.hasOwn(tests,action))tests[action]();
   else throw Error('未知任务；参见 README 中的启动和测试命令。');
  }

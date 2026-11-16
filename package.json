@@ -28,6 +28,7 @@
     "test:core": "node scripts/tasks.mjs core",
     "test:runner": "node scripts/tasks.mjs runner",
     "test:product": "node scripts/tasks.mjs product",
+    "test:dsh": "node scripts/tasks.mjs dsh",
     "test:candidates": "node scripts/tasks.mjs candidates",
     "demo": "node scripts/tasks.mjs demo",
     "demo:boundary": "node scripts/tasks.mjs boundary",

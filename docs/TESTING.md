@@ -1,6 +1,6 @@
 # 独立安装与验证
 
-在新克隆目录执行 `npm ci`，随后 `npm run build`，再运行 `npm test` 与 `npm run test:candidates`。不依赖实验室目录、原始数据库、全局安装的 TypeScript 或已安装的 DSH。
+普通使用双击根目录的 `打开鱼的年轮.cmd`，由进度窗口自动准备依赖并打开页面。维护者在新克隆目录执行 `npm ci` 和 `npm ci --prefix integrations/dsh --ignore-scripts`，随后 `npm run build`，再运行 `npm test` 与 `npm run test:candidates`。不依赖实验室目录、原始数据库、全局 TypeScript 或已安装的 DSH。
 
 构建同时编译底座和运行器，并对底座七个运行文件复算 SHA-256。产品每次启动也会核对这些文件。锁文件固定依赖版本；禁止通过删锁文件或放宽断言让检查变绿。
 
@@ -9,11 +9,12 @@
 | `npm run check:env` | Node、依赖版本、Git 可执行与 SQLite 内存库加载 |
 | `npm run test:core` | 原底座自测；合成现场在 `claude-code/runs/selftest` |
 | `npm run test:runner` | 校准、输入/封存校验、中断和断言等测试；现场在 `common-runner/runs` |
-| `npm run test:product` | 保存、发布、浏览搜索、初始化与离线接头回归；现场在产品 `runs` |
+| `npm run test:product` | 48 项：既有 39 项，加 9 项可视化/真实 DSH 接入回归；现场在产品 `runs` |
+| `npm run test:dsh` | 3 项：真实宿主文本保真、非法输入拒绝、旧动态记忆残留与新路径成对核验；现场在接头 `runs` |
 | `npm run test:candidates` | 共同候选诊断复跑；终端打印本轮 `report.html` 路径 |
 | `npm run demo` | 五步正常演示，使用新建合成库 |
 | `npm run demo:boundary` | 独立的限制/撤回边界演示，使用新建合成库 |
-| `npm run check:export` | 首推源码哈希和 Git 跟踪白名单检查 |
+| `npm run check:export` | 当前源码发布清单与 Git 跟踪白名单检查；首推清单原样保留 |
 
 测试产生的现场均留在本机，不提交。候选报告保留故障替身、未测和正式验收边界；不将环境检查当成功能验收。
 
@@ -23,5 +24,5 @@
 - **下载失败**：检查到 npm 官方仓库的连接，保持锁文件不动，然后重试 `npm ci`。
 - **SQLite 无法加载**：核对 Node 架构与版本，重新安装依赖。本轮只验证 Windows x64。
 - **底座哈希不符**：确认源码和锁文件未被修改，重新构建；仍不符则停止并保留输出。
-- **网页打不开**：先运行 `npm start`，使用该次终端打印的地址；端口会变化。
+- **网页打不开**：重新双击启动入口；若有错误，点击准备窗口的日志按钮。维护者也可运行 `npm start`，端口会变化。
 - **测试失败**：保存命令输出及对应本机 `runs` 路径，勿把原始现场直接推到仓库。
