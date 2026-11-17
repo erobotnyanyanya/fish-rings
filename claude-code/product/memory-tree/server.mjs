@@ -31,6 +31,7 @@ Object.assign(messages,{maintenance_invalid:'请选择原话，并检查标题�
 function id(x){return required(x,200);}
 Object.assign(messages,{work_invalid:'请检查原话选择和设置范围。',work_missing:'没有找到这项任务。',work_stale:'来源、版本或设置已变化，请重新选择。',work_followup_disabled:'请先允许准备近况草稿；草稿不会自动发送。',work_conflict:'同次任务的内容已变化，请重新提交。',work_retry_invalid:'这项任务不能继续重试，请保留记录并重新准备。',work_running:'正在准备，请等待结果。'});
 messages.maintenance_identity_source='这是初始身份，请到“初始身份”修改；不会重复整理成人生经历。';
+Object.assign(messages,{organization_invalid:'这份整理结果的格式不完整。已保留原结果，请重新生成或手动整理。',organization_unknown_source:'整理结果引用了本次没有提供的原话，尚未应用。请重新整理。',organization_quote_mismatch:'标为原话的内容与来源不一致，尚未应用。请核对引用后重新整理。',organization_ambiguous_quote:'相同原话出现了多次，需要标明引用哪一处。尚未应用。',organization_operation_conflict:'这个结果编号已经用于另一份内容。请使用新的整理结果编号。'});
 Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮插件，再使用普通对话接入。',ordinary_busy:'会话还在处理，请等它结束后再改变设置。',ordinary_missing:'没有找到这份测试记录，请刷新后重试。',ordinary_invalid:'请选择自己的记忆或隔离示例库。'});
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
@@ -146,6 +147,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/manage/state':return (await maintenanceFor(b)).state();
    case '/api/manage/prepare':return (await maintenanceFor(b)).prepare(b);
    case '/api/manage/inspect':return (await maintenanceFor(b)).inspect(b.id);
+   case '/api/manage/model-request':return (await maintenanceFor(b)).modelRequest(b.id);
+   case '/api/manage/model-result':return (await maintenanceFor(b)).stageProposal(b);
    case '/api/manage/preview':return (await maintenanceFor(b)).preview(b);
    case '/api/manage/publish':return (await maintenanceFor(b)).publish(b);
    case '/api/manage/doctor':return (await maintenanceFor(b)).doctor(b);

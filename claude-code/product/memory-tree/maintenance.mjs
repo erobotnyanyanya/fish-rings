@@ -1,5 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {browseEntries,normalizeTopic} from './retrieval.mjs';
+import {organizationRequest,reviewOrganization,duplicateCandidates} from './organization-model.mjs';
 
 const json=JSON.stringify;
 const hash=x=>createHash('sha256').update(json(x)).digest('hex');
@@ -30,11 +31,12 @@ export function displayOriginal(o){
  try{const v=JSON.parse(o.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.length&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))return {...o,displayText:v.dialogue.map(m=>(m.role==='user'?'你：':v.assistantKind==='recorder_ack'?'记录器回执：':'伙伴：')+m.text).join('\n'),suggestedText:v.dialogue.filter(m=>m.role==='user'||v.assistantKind!=='recorder_ack').map(m=>(m.role==='user'?'用户原话：':'伙伴当时的回应（不作为事实证明）：')+m.text).join('\n')};}catch{}
  return {...o,displayText:o.text};
 }
-export function createMaintenance(tree,db){
+export function createMaintenance(tree,db,{fault=()=>{}}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS maintenance_jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS maintenance_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS maintenance_catalog(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS maintenance_checks(id TEXT PRIMARY KEY,data TEXT NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS maintenance_checks(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS organization_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,operation_id TEXT NOT NULL UNIQUE,data TEXT NOT NULL);`);
  let tail=Promise.resolve();const serial=fn=>(...args)=>{const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
  const settings=()=>{const r=db.prepare('SELECT data FROM maintenance_settings WHERE slot=1').get();return r?JSON.parse(r.data):{remind:true,threshold:10,automaticModel:false};};
  const save=j=>db.prepare('INSERT INTO maintenance_jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,json(j));
@@ -82,18 +84,39 @@ export function createMaintenance(tree,db){
   if(b.operationId!==undefined)j.operationId=b.operationId;
   await guard(j);save(j);return {...j,sources};
  }
- async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:await Promise.all(j.sourceIds.map(id=>tree.original(id)))};}
+ async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(displayOriginal)};}
+ async function modelRequest(id){const j=job(id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');const request=organizationRequest(await Promise.all(j.sourceIds.map(id=>tree.original(id))));request.requestHash=hash([j.id,j.editRevision??0,request.requestHash]);request.jobRevision=j.editRevision??0;await guard(j);return request;}
+ async function stageProposal(b){
+  const j=job(b.id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');
+  bounded(b.operationId,100);const raw=typeof b.output==='string'?b.output:json(b.output);bounded(raw,100000);const signature=hash({jobId:j.id,requestHash:b.requestHash,raw}),key=j.id+':'+b.operationId;
+  const prior=db.prepare('SELECT data FROM organization_attempts WHERE operation_id=?').get(key);let a=prior?JSON.parse(prior.data):null;
+  if(a&&a.signature!==signature)fail('organization_operation_conflict');
+  if(a?.status==='applied')return inspect(j.id);
+  if(a?.status==='rejected')return {...await inspect(j.id),organizationAttempt:{id:a.id,status:a.status,error:a.error}};
+  const request=await modelRequest(j.id);if(b.requestHash!==request.requestHash)fail('maintenance_stale');
+  const saveAttempt=value=>db.prepare('INSERT INTO organization_attempts VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(value.id,j.id,key,json(value));
+  if(!a){a={id:randomUUID(),jobId:j.id,operationId:b.operationId,signature,requestHash:request.requestHash,request,raw,status:'received',receivedAt:new Date().toISOString(),transport:'recorded-output',modelCalls:0};saveAttempt(a);}
+  fault('after-organization-received');let reviewed;
+  try{reviewed=reviewOrganization(a.raw,request);for(const c of reviewed.accepted)normalizeTopic(c.topic);}catch(e){a.status='rejected';a.error=e.message;saveAttempt(a);return {...await inspect(j.id),organizationAttempt:{id:a.id,status:a.status,error:a.error}};}
+  const nodes=reviewed.accepted.map((c,i)=>({path:'experiences/'+j.id+'-'+i+'.md',title:c.title,topic:normalizeTopic(c.topic),text:({report:'原话整理（仍需核对）：',interpretation:'一种可能的理解：',plan:'计划（尚未确认完成）：'})[c.kind]+c.text,sourceIds:c.sourceIds,
+   provenance:{kind:c.sourceIds.some(id=>j.roleSourceIds?.includes(id))?'role_card':'model_interpretation',transformation:'结构化候选；仅逐字核验引用，含义仍待主人核对',maintenanceJob:j.id,organizationAttempt:a.id,classification:c.kind,subject:c.subject,time:c.time,evidence:c.basis}}));
+  await guard(j);j.nodes=nodes;j.status='prepared';j.editRevision=(j.editRevision??0)+1;j.organization={attemptId:a.id,status:'ready',review:reviewed};delete j.candidateId;delete j.reviewId;delete j.previewHash;delete j.duplicates;
+  a.status='applied';a.review=reviewed;
+  db.exec('BEGIN IMMEDIATE');try{save(j);saveAttempt(a);fault('before-organization-commit');db.exec('COMMIT');}catch(e){if(db.inTransaction)db.exec('ROLLBACK');throw e;}
+  return inspect(j.id);
+ }
  async function preview(b){
   const j=job(b.id);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');await guard(j);
   if(!Array.isArray(b.nodes)||!b.nodes.length||b.nodes.length>20)fail('maintenance_invalid');
   const nodes=b.nodes.map((n,i)=>{bounded(n.title,150);bounded(n.text,65536);if(!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(id=>!j.sourceIds.includes(id))||new Set(n.sourceIds).size!==n.sourceIds.length)fail('maintenance_invalid');
-   return {path:'experiences/'+j.id+'-'+i+'.md',title:n.title,text:n.text,topic:normalizeTopic(n.topic),sourceIds:n.sourceIds,provenance:{kind:n.sourceIds.some(id=>j.roleSourceIds?.includes(id))?'role_card':'manual_interpretation',transformation:'人工整理；只核来源完整性，事实与推断由发布人核对',maintenanceJob:j.id}};});
+   const staged=j.nodes.find(old=>old.path===n.path),same=staged?.provenance?.organizationAttempt&&['title','text','topic'].every(k=>staged[k]===n[k])&&json(staged.sourceIds)===json(n.sourceIds);
+   return {path:'experiences/'+j.id+'-'+i+'.md',title:n.title,text:n.text,topic:normalizeTopic(n.topic),sourceIds:n.sourceIds,provenance:same?staged.provenance:{kind:n.sourceIds.some(id=>j.roleSourceIds?.includes(id))?'role_card':'manual_interpretation',transformation:'人工整理；只核来源完整性，事实与推断由发布人核对',maintenanceJob:j.id,...(staged?.provenance?.organizationAttempt?{editedFromOrganization:staged.provenance.organizationAttempt}:{})}};});
   const previous=await tree.run(()=>{const p=tree.latest();return p?tree.manifest(p).nodes:[];});
   // Preserve other leaves and identity, including original provenance.
   const candidate=await tree.draft([...previous.map(({sha256,...n})=>n),...nodes],j.baseSnapshotId);
   const review=await tree.review(candidate.candidateId);await guard(j);
-  j.nodes=nodes;j.candidateId=candidate.candidateId;j.reviewId=review.reviewId;j.status='previewed';j.previewHash=hash({candidateId:j.candidateId,reviewId:j.reviewId,controlHead:j.controlHead});save(j);
-  return {...j,sources:await Promise.all(j.sourceIds.map(id=>tree.original(id))),checks:{sources:'passed',structure:'passed',meaning:'human_review_required',modelUsed:false}};
+  j.nodes=nodes;j.editRevision=(j.editRevision??0)+1;j.duplicates=duplicateCandidates(nodes,previous);j.candidateId=candidate.candidateId;j.reviewId=review.reviewId;j.status='previewed';j.previewHash=hash({candidateId:j.candidateId,reviewId:j.reviewId,controlHead:j.controlHead});save(j);
+  return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(displayOriginal),checks:{sources:'passed',structure:'passed',meaning:'human_review_required',modelUsed:false,structuredProposal:!!j.organization,duplicates:j.duplicates}};
  }
  async function publish(b){
   const j=job(b.id);if(b.confirm!==true||b.previewHash!==j.previewHash||!j.reviewId)fail('maintenance_confirmation');
@@ -130,5 +153,5 @@ export function createMaintenance(tree,db){
    note:'目录由当前可读版本生成；重建只刷新目录校验记录，不改原话、身份或发布内容。'};
  }
  function configure(b){if(typeof b.remind!=='boolean'||!Number.isInteger(b.threshold)||b.threshold<1||b.threshold>1000)fail('maintenance_invalid');const v={remind:b.remind,threshold:b.threshold,automaticModel:false};db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;}
- return Object.fromEntries(Object.entries({state,prepare,inspect,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
+ return Object.fromEntries(Object.entries({state,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
 }
