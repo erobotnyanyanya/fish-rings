@@ -32,6 +32,10 @@ export function apply(ctx,config){
   const created=config.resumeSessionId?await invoke('/api/ordinary/open',{sessionId:config.resumeSessionId}):await invoke('/api/ordinary/start',{workspace:'example'});
   if(config.resumeSessionId)assert.equal((await invoke('/api/ordinary/state')).recent.length,before,'opening must not send');
   const agent=ctx.agents.get(created.sessionId);
+  if(config.checkAgency&&!config.resumeSessionId){
+   await invoke('/api/agency/mood',{workspace:'example',channel:created.sessionId,operationId:randomUUID(),kind:'curiosity',confidence:'low',note:'SYNTHETIC-P012-STATE',sourceIds:[]});
+   await invoke('/api/agency/offer',{workspace:'example',channel:created.sessionId,operationId:randomUUID(),kind:'interest',title:'SYNTHETIC-P012-INTEREST',note:'合成摄影话题，未执行任何外部动作。',sourceIds:[],dueAt:Date.now()+3600000});
+  }
   const workspace=ctx.workspaceRegistry.list().find(w=>w.sessionIds.includes(created.sessionId));
   assert.ok(workspace,'recorder session must already belong to a DSH workspace before opening the composer');
   const preset=ctx.agentPresets.presetForSession(agent.session);
@@ -53,6 +57,7 @@ export function apply(ctx,config){
   const {receiveDsh}=await import(pathToFileURL(join(config.packageRoot,'integrations/dsh/client.mjs')));
   const isolated=await receiveDsh(null,{parts:[{id:'synthetic-persona',slot:'section',order:1,text:'Synthetic isolated identity'}],conversation:[{role:'user',content:'Synthetic current input'}]});
   assert.equal(isolated.checks.toolsEmpty,true);assert.equal(isolated.isolation.unexpectedIoAttempts,0);
+  if(config.checkAgency){assert.ok(receipts.every(r=>r.companionState?.agency.mood==='好奇'));assert.ok(receipts.every(r=>r.companionState.agency.goals.some(g=>g.title==='SYNTHETIC-P012-INTEREST')));}
   finish({result:'passed',presets:presets.map(p=>({id:p.id,broken:p.broken??null})),nativeSessionCreated:true,nativeSessionReused:!config.resumeSessionId,resumed:!!config.resumeSessionId,legacyMembershipRepaired:!!config.legacySessionId,sessionId:created.sessionId,workspaceId:workspace.id,workspaceTitle:workspace.title,selectedPreset:preset,memoryCounts:receipts.map(r=>r.memories.length),personaBlocks:receipts.map(r=>r.parts.filter(p=>p.category==='identity').length),isolatedWorker:true,modelCalls:0,qq:false});
  }
 }

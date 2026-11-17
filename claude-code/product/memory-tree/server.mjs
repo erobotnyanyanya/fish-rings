@@ -1,4 +1,5 @@
 import {createCompanionWork} from './companion-work.mjs';
+import {createAgency} from './companion-agency.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -20,6 +21,7 @@ const messages={base_changed:'已发布版本已更新，请刷新后重新保�
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
 Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
 messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览确认；普通记忆编辑不会悄悄改变身份。';
+Object.assign(messages,{agency_invalid:'请检查心情、时间和主动安排的填写范围。',agency_stale:'设置或依据已变化，请刷新后重新准备。',agency_conflict:'同次操作内容已改变，请刷新后再试。',agency_missing:'没有找到这项安排，请刷新。',agency_closed:'伙伴状态正在关闭，请稍后重新打开。'});
 Object.assign(messages,{dsh_not_ready:'DSH 组件还没准备好，请双击“打开鱼的年轮”完成准备。',dsh_timeout:'这次组装时间过长，请重试；已保存的记录仍保留。'});
 Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已改变；这份旧输入不能继续使用，请重新组装。',offline_invalid:'请检查会话、输入长度和示例选项。',offline_session_missing:'这份会话不存在，请新建一个离线会话。',offline_session_stale:'这份会话已有新一轮，请刷新会话后重试。',offline_operation_conflict:'同次重试的内容已变化，请重新组装。',offline_no_previous_turn:'还没有上一轮；先留空“模拟上一轮助手回复”。',offline_missing:'未找到这次离线记录。',offline_hook_conflict:'发现重复注册的注入位置，已停止本轮。'});
 function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
@@ -43,7 +45,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
- const cognitionLink=linkFactory(db,root),cognition=createCognition(tree,db,{link:cognitionLink,companion:()=>work.context()});let exampleCognition;
+ const agency=createAgency(tree,db);let exampleAgency;
+ async function companionContext(workspace,c='local'){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view};}
+ const cognitionLink=linkFactory(db,root),cognition=createCognition(tree,db,{link:cognitionLink,companion:c=>companionContext('own',c),agency});let exampleCognition;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
   if(b.workspace!=='example')throw Error('offline_invalid');
@@ -54,7 +58,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function dshFor(b){await offlineFor(b);return b.workspace==='example'?(exampleDsh??=createOfflineRecorder(example.tree,example.db,{engine:'dsh',receive:receiveDsh})):dsh;}
  async function maintenanceFor(b){await offlineFor(b);return b.workspace==='example'?(exampleMaintenance??=createMaintenance(example.tree,example.db)):maintenance;}
  async function workFor(b){await offlineFor(b);return b.workspace==='example'?(exampleWork??=createCompanionWork(example.tree,example.db,exampleMaintenance??=createMaintenance(example.tree,example.db))):work;}
- async function cognitionFor(b){await workFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:()=>exampleWork.context()})):cognition;}
+ async function agencyFor(b){await offlineFor(b);return b.workspace==='example'?(exampleAgency??=createAgency(example.tree,example.db)):agency;}
+ async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
+ async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
@@ -63,6 +69,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const maintenancePage=readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8').replaceAll('__TOKEN__',token);
  const talkPage=readFileSync(join(import.meta.dirname,'talk.html'),'utf8').replaceAll('__TOKEN__',token);
  const companionPage=readFileSync(join(import.meta.dirname,'companion.html'),'utf8').replaceAll('__TOKEN__',token);
+ const agencyPage=readFileSync(join(import.meta.dirname,'agency.html'),'utf8').replaceAll('__TOKEN__',token);
  const ordinaryPage=readFileSync(join(import.meta.dirname,'ordinary.html'),'utf8').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
@@ -80,9 +87,19 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
    const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect'})[route];
-   if(!method)throw Error('invalid_input');return ordinary[method](b);
+   if(!method)throw Error('invalid_input');
+   if(method==='inspect'){
+    const r=ordinary.inspect(b);try{if(r.snapshotId)await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead);if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
+   }return ordinary[method](b);
   }
   switch(route){
+   case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
+   case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
+   case '/api/agency/settings':return (await agencyFor(b)).configure(b);
+   case '/api/agency/mood':return (await agencyFor(b)).record(b);
+   case '/api/agency/offer':return (await agencyFor(b)).offer(b);
+   case '/api/agency/prepare':return (await agencyFor(b)).prepare(b.id,b.channel??'local');
+   case '/api/agency/change':return (await agencyFor(b)).change(b);
    case '/api/work/state':return (await workFor(b)).state();
    case '/api/work/settings':return (await workFor(b)).configure(b);
    case '/api/work/enqueue':return (await workFor(b)).enqueue(b);
@@ -173,6 +190,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(req.method==='GET'&&req.url==='/dsh')return send(200,dshPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/manage')return send(200,maintenancePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/companion')return send(200,companionPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/agency')return send(200,agencyPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/agency-ui.js')return send(200,readFileSync(join(import.meta.dirname,'agency-ui.js'),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/agency.css')return send(200,readFileSync(join(import.meta.dirname,'agency.css'),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
@@ -198,15 +218,17 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  server.requestTimeout=15000;server.headersTimeout=10000;
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
- const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});},1000);ticker.unref();
- function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await example?.close();db.close();await tree.close();})();}
- const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
+ const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});},1000);ticker.unref();
+ function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
+ const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
   setOrdinary(service){ordinary=service;},
+  companionContext,
+  validateCompanion,
   async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true});return material;},
   async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
   page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
  };
 }

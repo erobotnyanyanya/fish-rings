@@ -14,6 +14,22 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('ordinary wire includes scoped mood and plans once; source and policy changes block stale state without switching provider',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,a=await o.start({workspace:'example'}),agent=ctx.agents.get(a.sessionId);
+  await plugin.app.invoke('/api/agency/mood',{workspace:'example',channel:a.sessionId,operationId:randomUUID(),kind:'curiosity',note:'SYNTHETIC-CURIOUS-STATE',sourceIds:[],confidence:'low'});
+  await send(agent,'海边拍照');const first=latest(o);assert.equal(first.status,'recorded');assert.equal(first.companionState.agency.mood,'好奇');assert.equal(first.checks.memoryBlocks,1);assert.equal(first.parts.filter(p=>p.category==='identity').length,1);
+  assert.equal(first.wire.messages.filter(m=>m.content.some(b=>b.text?.includes('SYNTHETIC-CURIOUS-STATE'))).length,1);
+  const b=await o.start({workspace:'example'});await send(ctx.agents.get(b.sessionId),'海边拍照');assert.equal(latest(o).companionState.agency.mood,'平静');
+  const hook=ctx.on('agent/request',async(p,next)=>{const s=await plugin.app.invoke('/api/agency/state',{workspace:'example'});await plugin.app.invoke('/api/agency/settings',{workspace:'example',...s.settings,expectedRevision:s.settings.revision,paused:true});return next();});
+  await send(agent,'火星矿石');hook();assert.equal(latest(o).status,'blocked');assert.equal(latest(o).error,'agency_stale');
+  await send(agent,'火星矿石');assert.equal(latest(o).status,'recorded');assert.equal(latest(o).companionState.agency.paused,true);assert.equal(latest(o).memories.length,0);
+  const oldUi=await plugin.app.invoke('/api/ordinary/inspect',{id:first.id});assert.equal(oldUi.contentUnavailable,true);assert.equal(oldUi.wire,undefined);assert.equal(o.inspect({id:first.id}).wireSha256,first.wireSha256,'private original receipt retained');
+  writeFileSync(join(dataHome,'P012-AGENCY-WIRE.json'),JSON.stringify({first,last:latest(o)},null,2));
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 test('recorder sessions have a workspace before handoff; opening repairs membership only for owned sessions; failed attachment cleans up',async()=>{
  const ctx=await testHost(),dataHome=data(),members=new Set(),paths=[];let fail=false,o;
  class Workspaces extends Service{

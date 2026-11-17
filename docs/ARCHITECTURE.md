@@ -15,3 +15,5 @@ DSH 隔离接头分别组装身份、记忆和当前对话，使用真实 DSH �
 公开接口参考及未验证边界见 [DSH 离线约定](../claude-code/product/memory-tree/DSH-OFFLINE-CONTRACT.md)。没有拷入第三方插件源码。
 
 本轮新增手动整理任务、基础 doctor、目录校验与对话窗口管理，均为产品层功能，不修改底座。详细完成范围与缺项见 [架构对照](ARCHITECTURE-GAPS-P0-07.md)。
+
+当前功能状态以 [P0-12 实施表](ARCHITECTURE-GAPS-P0-12.md)为准。伙伴状态和主动安排是产品 SQLite 投影；按对话隔离并绑定来源、控制与动作版本，统一进入 DSH 的单一当轮上下文，不另加一张人设。

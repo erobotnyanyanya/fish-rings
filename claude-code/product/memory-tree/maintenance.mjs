@@ -7,6 +7,7 @@ const fail=code=>{throw Error(code);};
 const bounded=(v,n)=>{if(typeof v!=='string'||!v.trim()||v.length>n)fail('maintenance_invalid');return v;};
 const COMMANDS={
  '/init':{label:'初始身份',url:'/init'},'/memory':{label:'记忆总览',url:'/'},
+ '/mood':{label:'心情与主动安排',url:'/agency'},'/initiative':{label:'主动安排',url:'/agency'},
  '/palace':{label:'关联地图',url:'/#map'},'/memfs':{label:'记忆目录',tab:'files'},
  '/doctor':{label:'检查记忆',tab:'doctor'},'/sleep':{label:'整理经历',tab:'organize'},
  '/dream':{label:'整理经历（本地摘录，模型尚未接通）',tab:'organize',mode:'excerpt'},
@@ -63,7 +64,7 @@ export function createMaintenance(tree,db){
    {name:'整理与体检',status:'本地可用',detail:'摘录 / 人工理解；语义深检查尚未接模型'},
    {name:'DSH 记忆插件',status:'本地集成已验证',detail:'原生侧栏与宿主通信；ENGCORE 桌面组合待核'},
    {name:'后台整理与反思准备',status:'本地可用',detail:'指定原话、持久队列、失败恢复、人工核对；后台模型反思未接入'},
-   {name:'伙伴表达与主动关心',status:'可控偏好与草稿',detail:'临时表达偏好和兴趣可调整；近况草稿不发送。情绪学习、探索、语音、QQ 未接入'}]};}
+   {name:'心情与主动安排',status:'状态与本地草稿可用',detail:'按对话保存心情与依据；活泼主动、约定/兴趣/探索提议、安静时段与预算。真实模型判断、联网探索、语音、QQ 待接入'}]};}
  async function prepare(b){
   const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
   const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});

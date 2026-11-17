@@ -10,7 +10,7 @@ const text=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)fail('cognition
 const activeStates=['queued','understand','retrieve','respond'];
 const meta=j=>({id:j.id,sessionId:j.sessionId,status:j.status,createdAt:j.createdAt,mode:j.mode,stage:j.stage,error:j.error??null,revision:j.revision??0});
 
-export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoModel,companion}={}){
+export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoModel,companion,agency}={}){
  db.exec('CREATE TABLE IF NOT EXISTS cognition_sessions(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cognition_jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cognition_attempts(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
  db.exec("CREATE INDEX IF NOT EXISTS cognition_operation ON cognition_jobs(json_extract(data,'$.operationId')); CREATE INDEX IF NOT EXISTS cognition_session ON cognition_jobs(json_extract(data,'$.sessionId')); CREATE INDEX IF NOT EXISTS cognition_attempt_job ON cognition_attempts(json_extract(data,'$.jobId'));");
  const read=(table,id)=>{const row=db.prepare('SELECT data FROM '+table+' WHERE id=?').get(id);if(!row)fail('cognition_missing');return JSON.parse(row.data);};
@@ -23,10 +23,10 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
  // dispatched calls on startup. Received output is separately durable.
  db.prepare("UPDATE cognition_attempts SET data=json_set(data,'$.status','unknown','$.recoveredAt',?) WHERE json_extract(data,'$.status')='dispatched'").run(now());
  db.exec("UPDATE cognition_jobs SET data=json_set(data,'$.status','interrupted','$.error','process_interrupted') WHERE json_extract(data,'$.status') IN ('queued','understand','retrieve','respond')");
- async function guard(j){await tree.validateRequest(j.snapshotId,j.controlHead);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');if(companion&&j.material.companionState?.revision!==(await companion()).revision)fail('request_stale');}
+ async function guard(j,{historical=false}={}){await tree.validateRequest(j.snapshotId,j.controlHead);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');if(companion&&j.material.companionState?.revision!==(await companion(j.sessionId)).revision)fail('request_stale');if(agency&&j.material.companionState?.agency)await agency.validate(j.material.companionState.agency,{current:!historical&&!agency.applied('cognition:'+j.id)});}
  async function publication(j){if(!j.preview)return null;return tree.run(()=>{const p=tree.db.prepare("SELECT snapshot_id,generation,commit_sha FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(j.preview.candidateId);return p?{snapshotId:p.snapshot_id,generation:p.generation,commit:p.commit_sha}:null;});}
  function receipt(j){return { ...meta(j),attempts:attempts(j.id).map(a=>({id:a.id,stage:a.stage,status:a.status,createdAt:a.createdAt,finishedAt:a.finishedAt,route:a.route,usage:a.usage??null,simulated:a.simulated??false,resolvedRoute:a.resolvedRoute??null,error:a.error??null,inputSha256:a.inputSha256,requestSha256:a.requestSha256})),cost:'费用未换算；未返回用量时显示未知，不按零计。'};}
- async function inspect(id){const j=job(id),r=receipt(j),p=await publication(j);try{await guard(j);}catch{return {...r,contentUnavailable:true,publication:p,notice:'记忆或来源已变化，旧回答与输入不再显示；调用回执和原始证据仍保留。'};}
+ async function inspect(id){const j=job(id),r=receipt(j),p=await publication(j);try{await guard(j,{historical:true});}catch{return {...r,contentUnavailable:true,publication:p,notice:'记忆或来源已变化，旧回答与输入不再显示；调用回执和原始证据仍保留。'};}
   return {...j,...r,publication:p,inputs:attempts(id).map(a=>({id:a.id,stage:a.stage,messages:a.messages??[],wire:a.wire,checks:a.checks,parts:a.parts}))};
  }
  async function stageCall(j,stage,signal){
@@ -69,6 +69,11 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
    }
    await guard(j);j.memories=memories;j.retrieval={queries:retrieval,method:'model keywords + related-lexical-v1; max 4 separate memories / 12000 characters',notFoundIsNotAbsent:true};save(j);
    j.status='respond';j.stage='respond';save(j);j.result=await stageCall(j,'respond',signal);await guard(j);signal.throwIfAborted();
+   if(agency&&(j.result.appraisal||j.result.initiative)){
+    const refs=[...new Set([...(j.result.appraisal?.sourceRefs??[]),...(j.result.initiative?.sourceRefs??[])])];
+    const sourceIds=[...new Set(refs.flatMap(ref=>ref==='U0'?[j.sourceId]:j.memories.find(m=>m.ref===ref).sourceIds))];
+    j.agencyEffects=await agency.acceptModel({channel:j.sessionId,operationId:'cognition:'+j.id,sourceIds,appraisal:j.result.appraisal,initiative:j.result.initiative,simulated:j.mode==='demo'},{signal});
+   }
    j.status='completed';j.stage='done';j.finishedAt=now();j.error=null;save(j);
   }catch(e){j=job(id);j.status=signal.aborted?'cancelled':'failed';j.error=['request_stale','model_output_invalid','model_unknown_source','cognition_budget','cognition_retry_limit','link_route_changed','link_route_missing','link_unavailable','model_timeout','model_failed','incomplete_output','cognition_assembly'].includes(e.message)?e.message:signal.aborted?'call_cancelled':'call_failed';save(j);}
  }
@@ -79,24 +84,24 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
   if(running.size)fail('cognition_busy');
   if(session.seq!==b.expectedSeq)fail('cognition_session_stale');
   const material=await tree.requestMaterial('');if(material.status!=='ready')fail('cognition_identity_required');
-  if(companion)material.companionState=await companion();
+  if(companion)material.companionState=await companion(session.id);
   const route=b.mode==='demo'?{provider:'local-rehearsal',model:'deterministic-fixture'}:link?.state().route;if(!route)fail('link_route_missing');
   const history=[];
-  for(const prev of rows('cognition_jobs',"json_extract(data,'$.sessionId')=?",[session.id],5).reverse()){if(prev.status!=='completed')continue;try{await guard(prev);history.push({role:'user',content:prev.input},{role:'assistant',content:prev.result.reply,modelSource:prev.route});}catch{/* Never replay a stale assistant answer as evidence. */}}
+  for(const prev of rows('cognition_jobs',"json_extract(data,'$.sessionId')=?",[session.id],5).reverse()){if(prev.status!=='completed')continue;try{await guard(prev,{historical:true});history.push({role:'user',content:prev.input},{role:'assistant',content:prev.result.reply,modelSource:prev.route});}catch{/* Never replay a stale assistant answer as evidence. */}}
   const source=await tree.appendOriginal(input,'cognition-'+b.operationId);
   const j={id:randomUUID(),operationId:b.operationId,signature:sig,sessionId:session.id,input,mode:b.mode,route,sourceId:source.eventId,createdAt:now(),status:'queued',stage:'understand',snapshotId:material.snapshotId,controlHead:material.controlHead,material,history,historyWindow:{retainedTurns:history.length/2,omittedTurns:session.seq-history.length/2}};
   db.transaction(()=>{save(j);session.seq++;put('cognition_sessions',session);})();launch(j);return meta(j);
  }
  async function preview(b){
-  const j=job(b.id);if(j.status!=='completed'||!j.result?.candidate)fail('cognition_no_candidate');if(await publication(j))fail('cognition_published');await guard(j);
+  const j=job(b.id);if(j.status!=='completed'||!j.result?.candidate)fail('cognition_no_candidate');if(await publication(j))fail('cognition_published');await guard(j,{historical:true});
   const c=j.result.candidate,sourceIds=[...new Set(c.sourceRefs.flatMap(ref=>ref==='U0'?[j.sourceId]:j.memories.find(m=>m.ref===ref).sourceIds))];
   const node={path:'conversations/'+j.id+'.md',title:text(b.title??c.title,100),topic:normalizeTopic(b.topic??c.topic),text:(c.kind==='inference'?'待核对的理解：\n':'用户本轮表达（经人工核对）：\n')+text(b.text??c.text,1500),sourceIds,provenance:{kind:'model_candidate',transformation:c.kind,model:j.route,jobId:j.id,simulated:j.mode==='demo'}};
-  const draft=await tree.draftEntry(node,j.snapshotId),review=await tree.review(draft.candidateId);await guard(j);
+  const draft=await tree.draftEntry(node,j.snapshotId),review=await tree.review(draft.candidateId);await guard(j,{historical:true});
   const p={candidateId:draft.candidateId,reviewId:review.reviewId,expectedGeneration:j.material.generation,node};p.hash=hash(p);j.preview=p;save(j);return {...p,sources:await Promise.all(sourceIds.map(id=>tree.original(id)))};
  }
  async function publish(b){
   const j=job(b.id);if(b.confirm!==true||!j.preview||b.previewHash!==j.preview.hash)fail('cognition_confirmation');
-  const existing=await publication(j);if(existing)return {publication:existing,repeated:true};await guard(j);
+  const existing=await publication(j);if(existing)return {publication:existing,repeated:true};await guard(j,{historical:true});
   const p=await tree.publish(j.preview.reviewId,j.preview.expectedGeneration);j.published=p;save(j);return {publication:p,repeated:false};
  }
  return {start,inspect,preview,publish,

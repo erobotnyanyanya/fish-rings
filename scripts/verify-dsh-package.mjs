@@ -32,6 +32,8 @@ let plugin;
 try{
  plugin=ctx.plugin(pluginModule,{dataHome});await plugin;
  const {html}=await rpc('page',{path:'/'});assert.match(html,/记忆树/);
+ const agencyPage=await rpc('page',{path:'/agency'});assert.match(agencyPage.html,/心情与主动安排/);assert.match(agencyPage.html,/活泼主动/);assert.ok(!/<script[^>]+src=/.test(agencyPage.html));
+ new vm.Script([...agencyPage.html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map(x=>x[1]).join('\n')); // Parse only, not a browser/UI execution.
  const state=await invoke('/api/talk/state',{workspace:'example'});assert.equal(state.link.integration,'dsh-native');
  const session=await invoke('/api/talk/session',{workspace:'example'});
  const job=await invoke('/api/talk/start',{workspace:'example',sessionId:session.id,expectedSeq:0,mode:'demo',input:'海边拍照的计划还记得吗？',operationId:randomUUID()});
@@ -40,8 +42,10 @@ try{
  assert.equal(result.status,'completed',JSON.stringify(result));assert.equal(result.attempts.length,2);assert.ok(result.attempts.every(a=>a.simulated));
  assert.ok(result.memories.length>0);
  const ordinary=await invoke('/api/ordinary/start',{workspace:'example'}),agent=ctx.agents.get(ordinary.sessionId),ordinaryReceipts=[];
+ await invoke('/api/agency/mood',{workspace:'example',channel:ordinary.sessionId,kind:'curiosity',note:'SYNTHETIC-PACKAGE-AGENCY',confidence:'low',sourceIds:[],operationId:randomUUID()});
  for(const text of ['海边拍照的计划还记得吗？','无关合成话题：火星矿石玉米酥']){agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}),'next-turn',true);await agent.whenIdle();const state=await invoke('/api/ordinary/state');ordinaryReceipts.push(await invoke('/api/ordinary/inspect',{id:state.recent[0].id}));}
  assert.ok(ordinaryReceipts.every(r=>r.status==='recorded'));assert.ok(ordinaryReceipts[0].memories.length>0);assert.equal(ordinaryReceipts[1].memories.length,0);assert.equal(ordinaryReceipts[1].retired,1);assert.ok(ordinaryReceipts.every(r=>r.checks.currentDialogueOnce&&r.checks.memoryBlocks===1));
+ assert.ok(ordinaryReceipts.every(r=>r.companionState.agency.mood==='好奇'&&r.companionState.agency.style==='lively'));assert.equal((await invoke('/api/agency/state',{workspace:'own',channel:ordinary.sessionId})).view.basis.length,0);
  mkdirSync(dataHome,{recursive:true});writeFileSync(join(dataHome,'ORDINARY-PACKAGE-REPLAY.json'),JSON.stringify(ordinaryReceipts,null,2),{flag:'wx'});
  const registrations=[];vm.runInNewContext(readFileSync(join(root,'integrations/dsh-plugin/client.cjs'),'utf8'),{window:{__ModuleLoader__:{load:r=>registrations.push(r)}}});
  assert.equal(registrations.length,1);assert.equal(registrations[0].id,'dsh-fish-rings');
@@ -49,10 +53,11 @@ try{
  await plugin.dispose();plugin=null;
  const withdrawn=await handler.fetch(new Request('http://localhost/api/fish-rings/page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/page',payload:{path:'/'}})}),ctx.connection.browserPeer);assert.equal(withdrawn.status,404);
  plugin=ctx.plugin(pluginModule,{dataHome});await plugin;const restored=await invoke('/api/talk/state',{workspace:'example'});assert.ok(restored.jobs.some(j=>j.id===job.id));
+ assert.equal((await invoke('/api/agency/state',{workspace:'example',channel:ordinary.sessionId})).view.mood,'好奇');
  const before=(await invoke('/api/ordinary/state')).recent.length;await invoke('/api/ordinary/open',{sessionId:ordinary.sessionId});assert.equal((await invoke('/api/ordinary/state')).recent.length,before);
  const resumed=ctx.agents.get(ordinary.sessionId);resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'火星矿石玉米酥继续'}]}),'next-turn',true);await resumed.whenIdle();const resumedState=await invoke('/api/ordinary/state'),resumedReceipt=await invoke('/api/ordinary/inspect',{id:resumedState.recent[0].id});assert.equal(resumedReceipt.status,'recorded');assert.equal(resumedReceipt.wire.messages.filter(m=>m.source?.kind==='user').length,3);assert.equal(resumedReceipt.memories.length,0);
  writeFileSync(join(dataHome,'ORDINARY-PACKAGE-RESUME.json'),JSON.stringify(resumedReceipt,null,2),{flag:'wx'});
  await plugin.dispose();plugin=null;
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,desktopUi:'not_run',actualProvider:'not_run'};
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}
