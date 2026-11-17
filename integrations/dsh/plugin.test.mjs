@@ -29,16 +29,20 @@ test('native plugin uses real DSH RPC, owner-only panel, no listener, durable da
  class Adapter extends Llm.LlmAdapter{async listModels(){return[{provider:'p',id:'m',name:'test-model'}];}async *stream(){calls++;yield {type:'text-delta',text:'{}'};yield {type:'finish',reason:{kind:'stop'}};}}
  ctx.llm.registerAdapter(['p'],new Adapter());
  const trace=[],handler=ctx.connection.createSharedFetchHandler('/api');
+ // Model the host-owned Gateway reservation that the old miniature host missed.
+ const gateway=ctx.connection.rpc.intercept('/api',e=>e==='host/ping',async()=>({ok:true,value:'host-alive'}));
+ async function hostPing(){const r=await handler.fetch(new Request('http://localhost/api/host/ping',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'host/ping',payload:{}})}),ctx.connection.browserPeer);assert.equal((await r.json()).result.value,'host-alive');}
  async function rpc(endpoint,payload,peer=ctx.connection.browserPeer){
   const r=await handler.fetch(new Request('http://localhost/api/fish-rings/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/'+endpoint,payload})}),peer);
   const text=await r.text();let body;try{body=JSON.parse(text);}catch{body={text};}return {status:r.status,body};
  }
  try{
   plugin=await activate(ctx,{dataHome});assert.equal(plugin.app.origin,null);assert.equal(plugin.bridge.origin,null);
+  await hostPing();
   const page=await rpc('page',{path:'/'});assert.equal(page.status,200);assert.equal(page.body.result.ok,true);
   const html=page.body.result.value.html;assert.ok(html.includes('记忆树'));assert.ok(!/<script[^>]+src=/.test(html));assert.ok(!/<link[^>]+href=/.test(html));
   const scripts=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];for(const [i,s]of scripts.entries())new vm.Script(s[1],{filename:'panel-script-'+i+'.js'});
-  const deny=await rpc('page',{path:'/'},{...ctx.connection.browserPeer,principal:{kind:'guest'}});assert.equal(deny.body.result.ok,false);
+  const deny=await rpc('page',{path:'/'},{...ctx.connection.browserPeer,principal:{kind:'guest'}});assert.equal(deny.status,403);
   const invoke=(path,body={})=>rpc('invoke',{path:'/api/'+path,body});
   const own=await invoke('visual/state');assert.equal(own.body.result.value.status,'empty');
   const fixture=await invoke('visual/state',{workspace:'example'});assert.equal(fixture.body.result.value.items.length,3);
@@ -49,9 +53,29 @@ test('native plugin uses real DSH RPC, owner-only panel, no listener, durable da
   trace.push({pageScriptCount:scripts.length,denied:deny.body.result,own:own.body.result,fixtureCount:3,calls});
   await plugin.close();plugin=null;
   const withdrawn=await rpc('page',{path:'/'});assert.equal(withdrawn.status,404);
+  await hostPing();
   assert.ok(existsSync(join(dataHome,'owner','archive.sqlite')));
   plugin=await activate(ctx,{dataHome});
   const reopened=await invoke('talk/state');assert.equal(reopened.body.result.value.link.route.model,'m');
   writeFileSync(join(dataHome,'NATIVE-PLUGIN-RESULTS.json'),JSON.stringify(trace,null,2));
- }finally{await plugin?.close();await ctx.fiber.dispose();}
+ }finally{await plugin?.close();await gateway();await ctx.fiber.dispose();}
+});
+
+test('panel routes validate envelopes and roll back a partial registration without removing host routes',async()=>{
+ const {registerPanelRoutes}=await import('./panel-routes.mjs');const ctx=await testHost(),handler=ctx.connection.createSharedFetchHandler('/api');let calls=0;
+ const dispose=registerPanelRoutes(ctx,async()=>{calls++;return {ok:true,value:'ok'};});
+ const invoke=(text,headers={'Content-Type':'application/json'},peer=ctx.connection.browserPeer)=>handler.fetch(new Request('http://localhost/api/fish-rings/page',{method:'POST',headers,body:text}),peer);
+ try{
+  assert.equal((await invoke('{')).status,400);
+  assert.equal((await invoke('{}',{'Content-Type':'text/plain'})).status,415);
+  assert.equal((await invoke('x'.repeat(1000001))).status,413);
+  assert.equal((await invoke(JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/invoke',payload:{}}))).status,400);
+  const valid=JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/page',payload:{}});
+  assert.equal((await invoke(valid,undefined,{...ctx.connection.browserPeer,principal:{kind:'guest'}})).status,403);assert.equal(calls,0);
+  assert.equal((await invoke(valid)).status,200);assert.equal(calls,1);
+  await dispose();const occupied=ctx.connection.fetch.register({path:'/api/fish-rings/invoke',methods:['POST'],requestBody:'buffered',fetch:async()=>new Response('existing')});
+  assert.throws(()=>registerPanelRoutes(ctx,async()=>({ok:true,value:null})),/already registered/);
+  assert.equal((await invoke(valid)).status,404);
+  assert.equal(await (await handler.fetch(new Request('http://localhost/api/fish-rings/invoke',{method:'POST'}),ctx.connection.browserPeer)).text(),'existing');await occupied();
+ }finally{await dispose();await ctx.fiber.dispose();}
 });

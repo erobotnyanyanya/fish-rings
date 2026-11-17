@@ -5,6 +5,7 @@ import {startWorkbench} from '../../claude-code/product/memory-tree/server.mjs';
 import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 import {embeddedPage} from './page.mjs';
 import {attachOrdinary} from '../dsh/ordinary.mjs';
+import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 
 export const name='fish-rings';
 export const inject=['connection','llm','agents','sessionProjections'];
@@ -33,9 +34,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  try{
   app=await startWorkbench({root:join(dataHome,'owner'),dataHome,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
   ordinary=await attachOrdinary(ctx,app,{dataHome});app.setOrdinary(ordinary);
-  dispose=ctx.connection.rpc.intercept('/api',endpoint=>endpoint.startsWith('fish-rings/'),async(endpoint,payload,signal,peer)=>{
-   endpoint=endpoint.slice('fish-rings/'.length);
-   if(closed||peer?.principal?.kind!=='owner')return {ok:false,error:{code:'fish-rings/denied',message:'仅资料主人可打开记忆插件。',details:{}}};
+  dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
+   if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
    try{
     signal.throwIfAborted();
     if(JSON.stringify(payload??{}).length>1000000)throw Error('input_limit');

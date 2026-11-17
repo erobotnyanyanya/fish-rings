@@ -22,6 +22,7 @@ const persistence=await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-sessi
 await ctx.plugin(persistence,{root:join(dataHome,'session-store'),compression:'none'});
 const {createUserMessage}=await import(pathToFileURL(req.resolve('@deepseek-ai/dsh-llm')).href);
 const handler=ctx.connection.createSharedFetchHandler('/api');
+ctx.connection.rpc.intercept('/api',endpoint=>endpoint==='host/ping',async()=>({ok:true,value:'host-alive'}));
 async function rpc(endpoint,payload){
  const response=await handler.fetch(new Request('http://localhost/api/fish-rings/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/'+endpoint,payload})}),ctx.connection.browserPeer);
  assert.equal(response.status,200);const envelope=await response.json();assert.equal(envelope.result.ok,true,JSON.stringify(envelope));return envelope.result.value;

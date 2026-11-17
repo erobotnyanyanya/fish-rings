@@ -10,7 +10,7 @@
 | npm run test:core | 原底座自测，合成现场在 claude-code/runs/selftest |
 | npm run test:runner | 原运行器校准、输入/封存、中断和断言测试 |
 | npm run test:product | 74 项：P0-09 的 73 项，加 50 条以上相关结果分页；临时偏好回归同时核对页面状态与实际上下文 |
-| npm run test:dsh | 13 项：原 8 项，加普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复 |
+| npm run test:dsh | 14 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、拒绝畸形信封与部分注册回滚 |
 | npm run test:candidates | 共同候选诊断，显式不写 latest 指针；不是正式验收 |
 | npm run demo / npm run demo:boundary | 正常五步与边界演示分开，各用新合成库 |
 | npm run package:dsh | 新建 runs/dsh-package-* 插件目录，带逐文件 PACKAGE-MANIFEST |
@@ -39,5 +39,6 @@ P0-11 不改内核、共同输入、运行器或旧断言，重点重跑产品�
 - 版本不符或 SQLite 无法加载：核对 Node 和架构，按锁文件重装；不要复制其他运行时的 node_modules。
 - 底座哈希不符：保留输出并停止，不通过改基准哈希绕过。
 - 插件未出现：先检查 DSH 实际版本及宿主入口；桌面安装路径未经本机模块测试证明。
+- 浏览器显示 ERR_CONNECTION_REFUSED：先检查服务进程与端口监听；它与浏览器工具的 origin 授权拒绝是两类错误。后台模块测试不能证明完整 profile 可正常加载；必须检查完整启动日志中插件激活结果。
 - 中断任务：旧记录保留，在页面核对后手动重试；来源或发布版本改变时重新准备候选。
 - 测试失败：保存输出和对应本机 runs 路径，不直接上传原始现场。
