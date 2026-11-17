@@ -23,9 +23,10 @@ function render(){
   }$('intents').append(row);
  }if(!state.intents.length){$('intents').append(el('p','还没有挂念的事。可以记下一项约定或兴趣，模型之后提出的想法也会留在这里。'));}
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
- renderContinuity();renderInterests();renderEvaluations();
+ renderContinuity();renderInterests();renderEvaluations();renderActivities();
 }
 async function refresh(reset=false){state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
+ $('localActivities').checked=p.localActivities===true;
  $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}
  }}
@@ -34,7 +35,7 @@ $('refresh').onclick=()=>act(()=>refresh(true));
 $('channel').onchange=()=>act(async()=>{channel=$('channel').value;$('detail').classList.add('hidden');await refresh(true);});
 for(const w of ['own','example'])$(w).onclick=()=>act(async()=>{workspace=w;channel='local';$('detail').classList.add('hidden');await refresh(true);});
 $('pause').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,paused:!p.paused});await refresh(true);$('status').textContent=state.settings.paused?'主动安排已暂停，旧安排保留。':'已恢复主动安排。';});
-$('savePolicy').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,style:$('style').value,dailyLimit:Number($('limit').value),cooldownMinutes:Number($('cooldown').value),quietStart:Number($('quietStart').value),quietEnd:Number($('quietEnd').value),utcOffsetMinutes:480});await refresh(true);$('status').textContent='主动节奏已保存。';});
+$('savePolicy').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,localActivities:$('localActivities').checked,style:$('style').value,dailyLimit:Number($('limit').value),cooldownMinutes:Number($('cooldown').value),quietStart:Number($('quietStart').value),quietEnd:Number($('quietEnd').value),utcOffsetMinutes:480});await refresh(true);$('status').textContent='主动节奏已保存。';});
 $('saveMoodPolicy').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,moodMode:$('moodMode').value,moodConfidence:$('moodConfidence').value,moodHalfLifeHours:Number($('moodHalfLifeHours').value)});await refresh(true);$('status').textContent='心情设置已保存，可展开下一轮输入核对。';});
 $('setMood').onclick=()=>act(async()=>{await api('agency/mood',{kind:$('moodKind').value,note:$('moodNoteInput').value||'主人调整了本次表达倾向；原因尚未确定。',confidence:'low',sourceIds:[],operationId:crypto.randomUUID()});await refresh();$('mood').classList.remove('agency-reveal');requestAnimationFrame(()=>$('mood').classList.add('agency-reveal'));$('status').textContent='已保存为手动调整，下一轮可以在实际输入中核对。';});
 $('offer').onclick=()=>act(async()=>{const dueAt=$('due').value?Date.parse($('due').value+':00+08:00'):Date.now();await api('agency/offer',{kind:$('intentKind').value,title:$('title').value,note:$('intentNote').value,sourceIds:$('source').value?[$('source').value]:[],dueAt,operationId:crypto.randomUUID()});await refresh();$('status').textContent='已经记下。它会按主动节奏准备草稿，仍不会自动发送。';});
@@ -50,4 +51,65 @@ async function evaluationDetail(id){const r=await api('evaluation/inspect',{id})
 $('createPartner').onclick=()=>act(async()=>{await api('agency/partner-create',{label:$('partnerName').value,expectedRevision:state.continuity.binding.revision,confirm:true});$('partnerName').value='';await refresh();$('status').textContent='已建立延续记录；其他聊天仍需你明确绑定。';});
 $('bindPartner').onclick=()=>act(async()=>{await api('agency/partner-bind',{partnerId:$('partner').value||null,expectedRevision:state.continuity.binding.revision,confirm:true});await refresh();$('status').textContent='聊天归属已更新，旧聊天没有自动合并。';});
 $('moreInterests').onclick=()=>act(async()=>{const p=await api('agency/interest-page',{before:state.interests.next});state.interests.items.push(...p.items);state.interests.next=p.next;renderInterests();});
+const activityWords={suggested:'有了一个小想法',running:'正在整理',completed:'探索卡已完成',failed:'这次未完成',interrupted:'上次中断，记录已保留',cancelled:'已取消'};
+const feedbackWords={helpful:'有帮助',adjust:'需要调整',not_useful:'这次没帮助'};
+const activityErrors={activity_rehearsal_failure:'按你选择的故障演练，首次整理已故意停止，输入和回执已保留。',activity_timeout:'整理超时，旧输入已保留。',activity_stale:'来源或设置已变化，请刷新后重新考虑。',activity_interest_paused:'兴趣已暂停，旧任务不会继续。',activity_closed:'上次关闭时中断，记录已保留。'};
+function activityBody(j){return {id:j.id,expectedRevision:j.revision,operationId:crypto.randomUUID()};}
+function renderActivities(){
+ $('activities').replaceChildren();
+ for(const j of state.activities.items){
+  const row=el('article');row.className='agency-entry';
+  row.append(el('h3',j.contentUnavailable?'依据或兴趣已变化的小行动':j.plan.title));
+  row.append(el('p',activityWords[j.status]));
+  if(j.contentUnavailable)row.append(el('p','旧记录保留，当前不再读取或执行其中的内容。'));
+  else{
+   row.append(el('p',j.plan.question),el('small','来自兴趣：'+j.interestTitle+' · 本地探索卡'));
+   if(j.error)row.append(el('p',activityErrors[j.error]??'整理未完成，输入和回执已保留；请查看记录。'));
+   if(j.result)row.append(el('p',j.result.completion));
+   if(j.feedback)row.append(el('p','你的反馈：'+feedbackWords[j.feedback.kind]+' · '+j.feedback.note));
+   const controls=el('div');controls.className='agency-actions';
+   const detailButton=action(j.status==='completed'?'看成果与反馈':'看计划与记录',()=>activityDetail(j.id));detailButton.dataset.activityDetail=j.id;controls.append(detailButton);
+   if(['suggested','failed','interrupted'].includes(j.status)&&j.attempts<3){
+    if(j.reason==='eligible')controls.append(action(j.status==='suggested'?'开始整理':'重试这件事',async()=>{
+     const r=await api('activity/start',{...activityBody(j),rehearsal:$('activityRehearsal').value});await refresh();
+     $('status').textContent=r.reason?(reasons[r.reason]??r.reason):'已开始本地整理。完成后可以看成果、留下反馈。';
+    }));else row.append(el('p',reasons[j.reason]??j.reason));
+   }
+   if(!['completed','cancelled'].includes(j.status))controls.append(action('取消这件事',async()=>{await api('activity/cancel',activityBody(j));await refresh();$('status').textContent='已取消，旧输入和回执保留。';}));
+   if(j.attempts>=3&&j.status==='failed')row.append(el('p','已尝试三次，不再重试。请查看记录，或取消后重新考虑方向。'));
+   row.append(controls);
+  }
+  $('activities').append(row);
+ }
+ if(!state.activities.items.length)$('activities').append(el('p','采用一个兴趣后，这里会出现可做的小事。先到下方“慢慢形成的兴趣”看看。'));
+ $('moreActivities').hidden=!state.activities.next;
+}
+async function activityDetail(id){
+ const r=await api('activity/inspect',{id}),d=$('detail');d.replaceChildren(el('h2','这件事的计划、成果与反馈'));d.classList.remove('hidden');
+ if(r.contentUnavailable)d.append(el('p','兴趣、来源或归属已变化，旧正文不再展示。'));
+ else{
+  const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
+  if(j.result){
+   d.append(el('h3','这次留下的探索卡'),el('p',j.result.question));const qs=el('ul');for(const q of j.result.nextQuestions)qs.append(el('li',q));d.append(qs,el('p',j.result.completion));
+   const sourceDetails=el('details');sourceDetails.append(el('summary','核对这张卡用到的原话'));showSources(sourceDetails,j.result.sources);d.append(sourceDetails);
+  }
+  if(j.status==='completed'&&!j.feedback){
+   d.append(el('h3','这次对继续探索有帮助吗？'));const label=el('label','你的判断');label.htmlFor='activityFeedbackKind';
+   const select=el('select');select.id='activityFeedbackKind';for(const [value,word]of Object.entries(feedbackWords)){const o=el('option',word);o.value=value;select.append(o);}
+   const noteLabel=el('label','留下反馈或下一步的调整');noteLabel.htmlFor='activityFeedbackNote';
+   const note=el('textarea');note.id='activityFeedbackNote';note.rows=3;note.maxLength=600;note.placeholder='例如：问题太大了，下次只比较侧光和逆光。';
+   const feedbackError=el('p');feedbackError.id='activityFeedbackError';feedbackError.className='feedback-error hidden';feedbackError.setAttribute('role','alert');note.setAttribute('aria-describedby',feedbackError.id);
+   note.addEventListener('input',()=>{note.removeAttribute('aria-invalid');feedbackError.textContent='';feedbackError.classList.add('hidden');});
+   d.append(label,select,noteLabel,note,feedbackError,action('保存这次反馈',async()=>{
+    if(!note.value.trim()){feedbackError.textContent='请留下一句反馈，方便下次调整。';feedbackError.classList.remove('hidden');note.setAttribute('aria-invalid','true');note.focus();$('status').textContent=feedbackError.textContent;return;}
+    await api('activity/feedback',{...activityBody(j),kind:select.value,note:note.value});await refresh();await activityDetail(j.id);$('status').textContent='反馈已保存。“需要调整”会提出一个关联的下一步，仍遵守主动节奏。';
+   }));
+  }else if(j.feedback)d.append(el('h3','这次反馈'),el('p',feedbackWords[j.feedback.kind]+'：'+j.feedback.note));
+  if(j.error)d.append(el('p',j.attempts>=3?'这件事已尝试三次，不再重试。输入和回执仍保留，可以回到“想做的事”取消后重新考虑方向。':['failed','interrupted'].includes(j.status)?'这次没有完成，输入和已收到的结果仍在。回到“想做的事”可重试；不会重复算成进步。':'输入和回执仍保留，请按当前任务状态处理。'));
+  const details=el('details');details.append(el('summary','核对执行回执与失败记录'),el('pre',JSON.stringify({attempts:r.attempts,history:r.history},null,2)));d.append(details);
+ }
+ d.append(action('收起',()=>{d.classList.add('hidden');setTimeout(()=>{const trigger=[...document.querySelectorAll('[data-activity-detail]')].find(e=>e.dataset.activityDetail===id);(trigger??$('refresh')).focus();},0);}));d.tabIndex=-1;d.focus({preventScroll:true});d.scrollIntoView({block:'start',behavior:'instant'});
+}
+$('moreActivities').onclick=()=>act(async()=>{const p=await api('activity/page',{before:state.activities.next});state.activities.items.push(...p.items);state.activities.next=p.next;renderActivities();});
+setInterval(()=>{if(!busy&&!document.hidden&&state?.activities.items.some(j=>j.status==='running'))void act(()=>refresh());},1500);
 act(()=>refresh(true));

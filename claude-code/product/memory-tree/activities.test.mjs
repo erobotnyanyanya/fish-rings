@@ -1,0 +1,170 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {createCompanionState} from '../companion-state/index.mjs';
+import {recordExploration} from '../companion-state/activities.mjs';
+
+function fixture(t, options = {}) {
+  const db = new Database(':memory:'); let now = Date.UTC(2026, 10, 17, 6);
+  const originals = new Map([['S1', {eventId: 'S1', text: '合成双方原话：想从摄影光线开始，先核对已有依据。', corrected: false}]]);
+  const sources = {head: async () => 'head', original: async id => {
+    const item = originals.get(id); if (!item || item.denied) throw Error('source_unavailable'); return item;
+  }};
+  let agency = createCompanionState({db, sources, clock: () => now, ...options});
+  t.after(async () => { await agency.close(); db.close(); });
+  return {db, originals, get agency() { return agency; }, advance: n => now += n,
+    async reopen(extra = {}) { await agency.close(); agency = createCompanionState({db, sources, clock: () => now, ...options, ...extra}); },
+    async interest(channel = 'A', operationId = 'observation-1') {
+      await agency.acceptModel({channel, operationId, sourceIds: ['S1'], simulated: true,
+        interestUpdates: [{key: 'photography', title: '观察光线', note: '有来源的好奇', signal: 'continue', confidence: 'medium'}]});
+    },
+    async adopt(channel = 'A') {
+      const item = (await agency.interestPage({channel})).items[0];
+      await agency.interestChoice({channel, key: item.key, action: 'adopt', expectedRevision: item.choice.revision});
+      return (await agency.activityPage({channel})).items[0];
+    },
+    async start(job, extra = {}) {
+      const r = await agency.activityStart({channel: 'A', id: job.id, expectedRevision: job.revision, operationId: 'start-'+job.revision, ...extra});
+      if (!r.reason) await agency.activityWait(job.id);
+      return agency.activityInspect({channel: 'A', id: job.id});
+    },
+  };
+}
+
+test('an adopted interest proposes a real local worksheet once; actual output and owner feedback reach the next context', async t => {
+  const x = fixture(t); await x.interest();
+  assert.equal((await x.agency.activityPage({channel: 'A'})).items.length, 0);
+  const job = await x.adopt(); assert.equal(job.status, 'suggested');
+  assert.equal((await x.agency.activityPage({channel: 'B'})).items.length, 0);
+  const done = await x.start(job); assert.equal(done.job.status, 'completed');
+  assert.equal(done.job.result.sources[0].text, x.originals.get('S1').text);
+  assert.equal(done.job.result.modelDispatched, false); assert.equal(done.attempts.length, 1);
+  assert.match(done.job.result.completion, /不表示学会/);
+  const fb = {channel: 'A', id: job.id, expectedRevision: done.job.revision, operationId: 'feedback-1', kind: 'helpful', note: '这张卡帮我分清原话和猜测。'};
+  await x.agency.activityFeedback(fb); await x.agency.activityFeedback(fb);
+  const view = await x.agency.context('A');
+  assert.equal(view.activities[0].feedback.note, fb.note); assert.equal(view.activities[0].skillLearned, false);
+  assert.equal((await x.agency.activityPage({channel: 'A'})).items.length, 1);
+  assert.equal((await x.agency.interestPage({channel: 'A'})).items[0].observedTurns, 1, 'completion is not a fabricated new experience');
+  await assert.rejects(x.agency.activityFeedback({...fb, note: 'different'}), /activity_conflict/);
+});
+
+test('adjustment creates one linked next step with feedback; helpful feedback alone does not create an endless task loop', async t => {
+  const x = fixture(t); await x.interest(); const first = await x.adopt(), done = await x.start(first);
+  const feedback = {channel: 'A', id: first.id, expectedRevision: done.job.revision, operationId: 'adjust', kind: 'adjust', note: '下一步先比较原话中对侧光和逆光的描述。'};
+  await x.agency.activityFeedback(feedback); await x.agency.activityFeedback(feedback);
+  const jobs = (await x.agency.activityPage({channel: 'A'})).items;
+  assert.equal(jobs.length, 2); assert.equal(jobs[0].previousId, first.id); assert.equal(jobs[0].plan.question, feedback.note);
+  const gated = await x.agency.activityStart({channel: 'A', id: jobs[0].id, expectedRevision: 0, operationId: 'next'});
+  assert.equal(gated.reason, 'cooldown');
+  x.advance(31*60000); const next = await x.start(jobs[0], {operationId: 'next-now'});
+  assert.equal(next.job.status, 'completed'); assert.equal(next.attempts[0].request.feedback.note, feedback.note);
+});
+
+test('failure keeps its input; explicit retry succeeds without spending a second task slot or duplicating the result', async t => {
+  const x = fixture(t); await x.interest(); const job = await x.adopt();
+  const failed = await x.start(job, {rehearsal: 'fail_once'});
+  assert.equal(failed.job.status, 'failed'); assert.equal(failed.attempts[0].error, 'activity_rehearsal_failure');
+  const done = await x.start(failed.job); assert.equal(done.job.status, 'completed'); assert.equal(done.attempts.length, 2);
+  assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM agency_preparations').get().n, 1);
+  await x.reopen(); const persisted = await x.agency.activityInspect({channel: 'A', id: job.id});
+  assert.deepEqual(persisted.job.result, done.job.result);
+  assert.equal(persisted.history.filter(h => h.kind === 'completed').length, 1);
+});
+
+test('a received result is reused after interruption, while forged skill results and unlimited retries are rejected', async t => {
+  let calls = 0, crash = true;
+  const x = fixture(t, {activityExecutor: async args => { calls++; return recordExploration(args); }, activityCheckpoint: () => { if (crash) { crash = false; throw Error('simulated_restart'); } }});
+  await x.interest(); const job = await x.adopt(), failed = await x.start(job);
+  assert.equal(failed.job.status, 'failed'); assert.ok(failed.attempts[0].received);
+  await x.reopen(); const done = await x.start(failed.job);
+  assert.equal(done.job.status, 'completed'); assert.equal(calls, 1); assert.equal(done.attempts[1].reusedReceivedResult, true);
+  const y = fixture(t, {activityExecutor: async () => ({completion: '已经学会摄影', modelDispatched: true})});
+  await y.interest(); let bad = await y.adopt();
+  for (let n=0;n<3;n++) { const r = await y.start(bad); bad = r.job; assert.equal(bad.status, 'failed'); }
+  await assert.rejects(y.agency.activityStart({channel: 'A', id: bad.id, expectedRevision: bad.revision, operationId: 'too-many'}), /activity_retry_limit/);
+});
+
+test('cancel ignores a late result, and a hanging executor times out without blocking recovery', async t => {
+  let release;
+  const x = fixture(t, {activityExecutor: args => new Promise(resolve => { release = async () => resolve(await recordExploration({...args, signal: new AbortController().signal})); })});
+  await x.interest(); const job = await x.adopt();
+  const started = await x.agency.activityStart({channel: 'A', id: job.id, expectedRevision: 0, operationId: 'running'});
+  while (!release) await new Promise(r=>setTimeout(r,1));
+  await x.agency.activityCancel({channel: 'A', id: job.id, expectedRevision: started.revision, operationId: 'cancel'});
+  await release(); await x.agency.activityWait(job.id);
+  assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.result, null);
+  assert.equal((await x.agency.context('A')).activities.length, 0);
+  const y = fixture(t, {activityExecutor: () => new Promise(()=>{}), activityTimeoutMs: 20});
+  await y.interest(); const j = await y.adopt(), r = await y.start(j);
+  assert.equal(r.job.error, 'activity_timeout');
+  await y.reopen({activityExecutor: recordExploration});
+  assert.equal((await y.start(r.job)).job.status, 'completed');
+});
+
+test('interest pauses and corrected sources immediately hide work and stop new execution', async t => {
+  const x=fixture(t); await x.interest(); const job=await x.adopt();
+  await x.agency.interestChoice({channel:'A',key:'photography',action:'pause',expectedRevision:1});
+  assert.equal((await x.agency.activityPage({channel:'A'})).items[0].contentUnavailable,true);
+  await assert.rejects(x.agency.activityStart({channel:'A',id:job.id,expectedRevision:0,operationId:'paused'}),/activity_interest_paused/);
+  await x.agency.interestChoice({channel:'A',key:'photography',action:'adopt',expectedRevision:2});
+  const fresh=(await x.agency.activityPage({channel:'A'})).items[0]; assert.notEqual(fresh.id,job.id);
+  x.originals.get('S1').corrected=true;
+  assert.equal((await x.agency.activityInspect({channel:'A',id:fresh.id})).contentUnavailable,true);
+  await assert.rejects(x.agency.activityStart({channel:'A',id:fresh.id,expectedRevision:0,operationId:'corrected'}));
+});
+
+test('explicit partner binding shares activities and feedback; detaching prevents a pending result reaching another scope', async t => {
+  let release;
+  const x=fixture(t,{activityExecutor:args=>new Promise(resolve=>{release=()=>recordExploration({...args,signal:new AbortController().signal}).then(resolve);})});
+  for(const channel of ['A','B','C'])await x.agency.registerChannel({channel,audience:{kind:'private',key:'owner'},identityKey:'synthetic'});
+  const partner=await x.agency.createPartner({channel:'A',label:'伙伴',expectedRevision:0,confirm:true});
+  await x.agency.bindPartner({channel:'B',partnerId:partner.id,expectedRevision:0,confirm:true});
+  await x.interest(); const job=await x.adopt();
+  assert.equal((await x.agency.activityPage({channel:'B'})).items[0].id,job.id);
+  assert.equal((await x.agency.activityPage({channel:'C'})).items.length,0);
+  await assert.rejects(x.agency.activityInspect({channel:'C',id:job.id}),/activity_missing/);
+  await x.agency.activityStart({channel:'B',id:job.id,expectedRevision:0,operationId:'shared'});
+  while(!release)await new Promise(r=>setTimeout(r,1));
+  await x.agency.bindPartner({channel:'A',partnerId:null,expectedRevision:1,confirm:true});
+  await release(); await x.agency.activityWait(job.id);
+  assert.equal((await x.agency.activityInspect({channel:'B',id:job.id})).contentUnavailable,true);
+  assert.equal(x.db.prepare('SELECT json_extract(data,\'$.result\') AS result FROM companion_activities WHERE id=?').get(job.id).result,null);
+});
+
+test('automatic local work is opt-in, shares the existing task budget, and obeys global pause and quiet hours',async t=>{
+  const x=fixture(t);await x.interest();const job=await x.adopt();await x.agency.tick();
+  assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.status,'suggested');
+  let p=(await x.agency.state('A')).settings;
+  await x.agency.configure({...p,expectedRevision:p.revision,localActivities:true,paused:true,dailyLimit:1});await x.agency.tick();
+  assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.status,'suggested');
+  p=(await x.agency.state('A')).settings;await x.agency.configure({...p,expectedRevision:p.revision,paused:false});
+  p=(await x.agency.state('A')).settings;await x.agency.configure({...p,expectedRevision:p.revision,quietStart:13,quietEnd:15});await x.agency.tick();
+  assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.status,'suggested');
+  p=(await x.agency.state('A')).settings;await x.agency.configure({...p,expectedRevision:p.revision,quietStart:23,quietEnd:8});
+  await x.agency.tick();await x.agency.activityWait(job.id);
+  assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.status,'completed');
+  const promise=await x.agency.offer({channel:'B',kind:'promise',title:'合成约定',note:'不越过共同预算',operationId:'promise'});
+  assert.equal((await x.agency.prepare(promise.id,'B')).reason,'daily_limit');
+});
+
+test('source change during execution rejects the received result and keeps it out of future dialogue',async t=>{
+ let release;const x=fixture(t,{activityExecutor:args=>new Promise(resolve=>{release=()=>recordExploration(args).then(resolve);})});
+ await x.interest();const j=await x.adopt();await x.agency.activityStart({channel:'A',id:j.id,expectedRevision:0,operationId:'source-race'});
+ while(!release)await new Promise(r=>setTimeout(r,1));x.originals.get('S1').corrected=true;await release();await x.agency.activityWait(j.id);
+ assert.equal((await x.agency.activityInspect({channel:'A',id:j.id})).contentUnavailable,true);
+ assert.equal((await x.agency.context('A')).activities.length,0);
+ assert.equal(x.db.prepare('SELECT json_extract(data,\'$.status\') AS status FROM companion_activities WHERE id=?').get(j.id).status,'failed');
+});
+
+test('startup recovers interrupted work without automatic replay; reconciliation restores a missing proposal',async t=>{
+ const x=fixture(t);await x.interest();const j=await x.adopt();
+ // Simulate the durable state left before a process dies, without inventing a result.
+ const data=JSON.parse(x.db.prepare('SELECT data FROM companion_activities WHERE id=?').get(j.id).data);data.status='running';data.attempts=1;data.revision=1;
+ x.db.prepare('UPDATE companion_activities SET data=? WHERE id=?').run(JSON.stringify(data),j.id);
+ await x.reopen();let r=await x.agency.activityInspect({channel:'A',id:j.id});assert.equal(r.job.status,'interrupted');assert.equal(r.attempts.length,0);
+ await x.agency.tick();r=await x.agency.activityInspect({channel:'A',id:j.id});assert.equal(r.job.status,'interrupted');
+ assert.equal((await x.start(r.job)).job.status,'completed');
+ const y=fixture(t);await y.interest();await y.adopt();y.db.prepare('DELETE FROM companion_activities').run();
+ await y.reopen();await y.agency.tick();assert.equal((await y.agency.activityPage({channel:'A'})).items[0].status,'suggested');
+});

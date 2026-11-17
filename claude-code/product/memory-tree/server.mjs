@@ -35,6 +35,7 @@ Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮�
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
+Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
  let ordinary;
  mkdirSync(dataHome,{recursive:true});
@@ -102,6 +103,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    }return ordinary[method](b);
   }
   switch(route){
+   case '/api/activity/page':return (await agencyFor(b)).activityPage(b);
+   case '/api/activity/inspect':return (await agencyFor(b)).activityInspect(b);
+   case '/api/activity/start':return (await agencyFor(b)).activityStart(b);
+   case '/api/activity/cancel':return (await agencyFor(b)).activityCancel(b);
+   case '/api/activity/feedback':return (await agencyFor(b)).activityFeedback(b);
    case '/api/evaluation/state':return {jobs:(await postTurnFor(b)).list(b.channel??'local'),offlineOnly:true};
    case '/api/evaluation/inspect':return (await postTurnFor(b)).inspect(b.id);
    case '/api/evaluation/retry':return (await postTurnFor(b)).retry(b.id);

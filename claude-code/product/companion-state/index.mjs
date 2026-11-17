@@ -3,6 +3,7 @@ import {assess} from './appraisal.mjs';
 import {motives,selectIntent} from './motivation.mjs';
 import {createContinuity} from './continuity.mjs';
 import {createInterests,interestUpdates} from './interests.mjs';
+import {createActivities} from './activities.mjs';
 import {moodKinds as kinds,moodLabels as labels,moodDefaults,moodPolicy,moodDetails,moodEligible,projectMood} from './affect.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -10,12 +11,12 @@ const fail=code=>{throw Error(code);};
 const text=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)fail('agency_invalid');return x.trim();};
 const channel=x=>text(x??'local',200);
 const intentKinds=['promise','followup','interest','explore','repair'];
-const defaults={revision:0,style:'lively',paused:false,quietStart:23,quietEnd:8,utcOffsetMinutes:480,dailyLimit:5,cooldownMinutes:30,...moodDefaults};
+const defaults={revision:0,style:'lively',paused:false,localActivities:false,quietStart:23,quietEnd:8,utcOffsetMinutes:480,dailyLimit:5,cooldownMinutes:30,...moodDefaults};
 
 // An inspectable product state, not a claim of subjective experience. Each
 // conversation has its own state; user silence is never a negative event.
 // The module has no model transport or outbound delivery capability.
-export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
+export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint}){
  db.exec(`CREATE TABLE IF NOT EXISTS agency_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agency_channels(id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agency_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,channel TEXT NOT NULL,data TEXT NOT NULL);
@@ -26,7 +27,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
  CREATE INDEX IF NOT EXISTS agency_preparations_time ON agency_preparations(at);
  CREATE TABLE IF NOT EXISTS agency_operations(id TEXT PRIMARY KEY,signature TEXT NOT NULL,result TEXT NOT NULL);`);
  if(!db.prepare('PRAGMA table_info(agency_channels)').all().some(x=>x.name==='revision'))db.exec('ALTER TABLE agency_channels ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
- let tail=Promise.resolve(),closed=false;
+ let tail=Promise.resolve(),closed=false,activityCursor='',activitySweepAt=0;
  const serial=fn=>(...args)=>{if(closed)fail('agency_closed');const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
  const settings=()=>{const r=db.prepare('SELECT data FROM agency_settings WHERE slot=1').get();return {...defaults,...(r?JSON.parse(r.data):{})};};
  const revision=c=>db.prepare('SELECT revision FROM agency_channels WHERE id=?').get(c)?.revision??0;
@@ -43,10 +44,17 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
  const continuity=createContinuity(db),interests=createInterests(db,{usable,clock});
  const binding=c=>continuity.binding(channel(c)),resolve=c=>binding(c).stateChannel;
  function checkBinding(c,expected){if(expected!==undefined&&hash(binding(c))!==expected)fail('continuity_stale');}
+ async function findInterest(c,key){let before=null;do{const p=await interests.list(c,{before,limit:100}),item=p.items.find(i=>i.key===key);if(item)return item;before=p.next;}while(before);return null;}
+ function activityGate(c,retry=false){const p=settings();if(retry)return p.paused?'paused':p.style==='quiet'?'quiet_style':quiet(p)?'quiet_hours':'eligible';return gate({channel:c,status:'waiting',dueAt:0,expiresAt:Number.MAX_SAFE_INTEGER,kind:'explore'},p);}
+ const activities=createActivities({db,clock,sources:tree,binding,interest:findInterest,settings,gate:activityGate,bump,
+  executor:activityExecutor,timeoutMs:activityTimeoutMs,checkpoint:activityCheckpoint,revision,
+  reserve:j=>{if(j.attempts===1)db.prepare('INSERT INTO agency_preparations VALUES(?,?,?,?,?)').run(randomUUID(),j.id,j.channel,clock(),JSON.stringify({activityId:j.id,localOnly:true}));}});
+ async function proposeActivities(c){await activities.propose(channel(c),await interests.active(resolve(c)));}
  function configure(b){
   const old=settings();if(b.expectedRevision!==old.revision)fail('agency_stale');
   if(!['quiet','natural','lively'].includes(b.style)||typeof b.paused!=='boolean'||![b.quietStart,b.quietEnd].every(x=>Number.isInteger(x)&&x>=0&&x<=23)||!Number.isInteger(b.utcOffsetMinutes)||b.utcOffsetMinutes< -720||b.utcOffsetMinutes>840||!Number.isInteger(b.dailyLimit)||b.dailyLimit<1||b.dailyLimit>10||!Number.isInteger(b.cooldownMinutes)||b.cooldownMinutes<15||b.cooldownMinutes>1440)fail('agency_invalid');
-  const next={revision:old.revision+1,style:b.style,paused:b.paused,quietStart:b.quietStart,quietEnd:b.quietEnd,utcOffsetMinutes:b.utcOffsetMinutes,dailyLimit:b.dailyLimit,cooldownMinutes:b.cooldownMinutes,...moodPolicy(b,old)};
+  if(b.localActivities!==undefined&&typeof b.localActivities!=='boolean')fail('agency_invalid');
+  const next={revision:old.revision+1,style:b.style,paused:b.paused,localActivities:b.localActivities??old.localActivities,quietStart:b.quietStart,quietEnd:b.quietEnd,utcOffsetMinutes:b.utcOffsetMinutes,dailyLimit:b.dailyLimit,cooldownMinutes:b.cooldownMinutes,...moodPolicy(b,old)};
   db.prepare('INSERT INTO agency_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(next));return next;
  }
  function eventInput(b,origin){
@@ -76,7 +84,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
   const j=b.initiative?intentInput({...b.initiative,channel:b.channel,sourceIds:b.sourceIds,dueAt:observedAt+b.initiative.delayMinutes*60000},b.simulated?'rehearsal':'model'):null;
   if(!b.sourceIds?.length)fail('agency_invalid');await verifiedSources(refs(b.sourceIds));
   signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);const result={eventId:e?.id??null,intentId:j?.id??null};
-  db.transaction(()=>{if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length)bump(resolve(b.channel));remember(op,result);})();return result;
+  db.transaction(()=>{if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length)bump(resolve(b.channel));remember(op,result);})();await proposeActivities(b.channel);return result;
  }
  function quiet(p){const h=Math.floor(((clock()+p.utcOffsetMinutes*60000)%86400000+86400000)%86400000/3600000);return p.quietStart!==p.quietEnd&&(p.quietStart<p.quietEnd?h>=p.quietStart&&h<p.quietEnd:h>=p.quietStart||h<p.quietEnd);}
  function gate(j,p){
@@ -105,7 +113,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
    for(const row of rows){before=row.rowid;const j=JSON.parse(row.data);if(!await usable(j))continue;for(const id of j.sourceIds)sourceIds.add(id);goals.push({id:j.id,kind:j.kind,title:j.title,note:j.note,dueAt:j.dueAt,expiresAt:j.expiresAt,status:j.status,origin:j.origin});if(goals.length===5)break;}if(rows.length<32)break;
   }
   const grown=await interests.active(c);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
-  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),controlHead:await tree.head()};
+  const activityView=p.paused?[]:await activities.context(requested);for(const j of activityView)for(const id of j.sourceIds)sourceIds.add(id);
+  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
  async function validate(view,{current=true}={}){if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');if(view.policyRevision!==policy(settings())||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
@@ -142,10 +151,17 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
  async function state(c='local'){
   c=channel(c);const p=settings(),view=await context(c),history=await page({channel:c,type:'event'}),queue=await page({channel:c,type:'intent',limit:100});
   const channels=db.prepare('SELECT id AS channel FROM agency_channels UNION SELECT channel FROM agency_events UNION SELECT channel FROM agency_intents').all().map(x=>x.channel);
-  return {settings:p,view,continuity:continuity.state(c),interests:await interests.list(resolve(c)),observedMood:projectMood(await moodEvents(resolve(c),p,true),p,clock(),{observed:true}),history:history.items,intents:queue.items,historyNext:history.nextBefore,intentsNext:queue.nextBefore,channels:[...new Set(['local',c,...channels.filter(x=>!x.startsWith('partner:')),...db.prepare('SELECT id FROM companion_channels').all().map(x=>x.id)])],automaticSend:false,modelCalls:0};
+  return {settings:p,view,continuity:continuity.state(c),interests:await interests.list(resolve(c)),activities:await activities.list(c),observedMood:projectMood(await moodEvents(resolve(c),p,true),p,clock(),{observed:true}),history:history.items,intents:queue.items,historyNext:history.nextBefore,intentsNext:queue.nextBefore,channels:[...new Set(['local',c,...channels.filter(x=>!x.startsWith('partner:')),...db.prepare('SELECT id FROM companion_channels').all().map(x=>x.id)])],automaticSend:false,modelCalls:0};
  }
  async function inspectInterest(b){const c=resolve(b.channel);let before=null;do{const p=await interests.list(c,{before,limit:100}),item=p.items.find(x=>x.key===b.key);if(item){if(item.contentUnavailable)return item;const ids=[...new Set(item.history.flatMap(e=>e.sourceIds))];return {item,sources:await originals(ids)};}before=p.next;}while(before);fail('interest_missing');}
  async function tick(){
+  // Reconstruct missing proposals from durable adopted interests after a crash.
+  // No chat scan, evaluator call or send is involved; page across state owners.
+  if(clock()>=activitySweepAt){const rows=db.prepare("SELECT DISTINCT channel FROM companion_interest_choices WHERE channel>? AND json_extract(data,'$.status')='adopted' ORDER BY channel LIMIT 16").all(activityCursor);
+   for(const row of rows){activityCursor=row.channel;const origin=row.channel.startsWith('partner:')?db.prepare("SELECT id FROM companion_channels WHERE json_extract(data,'$.partnerId')=? ORDER BY id LIMIT 1").get(row.channel.slice(8))?.id:row.channel;if(origin)await proposeActivities(origin);}
+   if(rows.length<16)activityCursor='';activitySweepAt=clock()+30000;
+  }
+  await activities.tick();
   const p=settings();if(p.paused||quiet(p))return;
   const rows=db.prepare("SELECT data FROM agency_intents AS i WHERE json_extract(data,'$.status')='waiting' AND json_extract(data,'$.dueAt')<=? AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.considerAfter'),0)<=? AND json_extract(data,'$.confirmed') IS NOT 0 AND (?!='quiet' OR json_extract(data,'$.kind')='promise') AND NOT EXISTS(SELECT 1 FROM agency_preparations AS q WHERE q.channel=i.channel AND q.at>?) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 100").all(clock(),clock(),clock(),p.style,clock()-p.cooldownMinutes*60000);
   const groups=new Map();
@@ -157,5 +173,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now()}){
    if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:['当前推进价值较低，五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();
   }
  }
- return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c});bump(c);return r;}),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;}};
+ return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c});bump(c);await proposeActivities(b.channel);return r;}),
+ activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);await proposeActivities(b.channel);return r;}),activityWait:id=>activities.wait(id),
+ context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

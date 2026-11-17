@@ -1,0 +1,258 @@
+import {createHash, randomUUID} from 'node:crypto';
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const fail = code => { throw Error(code); };
+const text = (value, max) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) fail('activity_invalid');
+  return value.trim();
+};
+const terminal = new Set(['completed', 'cancelled']);
+
+// This executor performs an actual local operation: it assembles a source-backed
+// worksheet. Its questions are templates, not model reasoning or learned skills.
+export async function recordExploration({request, signal}) {
+  signal.throwIfAborted();
+  return {
+    format: 'local-exploration-card-v1', localOnly: true, modelDispatched: false,
+    title: request.plan.title, question: request.plan.question,
+    sources: request.sources,
+    nextQuestions: [
+      `关于“${request.interest.title}”，原话明确说了什么？`,
+      '哪部分还只是猜测，需要由下一次观察核对？',
+      request.feedback?.note || '下一次可以从哪个小问题继续？',
+    ],
+    completion: '已整理一张带来源的探索卡；没有完成现实活动，也不表示学会了新技能。',
+  };
+}
+
+export function createActivities({db, clock, sources, binding, interest, settings,
+  gate, reserve, bump, revision, executor = recordExploration, timeoutMs = 10000, checkpoint = () => {}}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS companion_activities(
+    id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL,
+    anchor TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(channel,topic,anchor));
+    CREATE INDEX IF NOT EXISTS companion_activity_channel ON companion_activities(channel);
+    CREATE TABLE IF NOT EXISTS companion_activity_attempts(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS companion_activity_log(
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS companion_activity_operations(
+    id TEXT PRIMARY KEY, signature TEXT NOT NULL, result TEXT NOT NULL);`);
+  let closed = false, active = null, automaticCursor = 0;
+  const put = job => db.prepare('UPDATE companion_activities SET data=? WHERE id=?').run(JSON.stringify(job), job.id);
+  const get = id => {
+    const row = db.prepare('SELECT data FROM companion_activities WHERE id=?').get(text(id, 100));
+    if (!row) fail('activity_missing');
+    return JSON.parse(row.data);
+  };
+  const log = (job, kind, extra = {}) => db.prepare('INSERT INTO companion_activity_log(job_id,data) VALUES(?,?)')
+    .run(job.id, JSON.stringify({kind, at: clock(), revision: job.revision, ...extra}));
+  const save = (job, kind, extra) => db.transaction(() => { put(job); log(job, kind, extra); bump(job.channel); })();
+  const operation = input => {
+    const id = text(input.operationId, 160), signature = digest(input);
+    const row = db.prepare('SELECT * FROM companion_activity_operations WHERE id=?').get(id);
+    if (row && row.signature !== signature) fail('activity_conflict');
+    return {id, signature, result: row ? JSON.parse(row.result) : null};
+  };
+  const remember = (op, result) => db.prepare('INSERT INTO companion_activity_operations VALUES(?,?,?)')
+    .run(op.id, op.signature, JSON.stringify(result));
+  const receipt = job => ({id: job.id, status: job.status, revision: job.revision});
+  const updateAttempt = (seq, attempt) => db.prepare('UPDATE companion_activity_attempts SET data=? WHERE seq=?')
+    .run(JSON.stringify(attempt), seq);
+  for (const row of db.prepare("SELECT data FROM companion_activities WHERE json_extract(data,'$.status')='running'").all()) {
+    const job = JSON.parse(row.data); job.status = 'interrupted'; job.revision++;
+    save(job, 'restart_interrupted');
+  }
+
+  function scoped(input) {
+    const job = get(input.id);
+    if (job.channel !== binding(input.channel ?? 'local').stateChannel) fail('activity_missing');
+    return job;
+  }
+  async function guard(job) {
+    const version = revision(job.channel);
+    if (digest(binding(job.originChannel)) !== job.bindingHash) fail('activity_stale');
+    const current = await interest(job.channel, job.interestKey);
+    if (!current?.affectsResponse || current.choice.revision !== job.choiceRevision) fail('activity_interest_paused');
+    const head = await sources.head(), originals = [];
+    for (const id of job.sourceIds) {
+      const source = await sources.original(id);
+      if (source.corrected) fail('activity_stale');
+      originals.push(source);
+    }
+    if (head !== await sources.head()) fail('activity_stale');
+    if (digest(binding(job.originChannel)) !== job.bindingHash || version !== revision(job.channel)) fail('activity_stale');
+    return originals;
+  }
+  async function available(job) { try { await guard(job); return true; } catch { return false; } }
+
+  async function propose(channel, candidates) {
+    if (closed) return;
+    const bound = binding(channel);
+    for (const candidate of candidates.slice(0, 5)) {
+      const current = await interest(bound.stateChannel, candidate.key);
+      if (!current?.affectsResponse || !current.sourceIds.length) continue;
+      const previousRow = db.prepare('SELECT data FROM companion_activities WHERE channel=? AND topic=? ORDER BY rowid DESC LIMIT 1')
+        .get(bound.stateChannel, candidate.key);
+      const previous = previousRow ? JSON.parse(previousRow.data) : null;
+      const sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
+      if (previous && sameBinding && previous.choiceRevision === current.choice.revision && (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback)) continue;
+      const lastObservation = current.history.find(e => e.confidence !== 'low')?.id;
+      const feedback = previous?.feedback ?? null;
+      const anchor = digest({lastObservation, choiceRevision: current.choice.revision, stateChannel:bound.stateChannel,
+        supersededBinding: previous && !sameBinding ? previous.id : null,
+        adjustment: feedback?.kind === 'adjust' ? feedback.id : null});
+      if (db.prepare('SELECT 1 FROM companion_activities WHERE channel=? AND topic=? AND anchor=?')
+        .get(bound.stateChannel, candidate.key, anchor)) continue;
+      const plan = {
+        action: 'exploration_card', title: `为${current.title}整理一个小问题`.slice(0, 100),
+        question: feedback?.kind === 'adjust' ? feedback.note : `我想从“${current.title}”的现有原话中，找一个值得继续问的小问题。`,
+        why: current.note, successCriterion: '生成一张可核对来源的探索卡',
+        planningMethod: 'local-template-v1', realWorldCompletion: false,
+      };
+      const job = {id: randomUUID(), channel: bound.stateChannel, originChannel: channel,
+        bindingHash: digest(bound), interestKey: candidate.key, interestTitle: current.title,
+        choiceRevision: current.choice.revision, sourceIds: current.sourceIds.slice(0, 8),
+        anchor, plan, previousId: previous?.id ?? null, priorFeedback: feedback,
+        status: 'suggested', revision: 0, createdAt: clock(), attempts: 0, result: null,
+        feedback: null, error: null, automaticSend: false};
+      try { await guard(job); } catch { continue; }
+      db.transaction(() => {
+        db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(job.id, job.channel, job.interestKey, anchor, JSON.stringify(job));
+        log(job, 'proposed', {planningMethod: plan.planningMethod}); bump(job.channel);
+      })();
+    }
+  }
+
+  async function list(channel, {before = Number.MAX_SAFE_INTEGER, limit = 20} = {}) {
+    if (!Number.isSafeInteger(before) || before < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) fail('activity_invalid');
+    const rows = db.prepare('SELECT rowid,data FROM companion_activities WHERE channel=? AND rowid<? ORDER BY rowid DESC LIMIT ?')
+      .all(binding(channel).stateChannel, before, limit + 1), items = [];
+    for (const row of rows.slice(0, limit)) {
+      const job = JSON.parse(row.data);
+      items.push(await available(job) ? {...job, reason: gate(job.channel, job.attempts > 0), result: job.result ?
+        {title: job.result.title, completion: job.result.completion, sha256: job.resultHash} : null} :
+        {id: job.id, status: job.status, revision: job.revision, contentUnavailable: true});
+    }
+    return {items, next: rows.length > limit ? rows[limit - 1].rowid : null};
+  }
+  async function inspect(input) {
+    const job = scoped(input);
+    if (!await available(job)) return {id: job.id, status: job.status, contentUnavailable: true};
+    return {job, attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
+      history: db.prepare('SELECT data FROM companion_activity_log WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data))};
+  }
+  async function context(channel) {
+    const page = await list(channel, {limit: 20});
+    return page.items.filter(j => !j.contentUnavailable && j.status !== 'cancelled').slice(0, 3)
+      .map(j => ({id: j.id, title: j.plan.title, status: j.status, sourceIds: j.sourceIds,
+        result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false}));
+  }
+
+  async function start(input) {
+    const op = operation(input); if (op.result) return op.result;
+    if (closed) fail('activity_closed');
+    if (active) fail('activity_busy');
+    const job = scoped(input);
+    if (job.revision !== input.expectedRevision) fail('activity_stale');
+    if (!['suggested', 'failed', 'interrupted'].includes(job.status)) fail('activity_retry_invalid');
+    if (job.attempts >= 3) fail('activity_retry_limit');
+    if (!['normal', 'fail_once'].includes(input.rehearsal ?? 'normal')) fail('activity_invalid');
+    await guard(job);
+    const reason = gate(job.channel, job.attempts > 0); if (reason !== 'eligible') return {id: job.id, reason};
+    job.status = 'running'; job.revision++; job.attempts++; job.error = null;
+    const result = receipt(job), p = digest(settings());
+    db.transaction(() => { put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })();
+    const controller = new AbortController();
+    const running = {id: job.id, controller, promise: null}; active = running;
+    running.promise = run(job, p, controller, input.rehearsal ?? 'normal').finally(() => { if (active === running) active = null; });
+    return result;
+  }
+  async function run(job, policyHash, controller, rehearsal) {
+    let attempt, seq, timer;
+    const signal = controller.signal;
+    try {
+      const originals = await guard(job); signal.throwIfAborted();
+      const captured = originals.map(o => ({id: o.eventId, text: o.text.slice(0, 4000), truncated: o.text.length > 4000, sha256: digest(o.text)}));
+      const request = {format: 'interest-activity-request-v1', plan: job.plan,
+        interest: {key: job.interestKey, title: job.interestTitle}, sources: captured,
+        feedback: job.priorFeedback, tools: [], network: false};
+      const previous = db.prepare("SELECT data FROM companion_activity_attempts WHERE job_id=? AND json_extract(data,'$.received') IS NOT NULL ORDER BY seq DESC LIMIT 1").get(job.id);
+      const received = previous ? JSON.parse(previous.data) : null;
+      attempt = {number: job.attempts, at: clock(), request, requestHash: digest(request), received: null, status: 'running', rehearsal, executor: 'local-recorder'};
+      seq = Number(db.prepare('INSERT INTO companion_activity_attempts(job_id,data) VALUES(?,?)').run(job.id, JSON.stringify(attempt)).lastInsertRowid);
+      let artifact;
+      if (received && received.requestHash === attempt.requestHash) {
+        artifact = received.received; attempt.reusedReceivedResult = true;
+      } else {
+        if (rehearsal === 'fail_once' && job.attempts === 1) fail('activity_rehearsal_failure');
+        const timeout = new Promise((_, reject) => {
+          const abort = () => reject(signal.reason ?? Error('activity_cancelled'));
+          signal.addEventListener('abort', abort, {once: true});
+          timer = setTimeout(() => controller.abort(Error('activity_timeout')), timeoutMs);
+        });
+        artifact = await Promise.race([executor({request, signal}), timeout]);
+        signal.throwIfAborted();
+        // The closed offline executor may only return the requested worksheet,
+        // with exactly the captured sources. A forged skill claim is rejected.
+        if (JSON.stringify(artifact) !== JSON.stringify(await recordExploration({request, signal}))) fail('activity_result_invalid');
+      }
+      attempt.received = artifact; attempt.status = 'received'; updateAttempt(seq, attempt);
+      await checkpoint('received', job.id);
+      const version = revision(job.channel);
+      await guard(job); signal.throwIfAborted();
+      if (version !== revision(job.channel)) fail('activity_stale');
+      if (digest(settings()) !== policyHash) fail('activity_stale');
+      const current = get(job.id);
+      if (current.status !== 'running' || current.revision !== job.revision) fail('activity_stale');
+      job.result = artifact; job.resultHash = digest(artifact); job.completedAt = clock();
+      job.status = 'completed'; job.revision++;
+      attempt.status = 'completed'; attempt.finishedAt = clock();
+      db.transaction(() => { put(job); updateAttempt(seq, attempt); log(job, 'completed', {resultHash: job.resultHash}); bump(job.channel); })();
+    } catch (error) {
+      const current = get(job.id);
+      if (attempt) { attempt.status = current.status === 'cancelled' ? 'cancelled' : 'failed'; attempt.error = String(error.message); updateAttempt(seq, attempt); }
+      if (current.status === 'running' && current.revision === job.revision) {
+        current.status = closed ? 'interrupted' : 'failed'; current.error = String(error.message); current.revision++;
+        save(current, current.status);
+      }
+    } finally { clearTimeout(timer); }
+  }
+  function cancel(input) {
+    const op = operation(input); if (op.result) return op.result;
+    const job = scoped(input); if (job.revision !== input.expectedRevision) fail('activity_stale');
+    if (terminal.has(job.status)) fail('activity_retry_invalid');
+    job.status = 'cancelled'; job.revision++;
+    const result = receipt(job);
+    db.transaction(() => { put(job); log(job, 'cancelled'); bump(job.channel); remember(op, result); })();
+    if (active?.id === job.id) active.controller.abort(Error('activity_cancelled'));
+    return result;
+  }
+  async function feedback(input) {
+    const op = operation(input); if (op.result) return op.result;
+    const job = scoped(input); if (job.revision !== input.expectedRevision) fail('activity_stale');
+    if (job.status !== 'completed' || job.feedback) fail('activity_feedback_invalid');
+    if (!['helpful', 'adjust', 'not_useful'].includes(input.kind)) fail('activity_invalid');
+    await guard(job);
+    job.feedback = {id: randomUUID(), kind: input.kind, note: text(input.note, 600),
+      at: clock(), origin: 'owner_report', skillLearned: false};
+    job.revision++;
+    const result = receipt(job);
+    db.transaction(() => { put(job); log(job, 'feedback', {feedback: job.feedback}); bump(job.channel); remember(op, result); })();
+    return result;
+  }
+  async function tick() {
+    if (closed || active || !settings().localActivities) return;
+    const rows = db.prepare("SELECT rowid,data FROM companion_activities WHERE rowid>? AND json_extract(data,'$.status')='suggested' ORDER BY rowid LIMIT 100").all(automaticCursor);
+    for (const row of rows) {
+      automaticCursor = row.rowid;
+      const job = JSON.parse(row.data);
+      if (gate(job.channel) !== 'eligible' || !await available(job)) continue;
+      await start({id: job.id, channel: job.originChannel, expectedRevision: job.revision, operationId: 'auto-activity-'+job.id}); automaticCursor=0; return;
+    }
+    if(rows.length<100)automaticCursor=0;
+  }
+  return {propose, list, inspect, context, start, cancel, feedback, tick,
+    async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
+    async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
+  };
+}
