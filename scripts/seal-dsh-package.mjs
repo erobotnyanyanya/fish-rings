@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 if(!process.argv[2])throw Error('Pass a newly prepared and installed package directory');
 const root=resolve(process.argv[2]),path=join(root,'PACKAGE-MANIFEST.json');
 const old=readFileSync(path),manifest=JSON.parse(old),sha=b=>createHash('sha256').update(b).digest('hex');
-assert.ok(['DSH-FISH-RINGS-P0-11','DSH-FISH-RINGS-P0-11-R1','DSH-FISH-RINGS-P0-11-R2','DSH-FISH-RINGS-P0-11-R3','DSH-FISH-RINGS-P0-12'].includes(manifest.label));
+assert.ok(['DSH-FISH-RINGS-P0-11','DSH-FISH-RINGS-P0-11-R1','DSH-FISH-RINGS-P0-11-R2','DSH-FISH-RINGS-P0-11-R3','DSH-FISH-RINGS-P0-12','DSH-FISH-RINGS-P0-13'].includes(manifest.label));
 assert.ok(!manifest.dependencyLock,'Package already sealed');
 assert.ok(!existsSync(join(root,'npm-shrinkwrap.json')),'Do not overwrite a dependency seal');
 for(const f of manifest.files)assert.equal(sha(readFileSync(join(root,f.path))),f.sha256,f.path);

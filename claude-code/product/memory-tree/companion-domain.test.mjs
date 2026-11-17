@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {createCompanionState} from '../companion-state/index.mjs';
+import {assess} from '../companion-state/appraisal.mjs';
+import {selectIntent,motives} from '../companion-state/motivation.mjs';
+import {parseModel} from './cognition-model.mjs';
+
+const assessment=extra=>({trigger:'outcome',subject:'self',concern:'继续完成摄影练习',relevance:.9,congruence:-.7,certainty:.8,control:.8,novelty:.1,...extra});
+const candidate=(id,extra={})=>({id,kind:'explore',confirmed:true,dueAt:0,motives:motives({importance:.5,interest:.8,challenge:.5,effort:.3,expectedProgress:.7}),...extra});
+
+test('the same setback leads to repair, clarification or making space according to appraisal, not a keyword',()=>{
+ assert.equal(assess(assessment()).coping,'work_on_it');
+ assert.equal(assess(assessment({control:.1})).coping,'make_space');
+ assert.equal(assess(assessment({certainty:.2})).coping,'clarify');
+ assert.equal(assess(assessment({congruence:.7,novelty:.8})).effect.kind,'mixed');
+ const unknown=assess(assessment({control:null,certainty:null}));assert.equal(unknown.coping,'clarify');assert.equal(unknown.effect.strength,1);assert.equal(unknown.appraisal.certainty,null);
+});
+
+test('silence and system context do not become emotional injuries; unrelated events and no change remain no change',()=>{
+ for(const extra of [{trigger:'silence'},{trigger:'system'},{relevance:0},{congruence:0,novelty:0}])assert.equal(assess(assessment(extra)).effect,null);
+ assert.throws(()=>assess(assessment({certainty:2})),/invalid/);
+});
+
+test('motivation values interest and achievable learning, respects a commitment and can choose to defer',()=>{
+ const learn=candidate('learn'),noise=candidate('noise',{motives:motives({interest:1,challenge:1,effort:1})});
+ assert.equal(selectIntent([noise,learn],{at:1}).selectedId,'learn');
+ assert.equal(selectIntent([learn,candidate('promise',{kind:'promise'})],{at:1}).selectedId,'promise');
+ assert.equal(selectIntent([learn],{at:1,style:'quiet'}).decision,'defer');
+ assert.equal(selectIntent([learn],{at:1,recent:Array.from({length:10},()=>({intent_id:'learn'}))}).decision,'defer');
+ assert.equal(selectIntent([],{at:1}).selectedId,null);
+});
+
+test('independent module works without a host: fast emotion, slower mood, durable choices and corrected evidence',async()=>{
+ const db=new Database(':memory:');let at=Date.UTC(2026,10,17,6);const records=new Map([['a',{text:'合成练习出现了可修复的问题',corrected:false}]]);
+ const sources={head:async()=> 'h',original:async id=>{const r=records.get(id);if(!r)throw Error('source_unavailable');return r;}};
+ let state=createCompanionState({db,sources,clock:()=>at});
+ try{
+  const p=(await state.state()).settings;await state.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0,moodHalfLifeHours:12});
+  const input={operationId:'appraisal-1',channel:'A',sourceIds:['a'],simulated:true,appraisal:{assessment:assessment(),confidence:'medium',note:'受挫但有办法试试'},initiative:{kind:'repair',title:'换一种调试办法',note:'先核对失败位置',delayMinutes:0,motives:{interest:.6}}};
+  const committed=await state.acceptModel(input);assert.deepEqual(await state.acceptModel(input),committed);
+  const view=await state.context('A');assert.equal(view.basis[0].appraisal.coping,'work_on_it');assert.equal(view.emotion,'有些不快');
+  await state.tick();const prepared=(await state.state('A')).intents[0];assert.equal(prepared.status,'ready');assert.equal(prepared.selection.version,'motivation-v1');assert.equal(prepared.sent,false);
+  at+=6*3600000;const later=await state.context('A');assert.equal(later.emotion,'平静');assert.equal(later.mood,'有些不快');
+  await state.close();state=createCompanionState({db,sources,clock:()=>at});assert.equal((await state.state('A')).intents[0].selection.version,'motivation-v1');
+  records.get('a').corrected=true;assert.equal((await state.context('A')).mood,'平静');assert.equal((await state.state('A')).intents[0].contentUnavailable,true);
+ }finally{await state.close();db.close();}
+});
+
+test('new structured appraisal passes through the existing model boundary; fabricated reference and unbounded motives fail',()=>{
+ const r={reply:'我们可以先核对问题。',candidate:null,basisRefs:['U0'],uncertainties:[],appraisal:{assessment:assessment(),confidence:'medium',note:'依据本轮的练习进展',sourceRefs:['U0']},initiative:{kind:'explore',title:'理解失败原因',note:'在指定资料中找线索',delayMinutes:60,sourceRefs:['U0'],motives:{interest:.8}}};
+ const out=parseModel(JSON.stringify(r),'respond',['U0']);assert.equal(out.appraisal.kind,'friction');assert.equal(out.initiative.motives.interest,.8);
+ assert.throws(()=>parseModel(JSON.stringify({...r,appraisal:{...r.appraisal,sourceRefs:['M99']}}),'respond',['U0']),/unknown_source/);
+ assert.throws(()=>parseModel(JSON.stringify({...r,initiative:{...r.initiative,motives:{effort:9}}}),'respond',['U0']),/output_invalid/);
+});
+
+test('deferred low-value ideas do not permanently block a later promise, and manual preparation remains available',async()=>{
+ const db=new Database(':memory:'),at=Date.UTC(2026,10,17,6),module=createCompanionState({db,clock:()=>at,sources:{head:async()=> 'h',original:async()=>({text:'synthetic'})}});
+ try{
+  const p=(await module.state()).settings;await module.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0});let first;
+  for(let i=0;i<100;i++){const j=await module.offer({channel:'A',operationId:'defer-'+i,kind:'explore',title:'过于费力的合成方向',note:'当前兴趣很低',sourceIds:[],motives:{importance:0,interest:0,challenge:1,effort:1}});first??=j;}
+  const good=await module.offer({channel:'B',operationId:'promise-last',kind:'promise',title:'已经约好的事',note:'先做这一件',sourceIds:[]});
+  await module.tick();assert.equal((await module.state('A')).intents[0].reason,'motivation_deferred');
+  await module.tick();assert.equal((await module.state('B')).intents[0].id,good.id);assert.equal((await module.state('B')).intents[0].status,'ready');
+  assert.equal((await module.prepare(first.id,'A')).reason,'ready');
+ }finally{await module.close();db.close();}
+});

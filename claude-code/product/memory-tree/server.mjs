@@ -32,6 +32,7 @@ messages.maintenance_identity_source='这是初始身份，请到“初始身份
 Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮插件，再使用普通对话接入。',ordinary_busy:'会话还在处理，请等它结束后再改变设置。',ordinary_missing:'没有找到这份测试记录，请刷新后重试。',ordinary_invalid:'请选择自己的记忆或隔离示例库。'});
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
+messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
  let ordinary;
  mkdirSync(dataHome,{recursive:true});
@@ -47,7 +48,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
  const agency=createAgency(tree,db);let exampleAgency;
  async function companionContext(workspace,c='local'){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view};}
- const cognitionLink=linkFactory(db,root),cognition=createCognition(tree,db,{link:cognitionLink,companion:c=>companionContext('own',c),agency});let exampleCognition;
+ const configuredLink=linkFactory(db,root);
+ // The current product milestone is offline-only. A saved route, a forged UI
+ // request or resuming an old job must not reopen a paid transport.
+ const cognitionLink={...configuredLink,state:()=>({...configuredLink.state(),offlineOnly:true}),async call(){throw Error('offline_only');}};
+ const cognition=createCognition(tree,db,{link:cognitionLink,companion:c=>companionContext('own',c),agency});let exampleCognition;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
   if(b.workspace!=='example')throw Error('offline_invalid');
@@ -94,6 +99,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   }
   switch(route){
    case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
+   case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
    case '/api/agency/settings':return (await agencyFor(b)).configure(b);
    case '/api/agency/mood':return (await agencyFor(b)).record(b);
@@ -108,9 +114,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/work/cancel':return (await workFor(b)).cancel(b.id);
    case '/api/talk/state':return (await cognitionFor(b)).state();
    case '/api/talk/session':return (await cognitionFor(b)).create(b.label);
-   case '/api/talk/start':return (await cognitionFor(b)).start(b);
+   case '/api/talk/start':if(b.mode!=='demo')throw Error('offline_only');return (await cognitionFor(b)).start(b);
    case '/api/talk/inspect':return (await cognitionFor(b)).inspect(b.id);
-   case '/api/talk/retry':return (await cognitionFor(b)).retry(b.id);
+   case '/api/talk/retry':{const flow=await cognitionFor(b);if((await flow.inspect(b.id)).mode!=='demo')throw Error('offline_only');return flow.retry(b.id);}
    case '/api/talk/cancel':return (await cognitionFor(b)).cancel(b.id);
    case '/api/talk/preview':return (await cognitionFor(b)).preview(b);
    case '/api/talk/publish':return (await cognitionFor(b)).publish(b);

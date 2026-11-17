@@ -14,6 +14,20 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('ordinary adapter receives mixed mood once, then label-only and off without keeping past causes in its live input',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,s=await o.start({workspace:'example'}),agent=ctx.agents.get(s.sessionId),args={workspace:'example',channel:s.sessionId};
+  await plugin.app.invoke('/api/agency/mood',{...args,operationId:randomUUID(),kind:'mixed',components:['joy','concern'],strength:2,confidence:'medium',sourceIds:[],note:'SYNTHETIC-P013-MIXED-CAUSE'});
+  await send(agent,'海边拍照');const full=latest(o);assert.match(full.companionState.agency.mood,/轻快/);assert.match(full.companionState.agency.mood,/挂念/);
+  let p=(await plugin.app.invoke('/api/agency/state',args)).settings;await plugin.app.invoke('/api/agency/settings',{...args,...p,expectedRevision:p.revision,moodMode:'label'});
+  await send(agent,'海边拍照');const label=latest(o);assert.equal(label.status,'recorded');assert.equal(label.companionState.agency.basis.length,0);assert.ok(!JSON.stringify(label.wire).includes('SYNTHETIC-P013-MIXED-CAUSE'));assert.equal(label.checks.memoryBlocks,1);
+  p=(await plugin.app.invoke('/api/agency/state',args)).settings;await plugin.app.invoke('/api/agency/settings',{...args,...p,expectedRevision:p.revision,moodMode:'off'});
+  await send(agent,'火星矿石');const off=latest(o);assert.equal(off.status,'recorded');assert.equal(off.companionState.agency.mood,null);assert.deepEqual(off.companionState.agency.signals,[]);assert.ok(!JSON.stringify(off.wire).includes('SYNTHETIC-P013-MIXED-CAUSE'));
+  assert.equal(o.inspect({id:full.id}).wireSha256,full.wireSha256);writeFileSync(join(dataHome,'P013-MOOD-WIRE.json'),JSON.stringify({full,label,off},null,2));
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 test('ordinary wire includes scoped mood and plans once; source and policy changes block stale state without switching provider',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
  try{

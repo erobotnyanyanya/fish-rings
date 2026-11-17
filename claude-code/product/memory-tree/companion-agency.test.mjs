@@ -67,7 +67,7 @@ test('model state and intent commit together once; schemas reject made-up refere
 test('received cognitive output creates next-turn mood and proposal, not a published memory or a second model call',async t=>{
  const x=await createOfflineExample(),agency=createAgency(x.tree,x.db);let calls=0;
  const assemble=async(_,{parts,conversation})=>({wire:{messages:conversation},parts,messages:[],checks:{toolsEmpty:true,systemMatches:true,memoryMatches:true,conversationMatches:true,freshHostSession:true}});
- const model=async(args,signal)=>{calls++;const response=await demoModel(args,signal);if(args.stage==='respond'){const r=JSON.parse(response.text);r.appraisal={kind:'curiosity',note:'想了解本次分享',confidence:'low',sourceRefs:['U0']};r.initiative={kind:'interest',title:'接着聊摄影',note:'先保留这个话题',delayMinutes:30,sourceRefs:['U0']};response.text=JSON.stringify(r);}return response;};
+ const model=async(args,signal)=>{calls++;const response=await demoModel(args,signal);if(args.stage==='respond'){const r=JSON.parse(response.text);r.appraisal={kind:'curiosity',note:'想了解本次分享',confidence:'medium',sourceRefs:['U0']};r.initiative={kind:'interest',title:'接着聊摄影',note:'先保留这个话题',delayMinutes:30,sourceRefs:['U0']};response.text=JSON.stringify(r);}return response;};
  const companion=async c=>{const a=await agency.context(c);return {revision:a.policyRevision,agency:a};};
  let flow=createCognition(x.tree,x.db,{agency,companion,assemble,model});t.after(async()=>{await flow.close();await agency.close();await x.close();});
  const s=flow.create(),before=await x.tree.current(),j=await flow.start({sessionId:s.id,input:'我想聊聊摄影',expectedSeq:0,operationId:randomUUID(),mode:'demo'}),done=await flow.wait(j.id);
@@ -106,4 +106,56 @@ test('snoozing the same item does not reset its daily preparation budget or eras
  const x=fixture(t),p=(await x.agency.state()).settings;await x.agency.configure({...p,expectedRevision:p.revision,dailyLimit:2,quietStart:0,quietEnd:0});const j=await x.agency.offer(offer());
  assert.equal((await x.agency.prepare(j.id)).reason,'ready');await x.agency.change({id:j.id,channel:'A',action:'snooze',minutes:30});x.advance(31*60000);assert.equal((await x.agency.prepare(j.id)).reason,'ready');
  await x.agency.change({id:j.id,channel:'A',action:'snooze',minutes:30});x.advance(31*60000);assert.equal((await x.agency.prepare(j.id)).reason,'daily_limit');assert.equal(x.db.prepare('SELECT count(*) AS n FROM agency_preparations').get().n,2);
+});
+
+test('uncertain model observations stay inspectable but do not steer the next reply; manual choice stays explicit',async t=>{
+ const x=fixture(t),input={channel:'A',operationId:'uncertain',sourceIds:['a'],appraisal:{kind:'friction',confidence:'low',note:'SYNTHETIC-UNCERTAIN-REASON'},initiative:null,simulated:true};
+ const result=await x.agency.acceptModel(input),state=await x.agency.state('A');
+ assert.equal(state.view.mood,'平静');assert.deepEqual(state.view.sourceIds,[]);assert.ok(!JSON.stringify(state.view).includes('SYNTHETIC-UNCERTAIN-REASON'));
+ assert.equal(state.observedMood.mood,'有些不快');assert.equal(state.observedMood.basis[0].affectsResponse,false);assert.equal((await x.agency.inspect({type:'event',id:result.eventId,channel:'A'})).item.note,input.appraisal.note);
+ const p=state.settings;await x.agency.configure({...p,expectedRevision:p.revision,moodConfidence:'low'});assert.equal((await x.agency.context('A')).mood,'有些不快');
+ await x.agency.record(event({channel:'B',confidence:'low'}));assert.equal((await x.agency.context('B')).mood,'轻快');
+});
+
+test('label-only and observe-only suppress reasons; old source restrictions and policy revisions still invalidate pending input',async t=>{
+ const x=fixture(t);await x.agency.record(event({note:'SYNTHETIC-PRIVATE-CAUSE'}));let p=(await x.agency.state()).settings,old=await x.agency.context('A');
+ await x.agency.configure({...p,expectedRevision:p.revision,moodMode:'label'});await assert.rejects(x.agency.validate(old),/stale/);const label=await x.agency.context('A');
+ assert.equal(label.mood,'轻快');assert.deepEqual(label.basis,[]);assert.ok(!JSON.stringify(label).includes('SYNTHETIC-PRIVATE-CAUSE'));
+ x.denied.add('b');await assert.rejects(x.agency.validate(label),/source_unavailable/);x.denied.clear();p=(await x.agency.state()).settings;
+ await x.agency.configure({...p,expectedRevision:p.revision,moodMode:'off'});const off=await x.agency.context('A');assert.equal(off.mood,null);assert.deepEqual(off.axes,[]);assert.deepEqual(off.signals,[]);assert.deepEqual(off.basis,[]);assert.deepEqual(off.sourceIds,[]);assert.equal((await x.agency.state('A')).observedMood.mood,'轻快');
+});
+
+test('mixed feelings coexist without inventing experiences; configured decay and source corrections apply to every component',async t=>{
+ const x=fixture(t),p=(await x.agency.state()).settings;await x.agency.configure({...p,expectedRevision:p.revision,moodHalfLifeHours:12});
+ await x.agency.record(event({kind:'mixed',components:['joy','concern'],strength:3}));const first=await x.agency.context('A');assert.match(first.mood,/轻快/);assert.match(first.mood,/挂念/);assert.equal(first.signals.length,2);
+ x.advance(12*3600000);const later=await x.agency.context('A');assert.ok(later.signals.every(s=>s.strength<first.signals.find(f=>f.kind===s.kind).strength));assert.equal((await x.agency.state('A')).history.length,1);
+ x.records.get('b').corrected=true;assert.deepEqual((await x.agency.context('A')).signals,[]);
+ await assert.rejects(x.agency.record(event({kind:'joy',components:['joy','friction']})),/invalid/);
+ await assert.rejects(x.agency.record(event({kind:'mixed',components:['joy','joy']})),/invalid/);
+});
+
+test('old settings and events migrate by projection without rewriting evidence; uncertainty cannot crowd out a usable feeling',async t=>{
+ const x=fixture(t),p=(await x.agency.state()).settings;delete p.moodMode;delete p.moodConfidence;delete p.moodHalfLifeHours;
+ x.db.prepare('INSERT INTO agency_settings VALUES(1,?)').run(JSON.stringify(p));const old=event(),r=await x.agency.record(old),row=x.db.prepare('SELECT data FROM agency_events WHERE id=?').get(r.id);const legacy=JSON.parse(row.data);delete legacy.components;delete legacy.strength;
+ x.db.prepare('UPDATE agency_events SET data=? WHERE id=?').run(JSON.stringify(legacy),r.id);const bytes=JSON.stringify(legacy);
+ for(let i=0;i<40;i++)await x.agency.acceptModel({channel:'A',operationId:'low-'+i,sourceIds:['a'],appraisal:{kind:'friction',confidence:'low',note:'uncertain'},initiative:null,simulated:true});
+ const state=await x.agency.state('A');assert.equal(state.settings.moodConfidence,'medium');assert.equal(state.view.mood,'轻快');assert.equal(state.view.basis.length,1);assert.equal(x.db.prepare('SELECT data FROM agency_events WHERE id=?').get(r.id).data,bytes);
+ await assert.rejects(x.agency.configure({...state.settings,expectedRevision:0,moodHalfLifeHours:0}),/invalid/);
+});
+
+test('structured mixed appraisal accepts explicit sources and rejects unsupported components or confidence',()=>{
+ const base={reply:'听起来有开心，也有牵挂。',basisRefs:['U0'],uncertainties:[],candidate:null,appraisal:{kind:'mixed',components:['joy','concern'],strength:1,confidence:'medium',note:'两种倾向并存；原因仍可能不完整',sourceRefs:['U0']}};
+ assert.deepEqual(parseModel(JSON.stringify(base),'respond',['U0']).appraisal.components,['joy','concern']);
+ for(const patch of [{components:['jealous']},{strength:9},{confidence:'certain'},{components:['joy','mixed']}])assert.throws(()=>parseModel(JSON.stringify({...base,appraisal:{...base.appraisal,...patch}}),'respond',['U0']),/model_output_invalid/);
+});
+
+test('paged history retains old evidence and filtered goals survive more than 100 cancelled newer plans',async t=>{
+ const x=fixture(t),good=await x.agency.offer(offer({title:'最早仍有效的约定',kind:'promise'}));
+ for(let i=0;i<105;i++){const j=await x.agency.offer(offer());await x.agency.change({id:j.id,channel:'A',action:'cancel'});}
+ assert.equal((await x.agency.context('A')).goals[0].id,good.id);
+ let before,ids=[];do{const p=await x.agency.page({channel:'A',type:'intent',before,limit:17});ids.push(...p.items.map(x=>x.id));before=p.nextBefore;}while(before);
+ assert.equal(ids.length,106);assert.equal(new Set(ids).size,106);assert.equal(ids.at(-1),good.id);
+ const s=await x.agency.state('A');assert.ok(s.historyNext);assert.ok(s.intentsNext);assert.equal((await x.agency.page({channel:'B',type:'intent'})).items.length,0);
+ x.denied.add('a');assert.ok((await x.agency.page({channel:'A',type:'intent'})).items.every(x=>x.contentUnavailable));
+ await assert.rejects(x.agency.page({channel:'A',type:'intent',before:-1}),/invalid/);
 });

@@ -16,7 +16,7 @@ web
 
 ## Operating Context
 
-当前是 DSH 插件，由 DSH 管生命周期并使用已配置的模型。普通用户不启动独立 BAT。后续独立 Agent 才使用 Electron。ENGCORE 是部署验证机；本轮先本地完善，2026-11-18 再统一部署。QQ 仍不连接。
+当前是 DSH 插件，由 DSH 管生命周期并使用已配置的模型。普通用户不启动独立 BAT。后续独立 Agent 才使用 Electron。ENGCORE 是部署验证机；隔离环境已部署本地记录器；当前要求先补离线功能与回归，再接真实模型做质量验收，QQ 最后。
 
 ## Capabilities and Constraints
 
