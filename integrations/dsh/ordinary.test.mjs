@@ -14,6 +14,36 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('native ordinary turn completion automatically evaluates only this pair, shares adopted interest after explicit binding, and keeps replies unchanged',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,a=await o.start({workspace:'example'}),args={workspace:'example',channel:a.sessionId};
+  const partner=await plugin.app.invoke('/api/agency/partner-create',{...args,label:'合成小鲸鱼',expectedRevision:0,confirm:true});
+  o.setRehearsal({sessionId:a.sessionId,rehearsal:'spark'});await send(ctx.agents.get(a.sessionId),'合成用户：先观察海边的光线。');
+  const first=latest(o);assert.equal(first.companionState.agency.mood,'平静','evaluation must not retroactively alter the reply input');
+  const evaluated=(await o.waitEvaluations({sessionId:a.sessionId}))[0];assert.equal(evaluated.status,'completed',JSON.stringify(evaluated));assert.equal(evaluated.input.dialogue.length,2);assert.equal(evaluated.input.dialogue[0].text,'合成用户：先观察海边的光线。');assert.match(evaluated.input.dialogue[1].text,/合成回应演练/);
+  assert.equal(evaluated.attempts.length,1);assert.equal(evaluated.attempts[0].request.messages.length,2);assert.equal(evaluated.result.appraisal.kind,'curiosity');
+  await plugin.app.invoke('/api/agency/interest-choice',{...args,key:'photography',action:'adopt',expectedRevision:0});
+  const b=await o.start({workspace:'example'});await plugin.app.invoke('/api/agency/partner-bind',{workspace:'example',channel:b.sessionId,partnerId:partner.id,expectedRevision:0,confirm:true});
+  await send(ctx.agents.get(b.sessionId),'换一个窗口，继续之前的话题。');const shared=latest(o);assert.equal(shared.companionState.agency.mood,'好奇');assert.equal(shared.companionState.agency.interests[0].key,'photography');assert.equal(shared.checks.memoryBlocks,1);
+  const ack=(await o.waitEvaluations({sessionId:b.sessionId}))[0];assert.equal(ack.status,'no_change');assert.equal(ack.input.assistantKind,'recorder_ack');
+  o.setRehearsal({sessionId:b.sessionId,rehearsal:'progress'});await send(ctx.agents.get(b.sessionId),'第二个新话题：试试构图。');const progress=(await o.waitEvaluations({sessionId:b.sessionId}))[0];assert.equal(progress.status,'completed');assert.equal(progress.input.dialogue.length,2,'previous turn and injections excluded');assert.equal(progress.input.dialogue[0].text,'第二个新话题：试试构图。');
+  const state=await plugin.app.invoke('/api/agency/state',args);assert.equal(state.interests.items[0].observedTurns,2);assert.equal(state.interests.items[0].stage,'exploring');assert.equal(o.inspect({id:first.id}).wireSha256,first.wireSha256);
+  writeFileSync(join(dataHome,'P014-POST-TURN.json'),JSON.stringify({first,evaluated,shared,ack,progress,state},null,2));
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
+test('paused, system-triggered and failed turns do not create ordinary emotional evaluations; the next legal turn recovers',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,s=await o.start(),a=ctx.agents.get(s.sessionId);o.setRehearsal({sessionId:s.sessionId,rehearsal:'spark'});
+  const stop=ctx.on('agent/turn-stopping',()=>{throw Error('synthetic turn end failure');});await send(a,'未完成的一轮');stop();assert.equal((await o.waitEvaluations()).length,0);
+  await o.setEnabled({sessionId:s.sessionId,enabled:false});await send(a,'暂停的一轮');assert.equal((await o.waitEvaluations()).length,0);await o.setEnabled({sessionId:s.sessionId,enabled:true});
+  a.send(createUserMessage({content:[{type:'text',text:'system-only trigger'}],source:{kind:'runtime-context'}}),'next-turn',true);await a.whenIdle();assert.equal((await o.waitEvaluations()).length,0);
+  await send(a,'正常的一轮');assert.equal((await o.waitEvaluations())[0].status,'completed');
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 test('ordinary adapter receives mixed mood once, then label-only and off without keeping past causes in its live input',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
  try{

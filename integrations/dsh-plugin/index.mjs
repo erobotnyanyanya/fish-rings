@@ -44,7 +44,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
     else if(endpoint==='invoke')value=await app.invoke(payload?.path,payload?.body);
     else throw Error('unknown_route');
     return {ok:true,value};
-   }catch{return {ok:false,error:{code:'fish-rings/operation_failed',message:'操作没有完成。原话和旧记录保留，请刷新后重试。',details:{}}};}
+   }catch(e){return {ok:false,error:{code:'fish-rings/operation_failed',message:app?.publicError(e.message)??'操作没有完成。原话和旧记录保留，请刷新后重试。',details:{}}};}
   });
   return {app,bridge,ordinary,async close(){if(closed)return;closed=true;await dispose?.();await ordinary.close();await app.close();await bridge.close();}};
  }catch(e){await dispose?.();await ordinary?.close();await app?.close();await bridge.close();throw e;}

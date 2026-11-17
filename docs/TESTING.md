@@ -9,14 +9,14 @@
 | npm run check:env | Node、依赖版本、Git 与 SQLite 加载 |
 | npm run test:core | 原底座自测，合成现场在 claude-code/runs/selftest |
 | npm run test:runner | 原运行器校准、输入/封存、中断和断言测试 |
-| npm run test:product | 97 项：含独立心情/动机模块、评估与应对、双时间层、低把握隔离、旧数据、长队列和离线门槛；原有记忆、初始化、认知与分页回归继续保留 |
-| npm run test:dsh | 18 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、人设隔离、工作区归属与无权接管拒绝，以及状态/依据/关闭三种设置的实际输入替换 |
+| npm run test:product | 106 项：含独立心情/动机、轮后评估、显式伙伴绑定、兴趣成长、迟到/超时/取消/恢复及离线门槛；原有记忆、初始化、认知与分页回归继续保留 |
+| npm run test:dsh | 20 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、人设隔离、工作区归属、实际输入替换，以及轮结束评估与跨会话兴趣 |
 | npm run test:candidates | 共同候选诊断，显式不写 latest 指针；不是正式验收 |
 | npm run demo / npm run demo:boundary | 正常五步与边界演示分开，各用新合成库 |
 | npm run package:dsh | 新建 runs/dsh-package-* 插件目录，带逐文件 PACKAGE-MANIFEST |
 | npm run check:export | 当前源码白名单，历史清单原样保留 |
 
-P0-13 不改内核、共同输入或运行器，重点重跑产品和 DSH 接头。构建继续验证底座七个指纹；没有把旧核心自测结果冒称本轮重新运行。新旧心情测试的置信设置差异见 P0-13 发布记录。
+P0-14 不改内核、共同输入或运行器，重点重跑产品和 DSH 接头。构建继续验证底座七个指纹；没有把旧核心自测结果冒称本轮重新运行。P0-13 的置信设置调整保留原记录，本轮新增成对回归不放宽旧断言。
 
 ## 独立插件包
 
@@ -32,6 +32,8 @@ P0-13 不改内核、共同输入或运行器，重点重跑产品和 DSH 接头
 验证脚本现在实际通过 Cordis Fiber 加载 apply，经过 owner RPC 完成管线，再停用、核对接口撤销、重新启用并核对记录保留。npm-shrinkwrap 固定 npm 安装；不能声称它固定了 pnpm 安装。本轮 pnpm 的实际依赖版本另由隔离 profile 的 pnpm-lock.yaml 留证，后续版本变化需复验。
 
 插件包是本地私有安装材料，不发布到 npm。代码仓库不包含聊天、角色卡、数据库或原始审计现场。合成测试现场和本机日志留在 runs，不提交。
+
+P0-14 增加 `scripts/dsh-post-turn-probe.mjs`。只挂载于停用真实提供方及 QQ 的隔离 profile，`config.output` 必须为新证据目录。首跑创建合成会话并核评估、采用、绑定、未绑定对照和降温；恢复跑提供首跑回执的 `resumeSessionId`（sessionB）及 `otherSessionId`（sessionA），核旧绑定与兴趣保留、仅打开不发送。验证结束移除探针再交给用户。它是宿主后台测试，不是浏览器实点。
 
 ## 界面验证边界
 

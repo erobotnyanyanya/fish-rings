@@ -3,3 +3,4 @@
 .agency-intents .section-heading{display:flex;gap:12px;flex-wrap:wrap}
 
 .agency-mood pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.8}
+.agency-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font:inherit;line-height:1.8}.agency-policy p{max-width:70ch}.agency-policy details{margin-top:16px}.agency-policy summary{cursor:pointer;padding:12px 0}.agency-policy .agency-entry button{margin:8px 8px 0 0}

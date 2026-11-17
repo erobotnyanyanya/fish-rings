@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
+import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
@@ -33,8 +34,13 @@ export function inspectInput(messages,frame){
 export async function attachOrdinary(ctx,app,{dataHome}={}){
  const db=new Database(join(dataHome,'ordinary-conversation.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
  db.exec('CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,enabled INTEGER NOT NULL,created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,session_id TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);');
+ db.exec('CREATE TABLE IF NOT EXISTS ordinary_options(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ordinary_completed_turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,data TEXT NOT NULL);');
  const get=id=>db.prepare('SELECT * FROM bindings WHERE id=?').get(id);
- const frames=new Map(),queries=new Map(),handles=new Map();let closed=false;
+ const options=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
+ const deliveries=new Map();
+ const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
+ function deliver(t){if(deliveries.has(t.id))return deliveries.get(t.id);const p=(async()=>{try{if(!get(t.sessionId)?.enabled){t.status='skipped';t.error='memory_paused';}else{const result=await app.recordOrdinaryTurn(t.workspace,t.request);t.jobId=result.id;t.status='accepted';t.error=null;}saveTurn(t);}catch(e){t.status=['post_turn_invalid','evaluation_conflict','continuity_stale'].includes(e.message)?'failed':'pending';t.error=e.message;saveTurn(t);}})().finally(()=>deliveries.delete(t.id));deliveries.set(t.id,p);return p;}
+ const frames=new Map(),queries=new Map(),handles=new Map(),turnInputs=new Map();let closed=false;
  function save(frame,status,extra={}){const record={...frame,...extra,status,recordedAt:new Date().toISOString()};db.prepare('INSERT INTO receipts(id,session_id,status,data) VALUES(?,?,?,?)').run(frame.id,frame.sessionId,status,JSON.stringify(record));return record;}
  // A process restart never retries or sends a stored prompt. Preserve interrupted
  // preparations as evidence and let the user send a new ordinary message.
@@ -54,9 +60,28 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
  }
  const disposers=[];
  try{
+  disposers.push(ctx.on('session/event',(session,event)=>{
+   if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
+   if(event.type==='turn/start'){turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
+   const captured=turnInputs.get(session.id);if(!captured)return;
+   if((event.type==='user/message'&&event.data.source?.kind==='user')||(event.type==='assistant/message'&&!event.data.interrupted)){
+    const body=text(event.type==='user/message'?event.data:event.data.message);if(!body.trim())return;captured.size+=body.length;
+    if(body.length>8000||captured.size>28000||captured.dialogue.length>=12){captured.overflow=true;return;}
+    captured.dialogue.push({role:event.type==='user/message'?'user':'assistant',text:body});return;
+   }
+   if(event.type!=='turn/end')return;turnInputs.delete(session.id);
+   const frame=frames.get(session.id);if(event.data.reason?.kind!=='completed'||!frame?.recorded||frame.turn!==event.data.turn||captured.turn!==frame.turn||!frame.enabled||!frame.companionState?.agency.bindingRevision)return;
+   // Include the durable recorder receipt: a DSH log lost before flush may
+   // reuse event sequence numbers, but it cannot reuse this captured request.
+   const id=session.id+':'+event.seq+':'+frame.id;if(db.prepare('SELECT 1 FROM ordinary_completed_turns WHERE id=?').get(id))return;
+   if(captured.overflow){saveTurn({id,sessionId:session.id,workspace:frame.workspace,status:'failed',error:'post_turn_invalid'});return;}
+   const dialogue=captured.dialogue;
+   if(!dialogue.some(m=>m.role==='user')||!dialogue.some(m=>m.role==='assistant'))return;
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+  }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload,binding=get(agent.id);if(!binding)return next();
-   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,enabled:!!binding.enabled,turn,step,userIds:[],memories:[],personaAuthority:'DSH',networkUsed:false};
+   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,enabled:!!binding.enabled,turn,step,userIds:[],memories:[],personaAuthority:'DSH',networkUsed:false,rehearsal:options(agent.id).rehearsal};
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.
@@ -105,15 +130,17 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
      const inspection=inspectInput(wire.messages,frame),blocked=inspection.diagnostics.some(d=>d.blocking);
      const receipt=save(frame,blocked?'blocked':'recorded',{...inspection,wire,wireSha256:sha(wire),generated:false,scope:'Actual ordinary DSH agent-loop adapter input; no provider HTTP serialization'});
      if(blocked)throw Error('ordinary_input_conflict');
+     frame.recorded=true;frame.identity=wire.messages.filter(m=>m.role==='system').map(text).join('\n');
+     const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。');
      yield {type:'block-start',index:0,blockType:'text'};
-     yield {type:'text-delta',index:0,text:ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'};
-     yield {type:'block-end',index:0,block:{type:'text',text:ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'}};
+     yield {type:'text-delta',index:0,text:reply};
+     yield {type:'block-end',index:0,block:{type:'text',text:reply}};
      yield {type:'finish',reason:'stop'};
     }catch(e){if(e.message!=='ordinary_input_conflict')save(frame,'blocked',{error:e.message});throw e;}
    }
   }
   disposers.push(ctx.llm.registerAdapter([RECORDER],new Recorder()));
-  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare('SELECT * FROM bindings ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id)})),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>({...r,time:JSON.parse(data).recordedAt})),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
+  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare('SELECT * FROM bindings ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:options(b.id).rehearsal})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>({...r,time:JSON.parse(data).recordedAt})),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
   async function start({workspace='example'}={}){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
@@ -124,6 +151,7 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
     const dshWorkspace=await ctx.get('workspaceRegistry')?.create(dataHome,'鱼的年轮 · 记忆测试');
     const presets=ctx.get('agentPresets'),selected=presets?await presets.resolve():undefined;
     handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona}));
+    await app.registerOrdinary?.(workspace,{channel:id,audience:{kind:'private',key:'local-owner'},identityKey:selected?.id??'default'});
     await dshWorkspace?.attachSession(id);
     return {sessionId:id,workspace,mode:'local-recorder-only'};
    }
@@ -153,10 +181,14 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    // The binding check above prevents adopting arbitrary DSH conversations.
    const workspace=await ctx.get('workspaceRegistry')?.create(agent.session.header.cwd??dataHome,'鱼的年轮 · 记忆测试');
    await workspace?.attachSession(sessionId);
+   await app.registerOrdinary?.(get(sessionId).workspace,{channel:sessionId,audience:{kind:'private',key:'local-owner'},identityKey:ctx.get('agentPresets')?.presetForSession(agent.session)??'default'});
    agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
   }
+  function setRehearsal({sessionId,rehearsal}){if(!get(sessionId)||!rehearsalModes.includes(rehearsal))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({rehearsal}));return state();}
+  async function waitEvaluations({sessionId}={}){await Promise.all([...deliveries.values()]);const rows=db.prepare('SELECT data FROM ordinary_completed_turns WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 50').all(sessionId??null,sessionId??null);const result=[];for(const row of rows){const t=JSON.parse(row.data);if(t.jobId)result.push(await app.waitOrdinaryEvaluation(t.workspace,t.jobId));}return result;}
   function inspect({id}){const row=db.prepare('SELECT data FROM receipts WHERE id=? ORDER BY seq DESC LIMIT 1').get(id);if(!row)throw Error('ordinary_missing');return JSON.parse(row.data);}
-  async function close(){if(closed)return;closed=true;for(const b of db.prepare('SELECT id FROM bindings').all()){const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
-  return {state,start,open,setEnabled,inspect,close};
+  async function close(){if(closed)return;closed=true;for(const b of db.prepare('SELECT id FROM bindings').all()){const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
+  if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
+  return {state,start,open,setEnabled,setRehearsal,waitEvaluations,inspect,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

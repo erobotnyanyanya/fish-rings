@@ -31,5 +31,5 @@ export function projectMood(events,policy,at,{observed=false,layered=true}={}){
  const mood=!visible?null:!used.length?'平静':Math.max(...used.map(e=>e.weight))<.25?'逐渐平静':strong.length>1?strong.slice(0,3).map(s=>s.label).join('、'):moodLabels[signals[0]?.kind??'settled'];
  const evidence=observed||policy.moodMode==='evidence';
  const emotion=layered?projectMood(events,{...policy,moodHalfLifeHours:1},at,{observed,layered:false}):null;
- return {mood,...(emotion?{emotion:emotion.mood,emotionSignals:emotion.signals}:{}),axes:visible?axes.map(v=>Math.round(Math.tanh(v)*100)/100):[],signals,basis:evidence?used.slice(0,5).map(({id,kind,components,note,origin,confidence,createdAt,affectsResponse,appraisal})=>({id,kind,components,note,origin,confidence,createdAt,affectsResponse,appraisal})):[],sourceIds:[...new Set(used.flatMap(e=>e.sourceIds))],moodMode:policy.moodMode};
+ return {mood,...(emotion?{emotion:emotion.mood,emotionSignals:emotion.signals}:{}),axes:visible?axes.map(v=>Math.round(Math.tanh(v)*100)/100):[],signals,basis:evidence?used.slice(0,5).map(({id,kind,components,note,origin,confidence,createdAt,affectsResponse,appraisal,judgment})=>({id,kind,components,note,origin,confidence,createdAt,affectsResponse,appraisal,judgment})):[],sourceIds:[...new Set(used.flatMap(e=>e.sourceIds))],moodMode:policy.moodMode};
 }

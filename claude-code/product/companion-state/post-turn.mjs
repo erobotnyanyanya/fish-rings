@@ -1,0 +1,57 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from './post-turn-model.mjs';
+
+const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('post_turn_invalid');return x;};
+export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
+ if(!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>60000)throw Error('post_turn_invalid');
+ db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS companion_evaluation_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,data TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS companion_evaluation_channel ON companion_evaluations(json_extract(data,'$.channel'));
+ CREATE INDEX IF NOT EXISTS companion_evaluation_job ON companion_evaluation_attempts(job_id);`);
+ const get=id=>{const r=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);if(!r)throw Error('evaluation_missing');return JSON.parse(r.data);};
+ const save=j=>db.prepare('INSERT INTO companion_evaluations VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,JSON.stringify(j));
+ const put=a=>db.prepare('INSERT INTO companion_evaluation_attempts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id,a.jobId,JSON.stringify(a));
+ const attempts=id=>db.prepare('SELECT data FROM companion_evaluation_attempts WHERE job_id=? ORDER BY rowid').all(id).map(r=>JSON.parse(r.data));
+ let tail=Promise.resolve(),closed=false;const running=new Map();
+ db.exec("UPDATE companion_evaluation_attempts SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='evaluating'; UPDATE companion_evaluations SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status') IN ('queued','evaluating','received','applying');");
+ async function guard(j){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous)await agency.validate(j.previous,{current:false});}
+ async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
+ async function execute(id,controller){let j=get(id);const signal=controller.signal;
+  try{
+   signal.throwIfAborted();await guard(j);
+   if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
+   await guard(j);signal.throwIfAborted();
+   let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
+   if(!a){
+    if(attempts(id).length>=3)throw Error('evaluation_retry_limit');j.previous=await agency.context(j.channel);j.status='evaluating';save(j);
+    const request=evaluationRequest(j.input,j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
+    const answer=await call({input:j.input,request},signal);
+    if(answer?.simulated!==true||answer?.dispatched!==false)throw Error('offline_only');
+    a.raw=answer.text;a.route=answer.route;a.usage=answer.usage??null;a.simulated=true;a.status='received';a.finishedAt=clock();put(a);j.status='received';save(j);
+   }
+   signal.throwIfAborted();await guard(j);let parsed;
+   try{parsed=parseEvaluation(a.raw,j.input);}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
+   a.status='validated';put(a);j.status='applying';save(j);signal.throwIfAborted();
+   j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,simulated:true},{signal});
+   j.result=parsed;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
+  }catch(e){for(const a of attempts(id))if(a.status==='evaluating'){a.status=signal.aborted?'cancelled':'failed';a.error=e.message;a.finishedAt=clock();put(a);}j=get(id);j.status=signal.aborted?'cancelled':'failed';j.error=e.message;save(j);}
+ }
+ function launch(j){if(closed)throw Error('evaluation_closed');if(running.has(j.id))return;const controller=new AbortController();const promise=tail.then(()=>execute(j.id,controller)).finally(()=>running.delete(j.id));tail=promise.catch(()=>{});running.set(j.id,{controller,promise});}
+ function normalize(b){
+  const input=b.input;if(!input||!['recorder_ack','synthetic_reply'].includes(input.assistantKind)||!rehearsalModes.includes(input.rehearsal??'none')||!Array.isArray(input.dialogue)||input.dialogue.length<2||input.dialogue.length>12)throw Error('post_turn_invalid');
+  let users=0,assistants=0;const dialogue=input.dialogue.map(m=>{if(!['user','assistant'].includes(m.role))throw Error('post_turn_invalid');return {ref:(m.role==='user'?'U'+users++:'A'+assistants++),role:m.role,text:str(m.text,8000)};});
+  if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
+  if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+ }
+ async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
+  if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
+  const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};save(j);launch(j);return {id,status:'queued'};
+ }
+ async function inspect(id){const j=get(id),ledger=attempts(id);try{await guard(j);}catch{return {id,channel:j.channel,status:j.status,error:j.error,contentUnavailable:true,attempts:ledger.map(a=>({id:a.id,status:a.status,inputSha256:a.inputSha256})),notice:'绑定或依据已变化，旧内容不展示；原始证据保留。'};}return {...j,attempts:ledger,automaticPublish:false,automaticSend:false};}
+ function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}
+ async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status))throw Error('evaluation_retry_invalid');await guard(j);j.status='queued';save(j);launch(j);return {id,status:j.status};}
+ function cancel(id){const j=get(id);if(['completed','no_change','cancelled'].includes(j.status))return {id,status:j.status};running.get(id)?.controller.abort();j.status='cancelled';save(j);return {id,status:j.status};}
+ return {submit,inspect,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+}

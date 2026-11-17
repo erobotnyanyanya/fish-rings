@@ -1,5 +1,6 @@
 import {createCompanionWork} from './companion-work.mjs';
 import {createAgency} from './companion-agency.mjs';
+import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFileSync,existsSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -22,6 +23,7 @@ Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样�
 Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
 messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览确认；普通记忆编辑不会悄悄改变身份。';
 Object.assign(messages,{agency_invalid:'请检查心情、时间和主动安排的填写范围。',agency_stale:'设置或依据已变化，请刷新后重新准备。',agency_conflict:'同次操作内容已改变，请刷新后再试。',agency_missing:'没有找到这项安排，请刷新。',agency_closed:'伙伴状态正在关闭，请稍后重新打开。'});
+Object.assign(messages,{continuity_invalid:'请填写伙伴名称，并选择一段已连接的聊天。',continuity_confirmation:'请先确认要共享状态的范围。',continuity_missing:'请从普通对话接入打开对应聊天。',continuity_stale:'绑定已经变化，请刷新后再操作。',continuity_scope_mismatch:'这两段聊天的人设或私聊／群聊范围不同，请分别保留。',continuity_scope_changed:'这段聊天的人设范围已改变，请新建测试会话。',interest_stale:'这个兴趣已有新设置，请刷新后再操作。',interest_invalid:'兴趣信息不完整，请刷新后核对。',interest_missing:'没有找到这个兴趣。',evaluation_missing:'没有找到这次评估，请刷新记录。',evaluation_retry_invalid:'这次评估当前不能重试；已完成或已取消的记录继续保留。',evaluation_retry_limit:'这次已重试三次，请保留记录并检查错误原因。',post_turn_invalid:'本轮内容超过评估范围，原对话已保留，请缩短下一轮输入。'});
 Object.assign(messages,{dsh_not_ready:'DSH 组件还没准备好，请双击“打开鱼的年轮”完成准备。',dsh_timeout:'这次组装时间过长，请重试；已保存的记录仍保留。'});
 Object.assign(messages,{request_stale:'身份、记忆版本或来源状态已改变；这份旧输入不能继续使用，请重新组装。',offline_invalid:'请检查会话、输入长度和示例选项。',offline_session_missing:'这份会话不存在，请新建一个离线会话。',offline_session_stale:'这份会话已有新一轮，请刷新会话后重试。',offline_operation_conflict:'同次重试的内容已变化，请重新组装。',offline_no_previous_turn:'还没有上一轮；先留空“模拟上一轮助手回复”。',offline_missing:'未找到这次离线记录。',offline_hook_conflict:'发现重复注册的注入位置，已停止本轮。'});
 function required(x,max=20000){if(typeof x!=='string'||!x.trim()||x.length>max)throw Error('invalid_input');return x;}
@@ -47,6 +49,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
  const agency=createAgency(tree,db);let exampleAgency;
+ const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
  async function companionContext(workspace,c='local'){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view};}
  const configuredLink=linkFactory(db,root);
  // The current product milestone is offline-only. A saved route, a forged UI
@@ -64,6 +67,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function maintenanceFor(b){await offlineFor(b);return b.workspace==='example'?(exampleMaintenance??=createMaintenance(example.tree,example.db)):maintenance;}
  async function workFor(b){await offlineFor(b);return b.workspace==='example'?(exampleWork??=createCompanionWork(example.tree,example.db,exampleMaintenance??=createMaintenance(example.tree,example.db))):work;}
  async function agencyFor(b){await offlineFor(b);return b.workspace==='example'?(exampleAgency??=createAgency(example.tree,example.db)):agency;}
+ async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
@@ -91,13 +95,22 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect'})[route];
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal'})[route];
    if(!method)throw Error('invalid_input');
    if(method==='inspect'){
     const r=ordinary.inspect(b);try{if(r.snapshotId)await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead);if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
    }return ordinary[method](b);
   }
   switch(route){
+   case '/api/evaluation/state':return {jobs:(await postTurnFor(b)).list(b.channel??'local'),offlineOnly:true};
+   case '/api/evaluation/inspect':return (await postTurnFor(b)).inspect(b.id);
+   case '/api/evaluation/retry':return (await postTurnFor(b)).retry(b.id);
+   case '/api/evaluation/cancel':return (await postTurnFor(b)).cancel(b.id);
+   case '/api/agency/partner-create':return (await agencyFor(b)).createPartner(b);
+   case '/api/agency/partner-bind':return (await agencyFor(b)).bindPartner(b);
+   case '/api/agency/interest-page':return (await agencyFor(b)).interestPage(b);
+   case '/api/agency/interest-inspect':return (await agencyFor(b)).interestInspect(b);
+   case '/api/agency/interest-choice':return (await agencyFor(b)).interestChoice(b);
    case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
    case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
@@ -225,12 +238,16 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});},1000);ticker.unref();
- function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
   setOrdinary(service){ordinary=service;},
   companionContext,
   validateCompanion,
+  publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},
+  async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
+  async recordOrdinaryTurn(workspace,b){return (await postTurnFor({workspace})).submit(b);},
+  async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
   async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true});return material;},
   async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
   page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},

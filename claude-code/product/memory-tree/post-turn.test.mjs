@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {createCompanionState} from '../companion-state/index.mjs';
+import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {parseEvaluation} from '../companion-state/post-turn-model.mjs';
+
+function fixture(t,evaluate,options={}){
+ const db=new Database(':memory:'),records=new Map(),operations=new Map();let now=Date.UTC(2026,10,17,6),sourceWrites=0;
+ const sources={head:async()=> 'head',original:async id=>{const x=records.get(id);if(!x||x.denied)throw Error('source_unavailable');return x;},appendOriginal:async(text,key)=>{if(operations.has(key))return operations.get(key);const eventId='source-'+(++sourceWrites),result={eventId};records.set(eventId,{eventId,text,corrected:false});operations.set(key,result);return result;}};
+ const agency=createCompanionState({db,sources,clock:()=>now});let flow=createPostTurn({db,sources,agency,evaluate,clock:()=>now,...options});
+ t.after(async()=>{await flow.close();await agency.close();db.close();});
+ return {db,sources,records,agency,get flow(){return flow;},advance:n=>now+=n,async reopen(fn){await flow.close();flow=createPostTurn({db,sources,agency,evaluate:fn,clock:()=>now});},async input(channel='A',turnKey='turn-1',rehearsal='spark',kind='synthetic_reply'){return {channel,turnKey,bindingHash:(await agency.binding(channel)).hash,input:{dialogue:[{role:'user',text:'今天的摄影计划失败了，想换一种办法。'},{role:'assistant',text:'【合成】我仍然很想了解光线。'}],assistantKind:kind,rehearsal,identity:'Synthetic companion identity'}};}};
+}
+const answer=(extra={})=>({summary:'本轮单独评估',uncertainties:[],affect:{subject:'companion',kind:'joy',strength:2,confidence:'medium',note:'合成判断：找到可以继续的方向，所以感到轻快。',coping:'savour',sourceRefs:['U0','A0']},initiative:null,interests:[],...extra});
+const result=text=>({text:JSON.stringify(text),simulated:true,dispatched:false,usage:null,route:{provider:'local-fixture',model:'reviewed-result'}});
+const turnInterest=(key='photography',signal='continue',confidence='medium')=>({key,title:'摄影方向',signal,confidence,note:'有来源的演练观察'});
+const register=(a,c,extra={})=>a.registerChannel({channel:c,audience:{kind:'private',key:'owner'},identityKey:'same-identity',...extra});
+
+test('post-turn evaluation receives the actual pair once and the evaluator chooses affect rather than keyword logic',async t=>{
+ let calls=0,request;const x=fixture(t,async(a)=>{calls++;request=a.request;return result(answer());});
+ const b=await x.input(),job=await x.flow.submit(b),done=await x.flow.wait(job.id);
+ assert.equal(done.status,'completed');assert.equal(calls,1);assert.equal(request.messages.length,2);assert.deepEqual(JSON.parse(request.messages[1].content).dialogue.map(m=>m.role),['user','assistant']);
+ assert.deepEqual(request.tools,[]);assert.equal((await x.agency.context('A')).mood,'轻快','negative words did not override the evaluator');
+ assert.equal(done.result.appraisal.judgment.method,'post-turn-model-v1');assert.equal(x.records.size,1);assert.match([...x.records.values()][0].text,/今天的摄影计划失败/);
+ const repeat=await x.flow.submit(b);assert.equal(repeat.id,job.id);assert.equal(calls,1);assert.equal((await x.agency.state('A')).history.length,1);
+ await assert.rejects(x.flow.submit({...b,input:{...b.input,dialogue:[{role:'user',text:'changed'},{role:'assistant',text:'changed'}]}}),/evaluation_conflict/);
+});
+
+test('transport acknowledgements cannot become feelings, new interests or fabricated experience',async t=>{
+ const x=fixture(t);const j=await x.flow.submit(await x.input('A','ack','none','recorder_ack')),done=await x.flow.wait(j.id);
+ assert.equal(done.status,'no_change');assert.equal((await x.agency.state('A')).history.length,0);assert.equal(done.input.dialogue.length,2);
+ assert.throws(()=>parseEvaluation(JSON.stringify(answer()),done.input),/ack_not_experience/);
+ assert.throws(()=>parseEvaluation(JSON.stringify(answer({affect:{...answer().affect,sourceRefs:['A0']}})),done.input),/unknown_source/);
+});
+
+test('received result survives a crash after commit without another evaluation or duplicate growth',async t=>{
+ let calls=0;const x=fixture(t,async()=>{calls++;return result(answer({interests:[{...turnInterest(),subject:'companion',sourceRefs:['U0']}]}));});
+ const j=await x.flow.submit(await x.input()),done=await x.flow.wait(j.id);assert.equal(done.status,'completed');
+ await x.flow.close();const stored=JSON.parse(x.db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(j.id).data);stored.status='applying';delete stored.result;delete stored.effects;x.db.prepare('UPDATE companion_evaluations SET data=? WHERE id=?').run(JSON.stringify(stored),j.id);
+ await x.reopen(async()=>{throw Error('must reuse received output');});await x.flow.retry(j.id);const resumed=await x.flow.wait(j.id);
+ assert.equal(resumed.status,'completed');assert.equal(calls,1);assert.equal((await x.agency.state('A')).history.length,1);assert.equal((await x.agency.state('A')).interests.items[0].observedTurns,1);assert.equal(x.records.size,1);
+});
+
+test('cancellation ignores a late evaluator result; malformed output and corrected sources never apply',async t=>{
+ let release,entered;const started=new Promise(r=>entered=r);const x=fixture(t,async()=>{entered();return await new Promise(r=>release=r);});
+ const j=await x.flow.submit(await x.input());await started;x.flow.cancel(j.id);release(result(answer()));assert.equal((await x.flow.wait(j.id)).status,'cancelled');assert.equal((await x.agency.state('A')).history.length,0);await assert.rejects(x.flow.retry(j.id),/retry_invalid/);
+ let finish,signalStart;const ready=new Promise(r=>signalStart=r);await x.reopen(async()=>{signalStart();return await new Promise(r=>finish=r);});
+ const other=await x.flow.submit(await x.input('A','corrected'));await ready;const current=JSON.parse(x.db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(other.id).data);x.records.get(current.sourceId).corrected=true;finish(result(answer()));const failed=await x.flow.wait(other.id);assert.equal(failed.status,'failed');assert.equal(failed.contentUnavailable,true);assert.equal((await x.agency.state('A')).history.length,0);
+ await x.reopen(async()=>({text:'broken JSON',simulated:true,dispatched:false}));const invalid=await x.flow.submit(await x.input('B','invalid'));assert.equal((await x.flow.wait(invalid.id)).status,'failed');assert.equal((await x.flow.inspect(invalid.id)).attempts[0].status,'invalid');
+});
+
+test('explicit continuity shares new state only, enforces audience and identity, and detaching invalidates pending evaluations',async t=>{
+ let release,entered;const started=new Promise(r=>entered=r);const x=fixture(t,async()=>{entered();return await new Promise(r=>release=r);});
+ for(const c of ['A','B','C'])await register(x.agency,c);await register(x.agency,'group',{audience:{kind:'group',key:'owner'}});await register(x.agency,'other-identity',{identityKey:'different'});
+ await x.agency.record({channel:'A',operationId:'old-local',kind:'joy',confidence:'medium',note:'保留的旧独立记录',sourceIds:[]});
+ const p=await x.agency.createPartner({channel:'A',label:'小鲸鱼',expectedRevision:0,confirm:true});assert.equal((await x.agency.context('A')).mood,'平静','old local history not silently merged');
+ await x.agency.bindPartner({channel:'B',partnerId:p.id,expectedRevision:0,confirm:true});
+ for(const channel of ['group','other-identity'])await assert.rejects(x.agency.bindPartner({channel,partnerId:p.id,expectedRevision:0,confirm:true}),/scope_mismatch/);
+ await x.agency.record({channel:'A',operationId:'new-shared',kind:'curiosity',confidence:'medium',note:'新共享观察',sourceIds:[]});assert.equal((await x.agency.context('B')).mood,'好奇');assert.equal((await x.agency.context('C')).mood,'平静');
+ const old=await x.agency.context('B'),j=await x.flow.submit(await x.input('B','late'));await started;await x.agency.bindPartner({channel:'B',partnerId:null,expectedRevision:1,confirm:true});release(result(answer()));assert.equal((await x.flow.wait(j.id)).status,'failed');await assert.rejects(x.agency.validate(old),/stale/);assert.equal((await x.agency.context('B')).mood,'平静');
+ await x.agency.bindPartner({channel:'A',partnerId:null,expectedRevision:1,confirm:true});assert.equal((await x.agency.context('A')).mood,'轻快','old local record still exists');
+});
+
+test('interest grows across distinct observations, needs adoption, can cool and resume, and low-confidence floods do not erase it',async t=>{
+ const x=fixture(t);x.records.set('a',{text:'有依据的演练原话',corrected:false});
+ for(const c of ['A','B'])await register(x.agency,c);const p=await x.agency.createPartner({channel:'A',label:'同一伙伴',expectedRevision:0,confirm:true});await x.agency.bindPartner({channel:'B',partnerId:p.id,expectedRevision:0,confirm:true});
+ const offer=async(op,signal='continue',confidence='medium')=>x.agency.acceptModel({channel:'A',operationId:op,sourceIds:['a'],interestUpdates:[turnInterest('photography',signal,confidence)],simulated:true});
+ await offer('one','spark');assert.equal((await x.agency.context('B')).interests.length,0);await x.agency.interestChoice({channel:'A',key:'photography',action:'adopt',expectedRevision:0});
+ x.advance(86400000);await offer('two');await offer('three','progress');assert.equal((await x.agency.context('B')).interests[0].stage,'sustained');
+ for(let i=0;i<70;i++)await offer('uncertain-'+i,'cooling','low');assert.equal((await x.agency.context('B')).interests[0].stage,'sustained');
+ await offer('rest','cooling');assert.equal((await x.agency.context('B')).interests.length,0);await offer('back','resume');assert.equal((await x.agency.context('B')).interests.length,1);
+  await x.agency.acceptModel({channel:'A',operationId:'late-old-cooling',observedAt:Date.UTC(2026,10,16,6),sourceIds:['a'],interestUpdates:[turnInterest('photography','cooling')],simulated:true});assert.equal((await x.agency.context('B')).interests.length,1,'late old observations cannot replace the newer direction');
+ await x.agency.interestChoice({channel:'B',key:'photography',action:'pause',expectedRevision:1});await offer('later');assert.equal((await x.agency.context('B')).interests.length,0,'a model cannot undo an owner pause');
+ const state=await x.agency.state('B');assert.equal(state.interests.items[0].choice.status,'paused');assert.equal(state.interests.items[0].progressIsReported,true);x.records.get('a').corrected=true;assert.equal((await x.agency.state('B')).interests.items[0].contentUnavailable,true);
+});
+
+test('interest pagination and uncertain evidence never silently grant adoption',async t=>{
+ const x=fixture(t);x.records.set('a',{text:'synthetic',corrected:false});for(let i=0;i<24;i++)await x.agency.acceptModel({channel:'A',operationId:'topic-'+i,sourceIds:['a'],interestUpdates:[turnInterest('topic-'+String(i).padStart(2,'0'),'spark',i===0?'low':'medium')],simulated:true});
+ const first=await x.agency.interestPage({channel:'A'}),second=await x.agency.interestPage({channel:'A',before:first.next});assert.equal(first.items.length,20);assert.equal(second.items.length,4);assert.equal(new Set([...first.items,...second.items].map(x=>x.key)).size,24);
+ await assert.rejects(x.agency.interestChoice({channel:'A',key:'topic-00',action:'adopt',expectedRevision:0}),/source_unavailable/);assert.equal((await x.agency.context('A')).interests.length,0);
+});
+
+test('a delayed result keeps the original observation date instead of creating fresh emotion or an extra growth day',async t=>{
+ let finish,entered;const ready=new Promise(r=>entered=r);const x=fixture(t,async()=>{entered();return await new Promise(r=>finish=r);});
+ const j=await x.flow.submit(await x.input());await ready;x.advance(3*86400000);finish(result(answer({interests:[{...turnInterest(),subject:'companion',sourceRefs:['U0']}]})));
+ const done=await x.flow.wait(j.id);assert.equal(done.status,'completed');assert.equal((await x.agency.context('A')).mood,'平静');const s=await x.agency.state('A');assert.equal(s.history[0].createdAt,done.createdAt);assert.equal(s.interests.items[0].history[0].createdAt,done.createdAt);assert.equal(s.interests.items[0].observedDays,1);
+});
+
+test('an evaluator which ignores cancellation times out, preserves the attempt and permits an explicit offline retry',async t=>{
+ const x=fixture(t,async()=>new Promise(()=>{}),{timeoutMs:30});const j=await x.flow.submit(await x.input());const failed=await x.flow.wait(j.id);
+ assert.equal(failed.status,'failed');assert.equal(failed.error,'evaluation_timeout');assert.equal(failed.attempts[0].status,'failed');assert.equal((await x.agency.state('A')).history.length,0);
+ await x.reopen(async()=>result(answer()));await x.flow.retry(j.id);const done=await x.flow.wait(j.id);assert.equal(done.status,'completed');assert.equal(done.attempts.length,2);assert.equal(x.records.size,1);
+});
