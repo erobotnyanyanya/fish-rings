@@ -4,6 +4,7 @@ import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createUserMessage,LlmAdapter} from '@deepseek-ai/dsh-llm';
+import {Service} from '@deepseek-ai/cordis';
 import {testHost} from './test-host.mjs';
 import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput} from './ordinary.mjs';
 import {activate} from '../dsh-plugin/index.mjs';
@@ -12,6 +13,33 @@ import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'text',text:message}],source:{kind:'user'}}),'next-turn',true);await agent.whenIdle();};
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
+
+test('ordinary preset uses agent scope, preserves its recorded identity on resume, and rejects an invalid preset without falling back',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin,defaultId='blue',broken=false;
+ class Presets extends Service{
+  constructor(c){super(c,'agentPresets');}
+  async resolve(id){return {id:id??defaultId};}
+  presetForSession(s){return s.snapshotEvents().filter(e=>e.type==='agent-preset/selected').at(-1)?.data.agentPreset??s.header.agentPreset??null;}
+  async mount(agentCtx,id=defaultId){
+   if(broken)throw Error('agent-preset/invalid');
+   await agentCtx.plugin({inject:['systemPrompt'],apply(c){c.systemPrompt.section({name:'deployment:persona-prefix',order:0,text:'SYNTHETIC-PRESET-'+id});}},{});
+   return {id};
+  }
+ }
+ try{
+  await ctx.plugin(Presets,{});const persistence=await import('@deepseek-ai/dsh-session-persistence-jsonl');await ctx.plugin(persistence,{root:join(dataHome,'sessions'),compression:'none'});
+  plugin=await activate(ctx,{dataHome});const s=await plugin.ordinary.start();const a=ctx.agents.get(s.sessionId);
+  await send(a,'海边拍照');const first=latest(plugin.ordinary);assert.equal(first.status,'recorded');
+  assert.deepEqual(first.parts.filter(p=>p.category==='identity').map(p=>p.text),['SYNTHETIC-PRESET-blue']);
+  assert.equal(a.session.header.agentPreset,'blue');await ctx.sessionPersistence.flush();
+  await plugin.close();plugin=null;defaultId='green';plugin=await activate(ctx,{dataHome});
+  const before=plugin.ordinary.state().recent.length;await plugin.ordinary.open({sessionId:s.sessionId});assert.equal(plugin.ordinary.state().recent.length,before);
+  await send(ctx.agents.get(s.sessionId),'火星矿石玉米酥');assert.deepEqual(latest(plugin.ordinary).parts.filter(p=>p.category==='identity').map(p=>p.text),['SYNTHETIC-PRESET-blue']);
+  const next=await plugin.ordinary.start();await send(ctx.agents.get(next.sessionId),'海边拍照');assert.deepEqual(latest(plugin.ordinary).parts.filter(p=>p.category==='identity').map(p=>p.text),['SYNTHETIC-PRESET-green']);
+  broken=true;await assert.rejects(plugin.ordinary.start(),/agent-preset\/invalid/);
+  const failed=plugin.ordinary.state().sessions.find(b=>!b.enabled);assert.ok(failed);assert.equal(failed.live,false);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
 
 test('ordinary persistent DSH conversation: one DSH persona, current dialogue once, new memory replaces old; other session isolated; evidence survives close',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;

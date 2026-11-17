@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
+import {installModelSelection} from '@deepseek-ai/dsh-agent';
 
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
@@ -115,8 +116,21 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
    db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(id,workspace,new Date().toISOString());
-   try{handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome},agentOptions:{provider:RECORDER,model:MODEL}}));return {sessionId:id,workspace,mode:'local-recorder-only'};}
+   try{
+    const presets=ctx.get('agentPresets'),selected=presets?await presets.resolve():undefined;
+    handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona}));
+    return {sessionId:id,workspace,mode:'local-recorder-only'};
+   }
    catch(e){db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);throw e;}
+  }
+  async function setupPersona(agentCtx,agent){
+   installModelSelection(agentCtx);
+   const presets=ctx.get('agentPresets');if(!presets)return;
+   // Like native DSH sessions, retain the recorded preset on resume. Legacy
+   // recorder sessions without one acquire the current default exactly once.
+   const recorded=presets.presetForSession(agent.session);
+   const selected=await presets.mount(agentCtx,recorded??undefined);
+   if(!recorded)agent.session.append('agent-preset/selected',{agentPreset:selected.id});
   }
   async function setEnabled({sessionId,enabled}){
    if(typeof enabled!=='boolean'||!get(sessionId))throw Error('ordinary_missing');
@@ -127,7 +141,7 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
   async function open({sessionId}){
    if(closed||!get(sessionId))throw Error('ordinary_missing');
    let agent=ctx.agents.get(sessionId);
-   if(!agent){const handle=await ctx.agents.resume({resumeSessionId:sessionId,agentOptions:{provider:RECORDER,model:MODEL}});handles.set(sessionId,handle);agent=handle.agent;}
+   if(!agent){const handle=await ctx.agents.resume({resumeSessionId:sessionId,agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona});handles.set(sessionId,handle);agent=handle.agent;}
    if(agent.status==='running')throw Error('ordinary_busy');
    agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
   }

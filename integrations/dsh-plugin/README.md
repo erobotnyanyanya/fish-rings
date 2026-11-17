@@ -6,7 +6,7 @@
 
 在独立测试 profile 的“插件 → 添加插件”选择本版本地 tgz，安装后启用。先使用“隔离示例库”，发“海边拍照的计划还记得吗？”，再发一条无关的话。记录页应显示第一轮找回记忆，下一轮没有旧记忆残留。普通测试会话固定使用“鱼的年轮 · 本地记录器”；误切真实模型会停止，不会替你调用。不要为这次验证配置密钥或安装 QQ 插件。
 
-本版 0.3.1 针对 DSH Desktop 0.2.2-rc.3，修复完整宿主中公共 RPC 拦截器冲突。界面实点与后台验证分别记录，不能把模块测试当作视觉验收。宿主需 Node 24 与 Git；原件子进程和 SQLite 底座不变。Desktop 的宿主使用 Electron RunAsNode，隔离记录器子进程也保留这个运行模式。
+本版 0.3.2 针对 DSH Desktop 0.2.2-rc.3，修复新建会话时人设重复注册，并保留 0.3.1 的公共接口共存修复。界面实点与后台验证分别记录，不能把模块测试当作视觉验收。宿主需 Node 24 与 Git；原件子进程和 SQLite 底座不变。Desktop 的宿主使用 Electron RunAsNode，隔离记录器子进程也保留这个运行模式。
 
 默认数据位置 Windows 为用户目录下 AppData/Local/FishRings，其他平台为 .local/share/fish-rings。本版只验证 Windows。数据与插件安装目录分离。停用、升级插件不删除资料。不会自动接管旧验证目录；迁移旧资料须单独核对，不能暗中搬库。
 
@@ -24,7 +24,7 @@
 
 插件 Host 使用 DSH Connection 的两条精确 Fetch 路由 /api/fish-rings/page 与 /api/fish-rings/invoke，保留 DSH Gateway 独占的公共拦截器。Connection 负责认证、Host/Origin 与 owner Peer 检查，插件验证 RPC 信封、路径和体积；Client 注册 sidebar.panellist/main。面板使用无网络权限的隔离 iframe，消息绑定窗口及随机 nonce；用户内容使用 textContent。插件不改 DSH 内置人设、不订阅旧聊天、不增加第二套模型凭据。
 
-客户端导出是调用 `window.__ModuleLoader__.load` 的惰性 CJS factory；React 来自 DSH 的共享模块表。Host 使用注入的 Connection、LLM、AgentRegistry、SessionProjections，不新建第二个宿主。包中 DSH 依赖已对齐 0.2.2-rc.3；普通接头只使用消息工厂和 Adapter 基类，旧离线检查仍在独立子进程中运行。不会扫描已有聊天、读取密钥或注入第二份角色卡。
+客户端导出是调用 `window.__ModuleLoader__.load` 的惰性 CJS factory；React 来自 DSH 的共享模块表。Host 使用注入的 Connection、LLM、AgentRegistry、SessionProjections，不新建第二个宿主。打包后的 DSH/Cordis 组件声明为 peerDependencies，共用宿主实例；独立测试的副本只作 devDependencies，不能放回普通 dependencies。测试会话沿用 DSH 默认 preset，恢复时使用记录里的 preset，不悄悄替换人设。旧离线检查在干净子进程中只接收固定代码模块位置，不继承 NODE_OPTIONS、DSH_HOME 或模型凭据。不会扫描已有聊天或注入第二份角色卡。
 
 普通对话在 `agent/pre-step` 查找已确认记忆，以独立来源消息加入。下一轮通过 Session 的 `surfaceOp: replace` 在自己的固定上下文位置更新记忆；暂停或停用时替换为不含记忆正文的短说明；原始事件不删除，未来请求不再携带旧正文。变更可从日志重建。不会改写其他插件的上下文；发现它们重复携带同一记忆时停下，并保留核对记录。结构检查不等于语义理解：不同措辞之间的矛盾仍需人工看实际输入。
 

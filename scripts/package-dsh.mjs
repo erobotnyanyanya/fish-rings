@@ -16,13 +16,18 @@ main.main='./integrations/dsh-plugin/index.mjs';
 main.exports={'.':main.main,'./client':'./integrations/dsh-plugin/client.cjs'};
 main.dsh.bundle.patch='./integrations/dsh-plugin/cordis.patch.yml';
 const rootPackage=JSON.parse(readFileSync(join(ROOT,'package.json'),'utf8'));
-main.dependencies={...rootPackage.dependencies,...JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).dependencies};
+const testDependencies=JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).dependencies;
+// DSH's runtime resolver shares declared peers with the host. Shipping its
+// registries as ordinary dependencies splits module-local scope identities.
+main.peerDependencies=Object.fromEntries(Object.entries(testDependencies).filter(([name])=>name.startsWith('@deepseek-ai/')));
+main.dependencies={...rootPackage.dependencies,...Object.fromEntries(Object.entries(testDependencies).filter(([name])=>!name.startsWith('@deepseek-ai/')))};
+main.devDependencies={...main.peerDependencies};
 main.overrides=rootPackage.overrides;main.engines.node='>=24 <25';main.license='UNLICENSED';
 main.files=[...files,'PACKAGE-MANIFEST.json','README.md'];
 writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag:'wx'});
 copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
 for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest={label:'DSH-FISH-RINGS-P0-11-R1',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+const manifest={label:'DSH-FISH-RINGS-P0-11-R2',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
 writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(output);
