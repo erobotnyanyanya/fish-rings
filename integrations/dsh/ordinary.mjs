@@ -31,11 +31,12 @@ export function inspectInput(messages,frame){
  return {diagnostics,checks:{messageIdsUnique:new Set(ids).size===ids.length,currentDialogueOnce:frame.userIds.every(id=>ids.filter(x=>x===id).length===1),memoryBlocks:own.length,pluginPersonaBlocks:0,personaAuthority:'DSH',semanticConflictReview:'manual_required'},parts:messages.map((m,index)=>({index,role:m.role,source:m.source?.kind,category:m.role==='system'?'identity':m.source?.kind===MEMORY_SOURCE?'memory':['runtime-context',RETIRED_SOURCE].includes(m.source?.kind)?'other-context':'conversation',text:text(m)}))};
 }
 
-export async function attachOrdinary(ctx,app,{dataHome}={}){
+export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
  const db=new Database(join(dataHome,'ordinary-conversation.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
  db.exec('CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,enabled INTEGER NOT NULL,created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,session_id TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);');
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_options(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ordinary_completed_turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,data TEXT NOT NULL);');
  const get=id=>db.prepare('SELECT * FROM bindings WHERE id=?').get(id);
+ const isHuman=m=>m.source?.kind==='user'||(!!channelBinding&&m.source?.kind==='plugin:dsh-onebot');
  const options=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
  const deliveries=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
@@ -64,7 +65,7 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
    if(event.type==='turn/start'){turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
    const captured=turnInputs.get(session.id);if(!captured)return;
-   if((event.type==='user/message'&&event.data.source?.kind==='user')||(event.type==='assistant/message'&&!event.data.interrupted)){
+   if((event.type==='user/message'&&isHuman(event.data))||(event.type==='assistant/message'&&!event.data.interrupted)){
     const body=text(event.type==='user/message'?event.data:event.data.message);if(!body.trim())return;captured.size+=body.length;
     if(body.length>8000||captured.size>28000||captured.dialogue.length>=12){captured.overflow=true;return;}
     captured.dialogue.push({role:event.type==='user/message'?'user':'assistant',text:body});return;
@@ -80,16 +81,29 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
-   const {agent,turn,step,signal,modelSelection}=payload,binding=get(agent.id);if(!binding)return next();
+   const {agent,turn,step,signal,modelSelection}=payload;
+   // An explicitly installed channel adapter supplies the audience, never the
+   // message text or a model-selected workspace. Existing local sessions keep
+   // their original binding path. A session cannot be rebound to another room.
+   let channel;
+   if(channelBinding){
+    channel=await channelBinding(agent.id);const previous=get(agent.id);
+    if(channel){
+     if(!/^onebot:(private|group):[0-9]+$/.test(channel.workspace))throw Error('ordinary_channel_invalid');
+     if(previous&&previous.workspace!==channel.workspace)throw Error('ordinary_channel_changed');
+     if(!previous){await app.registerOrdinary?.(channel.workspace,{channel:agent.id,audience:channel.audience,identityKey:'dsh-onebot-recorder'});db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(agent.id,channel.workspace,new Date().toISOString());}
+    }else if(previous?.workspace.startsWith('onebot:'))throw Error('ordinary_channel_missing');
+   }
+   const binding=get(agent.id);if(!binding)return next();
    const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,enabled:!!binding.enabled,turn,step,userIds:[],memories:[],personaAuthority:'DSH',networkUsed:false,rehearsal:options(agent.id).rehearsal};
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.
     if(modelSelection.provider!==RECORDER||modelSelection.model!==MODEL)throw Error('ordinary_recorder_only');
     const decision=await next();if(decision.kind!=='enter')return decision;
-    const human=decision.messages.filter(m=>m.source?.kind==='user');frame.userIds=human.map(m=>m.id);
+    const human=decision.messages.filter(isHuman);frame.userIds=human.map(m=>m.id);
     if(human.some(m=>m.content.some(b=>b.type!=='text')))throw Error('ordinary_text_only');
-    if(human.length)queries.set(agent.id,text(human.at(-1)).slice(0,200));
+    if(human.length)queries.set(agent.id,(channel?.query??text(human.at(-1))).slice(0,200));
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
     if(binding.enabled){

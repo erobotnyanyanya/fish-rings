@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-16-2026-11-18",
-  "previousCommit": "5ec19c865d32c1dd0f71adc0ef3dd9bb9ef4be06",
+  "exportId": "FISH-RINGS-P0-17-2026-11-18",
+  "previousCommit": "a87a62c1146a8919ebd758f7032c90a7797ecd8a",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "57c536c70ee122cbe7f53823b5da389a53fc0bb11856f7f88e9b93b2a48cff58",
+  "previousManifestSha256": "90068f6a13b1d76847885b401a686ebf0ebbc953da1b65c8f57263e5315620b2",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -37,11 +37,11 @@
     },
     {
       "path": "PRODUCT.md",
-      "sha256": "a8a0d4fbea359319f307a76be5dcf4954439ea44f6a51c504f8e0ec3a9cd3124"
+      "sha256": "d18f97812256b138630b568b779a9bce802981e2288108d9b8b80a3c3756c3d2"
     },
     {
       "path": "README.md",
-      "sha256": "e9f36362a6e24ad7e36de0091ccd428944f5557525e92d5d1c963d3f3a86a462"
+      "sha256": "bcd8f281a63b14837b056439fd0d443bc6e44009f5bb2f4450255a40c9690fd5"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -118,6 +118,10 @@
     {
       "path": "baseline/source-release-P0-15.json",
       "sha256": "57c536c70ee122cbe7f53823b5da389a53fc0bb11856f7f88e9b93b2a48cff58"
+    },
+    {
+      "path": "baseline/source-release-P0-16.json",
+      "sha256": "90068f6a13b1d76847885b401a686ebf0ebbc953da1b65c8f57263e5315620b2"
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -780,6 +784,10 @@
       "sha256": "a7bf9b5ef22f81df1567f9082e74e5d07abd32896189a8d7bb32a3782d920343"
     },
     {
+      "path": "docs/LETTA-MEMORY-PROMPT-20261118.md",
+      "sha256": "e9a603f9c202205167887c87c7df1b797922f8a03c5df5f87966d54e479fb35f"
+    },
+    {
       "path": "docs/MAINTENANCE-DESIGN.md",
       "sha256": "139d391644c565b36e6a0f80fb793357a73a93e3de1a73de89902a10f9d5fd06"
     },
@@ -844,6 +852,10 @@
       "sha256": "5c44411bf40a31b12ac636500cc5a576e0435cb51ddebac6ebce9ac278c30b4d"
     },
     {
+      "path": "docs/P0-17-ONEBOT-LAB.md",
+      "sha256": "c8e08d80d79bea1b0495bda3416bc5a34e14c8c1e03f0cc439557953101c367d"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -889,7 +901,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "6cb87edf948c3fcb5afbb911d440eab9dad9afc529498768ca8bb8beedaac651"
+      "sha256": "b3e07e66cd56db332a8405d0b8a2dd38845edbed676fc8dcbc74af8aa71dd580"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -905,7 +917,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "39f012447dfe16a9482ad54a9d98ba075cb1ff4ec81b0b2fff1abe52aad5f146"
+      "sha256": "cba732b5048f0ac135e5223b89227351f5c102ac49c1bed323aaba6b30676802"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -932,8 +944,20 @@
       "sha256": "2dae75cfcf110438210d9e0ce27133a4c442fa2c926194c95b2e2bc97e9e1f15"
     },
     {
+      "path": "integrations/dsh/onebot-lab.mjs",
+      "sha256": "430f3cc170c668b750882279641827bc8148e061b4b2cb277761c6359f4de6b1"
+    },
+    {
+      "path": "integrations/dsh/onebot-scenarios.mjs",
+      "sha256": "f26a24ca26da6df25326a5f2e90f8bb5fa912b84a634332a6878ddfb3ce8c5b9"
+    },
+    {
+      "path": "integrations/dsh/onebot.test.mjs",
+      "sha256": "d5cd46e421ec976e22a2728e196c4040767222e9b4ab13b746201947f8a5a267"
+    },
+    {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "ad245600cb52eecab103ae9e59a2eb619cda6454ef8b2d954d5f1d1f3a54bc37"
+      "sha256": "029263e1760368066e9d360389299b22d9e9872c59db155c565d1ab65a85628e"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
@@ -941,11 +965,11 @@
     },
     {
       "path": "integrations/dsh/package-lock.json",
-      "sha256": "1132cc1162fed79d544bdb4718557b487cfeb8be2d22296152570bfa2c98297d"
+      "sha256": "2b5e3366dbf6421279cd3a26ae04777bdc4c666c197299e2209785b739200aef"
     },
     {
       "path": "integrations/dsh/package.json",
-      "sha256": "36a59c92784d99e3301ff096ee0ab4eed26f6d67d99ed77155188f31f7e3615e"
+      "sha256": "cff9c5f6b57d6dc728bdb8de9350da9f6e344da9e0bb935e652a4a7c37533bd0"
     },
     {
       "path": "integrations/dsh/panel-routes.mjs",
@@ -984,6 +1008,10 @@
       "sha256": "7c96325146e5c953e8b53ca71500b5d08d9a94c804e916a6c7c74a5db6a93616"
     },
     {
+      "path": "scripts/dsh-onebot-probe.mjs",
+      "sha256": "2289caaea17439ab632bdbd8235e74e1c09d6750bb853b747f084a045ac2471b"
+    },
+    {
       "path": "scripts/dsh-post-turn-probe.mjs",
       "sha256": "ed13b5fbbd04d461037ca8c22556fafb8dcddef8d14bf92398ee07bfac376763"
     },
@@ -997,7 +1025,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "499887b6e936a90baf7836d4d9c1fc75304aea8589c51c3a025e1c24f95731ef"
+      "sha256": "7299b72a120b348481070fbfdac89a88dc2d1c17b13c6b5f1bf976ac1123290d"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1005,7 +1033,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "5c0461189ef69fcbd8b1bce9bd77bc987855c11e7edb296a3cbdc3fd46699abe"
+      "sha256": "7c3efb79285d0ca76ebab907e99118dcb27e50ebcd09dbfc656ea55b2fb3771d"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1017,7 +1045,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "4c25eb114ca7866b3f089a3702819a3377ff87421fdbc5ef006a84fdabc62ad8"
+      "sha256": "824ce78a1ef655a5deacb1eea830069b4756c4a862fe6e2a7177c89df669314f"
     },
     {
       "path": "打开鱼的年轮.cmd",
@@ -1026,10 +1054,12 @@
   ],
   "verification": {
     "product": 117,
-    "dsh": 21,
-    "packageFiles": 69,
-    "ui": "unchanged UI; P0-15 scoped acceptance preserved",
-    "realModel": "partial; 30 bridge dispatches / 8 synthetic turns; stopped; see P0-16 report",
-    "qq": "not_run"
+    "dsh": 22,
+    "packageFiles": 71,
+    "onebotChecks": 10,
+    "engcore": "native host plus loopback OneBot: passed",
+    "realModel": "not_run; recorder only; P0-16 failures preserved",
+    "qq": "not_run; fake local peer only",
+    "ui": "unchanged; no new UI acceptance"
   }
 }
