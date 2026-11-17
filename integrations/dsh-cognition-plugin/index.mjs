@@ -5,6 +5,18 @@ export const name='fish-rings-link';
 export const inject=['llm'];
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const validText=(x,n)=>typeof x==='string'&&x.length>0&&x.length<=n;
+function preparedInput(messages,attemptId){
+ // DSH system messages are complete snapshots: several leading messages would
+ // replace one another in the adapter. This one-shot bridge has additive parts.
+ const system=[],dialogue=[];let started=false;
+ for(const [i,m] of messages.entries()){
+  if(m.role==='system'){if(started)throw Error('invalid_request');system.push(m.content.map(c=>c.text).join(''));continue;}
+  started=true;
+  dialogue.push(m.role==='assistant'?{id:attemptId+':history:'+i,role:'assistant',content:m.content,source:{kind:'model',provider:'fish-rings-imported-history',model:'unspecified'}}:m);
+ }
+ if(!dialogue.length)throw Error('invalid_request');
+ return {...(system.length?{system:system.join('\n\n')}:{}),messages:dialogue};
+}
 function usageOf(x){
  if(!x||typeof x!=='object')return null;
  const result={};for(const k of ['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'])if(Number.isFinite(x[k])&&x[k]>=0)result[k]=x[k];
@@ -19,6 +31,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   if(!/^[a-f0-9-]{36}$/.test(b.attemptId??'')||!validText(b.provider,200)||!validText(b.model,200)||!Array.isArray(b.messages)||!b.messages.length||JSON.stringify(b.messages).length>70000||b.tools?.length||!Number.isInteger(b.maxTokens)||b.maxTokens<128||b.maxTokens>2048)throw Error('invalid_request');
   for(const m of b.messages)if(!['system','user','assistant'].includes(m.role)||!Array.isArray(m.content)||m.content.some(c=>c.type!=='text'||typeof c.text!=='string'))throw Error('invalid_request');
   if(b.reasoningEffort!==undefined&&!validText(b.reasoningEffort,60))throw Error('invalid_request');
+  const input=preparedInput(b.messages,b.attemptId);
   const signature=hash(b),old=attempts.get(b.attemptId);
   if(old){if(old.signature!==signature)throw Error('attempt_conflict');return old.promise;}
   if(active.size||closing)throw Error('link_busy');
@@ -34,7 +47,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     const cfg={provider:b.provider,model:b.model,maxTokens:b.maxTokens,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};
     const prepared=await llm.prepareCall(cfg,controller.signal);route=prepared.config;
     controller.signal.throwIfAborted();dispatched=true;
-    for await(const chunk of prepared.stream({...prepared.config,messages:b.messages,tools:[],signal:controller.signal})){
+    for await(const chunk of prepared.stream({...prepared.config,...input,tools:[],signal:controller.signal})){
      controller.signal.throwIfAborted();
      if(chunk.type==='text-delta'){text+=chunk.text;if(text.length>24000)throw Error('output_limit');}
      if(chunk.type==='usage')usage=usageOf(chunk.usage);
@@ -44,7 +57,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     }
     const kind=typeof finish==='string'?finish:finish?.kind;
     if(!['stop','completed'].includes(kind))return {ok:false,code:'incomplete_output',dispatched,usage,route};
-    return {ok:true,text,usage,route,dispatched,requestSha256:hash({route,messages:b.messages,tools:[]}),boundary:'DSH llm prepared-call input; provider HTTP serialization not captured'};
+    return {ok:true,text,usage,route,dispatched,requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
    }catch{return {ok:false,code:controller.signal.aborted?'model_timeout':'model_failed',dispatched,usage,route};}
    finally{active.delete(controller);}
   })();

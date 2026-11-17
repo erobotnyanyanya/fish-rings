@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
-import {parseEvaluation} from '../companion-state/post-turn-model.mjs';
+import {parseEvaluation,evaluationRequest} from '../companion-state/post-turn-model.mjs';
 
 function fixture(t,evaluate,options={}){
  const db=new Database(':memory:'),records=new Map(),operations=new Map();let now=Date.UTC(2026,10,17,6),sourceWrites=0;
@@ -16,6 +16,16 @@ const answer=(extra={})=>({summary:'本轮单独评估',uncertainties:[],affect:
 const result=text=>({text:JSON.stringify(text),simulated:true,dispatched:false,usage:null,route:{provider:'local-fixture',model:'reviewed-result'}});
 const turnInterest=(key='photography',signal='continue',confidence='medium')=>({key,title:'摄影方向',signal,confidence,note:'有来源的演练观察'});
 const register=(a,c,extra={})=>a.registerChannel({channel:c,audience:{kind:'private',key:'owner'},identityKey:'same-identity',...extra});
+
+test('evaluation rejects observed string strength and mismatched mixed feelings without coercion',()=>{
+ const input={dialogue:[{ref:'U0',role:'user',text:'一起观察光线吧。'},{ref:'A0',role:'assistant',text:'我想试试，也感到轻快。'}],assistantKind:'model_reply',synthetic:true};
+ const base=answer({affect:{...answer().affect,kind:'mixed',components:['curiosity','joy'],strength:2}});
+ assert.equal(parseEvaluation(JSON.stringify(base),input).appraisal.kind,'mixed');
+ assert.throws(()=>parseEvaluation(JSON.stringify({...base,affect:{...base.affect,strength:'2'}}),input),/evaluation_output_invalid/);
+ assert.throws(()=>parseEvaluation(JSON.stringify({...base,affect:{...base.affect,kind:'curiosity'}}),input),/evaluation_output_invalid/);
+ const prompt=evaluationRequest(input,{mood:'平静',emotion:'平静'}).messages[0].content;
+ assert.match(prompt,/JSON 整数/);assert.match(prompt,/"strength":2/);assert.doesNotMatch(prompt,/"strength":"1\|2\|3"/);
+});
 
 test('post-turn evaluation receives the actual pair once and the evaluator chooses affect rather than keyword logic',async t=>{
  let calls=0,request;const x=fixture(t,async(a)=>{calls++;request=a.request;return result(answer());});

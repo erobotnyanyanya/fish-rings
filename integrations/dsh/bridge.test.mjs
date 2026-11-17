@@ -27,6 +27,17 @@ test('non-cooperative adapter times out without freeing the dispatch slot for a 
  const post=()=>fetch(bridge.origin+'/call',{method:'POST',headers:{Authorization:'Bearer '+pairCode,'Content-Type':'application/json'},body:JSON.stringify(body())});
  try{const a=await(await post()).json();assert.equal(a.code,'model_timeout');const b=await(await post()).json();assert.equal(b.code,'link_busy');assert.equal(calls,1);}finally{await bridge.close();}
 });
+test('one-shot system parts survive DSH snapshot semantics, assistant history is typed, and mid-history prompts are rejected before dispatch',async()=>{
+ const ctx=new Context();await ctx.plugin(Llm.default??Llm,{});const calls=[];
+ class Adapter extends Llm.LlmAdapter{
+  async listModels(){return [{provider:'configured',id:'model',name:'Bounded adapter'}];}
+  async *stream(options){calls.push(options);assert.equal(options.system,'RULES\n\nPERSONA\n\nMEMORIES');assert.deepEqual(options.messages.map(m=>m.role),['user','assistant','user']);assert.equal(options.messages[1].source.kind,'model');assert.equal(options.messages[1].source.replayState,undefined);yield {type:'text-delta',text:'{"ok":true}'};yield {type:'finish',reason:{kind:'stop'}};}
+ }
+ ctx.llm.registerAdapter(['configured'],new Adapter());const bridge=await startBridge(ctx.llm,{port:0,pairCode:'d'.repeat(64),listen:false});
+ const message=(role,text)=>({role,content:[{type:'text',text}]});
+ const b={attemptId:randomUUID(),provider:'configured',model:'model',maxTokens:128,tools:[],messages:[message('system','RULES'),message('system','PERSONA'),message('system','MEMORIES'),message('user','First'),message('assistant','Prior answer'),message('user','Current')]};
+ try{const r=await bridge.call(b);assert.equal(r.ok,true,JSON.stringify(r));assert.equal(calls.length,1);assert.deepEqual(await bridge.call(b),r);await assert.rejects(bridge.call({...b,attemptId:randomUUID(),messages:[message('user','Question'),message('system','Late override')]}),/invalid_request/);assert.equal(calls.length,1);}finally{await bridge.close();await ctx.fiber.dispose();}
+});
 test('bridge reports timeout as unknown spending, discards reasoning, and never retries the provider',async()=>{
  let calls=0;const llm={prepareCall:async config=>({config,async *stream({signal}){calls++;yield {type:'reasoning-delta',text:'PRIVATE-REASONING'};yield {type:'usage',usage:{inputTokens:12}};await new Promise(r=>signal.addEventListener('abort',r,{once:true}));signal.throwIfAborted();}})};
  const pairCode='b'.repeat(64),bridge=await startBridge(llm,{port:0,pairCode,timeoutMs:100});
