@@ -10,7 +10,7 @@
 | npm run test:core | 原底座自测，合成现场在 claude-code/runs/selftest |
 | npm run test:runner | 原运行器校准、输入/封存、中断和断言测试 |
 | npm run test:product | 74 项：P0-09 的 73 项，加 50 条以上相关结果分页；临时偏好回归同时核对页面状态与实际上下文 |
-| npm run test:dsh | 15 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、拒绝畸形信封与部分注册回滚，以及会话人设隔离、恢复保留与无效预设拒绝 |
+| npm run test:dsh | 16 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、拒绝畸形信封与部分注册回滚、人设隔离，以及工作区归属、旧会话修复与无权接管拒绝 |
 | npm run test:candidates | 共同候选诊断，显式不写 latest 指针；不是正式验收 |
 | npm run demo / npm run demo:boundary | 正常五步与边界演示分开，各用新合成库 |
 | npm run package:dsh | 新建 runs/dsh-package-* 插件目录，带逐文件 PACKAGE-MANIFEST |

@@ -14,6 +14,21 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('recorder sessions have a workspace before handoff; opening repairs membership only for owned sessions; failed attachment cleans up',async()=>{
+ const ctx=await testHost(),dataHome=data(),members=new Set(),paths=[];let fail=false,o;
+ class Workspaces extends Service{
+  constructor(c){super(c,'workspaceRegistry');}
+  async create(path,title){paths.push(path);assert.equal(title,'鱼的年轮 · 记忆测试');return {async attachSession(id){if(fail)throw Error('workspace_write_failed');assert.ok(ctx.agents.get(id));members.add(id);}};}
+ }
+ try{
+  await ctx.plugin(Workspaces,{});o=await attachOrdinary(ctx,{}, {dataHome});
+  const s=await o.start();assert.equal(s.workspace,'example');assert.ok(members.has(s.sessionId));assert.deepEqual(paths,[dataHome]);
+  members.clear();await o.open({sessionId:s.sessionId});assert.ok(members.has(s.sessionId),'legacy recorder membership repaired');assert.equal(o.state().recent.length,0,'navigation never sends');
+  await assert.rejects(o.open({sessionId:'unrelated-dsh-conversation'}),/ordinary_missing/);assert.equal(members.size,1,'no adoption of other conversations');
+  fail=true;await assert.rejects(o.start(),/workspace_write_failed/);const failed=o.state().sessions.find(b=>!b.enabled);assert.ok(failed);assert.equal(failed.live,false);assert.equal(ctx.agents.list().length,1);
+ }finally{await o?.close();await ctx.fiber.dispose();}
+});
+
 test('ordinary preset uses agent scope, preserves its recorded identity on resume, and rejects an invalid preset without falling back',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin,defaultId='blue',broken=false;
  class Presets extends Service{

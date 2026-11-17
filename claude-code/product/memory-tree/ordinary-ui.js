@@ -17,6 +17,6 @@ async function refresh(){const s=await api('state');$('start').disabled=!s.avail
  for(const r of s.recent){const btn=node('button',new Date(r.time).toLocaleTimeString()+' · '+({recorded:'查看输入',blocked:'检查停止原因',prepared:'准备中',interrupted:'已中断'})[r.status]);btn.onclick=()=>action(btn,async()=>{await inspect(r.id);status('已打开这轮记录。');});$('history').append(btn);}
  return s;
 }
-$('start').onclick=()=>action($('start'),async()=>{const r=await api('start',{workspace:$('workspace').value});await refresh();status('测试会话已建好。点“去 DSH 聊天”，在原来的聊天框发送。');});
+$('start').onclick=()=>action($('start'),async()=>{const r=await api('start',{workspace:$('workspace').value});await refresh();openSession(r.sessionId);});
 $('refresh').onclick=()=>action($('refresh'),async()=>{await refresh();status('记录已刷新。');});
 refresh().catch(e=>status(e.message));

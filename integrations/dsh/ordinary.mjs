@@ -117,11 +117,15 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
    db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(id,workspace,new Date().toISOString());
    try{
+    // DSH's blank Conversation needs workspace membership before the user can
+    // send. Otherwise its workspace picker opens a different, unbound session.
+    const dshWorkspace=await ctx.get('workspaceRegistry')?.create(dataHome,'鱼的年轮 · 记忆测试');
     const presets=ctx.get('agentPresets'),selected=presets?await presets.resolve():undefined;
     handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona}));
+    await dshWorkspace?.attachSession(id);
     return {sessionId:id,workspace,mode:'local-recorder-only'};
    }
-   catch(e){db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);throw e;}
+   catch(e){db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);const handle=handles.get(id);handles.delete(id);await handle?.dispose();throw e;}
   }
   async function setupPersona(agentCtx,agent){
    installModelSelection(agentCtx);
@@ -143,6 +147,10 @@ export async function attachOrdinary(ctx,app,{dataHome}={}){
    let agent=ctx.agents.get(sessionId);
    if(!agent){const handle=await ctx.agents.resume({resumeSessionId:sessionId,agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona});handles.set(sessionId,handle);agent=handle.agent;}
    if(agent.status==='running')throw Error('ordinary_busy');
+   // Also repair membership for this plugin's existing recorder sessions.
+   // The binding check above prevents adopting arbitrary DSH conversations.
+   const workspace=await ctx.get('workspaceRegistry')?.create(agent.session.header.cwd??dataHome,'鱼的年轮 · 记忆测试');
+   await workspace?.attachSession(sessionId);
    agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
   }
   function inspect({id}){const row=db.prepare('SELECT data FROM receipts WHERE id=? ORDER BY seq DESC LIMIT 1').get(id);if(!row)throw Error('ordinary_missing');return JSON.parse(row.data);}

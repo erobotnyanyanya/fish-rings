@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 export const name='fish-rings-profile-probe';
-export const inject=['connection','agentPresets','sessionController','agents','sessionPersistence'];
+export const inject=['connection','agentPresets','sessionController','agents','sessionPersistence','workspaceRegistry'];
 export function apply(ctx,config){
  const timer=setTimeout(()=>run().catch(e=>finish({result:'failed',error:e.message,diagnostic:e.cause,stack:e.stack})),3500);
  ctx.effect(()=>()=>clearTimeout(timer));
@@ -22,14 +22,22 @@ export function apply(ctx,config){
    const response=await handler.fetch(new Request('http://localhost/api/fish-rings/invoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/invoke',payload:{path,body}})}),ctx.connection.browserPeer);
    assert.equal(response.status,200);const envelope=await response.json();assert.equal(envelope.result.ok,true,JSON.stringify(envelope));return envelope.result.value;
   }
+  if(config.legacySessionId){
+   const count=(await invoke('/api/ordinary/state')).recent.length;
+   await invoke('/api/ordinary/open',{sessionId:config.legacySessionId});
+   assert.ok(ctx.workspaceRegistry.list().some(w=>w.sessionIds.includes(config.legacySessionId)),'existing owned session membership repaired');
+   assert.equal((await invoke('/api/ordinary/state')).recent.length,count,'legacy repair must not send');
+  }
   const before=(await invoke('/api/ordinary/state')).recent.length;
   const created=config.resumeSessionId?await invoke('/api/ordinary/open',{sessionId:config.resumeSessionId}):await invoke('/api/ordinary/start',{workspace:'example'});
   if(config.resumeSessionId)assert.equal((await invoke('/api/ordinary/state')).recent.length,before,'opening must not send');
   const agent=ctx.agents.get(created.sessionId);
+  const workspace=ctx.workspaceRegistry.list().find(w=>w.sessionIds.includes(created.sessionId));
+  assert.ok(workspace,'recorder session must already belong to a DSH workspace before opening the composer');
   const preset=ctx.agentPresets.presetForSession(agent.session);
   assert.equal(preset,(await ctx.agentPresets.resolve()).id);
   // Native DSH's pre-send creation/reuse path must accept the plugin's session.
-  if(!config.resumeSessionId){const reused=await ctx.sessionController.create({sessionId:created.sessionId,cwd:agent.session.header.cwd});assert.equal(reused.sessionId,created.sessionId);}
+  if(!config.resumeSessionId){const reused=await ctx.sessionController.create({sessionId:created.sessionId,workspaceId:workspace.id});assert.equal(reused.sessionId,created.sessionId);}
   const receipts=[];
   for(const text of config.resumeSessionId?['火星矿石玉米酥继续']:['海边拍照的计划还记得吗？','火星矿石玉米酥']){
    agent.send({id:randomUUID(),role:'user',source:{kind:'user'},content:[{type:'text',text}]},'next-turn',true);await agent.whenIdle();
@@ -45,6 +53,6 @@ export function apply(ctx,config){
   const {receiveDsh}=await import(pathToFileURL(join(config.packageRoot,'integrations/dsh/client.mjs')));
   const isolated=await receiveDsh(null,{parts:[{id:'synthetic-persona',slot:'section',order:1,text:'Synthetic isolated identity'}],conversation:[{role:'user',content:'Synthetic current input'}]});
   assert.equal(isolated.checks.toolsEmpty,true);assert.equal(isolated.isolation.unexpectedIoAttempts,0);
-  finish({result:'passed',presets:presets.map(p=>({id:p.id,broken:p.broken??null})),nativeSessionCreated:true,nativeSessionReused:!config.resumeSessionId,resumed:!!config.resumeSessionId,sessionId:created.sessionId,selectedPreset:preset,memoryCounts:receipts.map(r=>r.memories.length),personaBlocks:receipts.map(r=>r.parts.filter(p=>p.category==='identity').length),isolatedWorker:true,modelCalls:0,qq:false});
+  finish({result:'passed',presets:presets.map(p=>({id:p.id,broken:p.broken??null})),nativeSessionCreated:true,nativeSessionReused:!config.resumeSessionId,resumed:!!config.resumeSessionId,legacyMembershipRepaired:!!config.legacySessionId,sessionId:created.sessionId,workspaceId:workspace.id,workspaceTitle:workspace.title,selectedPreset:preset,memoryCounts:receipts.map(r=>r.memories.length),personaBlocks:receipts.map(r=>r.parts.filter(p=>p.category==='identity').length),isolatedWorker:true,modelCalls:0,qq:false});
  }
 }
