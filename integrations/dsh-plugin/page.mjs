@@ -10,7 +10,7 @@ export function embeddedPage(app,route){
  const boot='('+panelBootstrap.toString()+')('+JSON.stringify(nonce)+','+JSON.stringify(fragment)+');';
  const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-'+nonce+'\'; style-src \'nonce-'+nonce+'\'; connect-src \'none\'; img-src data:; base-uri \'none\'; form-action \'none\'">';
  html=html.replace('<head>','<head>'+csp+'<script nonce="'+nonce+'">'+safe(boot)+'</script>');
- return html.replace('DSH 记忆插件 · 本地预览','DSH 内的记忆插件');
+ return html.replace(/<body\b([^>]*)>/,'<body$1 data-fish-hosted="true">').replace('DSH 记忆插件 · 本地预览','DSH 内的记忆插件');
 }
 function panelBootstrap(nonce,fragment){
  window.fishOpenSession=sessionId=>parent.postMessage({type:'fish-rings-open-session',nonce,sessionId},'*');

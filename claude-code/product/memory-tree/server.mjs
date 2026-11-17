@@ -13,7 +13,7 @@ import {createInitializer} from './initialization.mjs';
 import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
-import {visualOverview} from './visual-memory.mjs';
+import {visualOverview,readableHistoryPage} from './visual-memory.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
 import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
@@ -164,6 +164,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    }
    case '/api/visual/detail':{
     await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return v.tree.read(b.viewId,id(b.path));
+   }
+   case '/api/visual/history':{
+    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return readableHistoryPage(v.tree,{viewId:b.viewId,offset:b.offset??0});
    }
    case '/api/dsh/state':return {...await(await dshFor(b)).state(),host:dshStatus()};
    case '/api/dsh/session':return (await dshFor(b)).create(b.label);

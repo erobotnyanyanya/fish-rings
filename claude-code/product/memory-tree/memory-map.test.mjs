@@ -8,6 +8,11 @@ test('topic tree preserves every leaf, supports nested collapse and does not inv
  const b=FishMemoryMap.layout(entries,new Set(['topic:生活']));assert.deepEqual(b.nodes.filter(x=>x.path).map(x=>x.path),['b']);
  assert.ok(b.nodes.find(x=>x.id==='topic:生活').collapsed);assert.ok(a.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)));
 });
+test('compact map preserves exact topic paths and all leaves while keeping a bounded horizontal depth',()=>{
+ const entries=Array.from({length:50},(_,i)=>({path:String(i),title:'经历 '+i,topic:i%2?'生活/旅行/海边':'兴趣/摄影/构图',kind:'memory'}));
+ const a=FishMemoryMap.layout(entries,new Set(),{compact:true});assert.equal(a.nodes.filter(n=>n.path).length,50);assert.ok(a.nodes.every(n=>n.depth<=2));assert.ok(a.width<700);assert.ok(a.height>2000);
+ assert.ok(a.nodes.some(n=>n.label==='生活/旅行/海边'));const b=FishMemoryMap.layout(entries,new Set(['topic:生活/旅行/海边']),{compact:true});assert.equal(b.nodes.filter(n=>n.path).length,25);assert.ok(b.nodes.filter(n=>n.path).every(n=>n.item.topic==='兴趣/摄影/构图'));
+});
 test('selecting a memory retains the user viewport and keyboard focus (DOM contract, not a rendered screenshot)',()=>{
  const oldDocument=globalThis.document;
  class Element{
@@ -30,9 +35,10 @@ test('selecting a memory retains the user viewport and keyboard focus (DOM contr
   const svg=parent.children[0].children[0];
   svg.events.pointerdown({target:{closest:()=>null},clientX:50,clientY:20,pointerId:1});
   svg.events.pointermove({clientX:110,clientY:45});svg.events.pointerup();
+  parent.children[0].scrollTop=120;parent.children[0].scrollLeft=84;parent.children[0].events.scroll();
   const moved=svg.getAttribute('viewBox'),leaf=parent.querySelectorAll().find(n=>n.dataset.nodeId==='memory:a');leaf.focus();
   leaf.events.keydown({key:'Enter',preventDefault(){}});
   assert.equal(parent.children[0].children[0].getAttribute('viewBox'),moved);
-  assert.equal(document.activeElement.dataset.nodeId,'memory:a');assert.notEqual(document.activeElement,leaf);
+  assert.equal(parent.children[0].scrollTop,120);assert.equal(parent.children[0].scrollLeft,84);assert.equal(document.activeElement.dataset.nodeId,'memory:a');assert.notEqual(document.activeElement,leaf);
  }finally{globalThis.document=oldDocument;}
 });
