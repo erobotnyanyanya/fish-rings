@@ -6,9 +6,11 @@ const clean=(x,n)=>{if(typeof x!=='string'||x.length>n)fail('work_invalid');retu
 const tones=['自然','安静倾听','轻松活泼','认真讨论'];
 // Product state only. No permanent emotions inferred from chat, no external
 // delivery, no model spending, no automatic publication.
-export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now()}={}){
+export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now(),fault=()=>{}}={}){
  db.exec('CREATE TABLE IF NOT EXISTS companion_preferences(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS companion_tasks(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS companion_operation ON companion_tasks(json_extract(data,\'$.operationId\'));');
  db.exec("UPDATE companion_tasks SET data=json_set(data,'$.status','interrupted','$.error','process_interrupted') WHERE json_extract(data,'$.status')='running'");
+ db.exec('CREATE TABLE IF NOT EXISTS companion_queue(slot INTEGER PRIMARY KEY CHECK(slot=1),paused INTEGER NOT NULL); INSERT OR IGNORE INTO companion_queue VALUES(1,0)');
+ const paused=()=>!!db.prepare('SELECT paused FROM companion_queue WHERE slot=1').get().paused;
  let running=null,closing=false,tail=Promise.resolve();
  const serial=fn=>(...args)=>{const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
  const read=()=>{const r=db.prepare('SELECT data FROM companion_preferences WHERE slot=1').get();return r?JSON.parse(r.data):{revision:0,tone:'自然',interests:[],note:'',until:null,allowDraftFollowup:false};};
@@ -50,7 +52,7 @@ export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now()}={
    }else{
     // Preparation is recoverable and never publishes. Old interrupted drafts
     // remain evidence if a crash happened between these two durable writes.
-    if(!j.maintenanceId){const m=await maintenance.prepare({sourceIds:j.sourceIds,mode:j.kind==='reflect'?'interpretation':'excerpt'});j.maintenanceId=m.id;save(j);}
+    if(!j.maintenanceId){const m=await maintenance.prepare({sourceIds:j.sourceIds,mode:j.kind==='reflect'?'interpretation':'excerpt',operationId:'work:'+j.id});fault('after-preparation');j.maintenanceId=m.id;save(j);}
     await maintenance.inspect(j.maintenanceId);
     j.result={maintenanceId:j.maintenanceId,modelUsed:false,questions:j.kind==='reflect'?[
      '这些原话在说同一件事，还是不同时间、不同人的经历？','哪些是原话，哪些是我的理解？','新说法是否更正了旧记忆？没有明确依据时先保留两种可能。'
@@ -60,16 +62,21 @@ export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now()}={
   }catch(e){j.status='failed';j.error=['work_stale','source_unavailable','maintenance_stale','maintenance_identity_source','work_followup_disabled'].includes(e.message)?e.message:'preparation_failed';save(j);}
  }
  async function tick(){
-  if(closing||running)return;
+  if(closing||running||paused())return;
   const row=db.prepare("SELECT data FROM companion_tasks WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock());
   if(!row)return;
   running=run(JSON.parse(row.data));try{await running;}finally{running=null;}
  }
- async function inspect(id){const j=get(id);try{await sources(j);}catch{return {...meta(j),contentUnavailable:true};}return {...meta(j),result:j.result??null,sources:await sources(j)};}
+ async function reconcile(j){
+  if(j.maintenanceId&&j.status==='ready')try{const m=await maintenance.inspect(j.maintenanceId);if(m.status==='published'){j.status='published';j.publication=m.publication;save(j);}}catch{/* Preserve evidence when the base or sources changed. */}
+  return j;
+ }
+ async function inspect(id){const j=await reconcile(get(id));if(j.status==='published')return {...meta(j),publication:j.publication,result:{note:'这次整理已经发布，旧原话和旧版本保留。'}};try{await sources(j);}catch{return {...meta(j),contentUnavailable:true};}return {...meta(j),result:j.result??null,sources:await sources(j)};}
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)fail('work_retry_invalid');await sources(j);j.status='queued';j.dueAt=clock();j.error=null;save(j);return meta(j);}
  function cancel(id){const j=get(id);if(j.status==='running')fail('work_running');if(['queued','failed','interrupted'].includes(j.status)){j.status='cancelled';save(j);}return meta(j);}
  return {context,configure:serial(configure),enqueue:serial(enqueue),tick:serial(tick),inspect:serial(inspect),retry:serial(retry),cancel:serial(cancel),
-  state(){const preferences=read();return {preferences,effectivePreferences:effective(preferences),tasks:db.prepare('SELECT data FROM companion_tasks ORDER BY rowid DESC LIMIT 50').all().map(r=>meta(JSON.parse(r.data))),modelCalls:0,automaticPublish:false,automaticSend:false};},
+  pause(value){if(typeof value!=='boolean')fail('work_invalid');db.prepare('UPDATE companion_queue SET paused=? WHERE slot=1').run(value?1:0);return {paused:value};},
+  async state(){const preferences=read(),tasks=[];for(const r of db.prepare('SELECT data FROM companion_tasks ORDER BY rowid DESC LIMIT 50').all())tasks.push(meta(await reconcile(JSON.parse(r.data))));return {preferences,effectivePreferences:effective(preferences),tasks,paused:paused(),modelCalls:0,automaticPublish:false,automaticSend:false};},
   async close(){closing=true;await tail;await running;}
  };
 }

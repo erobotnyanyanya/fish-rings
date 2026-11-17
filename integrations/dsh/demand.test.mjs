@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {createUserMessage} from '@deepseek-ai/dsh-llm';
+import {testHost} from './test-host.mjs';
+import {activate} from '../dsh-plugin/index.mjs';
+import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+import {registerMemoryTools,memoryContext} from './ordinary-memory.mjs';
+
+test('memory readers cap repeated tool work, refuse foreign references, and invalidate a changed source before exposing text',async()=>{
+ const defs=new Map(),frames=new Map(),ctx={tools:{register(d){defs.set(d.name,d);return ()=>defs.delete(d.name);}}},agent={id:'a'},exec={agent,signal:new AbortController().signal};
+ const frame={workspace:'own',snapshotId:'s',controlHead:'h',memories:[{ref:'M1',path:'allowed',title:'海边',text:'海边',sourceIds:['o']}],memoryCalls:0},saved=[];frames.set('a',frame);let changed=false,reads=0;
+ const app={async validateMemory(){if(changed)throw Error('request_stale');},async readMemory(_w,b){assert.equal(b.path,'allowed');reads++;return {text:'x'.repeat(1000),nextOffset:1000};},async memoryMaterial(){return {status:'ready',snapshotId:'s',controlHead:'h',memories:[]};}};
+ const close=registerMemoryTools(ctx,{getBinding:()=>({enabled:true,workspace:'own'}),frames,app,save:(f,s)=>saved.push(s),isClosed:()=>false});
+ await assert.rejects(defs.get('fish_memory_read').execute({ref:'../../private'},exec),/source_unavailable/);assert.equal(reads,0);
+ await defs.get('fish_memory_read').execute({ref:'M1'},exec);await defs.get('fish_memory_read').execute({ref:'M1'},exec);assert.equal(reads,1,'same slice not loaded twice');
+ changed=true;await assert.rejects(defs.get('fish_memory_read').execute({ref:'M1',offset:1000},exec),/request_stale/);assert.equal(reads,1);changed=false;
+ await defs.get('fish_memory_search').execute({query:'new topic'},exec);assert.equal(frame.expansions.length,0);
+ await defs.get('fish_memory_search').execute({query:'new topic'},exec);await defs.get('fish_memory_search').execute({query:'new topic'},exec);
+ await assert.rejects(defs.get('fish_memory_search').execute({query:'new topic'},exec),/ordinary_memory_budget/);
+ assert.ok(memoryContext(frame).length<=9000);close();assert.equal(defs.size,0);
+});
+
+test('ordinary native loop expands originals on demand once, retires them next turn, and never grants unbound chats a reader',async()=>{
+ const ctx=await testHost();mkdirSync(RUNS,{recursive:true});const dataHome=mkdtempSync(join(RUNS,'p018-demand-'));let plugin;
+ const send=async(a,text)=>{a.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}),'next-turn',true);await a.whenIdle();};
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,s=await o.start(),a=ctx.agents.get(s.sessionId);
+  o.setMemoryProbe({sessionId:s.sessionId,enabled:true});await send(a,'海边拍照的计划还记得吗？');
+  const records=o.state().recent.map(r=>o.inspect({id:r.id}));const read=records.find(r=>r.expansions?.length);
+  assert.ok(read,JSON.stringify(records));assert.equal(read.status,'recorded');assert.equal(read.memoryCalls,1);assert.equal(read.expansions[0].kind,'original-quote');assert.equal(read.checks.memoryBlocks,1);
+  assert.ok(read.contextBudget.characters<=9000);assert.equal(read.parts.filter(p=>p.category==='identity').length,1);
+  const toolResult=read.wire.messages.filter(m=>m.role==='tool');assert.ok(toolResult.length);assert.ok(toolResult.every(m=>!JSON.stringify(m).includes(read.expansions[0].text)),'original lives only in replaceable block');
+  await send(a,'火星矿石玉米酥');const next=o.inspect({id:o.state().recent[0].id});assert.equal(next.status,'recorded');assert.equal(next.memories.length,0);assert.equal(next.expansions.length,0);
+  assert.ok(!JSON.stringify(next.wire).includes(read.expansions[0].text));assert.equal(next.memoryCalls,0);
+  const h=await ctx.agents.create({sessionId:'not-bound',agentOptions:{provider:'fish-rings-local-recorder',model:'inspect-only'}});
+  const selection={provider:'fish-rings-local-recorder',model:'inspect-only'},set=await ctx.tools.resolve({agent:h.agent,modelSelection:selection,signal:new AbortController().signal});
+  assert.ok(!ctx.tools.schemas(h.agent,set).some(t=>t.name==='fish_memory_read'));await set.dispose();await h.dispose();
+  writeFileSync(join(dataHome,'NATIVE-DEMAND.json'),JSON.stringify({read,next},null,2));
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});

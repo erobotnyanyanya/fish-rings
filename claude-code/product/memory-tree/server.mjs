@@ -37,7 +37,7 @@ Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognitio
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
- let ordinary;
+ let ordinary;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
  const db=new Database(join(root,'workbench.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
@@ -96,7 +96,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal'})[route];
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source'})[route];
    if(!method)throw Error('invalid_input');
    if(method==='inspect'){
     const r=ordinary.inspect(b);try{if(r.snapshotId)await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead);if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
@@ -131,6 +131,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/work/inspect':return (await workFor(b)).inspect(b.id);
    case '/api/work/retry':return (await workFor(b)).retry(b.id);
    case '/api/work/cancel':return (await workFor(b)).cancel(b.id);
+   case '/api/work/pause':return (await workFor(b)).pause(b.paused);
    case '/api/talk/state':return (await cognitionFor(b)).state();
    case '/api/talk/session':return (await cognitionFor(b)).create(b.label);
    case '/api/talk/start':if(b.mode!=='demo')throw Error('offline_only');return (await cognitionFor(b)).start(b);
@@ -243,10 +244,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  server.requestTimeout=15000;server.headersTimeout=10000;
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
- const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});},1000);ticker.unref();
+ const ticker=setInterval(()=>{if(!activeChats.size){work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});}},1000);ticker.unref();
  function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
+  chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
   validateCompanion,
@@ -254,7 +256,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
   async recordOrdinaryTurn(workspace,b){return (await postTurnFor({workspace})).submit(b);},
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
-  async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true});return material;},
+  async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true,brief:true});return material;},
+  async readMemory(workspace,request){return (await selectedTree({workspace})).readMaterial(request);},
   async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
   page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
   asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},

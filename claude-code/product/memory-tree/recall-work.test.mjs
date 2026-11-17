@@ -47,7 +47,7 @@ test('durable work only processes selected sources, survives restart, deduplicat
  await work.tick();assert.equal((await work.inspect(j.id)).status,'queued');await work.close();await x.close();closed=true;
  x=await openOfflineExample(x.root);closed=false;work=createCompanionWork(x.tree,x.db,createMaintenance(x.tree,x.db),{clock:()=>at});at+=60000;
  await work.tick();const result=await work.inspect(j.id);assert.equal(result.status,'ready');assert.equal(result.result.modelUsed,false);assert.equal(result.result.questions.length,3);
- assert.deepEqual(await x.tree.current(),before);assert.equal(work.state().modelCalls,0);await work.close();
+ assert.deepEqual(await x.tree.current(),before);assert.equal((await work.state()).modelCalls,0);await work.close();
  writeFileSync(join(x.root,'WORK-RECOVERY.json'),JSON.stringify(result,null,2));
 });
 test('restricted queued source fails closed; followups require enabled setting and remain unsent drafts; temporary tone expires',async t=>{
@@ -60,7 +60,7 @@ test('restricted queued source fails closed; followups require enabled setting a
  await work.configure({expectedRevision:0,tone:'安静倾听',interests:['画画'],note:'先听完再回答',hours:1,allowDraftFollowup:true});
  const f=await work.enqueue(follow);await work.tick();assert.equal((await work.inspect(f.id)).result.sent,false);
  const context=await work.context();at+=3600000;assert.equal((await work.context()).tone,'自然');assert.notEqual((await work.context()).revision,context.revision);
- const after=work.state();assert.equal(after.preferences.tone,'安静倾听');assert.equal(after.preferences.note,'先听完再回答');assert.equal(after.effectivePreferences.expired,true);assert.equal(after.effectivePreferences.note,'');assert.deepEqual(after.effectivePreferences.interests,['画画']);assert.deepEqual(after.effectivePreferences,await work.context());
+ const after=await work.state();assert.equal(after.preferences.tone,'安静倾听');assert.equal(after.preferences.note,'先听完再回答');assert.equal(after.effectivePreferences.expired,true);assert.equal(after.effectivePreferences.note,'');assert.deepEqual(after.effectivePreferences.interests,['画画']);assert.deepEqual(after.effectivePreferences,await work.context());
  await work.configure({expectedRevision:after.preferences.revision,tone:'认真讨论',interests:['画画'],note:'先核对依据',hours:0,allowDraftFollowup:true});
- assert.equal(work.state().effectivePreferences.expired,false);assert.equal((await work.context()).tone,'认真讨论');
+ assert.equal((await work.state()).effectivePreferences.expired,false);assert.equal((await work.context()).tone,'认真讨论');
 });

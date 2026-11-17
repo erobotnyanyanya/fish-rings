@@ -25,6 +25,11 @@ export function resolveCommand(input){
 // Durable jobs bind a full source selection, a publication and current controls.
 // The publication's candidateId is the recovery receipt; a crash between the two
 // SQLite commits cannot silently publish twice or advance a processed watermark.
+export function displayOriginal(o){
+ // Presentation only: keep the sealed original's exact bytes in `text`.
+ try{const v=JSON.parse(o.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.length&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))return {...o,displayText:v.dialogue.map(m=>(m.role==='user'?'你：':v.assistantKind==='recorder_ack'?'记录器回执：':'伙伴：')+m.text).join('\n'),suggestedText:v.dialogue.filter(m=>m.role==='user'||v.assistantKind!=='recorder_ack').map(m=>(m.role==='user'?'用户原话：':'伙伴当时的回应（不作为事实证明）：')+m.text).join('\n')};}catch{}
+ return {...o,displayText:o.text};
+}
 export function createMaintenance(tree,db){
  db.exec(`CREATE TABLE IF NOT EXISTS maintenance_jobs(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS maintenance_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
@@ -56,7 +61,7 @@ export function createMaintenance(tree,db){
    pending:originals.filter(o=>!o.corrected&&!covered.has(o.eventId)&&!identitySources.has(o.eventId))};
  }
  async function state(){const s=await snapshot(),cfg=settings();return {snapshotId:s.snapshotId,generation:s.generation,complete:s.complete,
-  originals:s.originals.map(o=>({...o,organized:!s.pending.some(p=>p.eventId===o.eventId),organizable:!s.identitySources.has(o.eventId)})),pending:s.pending.length,
+  originals:s.originals.map(o=>({...displayOriginal(o),organized:!s.pending.some(p=>p.eventId===o.eventId),organizable:!s.identitySources.has(o.eventId)})),pending:s.pending.length,
   reminder:cfg.remind&&s.pending.length>=cfg.threshold,settings:cfg,
   jobs:db.prepare('SELECT id,data FROM maintenance_jobs ORDER BY rowid DESC LIMIT 20').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,createdAt:j.createdAt,status:j.status,mode:j.mode};}),
   commands:Object.entries(COMMANDS).map(([command,v])=>({command,...v})),
@@ -67,9 +72,14 @@ export function createMaintenance(tree,db){
    {name:'心情与主动安排',status:'状态与本地草稿可用',detail:'按对话保存心情与依据；活泼主动、约定/兴趣/探索提议、安静时段与预算。真实模型判断、联网探索、语音、QQ 待接入'}]};}
  async function prepare(b){
   const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
+  if(b.operationId!==undefined){
+   bounded(b.operationId,100);const prior=db.prepare("SELECT data FROM maintenance_jobs WHERE json_extract(data,'$.operationId')=?").get(b.operationId);
+   if(prior){const j=JSON.parse(prior.data);if(j.mode!==mode||json(j.sourceIds)!==json(b.sourceIds))fail('maintenance_invalid');return inspect(j.id);}
+  }
   const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});
   const id=randomUUID();const j={id,status:'prepared',mode,createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
-   nodes:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:o.text.split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
+   nodes:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:(displayOriginal(o).suggestedText??o.text).split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:displayOriginal(o).suggestedText??o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
+  if(b.operationId!==undefined)j.operationId=b.operationId;
   await guard(j);save(j);return {...j,sources};
  }
  async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:await Promise.all(j.sourceIds.map(id=>tree.original(id)))};}

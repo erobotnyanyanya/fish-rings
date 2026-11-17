@@ -134,12 +134,16 @@ export class MemoryTree {
  });}
  // One coordinated publication/control view for the offline host. Identity and
  // memories cannot accidentally come from different publication generations.
- requestMaterial(query='',{related=false}={}){return this.run(async()=>{
+ requestMaterial(query='',{related=false,brief=false}={}){return this.run(async()=>{
   browseOptions({query});const p=this.latest();if(!p)return {status:'identity_required'};
   const manifest=this.manifest(p),profile=manifest.profile;if(!profile)return {status:'identity_required'};
   const controlHead=await this.head(),pinned=await this.pin();let identitySources;
   try{identitySources=await this.sources([profile.sourceEventId],pinned.readHandle);}catch(e){if(e.message==='source_unavailable')return {status:'identity_unavailable'};throw e;}
   if(identitySources.some(s=>s.effective?.corrected))return {status:'identity_unavailable'};
+  const cacheKey=JSON.stringify([p.snapshot_id,controlHead]);
+  if(this.recallCache?.key!==cacheKey)this.recallCache={key:cacheKey,items:new Map()};
+  const queryKey=JSON.stringify([query,related,brief]),cached=this.recallCache.items.get(queryKey);
+  if(cached){if(await this.head()!==controlHead)fail('request_stale');return structuredClone(cached);}
   const viewId=randomUUID();this.views.set(viewId,{p,manifest,handle:pinned.readHandle});
   try{
    const readable=[];let roleCardsSkipped=0;
@@ -147,15 +151,35 @@ export class MemoryTree {
     if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}readable.push({path:n.path,...r});}
    const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
-   for(const match of found){const n=readable.find(x=>x.path===match.path);if(memories.length>=4||n.body.length>4000||used+n.body.length>8000){omitted++;continue;}
-    used+=n.body.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:n.body,sourceIds:n.originals.map(o=>o.eventId),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
+   for(const match of found){const n=readable.find(x=>x.path===match.path);if(memories.length>=4||(!brief&&(n.body.length>4000||used+n.body.length>8000))){omitted++;continue;}
+    // A literal excerpt is never labelled a model summary. Long memories stay
+    // discoverable; body and originals can be paged through the current view.
+    const pos=brief?Math.max(0,n.body.toLowerCase().indexOf(query.toLowerCase())-60):0;
+    const excerpt=brief?n.body.slice(pos,pos+300):n.body;
+    used+=excerpt.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:excerpt,sourceIds:n.originals.map(o=>o.eventId),...(brief?{ref:'M'+(memories.length+1),excerpt:true,offset:pos,truncated:pos>0||excerpt.length<n.body.length}:{}),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
    if(await this.head()!==controlHead)fail('request_stale');
-   return {status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,profile,memories,retrieval:{query,method:related?'related-lexical-v1; separate sources; no semantic proof':'literal title/topic/body; no model',omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
+   const result={status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,profile,memories,retrieval:{query,method:related?'related-lexical-v1; separate sources; no semantic proof':'literal title/topic/body; no model',mode:brief?'bounded-excerpts':'legacy-bodies',injectedCharacters:used,omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
+   this.recallCache.items.set(queryKey,structuredClone(result));if(this.recallCache.items.size>8)this.recallCache.items.delete(this.recallCache.items.keys().next().value);
+   return result;
   }finally{this.views.delete(viewId);}
  });}
  validateRequest(snapshotId,controlHead){return this.run(async()=>{
   if(this.latest()?.snapshot_id!==snapshotId||await this.head()!==controlHead)fail('request_stale');
   return true;
+ });}
+ readMaterial({snapshotId,controlHead,path,source=-1,offset=0}){return this.run(async()=>{
+  const p=this.latest();if(p?.snapshot_id!==snapshotId||await this.head()!==controlHead)fail('request_stale');
+  if(typeof path!=='string'||!Number.isInteger(source)||source< -1||!Number.isInteger(offset)||offset<0)fail('invalid_input');
+  const manifest=this.manifest(p),pinned=await this.pin(),viewId=randomUUID();
+  this.views.set(viewId,{p,manifest,handle:pinned.readHandle});
+  try{
+   const n=await this.readEntry(viewId,path);
+   if(n.status!=='ready'||n.identityProfile||n.provenance?.kind==='role_card')fail('source_unavailable');
+   const body=source===-1?n.body:n.originals[source]?.text;if(typeof body!=='string'||offset>body.length)fail('invalid_input');
+   const text=body.slice(offset,offset+1000),nextOffset=offset+text.length<body.length?offset+text.length:null;
+   if(await this.head()!==controlHead)fail('request_stale');
+   return {text,source,offset,nextOffset,sourceCount:n.originals.length,kind:source===-1?'reviewed-memory':'original-quote'};
+  }finally{this.views.delete(viewId);}
  });}
  candidate(id){if(!/^[a-f0-9]{64}$/.test(id))fail('invalid_candidate_id');const text=readFileSync(join(this.root,'candidates',id+'.json'),'utf8');if(hash(text)!==id)fail('candidate_changed');return JSON.parse(text);}
  treeObject(files){const dirs=new Map(),entries=[];for(const [name,text] of files){const slash=name.indexOf('/');if(slash>=0){const dir=name.slice(0,slash);if(!dirs.has(dir))dirs.set(dir,[]);dirs.get(dir).push([name.slice(slash+1),text]);}else entries.push('100644 blob '+this.git(['hash-object','-w','--stdin'],text)+'\t'+name);}

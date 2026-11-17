@@ -8,7 +8,7 @@ import {attachOrdinary} from '../dsh/ordinary.mjs';
 import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 
 export const name='fish-rings';
-export const inject=['connection','llm','agents','sessionProjections'];
+export const inject=['connection','llm','agents','sessionProjections','tools'];
 export function nativeLink(db,bridge){
  db.exec('CREATE TABLE IF NOT EXISTS dsh_native_route(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL)');
  const route=()=>{const row=db.prepare('SELECT data FROM dsh_native_route WHERE slot=1').get();return row?JSON.parse(row.data):null;};

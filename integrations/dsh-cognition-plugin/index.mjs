@@ -39,8 +39,9 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   // silently spend again; a fresh product attempt must be explicit.
   if(attempts.size>=500)throw Error('link_ledger_full');
   const controller=new AbortController();active.add(controller);
-  let text='',usage=null,dispatched=false,route=null,finish=null;
-  const aborted=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve({ok:false,code:'model_timeout',dispatched,usage,route}),{once:true}));
+  let text='',usage=null,dispatched=false,route=null,finish=null,firstTextMs=null;const started=performance.now();
+  const timing=()=>({firstTextMs,totalMs:Math.round(performance.now()-started),shortReplyTargetMs:5000});
+  const aborted=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve({ok:false,code:'model_timeout',dispatched,usage,route,timing:timing()}),{once:true}));
   const timer=setTimeout(()=>controller.abort(),timeoutMs);
   const work=(async()=>{
    try{
@@ -49,16 +50,16 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     controller.signal.throwIfAborted();dispatched=true;
     for await(const chunk of prepared.stream({...prepared.config,...input,tools:[],signal:controller.signal})){
      controller.signal.throwIfAborted();
-     if(chunk.type==='text-delta'){text+=chunk.text;if(text.length>24000)throw Error('output_limit');}
+     if(chunk.type==='text-delta'){if(chunk.text&&firstTextMs===null)firstTextMs=Math.round(performance.now()-started);text+=chunk.text;if(text.length>24000)throw Error('output_limit');}
      if(chunk.type==='usage')usage=usageOf(chunk.usage);
      if(chunk.type==='tool-call-delta'||(chunk.type==='block-start'&&chunk.blockType==='tool-call'))throw Error('unexpected_tool');
      if(chunk.type==='finish')finish=chunk.reason;
      // Reasoning deltas and provider error payloads are deliberately not logged.
     }
     const kind=typeof finish==='string'?finish:finish?.kind;
-    if(!['stop','completed'].includes(kind))return {ok:false,code:'incomplete_output',dispatched,usage,route};
-    return {ok:true,text,usage,route,dispatched,requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
-   }catch{return {ok:false,code:controller.signal.aborted?'model_timeout':'model_failed',dispatched,usage,route};}
+    if(!['stop','completed'].includes(kind))return {ok:false,code:'incomplete_output',dispatched,usage,route,timing:timing()};
+    return {ok:true,text,usage,route,dispatched,timing:timing(),requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
+   }catch{return {ok:false,code:controller.signal.aborted?'model_timeout':'model_failed',dispatched,usage,route,timing:timing()};}
    finally{active.delete(controller);}
   })();
   // A non-cooperative adapter cannot hang the HTTP caller. It keeps the busy
