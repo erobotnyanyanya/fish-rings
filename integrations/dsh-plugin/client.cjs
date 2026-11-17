@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({id:'dsh-fish-rings',factory(require){
 const exports={};
 const React=require('react');
 const h=React.createElement;
-exports.inject=['slots','connection','layout'];
+exports.inject=['slots','connection','layout','uiWorkspace'];
 exports.apply=function(ctx){
  function Icon(){return h('svg',{viewBox:'0 0 24 24',width:20,height:20,'aria-hidden':true,fill:'none',stroke:'currentColor',strokeWidth:1.5},...[9,6,3].map(r=>h('circle',{key:r,cx:12,cy:12,r})));}
  function Panel(){
@@ -22,6 +22,9 @@ exports.apply=function(ctx){
    const receive=async e=>{
     if(e.source!==frame.current?.contentWindow||e.data?.nonce!==nonce)return;
     const m=e.data;
+    if(m.type==='fish-rings-open-session'&&typeof m.sessionId==='string'){
+     try{const r=await ctx.connection.rpc.call('/api','fish-rings/invoke',{path:'/api/ordinary/open',body:{sessionId:m.sessionId}});if(!r.ok)throw Error(r.error.message);if(live)ctx.uiWorkspace.openSession(r.value.sessionId);}catch{setError('会话暂时没有打开。请刷新后重试，或在 DSH 左侧列表选择这份测试会话。');}return;
+    }
     if(m.type==='fish-rings-navigate'&&typeof m.path==='string'&&m.path.length<=250){setPath(m.path);return;}
     if(m.type!=='fish-rings-call'||!Number.isInteger(m.id)||typeof m.path!=='string'||!m.path.startsWith('/api/')||pending.current>=100)return;
     const target=e.source;pending.current++;

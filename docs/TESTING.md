@@ -10,21 +10,21 @@
 | npm run test:core | 原底座自测，合成现场在 claude-code/runs/selftest |
 | npm run test:runner | 原运行器校准、输入/封存、中断和断言测试 |
 | npm run test:product | 74 项：P0-09 的 73 项，加 50 条以上相关结果分页；临时偏好回归同时核对页面状态与实际上下文 |
-| npm run test:dsh | 8 项：P0-09 的 7 项，加惰性客户端 factory 的登记、共享 React 和席位释放 |
+| npm run test:dsh | 13 项：原 8 项，加普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复 |
 | npm run test:candidates | 共同候选诊断，显式不写 latest 指针；不是正式验收 |
 | npm run demo / npm run demo:boundary | 正常五步与边界演示分开，各用新合成库 |
 | npm run package:dsh | 新建 runs/dsh-package-* 插件目录，带逐文件 PACKAGE-MANIFEST |
 | npm run check:export | 当前源码白名单，历史清单原样保留 |
 
-P0-10 不改内核、共同输入、运行器或旧断言，重点重跑产品和 DSH 接头。构建继续验证底座七个指纹；没有把旧核心自测结果冒称本轮重新运行。
+P0-11 不改内核、共同输入、运行器或旧断言，重点重跑产品和 DSH 接头。构建继续验证底座七个指纹；没有把旧核心自测结果冒称本轮重新运行。
 
 ## 独立插件包
 
 1. 固定 Node 24.22.1 下构建并运行 npm run package:dsh，记录输出目录。
 2. 在输出目录执行 npm install --ignore-scripts，生成依赖锁文件并安装包自己的依赖。不得引用开发仓库 node_modules 代替独立安装。
-3. 从源码目录运行 node scripts/seal-dsh-package.mjs <包目录>，先核对原包每个字节，再将这次独立安装的依赖锁固定为随包分发的 npm-shrinkwrap.json。随后运行 node scripts/verify-dsh-package.mjs <包目录> <独立合成资料目录>。后者复核封存清单、加载真实 DSH Connection、激活无 HTTP 监听的插件、跑两段本地演练并检查能找回记忆。真实模型调用被禁止。
+3. 从源码目录运行 node scripts/seal-dsh-package.mjs <包目录>，先核对原包每个字节，再将这次独立安装的依赖锁固定为随包分发的 npm-shrinkwrap.json。随后运行 node scripts/verify-dsh-package.mjs <包目录> <独立合成资料目录>。后者复核封存清单、加载真实 DSH Connection、激活无 HTTP 监听的插件、跑两段本地演练及三轮普通对话，并检查持久化恢复与旧记忆移除。真实模型调用被禁止。
 4. 在包目录执行 npm pack --ignore-scripts。检查 tgz 条目、重解包并核对每个受封存文件，记录压缩包 SHA-256。
-5. ENGCORE 用桌面自带 dsh.cmd、全新 DSH_HOME/profile 安装 tarball，运行 peers check 和 --dump-config。使用 Electron RunAsNode 执行验证脚本，并把桌面 app.asar/dsh/package.json 作为第四参数，强制使用该桌面包的宿主服务；不能误用包内的记录器依赖。见 [P0-10 实机记录](DSH-P0-10-INSTALL.md)。
+5. ENGCORE 用桌面自带 dsh.cmd、全新 DSH_HOME/profile 安装 tarball，运行 peers check 和 --dump-config。使用 Electron RunAsNode 执行验证脚本，并把桌面 app.asar/dsh/package.json 作为第四参数，强制使用该桌面包的宿主服务；不能误用包内的记录器依赖。见 [P0-11 实机记录](DSH-P0-11-INSTALL.md)。
 
 验证脚本现在实际通过 Cordis Fiber 加载 apply，经过 owner RPC 完成管线，再停用、核对接口撤销、重新启用并核对记录保留。npm-shrinkwrap 固定 npm 安装；不能声称它固定了 pnpm 安装。本轮 pnpm 的实际依赖版本另由隔离 profile 的 pnpm-lock.yaml 留证，后续版本变化需复验。
 

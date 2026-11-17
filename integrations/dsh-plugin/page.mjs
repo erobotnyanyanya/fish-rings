@@ -13,6 +13,7 @@ export function embeddedPage(app,route){
  return html.replace('DSH 记忆插件 · 本地预览','DSH 内的记忆插件');
 }
 function panelBootstrap(nonce,fragment){
+ window.fishOpenSession=sessionId=>parent.postMessage({type:'fish-rings-open-session',nonce,sessionId},'*');
  const pending=new Map();let next=0;window.FISH_ROUTE_HASH=fragment?'#'+fragment:'';window.fishNavigate=path=>parent.postMessage({type:'fish-rings-navigate',nonce,path},'*');
  window.fetch=(path,options={})=>new Promise((resolve,reject)=>{
   if(typeof path!=='string'||!path.startsWith('/api/')||options.method!=='POST'){reject(Error('panel_route_denied'));return;}

@@ -9,6 +9,7 @@ import {HostConnectionService} from '@deepseek-ai/dsh-client-connection';
 import * as Llm from '@deepseek-ai/dsh-llm';
 import {activate} from '../dsh-plugin/index.mjs';
 import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+import {testHost} from './test-host.mjs';
 
 test('client script registers a lazy DSH factory without Node globals, then uses shared React and owned slots',()=>{
  const registrations=[],required=[],slots=[],cleaned=[],effects=[];
@@ -23,8 +24,7 @@ test('client script registers a lazy DSH factory without Node globals, then uses
 });
 
 test('native plugin uses real DSH RPC, owner-only panel, no listener, durable data and unload cleanup',async()=>{
- mkdirSync(RUNS,{recursive:true});const dataHome=mkdtempSync(join(RUNS,'native-dsh-')),ctx=new Context();let plugin;
- await ctx.plugin({apply(ctx){new HostConnectionService(ctx,[],{});}},{});await ctx.plugin(Llm.default??Llm,{});
+ mkdirSync(RUNS,{recursive:true});const dataHome=mkdtempSync(join(RUNS,'native-dsh-')),ctx=await testHost();let plugin;
  let calls=0;
  class Adapter extends Llm.LlmAdapter{async listModels(){return[{provider:'p',id:'m',name:'test-model'}];}async *stream(){calls++;yield {type:'text-delta',text:'{}'};yield {type:'finish',reason:{kind:'stop'}};}}
  ctx.llm.registerAdapter(['p'],new Adapter());

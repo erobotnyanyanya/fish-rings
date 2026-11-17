@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {createUserMessage,LlmAdapter} from '@deepseek-ai/dsh-llm';
+import {testHost} from './test-host.mjs';
+import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput} from './ordinary.mjs';
+import {activate} from '../dsh-plugin/index.mjs';
+import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+
+const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'text',text:message}],source:{kind:'user'}}),'next-turn',true);await agent.whenIdle();};
+function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
+const latest=o=>o.inspect({id:o.state().recent[0].id});
+
+test('ordinary persistent DSH conversation: one DSH persona, current dialogue once, new memory replaces old; other session isolated; evidence survives close',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary;
+  const start=await o.start({workspace:'example'}),agent=ctx.agents.get(start.sessionId);
+  await send(agent,'海边拍照的计划还记得吗？');const first=latest(o);assert.equal(first.status,'recorded',JSON.stringify(first));assert.ok(first.memories.length>0);
+  assert.equal(first.checks.memoryBlocks,1);assert.equal(first.checks.pluginPersonaBlocks,0);assert.equal(first.checks.currentDialogueOnce,true);
+  assert.equal(first.parts.filter(p=>p.category==='identity').length,1);assert.equal(first.parts.filter(p=>p.category==='conversation'&&p.role==='user').length,1);
+  await send(agent,'合成无匹配话题：火星矿石和玉米酥');const second=latest(o);assert.equal(second.status,'recorded');assert.equal(second.memories.length,0);assert.equal(second.retired,1);
+  const memoryLiteral=JSON.stringify(first.memories[0].text);
+  assert.ok(!second.wire.messages.some(m=>m.content.some(b=>b.text?.includes(memoryLiteral))));assert.equal(second.wire.messages.filter(m=>m.source?.kind==='user').length,2);
+  assert.ok(agent.session.snapshotEvents().some(e=>e.type==='user/message'&&e.data.content.some(b=>b.text?.includes(memoryLiteral))),'old evidence preserved in append-only log');
+  const startB=await o.start({workspace:'own'});await send(ctx.agents.get(startB.sessionId),'海边拍照');const other=latest(o);assert.equal(other.memories.length,0);assert.equal(other.materialStatus,'identity_required');assert.equal(other.wire.messages.filter(m=>m.source?.kind==='user').length,1);
+  await o.setEnabled({sessionId:agent.id,enabled:false});await send(agent,'海边拍照');const off=latest(o);assert.equal(off.status,'recorded');assert.equal(off.checks.memoryBlocks,0);
+  await o.setEnabled({sessionId:agent.id,enabled:true});await send(agent,'海边拍照');const on=latest(o);assert.ok(on.memories.length>0);assert.equal(on.checks.memoryBlocks,1);
+  writeFileSync(join(dataHome,'ORDINARY-REPLAY.json'),JSON.stringify({first,second,other,off,on,events:agent.session.snapshotEvents()},null,2),{flag:'wx'});
+  await plugin.close();plugin=null;assert.equal(agent.session.deriveMessages().filter(m=>m.source?.kind===MEMORY_SOURCE).length,0);
+  plugin=await activate(ctx,{dataHome});assert.equal(plugin.ordinary.inspect({id:first.id}).wireSha256,first.wireSha256);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
+test('ordinary preparation and dispatch guard: restricted/stale source, duplicate hook, provider switch and auxiliary real calls never reach recorder/provider',async()=>{
+ const ctx=await testHost(),dataHome=data();let o,version=1,fail=false,stale=false,liveCalls=0;
+ const app={async memoryMaterial(){if(fail)throw Error('source_unavailable');return {status:'ready',snapshotId:'s'+version,controlHead:'h',memories:[{path:'trip',title:'合成旅行',text:'SYNTHETIC-PRIVATE-MEMORY-'+version,sourceIds:['a']}],retrieval:{}};},async validateMemory(_w,s){if(stale||s!=='s'+version)throw Error('request_stale');}};
+ class Forbidden extends LlmAdapter{async *stream(){liveCalls++;throw Error('must_never_call');}}
+ ctx.llm.registerAdapter(['forbidden-real'],new Forbidden());
+ try{
+  o=await attachOrdinary(ctx,app,{dataHome});const s=await o.start({workspace:'example'}),agent=ctx.agents.get(s.sessionId);
+  await send(agent,'one');assert.equal(latest(o).status,'recorded');
+  fail=true;await send(agent,'two');assert.equal(latest(o).status,'blocked');assert.ok(!JSON.stringify(agent.session.deriveMessages()).includes('SYNTHETIC-PRIVATE-MEMORY'));
+  fail=false;version++;await send(agent,'three');assert.equal(latest(o).status,'recorded');assert.equal(latest(o).memories[0].text,'SYNTHETIC-PRIVATE-MEMORY-2');
+  const hook=ctx.on('agent/request',async(p,next)=>{stale=true;return next();});await send(agent,'four');hook();assert.equal(latest(o).status,'blocked');assert.equal(latest(o).error,'request_stale');stale=false;
+  const dup=ctx.on('agent/pre-step',async(p,next)=>{const r=await next();return {...r,messages:[...r.messages,createUserMessage({source:{kind:MEMORY_SOURCE},content:[{type:'text',text:'duplicate'}]})]};});await send(agent,'five');dup();assert.equal(latest(o).status,'blocked');
+  agent.model.select({provider:'forbidden-real',model:'x'});await send(agent,'six');assert.equal(latest(o).error,'ordinary_recorder_only');assert.equal(liveCalls,0);
+  await assert.rejects(ctx.agents.withInitiator(agent,async()=>{for await(const _ of ctx.llm.stream({provider:'forbidden-real',model:'x',purpose:'title',messages:[],tools:[]})){};}),/ordinary_recorder_only/);assert.equal(liveCalls,0);
+  agent.model.select({provider:RECORDER,model:MODEL});await send(agent,'seven');assert.equal(latest(o).status,'recorded');
+  writeFileSync(join(dataHome,'ORDINARY-BOUNDARIES.json'),JSON.stringify({recent:o.state(),last:latest(o),liveCalls},null,2),{flag:'wx'});
+ }finally{await o?.close();await ctx.fiber.dispose();}
+});
+
+test('actual adapter detects same memory injected by another context; normal positive recovers after removal',async()=>{
+ const ctx=await testHost(),dataHome=data();let o;
+ const memory={path:'a',title:'a',text:'SYNTHETIC-MEMORY-DUPLICATE',sourceIds:['a']};
+ try{
+  o=await attachOrdinary(ctx,{memoryMaterial:async()=>({status:'ready',snapshotId:'s',controlHead:'h',memories:[memory]}),validateMemory:async()=>true},{dataHome});
+  const s=await o.start(),agent=ctx.agents.get(s.sessionId),dup=ctx.systemPrompt.context({name:'another-memory-plugin',order:20,text:memory.text});
+  await send(agent,'one');assert.equal(latest(o).status,'blocked');assert.ok(latest(o).diagnostics.some(d=>d.code==='duplicate_memory'));dup();
+  // DSH retains other producers' runtime snapshots; we report that conflict and
+  // never rewrite their history. A new normal conversation is the safe recovery.
+  const fresh=await o.start();await send(ctx.agents.get(fresh.sessionId),'two');assert.equal(latest(o).status,'recorded');
+ }finally{await o?.close();await ctx.fiber.dispose();}
+});
+
+test('inspection distinguishes exact duplicate and conflicting named contexts without claiming semantic understanding',()=>{
+ const frame={id:'x',enabled:false,userIds:[],memories:[]};
+ const m=(id,name,text)=>({id,role:'user',content:[{type:'text',text}],source:{kind:'runtime-context',sections:[{name,text}]}});
+ const duplicated=m('a','persona','A');duplicated.source.sections.push({name:'persona',text:'A'});
+ assert.equal(inspectInput([duplicated],frame).diagnostics[0].code,'duplicate_context');
+ duplicated.source.sections[1].text='B';assert.equal(inspectInput([duplicated],frame).diagnostics[0].code,'context_conflict');
+ assert.ok(inspectInput([m('a','time','Monday'),m('b','time','Tuesday')],frame).diagnostics.every(d=>!d.blocking));
+ assert.equal(inspectInput([],frame).checks.semanticConflictReview,'manual_required');
+});
+
+test('ordinary session resumes from DSH persistence with dialogue retained and old memory retired; no automatic send',async()=>{
+ const dataHome=data(),p=await import('@deepseek-ai/dsh-session-persistence-jsonl');let ctx=await testHost(),plugin;
+ try{
+  await ctx.plugin(p,{root:join(dataHome,'session-store'),compression:'none'});plugin=await activate(ctx,{dataHome});
+  const s=await plugin.ordinary.start(),agent=ctx.agents.get(s.sessionId);await send(agent,'海边拍照');const first=latest(plugin.ordinary);assert.equal(first.status,'recorded');await ctx.sessionPersistence.flush();
+  await plugin.close();plugin=null;await ctx.fiber.dispose();ctx=await testHost();await ctx.plugin(p,{root:join(dataHome,'session-store'),compression:'none'});plugin=await activate(ctx,{dataHome});
+  const before=plugin.ordinary.state().recent.length;await plugin.ordinary.open({sessionId:s.sessionId});assert.equal(plugin.ordinary.state().recent.length,before,'opening never sends');
+  const restored=ctx.agents.get(s.sessionId);await send(restored,'火星矿石玉米酥');const last=latest(plugin.ordinary);assert.equal(last.status,'recorded');assert.equal(last.memories.length,0);assert.equal(last.wire.messages.filter(m=>m.source?.kind==='user').length,2);
+  writeFileSync(join(dataHome,'ORDINARY-RESUME.json'),JSON.stringify({first,last},null,2),{flag:'wx'});
+ }catch(e){console.error('RESUME_ERROR',e);throw e;}finally{await plugin?.close();await ctx.fiber.dispose();}
+});

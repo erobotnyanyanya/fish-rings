@@ -9,7 +9,7 @@ import Projections from '@deepseek-ai/dsh-session-projection';
 import Agents from '@deepseek-ai/dsh-agent';
 import Loop from '@deepseek-ai/dsh-agent-loop';
 
-export const DSH_VERSION='0.2.2-rc.1';
+export const DSH_VERSION='0.2.2-rc.3';
 const ACK='[本地记录器：输入已记录，未调用真实模型，未生成伙伴回复]';
 const copy=x=>JSON.parse(JSON.stringify(x));
 const sha=x=>createHash('sha256').update(x).digest('hex');

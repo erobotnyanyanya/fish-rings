@@ -27,9 +27,11 @@ Object.assign(messages,{maintenance_invalid:'请选择原话，并检查标题�
 function id(x){return required(x,200);}
 Object.assign(messages,{work_invalid:'请检查原话选择和设置范围。',work_missing:'没有找到这项任务。',work_stale:'来源、版本或设置已变化，请重新选择。',work_followup_disabled:'请先允许准备近况草稿；草稿不会自动发送。',work_conflict:'同次任务的内容已变化，请重新提交。',work_retry_invalid:'这项任务不能继续重试，请保留记录并重新准备。',work_running:'正在准备，请等待结果。'});
 messages.maintenance_identity_source='这是初始身份，请到“初始身份”修改；不会重复整理成人生经历。';
+Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮插件，再使用普通对话接入。',ordinary_busy:'会话还在处理，请等它结束后再改变设置。',ordinary_missing:'没有找到这份测试记录，请刷新后重试。',ordinary_invalid:'请选择自己的记忆或隔离示例库。'});
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
+ let ordinary;
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
  const db=new Database(join(root,'workbench.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
@@ -61,6 +63,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const maintenancePage=readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8').replaceAll('__TOKEN__',token);
  const talkPage=readFileSync(join(import.meta.dirname,'talk.html'),'utf8').replaceAll('__TOKEN__',token);
  const companionPage=readFileSync(join(import.meta.dirname,'companion.html'),'utf8').replaceAll('__TOKEN__',token);
+ const ordinaryPage=readFileSync(join(import.meta.dirname,'ordinary.html'),'utf8').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
@@ -74,6 +77,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   return {current:view.status==='ready'?{snapshotId:view.snapshotId,generation:view.generation}:null,entries,originals,draft,draftWarning};
  }
  async function action(route,b){
+  if(route.startsWith('/api/ordinary/')){
+   if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect'})[route];
+   if(!method)throw Error('invalid_input');return ordinary[method](b);
+  }
   switch(route){
    case '/api/work/state':return (await workFor(b)).state();
    case '/api/work/settings':return (await workFor(b)).configure(b);
@@ -166,6 +174,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(req.method==='GET'&&req.url==='/manage')return send(200,maintenancePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/companion')return send(200,companionPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&['/visual.css','/memory-garden.css'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
@@ -190,10 +200,13 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const ticker=setInterval(()=>{work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});},1000);ticker.unref();
  function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await example?.close();db.close();await tree.close();})();}
- const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage};
+ const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
+  setOrdinary(service){ordinary=service;},
+  async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true});return material;},
+  async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
   page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
  };
 }

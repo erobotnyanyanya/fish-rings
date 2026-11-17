@@ -18,7 +18,7 @@ export function dshStatus(){
  const packagePath=recorderPackage();
  if(!packagePath)return {ready:false,message:'DSH 组件尚未安装完整。请在 DSH 插件管理中重新安装鱼的年轮；资料目录会保留。开发者可按测试说明准备依赖。'};
  const version=JSON.parse(readFileSync(packagePath,'utf8')).version;
- return {ready:version==='0.2.2-rc.1',version,message:version==='0.2.2-rc.1'?'DSH 隔离宿主已准备好；真实模型与 QQ 均未连接。':'DSH 版本不符，请重新准备。'};
+ return {ready:version==='0.2.2-rc.3',version,message:version==='0.2.2-rc.3'?'DSH 隔离宿主已准备好；真实模型与 QQ 均未连接。':'DSH 版本不符，请重新准备。'};
 }
 export async function receiveDsh(_unused,{parts,conversation}){
  if(!dshStatus().ready)throw Error('dsh_not_ready');
