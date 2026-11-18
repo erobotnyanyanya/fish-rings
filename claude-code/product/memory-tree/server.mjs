@@ -14,7 +14,8 @@ import {createInitializer} from './initialization.mjs';
 import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
-import {visualOverview,readableHistoryPage} from './visual-memory.mjs';
+import {explainEdge} from './visual-links.mjs';
+import {visualOverview,readableHistoryPage,activitySummary} from './visual-memory.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
 import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
@@ -43,6 +44,7 @@ Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognitio
 
 Object.assign(messages,{incomplete_output:'模型在输出完整结果前停下了。可以重试，已保存的原话仍可核对。',learning_invalid:'请选择资料和整理档位。',learning_split_required:'选中的长资料超过单批范围，请先拆分后再整理，原文不会自动截断。',learning_delivery_unknown:'上次请求的返回状态不明，请查看记录后手动重试。',learning_stale:'来源状态已经变化，请重新选择资料。',knowledge_stale:'记忆版本或来源已变化，请重新预览。',knowledge_confirmation:'请先预览，再明确确认。',knowledge_evidence:'候选引用与原话不匹配，尚未应用。',backup_busy:'正在处理对话或后台任务，稍后再备份。',backup_corrupt:'备份文件校验不一致，恢复已停止。',removal_identity:'本次选择涉及身份或没有可移除记忆，请到初始身份中处理。',explore_public_only:'只支持公开 HTTPS 网页；本机、内网和登录页面不可用。',explore_interest_changed:'兴趣未采纳、已暂停或范围已变化，请先核对兴趣。'});
 Object.assign(messages,{backup_unavailable:'这里只保留了旧备份的目录记录，文件不在当前副本中。请从原备份位置取回，或创建一份新备份。',knowledge_changed_targets:'这份候选涉及的内容或来源已改变，请重新整理；旧建议仍保留。',learning_applying:'结果正在保存，请稍后刷新。已保存的候选不会自动发布。',learning_finished:'这项任务已经完成，请在待核对区查看结果。',learning_retry:'这项任务已到重试上限或当前不能重试，请核对记录后新建任务。'});
+Object.assign(messages,{library_missing:'这份资料库没有找到，请核对本机副本。',library_busy:'当前还有对话或整理正在进行，请等它结束后再切换。',library_stale:'正在使用的库已经改变，请重新打开鱼的年轮。'});
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
@@ -199,13 +201,21 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/visual/state':{
     const selected=await selectedTree(b);await expireVisual();
     const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
-    const result=await visualOverview(selected,b);if(result.viewId)visualViews.set(result.viewId,{tree:selected,time:Date.now()});return result;
+    const result=await visualOverview(selected,b);if(result.viewId)visualViews.set(result.viewId,{tree:selected,time:Date.now(),edges:result.links});return result;
+   }
+   case '/api/visual/edge':{
+    await expireVisual();const v=visualViews.get(b.viewId);
+    if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();
+    const e=v.edges.find(e=>e.from===b.from&&e.to===b.to||e.from===b.to&&e.to===b.from);
+    if(!e)throw Error('source_unavailable');
+    return v.tree.run(async()=>explainEdge(e,await v.tree.readEntry(b.viewId,e.from),await v.tree.readEntry(b.viewId,e.to)));
    }
    case '/api/visual/detail':{
-    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return v.tree.read(b.viewId,id(b.path));
+    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();const item=await v.tree.read(b.viewId,id(b.path));if(item.provenance){const {references,...own}=item.provenance;return {...item,provenance:own};}return item;
    }
+   case '/api/visual/activity':{await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return activitySummary(v.tree,b.viewId);}
    case '/api/visual/history':{
-    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return readableHistoryPage(v.tree,{viewId:b.viewId,offset:b.offset??0});
+    await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return readableHistoryPage(v.tree,{viewId:b.viewId,offset:b.offset??0,limit:b.limit??3});
    }
    case '/api/dsh/state':return {...await(await dshFor(b)).state(),host:dshStatus()};
    case '/api/dsh/session':return (await dshFor(b)).create(b.label);
@@ -295,7 +305,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const ticker=setInterval(()=>{if(!activeChats.size){work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});learning.tick().catch(()=>{});exploration.tick().catch(()=>{});}},1000);ticker.unref();
  function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
- return {origin,root,close,server,
+ return {origin,root,close,server,panelToken:token,switchBusy:()=>!!activeChats.size||learning.busy()||exploration.busy(),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {browseEntries} from './retrieval.mjs';
+import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
+import {browseGroup,groupKey} from './browse-groups.mjs';
 import {visibleLinks} from './visual-links.mjs';
 
 // Current control checks apply to every historical node too. The graph only
@@ -10,22 +11,52 @@ export async function visualOverview(tree,options={}){
  const {view,entries}=await tree.openEntries();
  if(view.status==='empty')return {status:'empty',viewId:null,items:[],topics:[],links:[],history:[],total:0};
  try{
-  const browse=browseEntries(entries,{query:options.query??'',topic:options.topic??'',offset:options.offset??0,includeOriginals:true,limit:50},{resultLimit:graphLimit});
+  const groups=new Map(),lookup=new Map(),topic=options.topic?normalizeTopic(options.topic):'';
+  for(const e of entries){
+   const savedTopic=normalizeTopic(e.topic);
+   if(topic&&savedTopic!==topic&&!savedTopic.startsWith(topic+'/'))continue;
+   const group=browseGroup(e),key=groupKey(group);lookup.set(e.path,key);
+   const row=groups.get(key)??{...group,key,count:0};row.count++;row.samples??=[];if(row.samples.length<3)row.samples.push(e.title);groups.set(key,row);
+  }
+  const pool=options.group?entries.filter(e=>lookup.get(e.path)===options.group):entries;
+  const browse=browseEntries(pool,{query:options.query??'',topic:options.topic??'',offset:options.offset??0,includeOriginals:true,limit:50},{resultLimit:graphLimit});
   if(options.related===true&&options.query?.trim()){
-   const filtered=entries.filter(e=>!browse.topic||e.topic===browse.topic||e.topic?.startsWith(browse.topic+'/'));
+   const filtered=pool.filter(e=>!browse.topic||e.topic===browse.topic||e.topic?.startsWith(browse.topic+'/'));
    const match=relatedEntries(filtered,browse.query,{offset:browse.offset},{resultLimit:graphLimit});
    browse.items=match.items;browse.total=match.total;
    browse.nextOffset=match.nextOffset;browse.coverage.method=match.method;browse.coverage.pageSize=graphLimit;
   }
   const paths=new Set(browse.items.map(e=>e.path)),selected=entries.filter(e=>paths.has(e.path));
-  const links=visibleLinks(selected.filter(e=>e.status==='ready'),{similar:options.similarLinks===true});
+  const linkedPool=options.group?entries.filter(e=>lookup.has(e.path)):selected;
+  const links=visibleLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to));
+  const titles=new Map(linkedPool.map(e=>[e.path,e.title]));
+  for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
   const selectedByPath=new Map(selected.map(e=>[e.path,e]));
-  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit,
-   items:browse.items.map(x=>({...x,characterCount:selectedByPath.get(x.path)?.body?.length??0,kind:selectedByPath.get(x.path)?.identityProfile?'identity':'memory'}))};
+  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
+   items:browse.items.map(x=>({...x,browseGroupKey:lookup.get(x.path),characterCount:selectedByPath.get(x.path)?.body?.length??0,kind:selectedByPath.get(x.path)?.identityProfile?'identity':'memory'}))};
  }catch(e){await tree.release(view.viewId);throw e;}
 }
 
+// The calendar needs counts, not all the historical bodies in the browser.
+export function activitySummary(tree,viewId){return tree.run(async()=>{
+ const view=tree.views.get(viewId);if(!view)throw Error('view_expired');
+ const sources=await tree.sourceProjection((await tree.pin()).readHandle);
+ const snapshots=tree.db.prepare('SELECT * FROM publications WHERE generation<=? ORDER BY generation').iterate(view.p.generation);
+ const history=[];let previous=new Map();
+ for(const p of snapshots){
+  const nodes=tree.manifest(p,{allFiles:false}).nodes,actual=new Set(nodes.map(n=>n.path)),current=new Map();let count=0;
+  for(const n of nodes){
+   if(!n.sourceIds.every(id=>sources.has(id)&&!sources.get(id).effective?.corrected))continue;
+   const signature=JSON.stringify([n.title,n.topic??'未分类',n.text,n.sourceIds]);
+   current.set(n.path,signature);if(previous.get(n.path)!==signature)count++;
+  }
+  for(const path of previous.keys())if(!actual.has(path))count++;
+  if(count)history.push({count,generation:p.generation,offset:view.p.generation-p.generation,publishedAt:tree.git(['show','-s','--format=%cI',p.commit_sha])});
+  previous=current;
+ }
+ return history.reverse();
+});}
 export function readableHistoryPage(tree,{viewId,offset=0,limit=3}={}){
  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>20)throw Error('invalid_input');
  return readableHistory(tree,{viewId,offset,limit,page:true});

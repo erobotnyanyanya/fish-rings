@@ -22,13 +22,15 @@ exports.apply=function(ctx){
    const receive=async e=>{
     if(e.source!==frame.current?.contentWindow||e.data?.nonce!==nonce)return;
     const m=e.data;
+    if(m.type==='fish-rings-size-get'){try{const value=Number(localStorage.getItem('fish-rings-pane-share'));if(value>=30&&value<=70)e.source.postMessage({type:'fish-rings-size',nonce,value},'*');}catch{}return;}
+    if(m.type==='fish-rings-size-save'){try{if(Number.isInteger(m.value)&&m.value>=30&&m.value<=70)localStorage.setItem('fish-rings-pane-share',String(m.value));}catch{}return;}
     if(m.type==='fish-rings-open-session'&&typeof m.sessionId==='string'){
-     try{const r=await ctx.connection.rpc.call('/api','fish-rings/invoke',{path:'/api/ordinary/open',body:{sessionId:m.sessionId}});if(!r.ok)throw Error(r.error.message);if(live)ctx.uiWorkspace.openSession(r.value.sessionId);}catch{setError('会话暂时没有打开。请刷新后重试，或在 DSH 左侧列表选择这份测试会话。');}return;
+     try{const r=await ctx.connection.rpc.call('/api','fish-rings/invoke',{panelToken:nonce,path:'/api/ordinary/open',body:{sessionId:m.sessionId}});if(!r.ok)throw Error(r.error.message);if(live)ctx.uiWorkspace.openSession(r.value.sessionId);}catch{setError('会话暂时没有打开。请刷新后重试，或在 DSH 左侧列表选择这份测试会话。');}return;
     }
     if(m.type==='fish-rings-navigate'&&typeof m.path==='string'&&m.path.length<=250){setPath(m.path);return;}
     if(m.type!=='fish-rings-call'||!Number.isInteger(m.id)||typeof m.path!=='string'||!m.path.startsWith('/api/')||pending.current>=100)return;
     const target=e.source;pending.current++;
-    try{const r=await ctx.connection.rpc.call('/api','fish-rings/invoke',{path:m.path,body:m.body});if(live)target.postMessage({type:'fish-rings-result',nonce,id:m.id,ok:r.ok,value:r.ok?r.value:{error:r.error.message}},'*');}
+    try{const r=await ctx.connection.rpc.call('/api','fish-rings/invoke',{panelToken:nonce,path:m.path,body:m.body});if(live)target.postMessage({type:'fish-rings-result',nonce,id:m.id,ok:r.ok,value:r.ok?r.value:{error:r.error.message}},'*');}
     catch{if(live)target.postMessage({type:'fish-rings-result',nonce,id:m.id,ok:false,value:{error:'连接中断，已保存的记录仍在。请重新打开记忆插件。'}},'*');}
     finally{pending.current--;}
    };

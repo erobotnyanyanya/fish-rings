@@ -1,4 +1,6 @@
-let historyPath=null;
+let activity=null,historyPath=null,group='',overviewOffset=0;
+function shortTitle(title){return title.replace(/^(?:和主人|和群友|群聊|私聊|与主人|主人)\s*[：:]\s*/u,'').trim()||title;}
+
 let graphLimit=250,motionEnabled=!matchMedia('(prefers-reduced-motion: reduce)').matches;
 try{if(localStorage.getItem('fish-motion')==='off')motionEnabled=false;}catch{}
 document.body.classList.toggle('motion-paused',!motionEnabled);
@@ -13,25 +15,65 @@ async function load(){
  $('graph').fishCluster?.stop();
  for(const id of ['graph','cards','topics','history','historyCalendar','changeBody'])$(id).replaceChildren();
  for(const id of ['previous','next','changeDialog','empty'])$(id).classList.add('hidden');
- historyRows=[];historyDate=null;historyPath=null;$('historyDateLabel').textContent='全部已载入变化';$('clearHistoryDate').classList.add('hidden');$('historyStatus').textContent='';$('olderHistory').classList.add('hidden');$('count').textContent='—';$('version').textContent='—';$('topicCount').textContent='—';$('results').textContent='正在读取…';resetDetail();reader('detail');$('status').textContent='正在读取记忆…';
- try{view=await api('state',{query:$('search').value,related:$('related').checked,topic,offset,releaseViewId,includeHistory:false,graphLimit,similarLinks:$('similarLinks').checked});render();$('status').textContent='';}
+ activity=null;historyRows=[];historyDate=null;historyPath=null;$('historyDateLabel').textContent='全部已载入变化';$('clearHistoryDate').classList.add('hidden');$('historyStatus').textContent='';$('olderHistory').classList.add('hidden');$('count').textContent='—';$('version').textContent='—';$('topicCount').textContent='—';$('results').textContent='正在读取…';resetDetail();reader('detail');$('status').textContent='正在读取记忆…';
+ try{view=await api('state',{query:$('search').value,related:$('related').checked,topic,group,offset,releaseViewId,includeHistory:false,graphLimit,similarLinks:$('similarLinks').checked});render();$('status').textContent='';}
  catch(e){$('status').textContent=e.message;$('results').textContent='本次没有读到结果，请清空后重新读取。';}
- finally{busy=false;for(const e of document.querySelectorAll('button,input,select'))e.disabled=false;}if(view?.viewId)void showHistory();
+ finally{busy=false;for(const e of document.querySelectorAll('button,input,select'))e.disabled=false;}if(view?.viewId){const key=view.viewId;void showHistory().then(async()=>{if(view?.viewId!==key||historyNext===null)return;try{const rows=await api('activity',{viewId:key});if(view?.viewId===key){activity=rows;renderHistory();}}catch{/* The loaded history and explicit retry remain available. */}});}
 }
 function reader(which){readerRevision++;$('detailTab').setAttribute('aria-pressed',String(which==='detail'));$('historyTab').setAttribute('aria-pressed',String(which==='history'));$('detail').classList.toggle('hidden',which!=='detail');$('historyPanel').classList.toggle('hidden',which!=='history');}
 function originalText(o){try{const v=JSON.parse(o.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))return v.dialogue.map(m=>(m.role==='user'?'你：':v.assistantKind==='recorder_ack'?'记录器回执：':'伙伴当时的回应：')+m.text).join('\n');}catch{}return o.text;}
 function render(){const items=view.items;$('linkSummary').textContent=`${view.links.filter(e=>e.kind!=='similar_words').length} 条来源或关联 · ${view.links.filter(e=>e.kind==='similar_words').length} 条词语线索`;if(view.total>items.length)$('linkSummary').textContent+=' · 当前范围内';$('count').textContent=view.visibleTotal??0;$('topicCount').textContent=view.topics.filter(t=>t.depth===1).length;$('version').textContent=view.generation??'—';$('results').textContent=view.total?`找到 ${view.total} 条 · 当前 ${offset+1}–${offset+items.length} 条`:'还没有符合条件的记忆';
- const topics=$('topics');topics.replaceChildren();for(const t of [{path:'',label:'全部',count:view.visibleTotal??0},...view.topics]){const b=el('button');b.append(el('span',t.label),el('span',String(t.count),'topic-count'));b.className='depth-'+(t.depth??0);b.setAttribute('aria-pressed',String(topic===t.path));b.onclick=()=>{topic=t.path;offset=0;load();};topics.append(b);}
+ const topics=$('topics');topics.replaceChildren();for(const t of [{path:'',label:'全部',count:view.visibleTotal??0},...view.topics]){const b=el('button');b.append(el('span',t.label),el('span',String(t.count),'topic-count'));b.className='depth-'+(t.depth??0);b.setAttribute('aria-pressed',String(topic===t.path));b.onclick=()=>{topic=t.path;group='';offset=0;load();};topics.append(b);}
  $('cards').replaceChildren();for(const item of items){const b=el('button',undefined,'card');b.append(el('span',item.kind==='identity'?'伙伴身份':item.topic,'tag'),el('strong',item.title),el('span',item.preview,'preview'),el('span',item.status==='ready'?`${item.sourceCount} 份原话 · 点开核对 →`:'原话已更正，请重新整理','bottom'));if(item.recall)b.append(el('small',item.recall.reasons.join('；'),'recall-reason'));b.dataset.memoryPath=item.path;b.onclick=()=>showDetail(item.path);$('cards').append(b);}
  $('empty').classList.toggle('hidden',items.length>0);$('emptyTitle').textContent=view.status==='empty'?'第一圈年轮，从这里开始':'没有找到这条记忆';$('emptyText').textContent=view.status==='empty'?'先确认伙伴是谁，再挑选你愿意让它记住的资料。每次发布前都能预览。':'试试更短的关键词，或点“清空”查看全部主题。没有找到，不等于从未发生。';$('previous').classList.toggle('hidden',offset===0);$('next').classList.toggle('hidden',view.nextOffset==null);
  renderGraph();setMode(mode);historyNext=0;historyLoaded=false;$('olderHistory').classList.add('hidden');}
 
+function renderAtlas(parent){
+ parent.fishCluster?.stop();parent.fishCluster=null;parent.fishMapObserver?.disconnect();parent.replaceChildren();
+ const atlas=el('div',undefined,'topic-atlas'),families=new Map();
+ for(const g of view.groups){
+  if(!families.has(g.family)){const section=el('section'),grid=el('div',undefined,'atlas-grid');section.append(el('h3',g.family),grid);atlas.append(section);families.set(g.family,grid);}
+  const b=el('button',undefined,'atlas-topic');b.dataset.group=g.key;b.title=g.method;
+  b.append(el('strong',g.name),el('span',String(g.count),'atlas-count'),el('small',(g.samples??[]).slice(0,2).map(t=>shortTitle(t).slice(0,14)).join(' · ')));
+  b.onclick=()=>{overviewOffset=offset;group=g.key;offset=0;load();};families.get(g.family).append(b);
+ }
+ parent.append(atlas);
+}
+$('groupBack').onclick=async()=>{const previous=group;group='';offset=overviewOffset;await load();[...$('graph').querySelectorAll('[data-group]')].find(b=>b.dataset.group===previous)?.focus({preventScroll:true});};
+async function showEdge(edge){
+ const v=view;if(!v||busy)return;const ticket=++detailTicket;reader('detail');document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';
+ const p=$('detail');p.replaceChildren(el('p','正在核对两端来源…'));
+ try{const proof=await api('edge',{viewId:v.viewId,from:edge.from,to:edge.to});if(view!==v||ticket!==detailTicket)return;
+  p.replaceChildren(el('h2',proof.kind==='similar_words'?'为什么用词相近':'这两条为什么有关'),el('p',proof.reason));
+  for(const side of proof.sides){const block=el('section',undefined,'edge-side'),b=el('button',side.title);b.onclick=()=>showDetail(side.path);block.append(el('small',side.label),b,el('blockquote',side.quote||'这里没有可核对的引文。'));p.append(block);}
+ }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','这条关系暂时无法核对。请刷新后再试。'));}
+}
+const divider=$('viewDivider'),panes=document.querySelector('.garden-workspace');let ratio=50;
+function resizePanes(value){
+ ratio=Math.max(30,Math.min(70,Math.round(value)));divider.setAttribute('aria-valuenow',String(ratio));
+ panes.style.setProperty('--map-share',ratio+'fr');panes.style.setProperty('--history-share',(100-ratio)+'fr');
+ try{localStorage.setItem('fish-pane-share',String(ratio));}catch{}
+}
+try{resizePanes(Number(localStorage.getItem('fish-pane-share'))||50);}catch{}
+if(window.fishNavigate){
+ const saved=e=>{if(e.source!==parent||e.data?.nonce!==token||e.data?.type!=='fish-rings-size')return;resizePanes(e.data.value);};
+ addEventListener('message',saved);parent.postMessage({type:'fish-rings-size-get',nonce:token},'*');
+}
+function savePaneSize(){if(window.fishNavigate)parent.postMessage({type:'fish-rings-size-save',nonce:token,value:ratio},'*');}
+divider.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();divider.setPointerCapture(e.pointerId);};
+divider.onpointermove=e=>{if(!divider.hasPointerCapture(e.pointerId))return;const box=panes.getBoundingClientRect();resizePanes((e.clientX-box.left)/box.width*100);};
+divider.onpointerup=e=>{if(divider.hasPointerCapture(e.pointerId))divider.releasePointerCapture(e.pointerId);savePaneSize();};
+divider.onkeydown=e=>{const delta={ArrowLeft:-3,ArrowRight:3,Home:30-ratio,End:70-ratio};if(e.key in delta){e.preventDefault();resizePanes(ratio+delta[e.key]);savePaneSize();}};
+divider.ondblclick=()=>{resizePanes(50);savePaneSize();};
 function formatTime(t){const d=new Date(t);return Number.isNaN(+d)?'时间未记录':d.toLocaleString('zh-CN',{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function setMode(m){mode=m;$('listMode').setAttribute('aria-pressed',String(m==='list'));$('radialMode').setAttribute('aria-pressed',String(m==='radial'));$('graphMode').setAttribute('aria-pressed',String(m==='graph'));$('cards').classList.toggle('hidden',m!=='list');$('graph').classList.toggle('hidden',m==='list'||!view?.items.length);}
-function renderGraph(){FishMemoryMap.render($('graph'),view,{select:showDetail,selectTopic:path=>{topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});}
+function renderGraph(){
+ const parent=$('graph');$('groupBack').classList.toggle('hidden',!group||mode!=='radial');
+ if(mode==='radial'&&!group&&!view.query&&view.total>35&&view.groups?.length){renderAtlas(parent);return;}
+ FishMemoryMap.render($('graph'),view,{select:showDetail,selectEdge:showEdge,selectTopic:path=>{topic=path;group='';offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});}
 async function showDetail(path){if(busy)return;document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';const key=view.viewId,selectedWorkspace=workspace,ticket=++detailTicket;selected=path;historyPath=path;if(historyLoaded)renderHistory();for(const c of $('cards').children)c.setAttribute('aria-current',String(c.dataset.memoryPath===path));renderGraph();reader('detail');$('detail').replaceChildren(el('p','正在读取这条记忆…','muted'));try{const r=await api('detail',{viewId:key,path});if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;reader('detail');const p=$('detail');p.replaceChildren();p.classList.remove('detail-reveal');void p.offsetWidth;p.classList.add('detail-reveal');if(r.status!=='ready'){p.append(el('h2',r.status==='needs_revision'?'原话有更正':'这条记忆暂不可用'),el('p',r.message??'请刷新列表，查看当前可用内容。'));return;}const historyButton=el('button','查看这条记忆的历史','file-history-button');historyButton.onclick=()=>{historyPath=path;reader('history');renderHistory();showFirstMatchingChange();showHistory();};p.append(historyButton);
 if(r.provenance?.sourceKind==='external-exported-memory-not-original-chat')p.append(el('p','导入的是旧记忆副本，下方保存的是导出文字，并非原始聊天逐字记录。','notice'));
-const relations=(view.links??[]).filter(e=>e.from===path||e.to===path);if(relations.length){const group=el('details',undefined,'related-memories');group.append(el('summary','相关记忆 · '+relations.length+' 条线索'));for(const edge of relations){const other=view.items.find(i=>i.path===(edge.from===path?edge.to:edge.from));if(!other)continue;const b=el('button',other.title);b.onclick=()=>showDetail(other.path);group.append(b,el('small',FishMemoryMap.relationDescription(edge)));}p.append(group);}p.append(el('span',r.identityProfile?'伙伴身份':r.topic,'chip'),el('h2',r.title),el('div',r.body,'prose'),el('hr',undefined,'divider'),el('h3',`当时的原话 · ${r.originals.length} 份`));for(const o of r.originals){const block=el('div',undefined,'source');block.append(el('small','保存的原话'),el('p',originalText(o),'prose'));p.append(block);}if(innerWidth<=900)p.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});}catch(e){if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;$('detail').replaceChildren(el('h2','暂时没能读到这条记忆'),el('p','请重新点选；仍不可用时，清空搜索后再试。','muted'));$('status').textContent=e.message;}}
+const relations=(view.links??[]).filter(e=>e.from===path||e.to===path);if(relations.length){const group=el('details',undefined,'related-memories');group.append(el('summary','相关记忆 · '+relations.length+' 条线索'));for(const edge of relations){const title=edge.from===path?edge.toTitle:edge.fromTitle;const b=el('button','核对依据 · '+shortTitle(title));b.onclick=()=>showEdge(edge);group.append(b,el('small',FishMemoryMap.relationDescription(edge)));}p.append(group);}p.append(el('span',r.identityProfile?'伙伴身份':r.topic,'chip'),el('h2',r.title),el('div',r.body,'prose'),el('hr',undefined,'divider'),el('h3',`当时的原话 · ${r.originals.length} 份`));for(const o of r.originals){const block=el('div',undefined,'source');block.append(el('small','保存的原话'),el('p',originalText(o),'prose'));p.append(block);}if(innerWidth<=900)p.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});}catch(e){if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;$('detail').replaceChildren(el('h2','暂时没能读到这条记忆'),el('p','请重新点选；仍不可用时，清空搜索后再试。','muted'));$('status').textContent=e.message;}}
 function showChange(h,scroll=true){
  reader('history');for(const b of $('history').children)b.setAttribute('aria-current',String(b.dataset.generation===String(h.generation)));
  $('changeTitle').textContent='第 '+h.generation+' 次发布';$('changeTime').textContent='版本创建于 '+formatTime(h.publishedAt);$('changeCommit').textContent='Git '+(h.commit??'未记录');
@@ -44,10 +86,10 @@ function showChange(h,scroll=true){
  body.append(preview);$('changeDialog').classList.remove('hidden');if(scroll&&innerWidth<=900)$('changeDialog').scrollIntoView({block:'nearest'});
 }
 
-function select(w){if(busy)return;workspace=w;window.FishWorkspace?.set(w);selected=null;detailTicket++;collapsed.clear();topic='';offset=0;$('search').value='';$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));$('exampleNotice').classList.toggle('hidden',w!=='example');load();}
+function select(w){if(busy)return;group='';workspace=w;window.FishWorkspace?.set(w);selected=null;detailTicket++;collapsed.clear();topic='';offset=0;$('search').value='';$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));$('exampleNotice').classList.toggle('hidden',w!=='example');load();}
 const scopeRow=el('div',undefined,'history-scope'),scopeLabel=el('strong'),allHistory=el('button','全部记忆的历史');scopeLabel.id='historyScope';allHistory.id='allMemoryHistory';allHistory.className='hidden';allHistory.onclick=()=>{historyPath=null;renderHistory();showFirstMatchingChange();};scopeRow.append(scopeLabel,allHistory);$('historyPanel').prepend(scopeRow);
 $('related').onchange=()=>{offset=0;load();};
-$('own').onclick=()=>select('own');$('example').onclick=$('emptyExample').onclick=()=>select('example');$('listMode').onclick=()=>setMode('list');$('radialMode').onclick=()=>{setMode('radial');renderGraph();};$('graphMode').onclick=()=>{setMode('graph');renderGraph();};function search(){offset=0;load();}$('searchForm').onsubmit=e=>{e.preventDefault();search();};$('findMemory').onclick=search;$('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};$('clear').onclick=()=>{topic='';offset=0;$('search').value='';load();};$('next').onclick=()=>{offset=view.nextOffset;load();};$('previous').onclick=()=>{offset=Math.max(0,offset-graphLimit);load();};$('closeDialog').onclick=()=>$('changeDialog').classList.add('hidden');load();
+$('own').onclick=()=>select('own');$('example').onclick=$('emptyExample').onclick=()=>select('example');$('listMode').onclick=()=>setMode('list');$('radialMode').onclick=()=>{setMode('radial');renderGraph();};$('graphMode').onclick=()=>{setMode('graph');renderGraph();};function search(){group='';offset=0;load();}$('searchForm').onsubmit=e=>{e.preventDefault();search();};$('findMemory').onclick=search;$('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};$('clear').onclick=()=>{group='';topic='';offset=0;$('search').value='';load();};$('next').onclick=()=>{offset=view.nextOffset;load();};$('previous').onclick=()=>{offset=Math.max(0,offset-graphLimit);load();};$('closeDialog').onclick=()=>$('changeDialog').classList.add('hidden');load();
 $('graphLimit').onchange=()=>{graphLimit=Number($('graphLimit').value);offset=0;load();};
 $('similarLinks').onchange=()=>load();
 $('motionToggle').setAttribute('aria-pressed',String(motionEnabled));$('motionToggle').textContent='动态：'+(motionEnabled?'开':'关');
@@ -61,7 +103,7 @@ async function showHistory(more=false){
  if(historyBusy||busy)return;if(!view?.viewId){$('history').replaceChildren(el('p','发布后，这里会留下可查看的变化。','muted'));return;}
  if(historyLoaded&&!more)return;const key=view.viewId,space=workspace,intent=readerRevision;historyBusy=true;$('olderHistory').disabled=true;$('historyStatus').textContent='正在读取变化记录…';
  try{const result=await api('history',{viewId:key,offset:more?historyNext:0});if(view?.viewId!==key||workspace!==space)return;
-  if(!more)historyRows=[];historyRows.push(...result.history);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(!more&&historyRows.length&&readerRevision===intent)showFirstMatchingChange();
+  if(!more)historyRows=[];for(const h of result.history)if(!historyRows.some(old=>old.generation===h.generation))historyRows.push(h);historyRows.sort((a,b)=>b.generation-a.generation);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(!more&&historyRows.length&&readerRevision===intent)showFirstMatchingChange();
  }catch(e){if(view?.viewId===key&&workspace===space){$('historyStatus').textContent=e.message+' 请再次点“变化记录”重试。';historyLoaded=false;}}
  finally{historyBusy=false;$('olderHistory').disabled=false;}
 }
@@ -71,7 +113,12 @@ function showFirstMatchingChange(){
  $('changeDialog').classList.add('hidden');if(match)showChange(match,false);
 }
 function renderHistory(){
- FishHistoryCalendar.render($('historyCalendar'),historyRows,{selected:historyDate,complete:historyNext===null,onSelect:date=>{historyDate=date;reader('history');$('changeDialog').classList.add('hidden');renderHistory();const match=historyRows.find(h=>(!historyPath||h.changes.some(c=>c.path===historyPath))&&(!date||FishHistoryCalendar.key(new Date(h.publishedAt))===date));if(match)showChange(match,false);}});
+ FishHistoryCalendar.render($('historyCalendar'),activity??historyRows,{selected:historyDate,complete:!!activity||historyNext===null,onSelect:async date=>{historyDate=date;const current=view;
+ if(date&&activity){historyPath=null;try{for(const h of activity.filter(h=>FishHistoryCalendar.key(new Date(h.publishedAt))===date)){if(historyRows.some(row=>row.generation===h.generation))continue;
+  const page=await api('history',{viewId:current.viewId,offset:h.offset,limit:1});if(view!==current||historyDate!==date)return;
+  for(const row of page.history)if(!historyRows.some(old=>old.generation===row.generation))historyRows.push(row);
+ }historyRows.sort((a,b)=>b.generation-a.generation);}catch{if(view===current)$('historyStatus').textContent='读取这天的变化失败，请再选一次日期。';return;}}
+ reader('history');$('changeDialog').classList.add('hidden');renderHistory();const match=historyRows.find(h=>(!historyPath||h.changes.some(c=>c.path===historyPath))&&(!date||FishHistoryCalendar.key(new Date(h.publishedAt))===date));if(match)showChange(match,false);}});
  const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';$('historyScope').textContent=scopeTitle;$('allMemoryHistory').classList.toggle('hidden',!historyPath);$('historyDateLabel').textContent=historyDate?historyDate+' 的已载入变化':'全部已载入日期';$('clearHistoryDate').classList.toggle('hidden',historyDate===null);$('history').replaceChildren();
  for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.append(el('small','版本创建于 '+formatTime(h.publishedAt)),el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small','第 '+h.generation+' 次发布 · '+h.changes.length+' 条变化'));b.onclick=()=>showChange(h);$('history').append(b);}
  $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=$('history').children.length?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';

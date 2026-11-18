@@ -1,4 +1,6 @@
 import {randomBytes} from 'node:crypto';
+import {libraryRegister} from './libraries.mjs';
+import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {startWorkbench} from '../../claude-code/product/memory-tree/server.mjs';
@@ -31,23 +33,52 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  // all originals and receipts. No chat directories or provider config are read.
  dataHome=resolve(dataHome);
  const bridge=await startBridge(ctx.llm,{port:0,pairCode:randomBytes(32).toString('hex'),listen:false,timeoutMs:120000,maxOutputTokens:8192});
- let app,ordinary,dispose,closed=false;
+ const registry=libraryRegister(dataHome);let app,ordinary,dispose,closed=false,switching=false,inflight=0;
+ async function openStore(home){
+  const next=await startWorkbench({root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
+  try{const recorder=await attachOrdinary(ctx,next,{dataHome:home});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
+ }
+ async function stopStore(){const a=app,o=ordinary;app=null;ordinary=null;try{await o?.close();}finally{await a?.close();}}
+ async function switchTo(b){
+  if(b?.confirm!==true||b.expected!==registry.active())throw Error('library_stale');
+  const old=registry.active(),dest=registry.pathFor(b.target);if(b.target===old)return registry.state();
+  if(!existsSync(join(dest,'owner','prototype.json')))throw Error('library_missing');
+  if(switching||inflight||app.switchBusy()||ordinary.busy())throw Error('library_busy');
+  switching=true;
+  try{
+   await stopStore();
+   try{await openStore(dest);registry.select(b.target);}
+   catch(e){await stopStore();await openStore(registry.pathFor(old));throw e;}
+   return registry.state();
+  }finally{switching=false;}
+ }
  try{
-  app=await startWorkbench({root:join(dataHome,'owner'),dataHome,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
-  ordinary=await attachOrdinary(ctx,app,{dataHome});app.setOrdinary(ordinary);
+  await openStore(registry.pathFor(registry.active()));
   dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
    if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
    try{
     signal.throwIfAborted();
     if(JSON.stringify(payload??{}).length>1000000)throw Error('input_limit');
+    if(switching||!app)throw Error('library_busy');
+    if(payload?.panelToken&&payload.panelToken!==app.panelToken)throw Error('library_stale');
     let value;
     if(endpoint==='page')value={html:embeddedPage(app,payload?.path??'/'),protocol:'fish-rings-panel-v1'};
-    else if(endpoint==='invoke')value=await app.invoke(payload?.path,payload?.body);
+    else if(endpoint==='invoke'){
+     const {path,body}=payload;
+     if(path==='/api/library/switch')value=await switchTo(body);
+     else{
+      inflight++;
+      try{
+       if(path==='/api/library/locations')value=registry.state();
+       else{value=await app.invoke(path,body);if(path==='/api/library/restore')value={...value,libraryId:registry.record(value)};}
+      }finally{inflight--;}
+     }
+    }
     else throw Error('unknown_route');
     return {ok:true,value};
    }catch(e){return {ok:false,error:{code:'fish-rings/operation_failed',message:app?.publicError(e.message)??'操作没有完成。原话和旧记录保留，请刷新后重试。',details:{}}};}
   });
-  return {app,bridge,ordinary,async close(){if(closed)return;closed=true;await dispose?.();await ordinary.close();await app.close();await bridge.close();}};
- }catch(e){await dispose?.();await ordinary?.close();await app?.close();await bridge.close();throw e;}
+  return {get app(){return app;},bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;await dispose?.();while(inflight||switching)await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
+ }catch(e){await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
 }
 export async function apply(ctx,config){const plugin=await activate(ctx,config);ctx.effect(()=>()=>plugin.close());}

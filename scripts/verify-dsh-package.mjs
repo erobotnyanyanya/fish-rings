@@ -100,7 +100,21 @@ try{
   const preview=await invoke('/api/manage/preview',{workspace:'example',id:job.id,nodes:staged.nodes});assert.ok(preview.nodes[0].provenance.evidence.length);
   writeFileSync(join(dataHome,'ORGANIZATION-PACKAGE.json'),JSON.stringify({request,rejected,staged,preview,realModelCalls:0,qq:false},null,2),{flag:'wx'});
  }
+ if(releaseStage>=24){
+  const saved=await invoke('/api/library/backup'),restored=await invoke('/api/library/restore',{id:saved.id,manifestSha256:saved.manifestSha256,confirm:true});
+  const id=restored.libraryId;assert.ok(id);
+  const oldToken=(await rpc('page',{path:'/'})).html.match(/const token='([a-f0-9]+)'/)[1];
+  await invoke('/api/library/switch',{expected:'original',target:id,confirm:true});assert.equal((await invoke('/api/library/locations')).active,id);
+  await assert.rejects(rpc('invoke',{panelToken:oldToken,path:'/api/state',body:{}}));
+  const session=await invoke('/api/ordinary/start',{workspace:'own'});
+  async function send(sessionId,text){const agent=ctx.agents.get(sessionId);agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}),'next-turn',true);await agent.whenIdle();const s=await invoke('/api/ordinary/state');const rec=await invoke('/api/ordinary/inspect',{id:s.recent.find(r=>r.session_id===sessionId).id});assert.equal(rec.status,'recorded');return rec;}
+  await send(session.sessionId,'合成恢复库聊天');await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome});await plugin;
+  assert.equal((await invoke('/api/library/locations')).active,id);
+  await invoke('/api/library/switch',{expected:id,target:'original',confirm:true});
+  assert.ok(!(await invoke('/api/ordinary/state')).sessions.some(s=>s.id===session.sessionId));
+  await invoke('/api/ordinary/open',{sessionId:ordinary.sessionId});await send(ordinary.sessionId,'合成切回原库聊天');
+ }
  await plugin.dispose();plugin=null;
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}
