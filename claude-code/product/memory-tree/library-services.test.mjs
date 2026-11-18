@@ -1,0 +1,105 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
+async function fixture(t){const dataHome=mkdtempSync(join(RUNS,'library-services-')),root=join(dataHome,'owner'),tree=await MemoryTree.create(root,{dataHome}),db=new Database(join(root,'workbench.sqlite'));t.after(async()=>{db.close();await tree.close();});const a=await tree.appendOriginal('周日去海边拍照，带三脚架。'),b=await tree.appendOriginal('周日去海边观察潮汐，与拍照是两件事。');const nodes=[{path:'memories/photo.md',title:'海边摄影',text:'周日去海边拍照，带三脚架。',topic:'待分类',sourceIds:[a.eventId]},{path:'memories/tide.md',title:'潮汐观察',text:'周日去海边观察潮汐，与拍照是两件事。',topic:'待分类',sourceIds:[b.eventId]}];const d=await tree.draft(nodes,null),r=await tree.review(d.candidateId);await tree.publish(r.reviewId,0);return {tree,db,dataHome,root,a,b,nodes,knowledge:createKnowledge(tree,db)};}
+test('semantic proposals require evidence from both endpoints and explicit publication; historical removal remains readable',async t=>{
+ const f=await fixture(t),k=f.knowledge,p=await k.request({paths:f.nodes.map(n=>n.path)}),units=p.evidence.units;
+ const output={version:1,categories:[{path:f.nodes[0].path,topic:'兴趣/摄影',basis:[{ref:units[0].ref,quote:units[0].text}]}],relations:[{from:f.nodes[0].path,to:f.nodes[1].path,kind:'same_topic',reason:'同为海边活动，但不合并成同一件事',basis:[{ref:units[0].ref,quote:units[0].text}]}],questions:[]};
+ await assert.rejects(k.stage({id:p.id,requestHash:p.requestHash,output}),/knowledge_evidence/);output.relations[0].basis.push({ref:units[1].ref,quote:units[1].text});const preview=await k.stage({id:p.id,requestHash:p.requestHash,output});assert.equal((await f.tree.current()).generation,1);await assert.rejects(k.apply({id:p.id,previewHash:preview.previewHash,confirm:false}),/confirmation/);
+ await k.apply({id:p.id,previewHash:preview.previewHash,confirm:true});await k.apply({id:p.id,previewHash:preview.previewHash,confirm:true});assert.equal((await f.tree.current()).generation,2);let v=await f.tree.beginView(),entries=await f.tree.entries(v.viewId);assert.equal(entries[0].topic,'兴趣/摄影');assert.equal(visibleLinks(entries)[0].kind,'reviewed_relation');
+ const removal=await k.removalPreview({paths:[f.nodes[0].path],mode:'memory'});await k.remove({id:removal.id,previewHash:removal.previewHash,confirm:true});assert.ok((await readableHistory(f.tree))[0].changes.some(c=>c.kind==='removed'&&c.before.includes('拍照')));await f.tree.restrict(f.a.eventId);assert.ok(!(await readableHistory(f.tree)).some(h=>h.changes.some(c=>c.path===f.nodes[0].path)));
+});
+test('vocabulary remains audience scoped, preserves ambiguity, and source restrictions apply immediately',async t=>{
+ const f=await fixture(t),c=createContinuity(f.db);for(const [id,kind,key]of [['owner','private','owner'],['owner2','private','owner'],['g1','group','g1'],['g2','group','g2']])c.register({channel:id,audience:{kind,key},identityKey:'whale'});
+ const args={term:'赶海',meaning:'去海边拍照',sourceIds:[f.a.eventId],basis:[{ref:'S1-0',quote:'海边拍照'}],confirm:true};const m=await f.knowledge.learn({...args,channel:'owner'});assert.equal((await f.knowledge.languageContext('owner2','要不要赶海')).length,1);assert.deepEqual(await f.knowledge.languageContext('g1','赶海'),[]);
+ await f.knowledge.learn({...args,channel:'owner',meaning:'观察潮汐',sourceIds:[f.b.eventId],basis:[{ref:'S1-0',quote:'观察潮汐'}]});assert.equal((await f.knowledge.languageContext('owner','赶海'))[0].ambiguous,true);await f.knowledge.retire({id:m.id,channel:'owner',expectedRevision:1,confirm:true});assert.equal((await f.knowledge.languageContext('owner','赶海'))[0].ambiguous,false);await f.tree.restrict(f.b.eventId);assert.deepEqual(await f.knowledge.languageContext('owner','赶海'),[]);
+});
+test('high/max queue persists responses before staging, recovers without repeat spending and never publishes',async t=>{
+ const f=await fixture(t),source=await f.tree.appendOriginal('合成经历：本周学会了辨认月球环形山。'),maintenance=createMaintenance(f.tree,f.db);let calls=0,crash=true;
+ const link={state:()=>({route:{provider:'recorder',model:'synthetic'}}),async callBackground(a){calls++;assert.equal(a.effort,'max');const r=JSON.parse(a.wire.messages[1].content[0].text);return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'观察月球',topic:'兴趣/天文',text:'本周学会辨认环形山',kind:'report',basis:[{ref:r.units[0].ref,quote:r.units[0].text}]}],questions:[]}),usage:{outputTokens:20}};}};
+ let jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link,fault(point){if(point==='after-response-record'&&crash){crash=false;throw Error('simulated_crash');}}});jobs.configure({enabled:true,effort:'high',startHour:0,endHour:24});const j=await jobs.enqueue({sourceIds:[source.eventId],effort:'max',operationId:randomUUID()});await jobs.tick();assert.equal((await jobs.inspect(j.id)).status,'failed');assert.equal(calls,1);await jobs.close();jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link});await jobs.retry(j.id);await jobs.tick();assert.equal((await jobs.inspect(j.id)).status,'ready');assert.equal(calls,1);assert.equal((await f.tree.current()).generation,1);await jobs.close();
+});
+test('full plugin backup restores into a fresh directory, verifies all files, retains source controls and ordinary receipts',async t=>{
+ const f=await fixture(t);await f.tree.restrict(f.a.eventId);const ordinary=new Database(join(f.dataHome,'ordinary-conversation.sqlite'));ordinary.exec("CREATE TABLE receipts(value TEXT); INSERT INTO receipts VALUES('synthetic receipt')");ordinary.close();mkdirSync(join(f.dataHome,'notes'));writeFileSync(join(f.dataHome,'notes','private.txt'),'synthetic private bytes');const backup=createBackup(f.tree,f.db,{dataHome:f.dataHome});const b=await backup.create(),preview=backup.preview(b.id);assert.ok(preview.files>5);const result=await backup.restore({...preview,confirm:true});assert.notEqual(result.destination,f.dataHome);assert.equal(readFileSync(join(result.destination,'notes','private.txt'),'utf8'),'synthetic private bytes');const restored=await MemoryTree.open(join(result.destination,'owner'),{dataHome:result.destination});try{await assert.rejects(restored.original(f.a.eventId),/source_unavailable/);assert.equal((await restored.original(f.b.eventId)).text,(await f.tree.original(f.b.eventId)).text);}finally{await restored.close();}const copied=new Database(join(result.destination,'ordinary-conversation.sqlite'));assert.equal(copied.prepare('SELECT count(*) n FROM receipts').get().n,1);copied.close();
+ const state=backup.state();writeFileSync(join(state.location,b.id,'data','notes','private.txt'),'changed');assert.throws(()=>backup.preview(b.id),/backup_corrupt/);assert.equal(readFileSync(join(f.dataHome,'notes','private.txt'),'utf8'),'synthetic private bytes');
+});
+test('invalid semantic output is retained, explicit repair makes a fresh call, and omitted schedule does not break enqueue deduplication',async t=>{
+ const f=await fixture(t),source=await f.tree.appendOriginal('三脚架放这里，三脚架明天带走。'),maintenance=createMaintenance(f.tree,f.db);let calls=0;
+ const link={state:()=>({route:{provider:'recorder',model:'synthetic'}}),async callBackground(a){calls++;const r=JSON.parse(a.wire.messages[1].content[0].text);if(calls===2)assert.match(a.wire.messages[0].content[0].text,/上次候选未通过/);return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'携带三脚架',topic:'摄影',text:'准备带走三脚架',kind:'plan',basis:[{ref:r.units[0].ref,quote:calls===1?'三脚架':r.units[0].text}]}],questions:[]})};}};
+ const jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link});const input={sourceIds:[source.eventId],operationId:randomUUID()},j=await jobs.enqueue(input);assert.equal((await jobs.enqueue(input)).id,j.id);jobs.configure({enabled:true,effort:'high',startHour:0,endHour:24});await jobs.tick();assert.equal((await jobs.inspect(j.id)).error,'organization_ambiguous_quote');await jobs.retry(j.id);await jobs.tick();assert.equal(calls,2);assert.equal((await jobs.inspect(j.id)).status,'ready');assert.equal(f.db.prepare('SELECT count(*) n FROM learning_calls').get().n,2);await jobs.close();
+});
+test('source removal applies to every dependent leaf and is idempotent; all-memory removal can publish an empty tree',async t=>{
+ const f=await fixture(t),p=await f.knowledge.removalPreview({paths:[f.nodes[0].path],mode:'source'});await f.knowledge.remove({id:p.id,previewHash:p.previewHash,confirm:true});await f.knowledge.remove({id:p.id,previewHash:p.previewHash,confirm:true});const v=await f.tree.beginView();assert.equal((await f.tree.entries(v.viewId)).length,1);
+ const g=await fixture(t),r=await g.knowledge.removalPreview({paths:g.nodes.map(n=>n.path)});await g.knowledge.remove({id:r.id,previewHash:r.previewHash,confirm:true});const view=await g.tree.beginView();assert.equal((await g.tree.entries(view.viewId)).length,0);assert.ok((await g.tree.original(g.a.eventId)).text);
+});
+test('public exploration blocks internal addresses before connecting, resumes partial reads and keeps evidence only on confirmation',async t=>{
+ for(const ip of ['127.0.0.1','10.0.0.1','100.64.0.1','172.16.1.1','192.168.0.1','169.254.169.254','::1','198.18.1.1'])assert.equal(publicIPv4(ip),false);assert.equal(publicIPv4('93.184.216.34'),true);for(const u of ['http://example.com','https://user:pass@example.com','https://127.0.0.1','https://[::1]','https://example.com:9999'])assert.throws(()=>publicURL(u));await assert.rejects(readPublicPage('https://example.com',{dns:async()=>[{address:'127.0.0.1',family:4}]}),/public_only/);
+ const f=await fixture(t);let calls=0,fail=true,adopted=true;const agency={interestInspect:async()=>({item:{choice:{status:adopted?'adopted':'paused'},title:'天文',sourceIds:[f.a.eventId]}}),binding:async()=>({channel:'owner',revision:1})};const explore=createExploration(f.tree,f.db,{agency,reader:async url=>{calls++;if(url.endsWith('/two')&&fail){fail=false;throw Error('temporary_network');}return {url,title:'合成公开资料',text:'合成页面内容',retrievedAt:new Date().toISOString()};}});const j=await explore.enqueue({channel:'owner',key:'astronomy',urls:['https://example.com/one','https://example.com/two'],operationId:randomUUID()});await explore.tick();assert.equal((await explore.inspect(j.id)).pages.length,1);await explore.retry(j.id);await explore.tick();assert.equal(calls,3);const a=await explore.keep({id:j.id,index:0,confirm:true}),b=await explore.keep({id:j.id,index:0,confirm:true});assert.equal(a.sourceId,b.sourceId);assert.equal((await f.tree.current()).generation,1);adopted=false;await assert.rejects(explore.inspect(j.id),/interest_changed/);await explore.close();
+});
+test('large derived recall index is bounded, rebuilds on publication change, and supports synonym candidates',()=>{
+ const db=new Database(':memory:'),nodes=Array.from({length:5000},(_,i)=>({path:'memory/'+i+'.md',title:'记录 '+i,topic:'工作',text:'普通内容 '+i}));nodes[4999].text='海边摄影安排';assert.ok(indexedCandidates(db,'a',{nodes},'去海滩拍照').includes(nodes[4999].path));assert.equal(indexedCandidates(db,'a',{nodes},'普通内容').length,128);nodes[4999].text='山区行程';assert.ok(!indexedCandidates(db,'b',{nodes},'去海滩拍照').includes(nodes[4999].path));db.close();
+});
+
+test('small publication changes update only affected index rows and remove old terms without losing untouched memories',()=>{
+ const db=new Database(':memory:'),nodes=Array.from({length:5000},(_,i)=>({path:'memory/'+i+'.md',title:'记录 '+i,topic:'工作',text:'保留内容 '+i}));
+ nodes[4998].text='天文观测 木星';nodes[4999].text='待移除暗号';indexedCandidates(db,'v1',{nodes},'木星');
+ const before=db.prepare('SELECT total_changes() n').get().n;nodes[4998]={...nodes[4998],text:'天文观测 土星'};nodes.pop();
+ assert.ok(indexedCandidates(db,'v2',{nodes},'土星').includes('memory/4998.md'));assert.deepEqual(indexedCandidates(db,'v2',{nodes},'木星'),[]);assert.deepEqual(indexedCandidates(db,'v2',{nodes},'待移除暗号'),[]);
+ assert.ok(db.prepare('SELECT total_changes() n').get().n-before<100,'A two-record change must not rewrite thousands of index rows');assert.equal(db.prepare('SELECT count(*) n FROM recall_documents').get().n,4999);
+ assert.equal(db.prepare('SELECT body FROM recall_documents WHERE path=?').get('memory/42.md').body.includes('保留内容 42'),true);db.close();
+});
+
+test('shared evidence counts distinct sources and does not hide an explicitly reviewed relation',()=>{
+ const a={path:'a',title:'甲',body:'甲',originals:[{eventId:'s1'},{eventId:'s1'},{eventId:'s2'}],provenance:{references:[{path:'b',kind:'reviewed_relation',relation:'continues',reason:'同一计划的后续'}]}},b={path:'b',title:'乙',body:'乙',originals:[{eventId:'s1'},{eventId:'s2'}]};
+ const links=visibleLinks([a,b]);assert.equal(links.length,1);assert.equal(links[0].kind,'reviewed_relation');assert.equal(links[0].sharedSourceCount,2);assert.equal(links[0].count,2);assert.deepEqual(links[0].evidenceKinds,['shared_source','reviewed_relation']);assert.equal(links[0].relations[0].reason,'同一计划的后续');
+ const middle=Array.from({length:22},(_,i)=>({path:'middle-'+i,title:'中间记录',body:'合成',originals:[{eventId:'s1'}]}));
+ const sparse=visibleLinks([a,...middle,b]).find(e=>e.from==='a'&&e.to==='b');assert.equal(sparse.sharedSourceCount,2,'sparsifying a large source group must not undercount a displayed pair');assert.equal(sparse.kind,'reviewed_relation');
+});
+
+test('disjoint semantic proposals can be re-previewed on a newer publication; changed targets cannot be silently rebased',async t=>{
+ const f=await fixture(t),k=f.knowledge;
+ const propose=async path=>{const p=await k.request({paths:[path]}),u=p.evidence.units[0];assert.ok(p.existingTopics.some(x=>x.topic==='待分类'));return k.stage({id:p.id,requestHash:p.requestHash,output:{version:1,categories:[{path,topic:'兴趣/海边',basis:[{ref:u.ref,quote:u.text}]}],relations:[],questions:[]}});};
+ const first=await propose(f.nodes[0].path),second=await propose(f.nodes[1].path),conflicting=await propose(f.nodes[0].path);
+ await k.apply({id:first.id,previewHash:first.previewHash,confirm:true});await assert.rejects(k.apply({id:second.id,previewHash:second.previewHash,confirm:true}),/knowledge_stale/);
+ const refreshed=await k.rebase(second.id);assert.notEqual(refreshed.id,second.id);assert.equal(refreshed.rebasedFrom,second.id);assert.equal((await f.tree.current()).generation,2);assert.equal(refreshed.proposal.newTopics.length,0);
+ await k.apply({id:refreshed.id,previewHash:refreshed.previewHash,confirm:true});assert.equal((await f.tree.current()).generation,3);await assert.rejects(k.rebase(conflicting.id),/knowledge_changed_targets/);
+});
+
+test('restored backup history stays visible as unavailable, while a new backup works without the old location',async t=>{
+ const f=await fixture(t),backup=createBackup(f.tree,f.db,{dataHome:f.dataHome}),first=await backup.create(),second=await backup.create();
+ const receipt=await backup.restore({id:second.id,manifestSha256:second.manifestSha256,confirm:true});const restored=await MemoryTree.open(join(receipt.destination,'owner'),{dataHome:receipt.destination}),db=new Database(join(receipt.destination,'owner','workbench.sqlite'));
+ try{const service=createBackup(restored,db,{dataHome:receipt.destination});const old=service.state().backups.find(b=>b.id===first.id);assert.ok(old);assert.equal(old.available,false);assert.throws(()=>service.preview(first.id),/backup_unavailable/);const fresh=await service.create();assert.equal(service.state().backups.find(b=>b.id===fresh.id).available,true);assert.equal(service.preview(fresh.id).id,fresh.id);}finally{db.close();await restored.close();}
+});
+
+test('scheduled work follows Shanghai hours, waits for chat, and cancellation retains a late response without applying it',async t=>{
+ const f=await fixture(t),maintenance=createMaintenance(f.tree,f.db);let now=Date.parse('2026-11-18T00:59:00Z'),idle=true,sendResponse,markStarted;const started=new Promise(r=>markStarted=r);let calls=0;
+ const link={state:()=>({route:{model:'recorder'}}),callBackground(a){calls++;markStarted();return new Promise(r=>sendResponse=r);}};
+ const jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link,clock:()=>now,idle:()=>idle});jobs.configure({enabled:true,effort:'high',startHour:9,endHour:10});const j=await jobs.enqueue({sourceIds:[f.a.eventId],operationId:randomUUID()});await jobs.tick();assert.equal(calls,0);
+ now=Date.parse('2026-11-18T01:00:00Z');idle=false;await jobs.tick();assert.equal(calls,0);idle=true;const pending=jobs.tick();await started;jobs.cancel(j.id);sendResponse({ok:true,text:'{}',usage:{outputTokens:2}});await pending;
+ assert.equal((await jobs.inspect(j.id)).status,'cancelled');assert.equal(f.db.prepare("SELECT count(*) n FROM learning_calls WHERE json_extract(data,'$.status')='received'").get().n,1);assert.equal((await f.tree.current()).generation,1);await jobs.close();
+});
+test('library surface is served and embedded through the same DSH channel',async t=>{
+ const dataHome=mkdtempSync(join(RUNS,'library-surface-')),app=await startWorkbench({root:join(dataHome,'owner'),dataHome,listen:false});t.after(()=>app.close());const html=embeddedPage(app,'/library');assert.ok(html.includes('备份与移除'));assert.ok(html.includes('library/settings'));assert.ok(!html.includes('src="/library-ui.js"'));const s=await app.invoke('/api/library/state',{});assert.equal(s.learning.settings.enabled,false);assert.equal(s.learning.automaticPublish,false);
+});
+
+test('three-source organization batches keep every original and truncated output needs explicit retry',async t=>{
+ const f=await fixture(t);
+ const extra=await f.tree.appendOriginal('额外来源一。'),last=await f.tree.appendOriginal('额外来源二。');
+ const ids=[f.a.eventId,f.b.eventId,extra.eventId,last.eventId];
+ const replies=[];
+ const link={state:()=>({route:{model:'recorder'}}),async callBackground({wire}){
+  replies.push(wire.messages[0].content[0].text);
+  if(replies.length===1)return {ok:false,code:'incomplete_output'};
+  const unit=JSON.parse(wire.messages[1].content[0].text).units[0];
+  return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'来源摘录',topic:'资料',text:unit.text,kind:'report',basis:[{ref:unit.ref,quote:unit.text}]}],questions:[]})};
+ }};
+ const jobs=createLearningJobs(f.tree,f.db,{link,maintenance:createMaintenance(f.tree,f.db),knowledge:f.knowledge});
+ t.after(()=>jobs.close());jobs.configure({enabled:true,effort:'high',startHour:0,endHour:24});
+ const {tasks}=await jobs.batch({sourceIds:ids,operationId:randomUUID()});
+ assert.deepEqual(tasks.map(j=>j.sourceIds.length),[3,1]);assert.deepEqual(tasks.flatMap(j=>j.sourceIds),ids);
+ await jobs.tick();await jobs.tick();await jobs.tick();
+ assert.equal(replies.length,2);assert.equal((await jobs.inspect(tasks[0].id)).error,'incomplete_output');
+ await jobs.retry(tasks[0].id);await jobs.tick();
+ assert.match(replies[2],/上次输出提前结束/);assert.equal((await jobs.inspect(tasks[0].id)).status,'ready');
+ assert.equal((await f.tree.current()).generation,1);
+});

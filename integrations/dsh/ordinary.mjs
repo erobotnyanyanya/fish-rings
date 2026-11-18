@@ -110,10 +110,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
     if(binding.enabled){
-     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'');signal.throwIfAborted();
+     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id);signal.throwIfAborted();
      if(continuing&&previous.snapshotId&&(material.snapshotId!==previous.snapshotId||material.controlHead!==previous.controlHead))throw Error('request_stale');
-     frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
-     if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead);}
+     frame.language=material.language??[];frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
+     if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision);}
      if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id);
     }
     if(closed||get(agent.id)?.enabled!==binding.enabled)throw Error('ordinary_binding_changed');
@@ -141,7 +141,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
     if(!frame||!get(agent.id)||options.purpose||options.model!==MODEL)throw Error('ordinary_session_required');
     try{
      if(closed||!!get(agent.id).enabled!==frame.enabled)throw Error('ordinary_binding_changed');
-     if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead);
+     if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision);
      if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
      options.signal?.throwIfAborted();
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
@@ -215,7 +215,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
   function setRehearsal({sessionId,rehearsal}){if(!get(sessionId)||!rehearsalModes.includes(rehearsal))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...options(sessionId),rehearsal}));return state();}
   async function waitEvaluations({sessionId}={}){await Promise.all([...deliveries.values()]);const rows=db.prepare('SELECT data FROM ordinary_completed_turns WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 50').all(sessionId??null,sessionId??null);const result=[];for(const row of rows){const t=JSON.parse(row.data);if(t.jobId)result.push(await app.waitOrdinaryEvaluation(t.workspace,t.jobId));}return result;}
   function inspect({id}){const row=db.prepare('SELECT data FROM receipts WHERE id=? ORDER BY seq DESC LIMIT 1').get(id);if(!row)throw Error('ordinary_missing');return JSON.parse(row.data);}
-  async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
+  async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare('SELECT id FROM bindings').all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
   return {state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,close};

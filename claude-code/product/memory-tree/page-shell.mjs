@@ -1,5 +1,5 @@
 // One navigation definition for the HTTP preview and the DSH iframe.
-const destinations=[['/','记忆树'],['/manage','整理记忆'],['/agency','心情与主动安排'],['/companion','伙伴与后台'],['/talk','对话与理解'],['/init','初始身份'],['/workbench','记录原话'],['/ordinary','普通对话接入'],['/dsh','本轮输入检查']];
+const destinations=[['/','记忆树'],['/manage','整理记忆'],['/library','学习与保管'],['/agency','心情与主动安排'],['/companion','伙伴与后台'],['/talk','对话与理解'],['/init','初始身份'],['/workbench','记录原话'],['/ordinary','普通对话接入'],['/dsh','本轮输入检查']];
 export function pageShell(html,route){
  const selected=route==='/memory'?'/':route==='/offline'?'/dsh':route;
  const links=destinations.map(([href,title])=>`<a href="${href}"${href===selected?' aria-current="page"':''}>${title}</a>`).join('');

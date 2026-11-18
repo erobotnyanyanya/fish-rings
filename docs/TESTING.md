@@ -9,14 +9,16 @@
 | npm run check:env | Node、依赖版本、Git 与 SQLite 加载 |
 | npm run test:core | 原底座自测，合成现场在 claude-code/runs/selftest |
 | npm run test:runner | 原运行器校准、输入/封存、中断和断言测试 |
-| npm run test:product | 116 项：含独立心情/动机、轮后评估、伙伴绑定、兴趣成长、小行动与反馈、迟到/超时/取消/恢复及离线门槛；原有记忆、初始化、认知与分页回归继续保留 |
-| npm run test:dsh | 20 项：普通 AgentLoop 多轮、隔离/暂停、失效/冲突、真实调用拦截及持久化恢复；另核公共 Gateway 共存、人设隔离、工作区归属、实际输入替换，以及轮结束评估与跨会话兴趣 |
+| npm run test:product | 自动发现产品目录的全部测试：记忆、发布与读取、初始化、检索、心情、兴趣、后台任务和恢复。项目数以该次完整日志为准 |
+| npm run test:dsh | 自动发现 DSH 接头的全部测试：普通 AgentLoop、实际输入、按需读取、群私隔离、重试和持久化。项目数以该次完整日志为准 |
 | npm run test:candidates | 共同候选诊断，显式不写 latest 指针；不是正式验收 |
 | npm run demo / npm run demo:boundary | 正常五步与边界演示分开，各用新合成库 |
 | npm run package:dsh | 新建 runs/dsh-package-* 插件目录，带逐文件 PACKAGE-MANIFEST |
 | npm run check:export | 当前源码白名单，历史清单原样保留 |
 
-P0-15 不改内核、共同输入或运行器，重点重跑产品和 DSH 接头。构建继续验证底座七个指纹；没有把旧核心自测结果冒称本轮重新运行。P0-13 的置信设置调整保留原记录，本轮新增成对回归不放宽旧断言。
+下面的 P0-11～P0-15 记录描述对应旧版，不代表当前在研版本已通过。最新欠项见 [功能总表](FEATURE-LEDGER.md)。P0-15 没有改内核、共同输入或运行器，重点重跑产品和 DSH 接头；其构建核对底座七个指纹，没有把旧核心自测结果冒称该轮重新运行。P0-13 的置信设置调整和历史失败继续保留。
+
+P0-23 补充 [跨模块回归](../claude-code/product/memory-tree/cross-module.test.mjs) 和 [服务回归](../claude-code/product/memory-tree/library-services.test.mjs)。它们同样由产品测试命令自动收集，不需要手工维护一份容易漏掉新测试的名单。并发受限的开发机可用 Node 的 `--test-concurrency=2` 对相同文件列表执行；不能通过漏选文件声称全量通过。
 
 ## 独立插件包
 

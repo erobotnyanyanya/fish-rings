@@ -18,6 +18,11 @@ import {visualOverview,readableHistoryPage} from './visual-memory.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
 import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
+import {createBackup} from './backup.mjs';
+import {createKnowledge} from './knowledge.mjs';
+import {createLearningJobs} from './learning-jobs.mjs';
+import {createExploration} from './exploration.mjs';
+import {organizationEvidence} from './organization-model.mjs';
 
 const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
@@ -36,6 +41,8 @@ Object.assign(messages,{organization_invalid:'这份整理结果的格式不完�
 Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮插件，再使用普通对话接入。',ordinary_busy:'会话还在处理，请等它结束后再改变设置。',ordinary_missing:'没有找到这份测试记录，请刷新后重试。',ordinary_invalid:'请选择自己的记忆或隔离示例库。'});
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
+Object.assign(messages,{incomplete_output:'模型在输出完整结果前停下了。可以重试，已保存的原话仍可核对。',learning_invalid:'请选择资料和整理档位。',learning_split_required:'选中的长资料超过单批范围，请先拆分后再整理，原文不会自动截断。',learning_delivery_unknown:'上次请求的返回状态不明，请查看记录后手动重试。',learning_stale:'来源状态已经变化，请重新选择资料。',knowledge_stale:'记忆版本或来源已变化，请重新预览。',knowledge_confirmation:'请先预览，再明确确认。',knowledge_evidence:'候选引用与原话不匹配，尚未应用。',backup_busy:'正在处理对话或后台任务，稍后再备份。',backup_corrupt:'备份文件校验不一致，恢复已停止。',removal_identity:'本次选择涉及身份或没有可移除记忆，请到初始身份中处理。',explore_public_only:'只支持公开 HTTPS 网页；本机、内网和登录页面不可用。',explore_interest_changed:'兴趣未采纳、已暂停或范围已变化，请先核对兴趣。'});
+Object.assign(messages,{backup_unavailable:'这里只保留了旧备份的目录记录，文件不在当前副本中。请从原备份位置取回，或创建一份新备份。',knowledge_changed_targets:'这份候选涉及的内容或来源已改变，请重新整理；旧建议仍保留。',learning_applying:'结果正在保存，请稍后刷新。已保存的候选不会自动发布。',learning_finished:'这项任务已经完成，请在待核对区查看结果。',learning_retry:'这项任务已到重试上限或当前不能重试，请核对记录后新建任务。'});
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink}={}){
@@ -53,8 +60,12 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
  const agency=createAgency(tree,db);let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
- async function companionContext(workspace,c='local'){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view};}
+ async function companionContext(workspace,c='local'){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c):[]};}
  const configuredLink=linkFactory(db,root);
+ const knowledge=createKnowledge(tree,db);
+ const learning=createLearningJobs(tree,db,{maintenance,knowledge,link:configuredLink,idle:()=>!activeChats.size&&!exploration.busy()});
+ const exploration=createExploration(tree,db,{agency,idle:()=>!activeChats.size&&!learning.busy()});
+ const backups=createBackup(tree,db,{dataHome,idle:()=>!activeChats.size&&!learning.busy()&&!exploration.busy()});
  // The current product milestone is offline-only. A saved route, a forged UI
  // request or resuming an old job must not reopen a paid transport.
  const cognitionLink={...configuredLink,state:()=>({...configuredLink.state(),offlineOnly:true}),async call(){throw Error('offline_only');}};
@@ -83,6 +94,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const companionPage=pageShell(readFileSync(join(import.meta.dirname,'companion.html'),'utf8'),'/companion').replaceAll('__TOKEN__',token);
  const agencyPage=pageShell(readFileSync(join(import.meta.dirname,'agency.html'),'utf8'),'/agency').replaceAll('__TOKEN__',token);
  const ordinaryPage=pageShell(readFileSync(join(import.meta.dirname,'ordinary.html'),'utf8'),'/ordinary').replaceAll('__TOKEN__',token);
+ const libraryPage=pageShell(readFileSync(join(import.meta.dirname,'library.html'),'utf8'),'/library').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
@@ -105,6 +117,32 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    }return ordinary[method](b);
   }
   switch(route){
+   case '/api/library/state':return {learning:learning.state(),exploration:exploration.state(),backups:backups.state(),proposals:await knowledge.catalog(),channels:db.prepare('SELECT data FROM companion_channels ORDER BY rowid DESC LIMIT 100').all().map(r=>{const c=JSON.parse(r.data);return {id:c.id,audience:c.audience};})};
+   case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''});}finally{await tree.release(v.viewId);}}
+   case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([s]).units}))};}
+   case '/api/library/enqueue':return learning.enqueue(b);
+   case '/api/library/batch':return learning.batch(b);
+   case '/api/library/settings':return learning.configure(b);
+   case '/api/library/job':{const j=await learning.inspect(b.id);return {...j,...(j.error?{errorMessage:messages[j.error]??'这次处理未完成。结果和原话已保留，请核对后重试。'}:{})};}
+   case '/api/library/retry':return learning.retry(b.id);
+   case '/api/library/cancel':return learning.cancel(b.id);
+   case '/api/library/proposal':return knowledge.inspect(b.id);
+   case '/api/library/rebase':return knowledge.rebase(b.id);
+   case '/api/library/apply':return knowledge.apply(b);
+   case '/api/library/language':return knowledge.language(b.channel,b.query??'');
+   case '/api/library/learn':return knowledge.learn(b);
+   case '/api/library/retire':return knowledge.retire(b);
+   case '/api/library/removal-preview':return knowledge.removalPreview(b);
+   case '/api/library/remove':return knowledge.remove(b);
+   case '/api/library/backup':return backups.create();
+   case '/api/library/restore-preview':return backups.preview(b.id);
+   case '/api/library/restore':return backups.restore(b);
+   case '/api/library/explore':return exploration.enqueue(b);
+   case '/api/library/explore-inspect':{const j=await exploration.inspect(b.id);return {...j,...(j.error?{errorMessage:messages[j.error]??'这次阅读未完成。已读内容保留，可以重试剩余网页。'}:{})};}
+   case '/api/library/explore-retry':return exploration.retry(b.id);
+   case '/api/library/explore-keep':return exploration.keep(b);
+   case '/api/library/explore-feedback':return exploration.feedback(b);
+   case '/api/library/explore-cancel':return exploration.cancel(b.id);
    case '/api/activity/page':return (await agencyFor(b)).activityPage(b);
    case '/api/activity/inspect':return (await agencyFor(b)).activityInspect(b);
    case '/api/activity/start':return (await agencyFor(b)).activityStart(b);
@@ -228,6 +266,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(req.method==='GET'&&req.url==='/agency.css')return send(200,readFileSync(join(import.meta.dirname,'agency.css'),'utf8'),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/library')return send(200,libraryPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/library-ui.js')return send(200,readFileSync(join(import.meta.dirname,'library-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/history-calendar.js','/memory-diff.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/workspace-ui.js')return send(200,readFileSync(join(import.meta.dirname,'workspace-ui.js'),'utf8'),'text/javascript; charset=utf-8');
@@ -252,8 +292,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  server.requestTimeout=15000;server.headersTimeout=10000;
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);}).catch(async e=>{db.close();await tree.close();throw e;});
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
- const ticker=setInterval(()=>{if(!activeChats.size){work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});}},1000);ticker.unref();
- function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
+ const ticker=setInterval(()=>{if(!activeChats.size){work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});learning.tick().catch(()=>{});exploration.tick().catch(()=>{});}},1000);ticker.unref();
+ function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
@@ -264,11 +304,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
   async recordOrdinaryTurn(workspace,b){return (await postTurnFor({workspace})).submit(b);},
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
-  async memoryMaterial(workspace,query){const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(query,{related:true,brief:true});return material;},
+  async memoryMaterial(workspace,query,channel){const language=workspace==='own'&&channel?await knowledge.languageContext(channel,query):[];const expanded=[query,...language.filter(m=>!m.ambiguous).map(m=>m.meanings[0])].join(' ').slice(0,200);const t=await selectedTree({workspace}),{profile,...material}=await t.requestMaterial(expanded,{related:true,brief:true});return {...material,language,languageRevision:workspace==='own'&&channel?knowledge.languageRevision(channel):null};},
   async readMemory(workspace,request){return (await selectedTree({workspace})).readMaterial(request);},
-  async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
-  page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  async validateMemory(workspace,snapshotId,controlHead,channel,languageRevision){if(workspace==='own'&&channel&&languageRevision!==undefined&&languageRevision!==null&&knowledge.languageRevision(channel)!==languageRevision)throw Error('request_stale');return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
+  page(path){if(path==='/library')return libraryPage;if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
+  asset(path){if(!['library-ui.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
  };
 }

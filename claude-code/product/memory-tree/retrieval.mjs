@@ -18,8 +18,10 @@ function excerpt(text,tokens){
  const start=Number.isFinite(index)?Math.max(0,index-24):0;
  return (start?'…':'')+text.slice(start,start+150)+(text.length>start+150?'…':'');
 }
-export function browseEntries(entries,options){
+export function browseEntries(entries,options,{resultLimit}={}){
  const o=browseOptions(options),counts=new Map(),found=[];
+ const pageSize=resultLimit??o.limit;
+ if(!Number.isInteger(pageSize)||pageSize<1||pageSize>2000)throw Error('invalid_search');
  for(const entry of entries){
   const topic=normalizeTopic(entry.topic??UNCLASSIFIED),parts=topic.split('/');
   for(let i=1;i<=parts.length;i++){const key=parts.slice(0,i).join('/');counts.set(key,(counts.get(key)??0)+1);}
@@ -33,5 +35,5 @@ export function browseEntries(entries,options){
   found.push({path:entry.path,title:entry.title,topic,status:entry.status,preview:entry.status==='ready'?excerpt(entry.body,o.tokens):entry.message,sourceCount:entry.originals.length,matches,score});
  }
  found.sort((a,b)=>b.score-a.score||compare(a.path,b.path));
- return {query:o.query,topic:o.topic,includeOriginals:o.includeOriginals,topics:[...counts].sort(([a],[b])=>compare(a,b)).map(([path,count])=>({path,label:path.split('/').at(-1),depth:path.split('/').length,count})),total:found.length,visibleTotal:entries.length,offset:o.offset,items:found.slice(o.offset,o.offset+o.limit).map(({score,...x})=>x),nextOffset:o.offset+o.limit<found.length?o.offset+o.limit:null,coverage:{method:'literal-keyword-v1',publishedReadableEntries:entries.length,unpublishedDrafts:false,allRawArchive:false}};
+ return {query:o.query,topic:o.topic,includeOriginals:o.includeOriginals,topics:[...counts].sort(([a],[b])=>compare(a,b)).map(([path,count])=>({path,label:path.split('/').at(-1),depth:path.split('/').length,count})),total:found.length,visibleTotal:entries.length,offset:o.offset,items:found.slice(o.offset,o.offset+pageSize).map(({score,...x})=>x),nextOffset:o.offset+pageSize<found.length?o.offset+pageSize:null,coverage:{method:'literal-keyword-v1',publishedReadableEntries:entries.length,unpublishedDrafts:false,allRawArchive:false}};
 }

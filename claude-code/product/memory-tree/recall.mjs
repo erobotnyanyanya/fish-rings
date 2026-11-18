@@ -11,15 +11,18 @@ const groups=[
 const fold=s=>String(s).normalize('NFKC').toLowerCase();
 const stop=new Set(['什么','怎么','时候','我们','你们','他们','那个','这个','记得','记忆','一下','以前','能否','可以','有关','想起','还有','哪里','哪些','是不是']);
 const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
-function terms(text){
+export function recallTerms(text){
  const input=fold(text),tokens=new Set();
  for(const x of segmenter.segment(input))if(x.isWordLike&&x.segment.length>=2&&!stop.has(x.segment))tokens.add(x.segment);
  for(const group of groups)if(group.some(x=>input.includes(x)))tokens.add('@'+group[0]);
  return tokens;
 }
+const terms=recallTerms;
 function overlap(a,b){return [...a].filter(x=>b.has(x));}
-export function relatedEntries(entries,query,{limit=50,offset=0,includeOriginals=true}={}){
+export function relatedEntries(entries,query,{limit=50,offset=0,includeOriginals=true}={},{resultLimit}={}){
  if(typeof query!=='string'||query.length>200||!Number.isInteger(limit)||limit<1||limit>50||!Number.isSafeInteger(offset)||offset<0||typeof includeOriginals!=='boolean')throw Error('invalid_search');
+ const pageSize=resultLimit??limit;
+ if(!Number.isInteger(pageSize)||pageSize<1||pageSize>2000)throw Error('invalid_search');
  const q=fold(query).trim();if(!q)return {items:[],total:0,offset,nextOffset:null,method:'related-lexical-v1'};
  const qt=terms(q),ranked=[];
  for(const e of entries){
@@ -34,6 +37,6 @@ export function relatedEntries(entries,query,{limit=50,offset=0,includeOriginals
     caution:'相关经历分别呈现；日期、人物和当前适用性需要核对原话。'}});
  }
  ranked.sort((a,b)=>b.score-a.score||(a.path<b.path?-1:a.path>b.path?1:0));
- return {items:ranked.slice(offset,offset+limit).map(({score,...x})=>x),total:ranked.length,offset,nextOffset:offset+limit<ranked.length?offset+limit:null,method:'related-lexical-v1',
+ return {items:ranked.slice(offset,offset+pageSize).map(({score,...x})=>x),total:ranked.length,offset,nextOffset:offset+pageSize<ranked.length?offset+pageSize:null,method:'related-lexical-v1',
   limitation:'分词与公开近义词表；不是向量语义理解，不保证所有改写都能找回。'};
 }

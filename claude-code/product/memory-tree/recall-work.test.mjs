@@ -27,10 +27,11 @@ test('related material uses current source controls and discloses its matching b
 test('related search pages past 50 without duplicates, respects topic normalization and excludes unusable entries',async()=>{
  const entries=Array.from({length:63},(_,i)=>entry('memory/'+String(i).padStart(3,'0'),'周日去海边拍照。'));
  entries.push({...entry('hidden','海边拍照。'),status:'needs_revision'}, {...entry('other','海边拍照。'),topic:'另一个主题'});
- const tree={beginView:async()=>({status:'ready',viewId:'view'}),entries:async()=>entries,release:async()=>{},run:async fn=>fn(),db:{prepare:()=>({all:()=>[]})},pin:async()=>({readHandle:'test'})};
+ const tree={openEntries:async()=>({view:{status:'ready',viewId:'view'},entries}),views:new Map([['view',{p:{generation:1}}]]),release:async()=>{},run:async fn=>fn(),db:{prepare:()=>({all:()=>[]})},pin:async()=>({readHandle:'test'})};
  const first=await visualOverview(tree,{query:'海滩照相',related:true,topic:' 生活 / 出行 '}),second=await visualOverview(tree,{query:'海滩照相',related:true,topic:first.topic,offset:first.nextOffset});
  assert.equal(first.total,63);assert.equal(first.items.length,50);assert.equal(first.nextOffset,50);assert.equal(second.items.length,13);assert.equal(second.nextOffset,null);
  assert.deepEqual([...first.items,...second.items].map(x=>x.path),entries.slice(0,63).map(x=>x.path));
+ const expanded=await visualOverview(tree,{query:'海滩照相',related:true,topic:first.topic,graphLimit:250});assert.deepEqual(expanded.items,[...first.items,...second.items]);assert.equal(expanded.nextOffset,null);
  assert.equal(relatedEntries(entries,'海滩照相',{offset:100}).items.length,0);
  assert.throws(()=>relatedEntries(entries,'海滩照相',{offset:-1}),/invalid_search/);
  assert.throws(()=>relatedEntries(entries,'海滩照相',{offset:0.5}),/invalid_search/);

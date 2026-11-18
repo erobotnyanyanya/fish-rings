@@ -1,0 +1,26 @@
+import {lookup} from 'node:dns/promises';
+import {request} from 'node:https';
+import {isIP} from 'node:net';
+// Public pages only: no browser profile, cookies, login, posting or purchases.
+export function publicIPv4(ip){if(isIP(ip)!==4)return false;const [a,b,c]=ip.split('.').map(Number);return !(a===0||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&(c===0||c===2)||b===88&&c===99)||a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);}
+export function publicURL(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443'||u.href.length>2000||u.hostname==='localhost'||u.hostname.endsWith('.local')||isIP(u.hostname)&&!publicIPv4(u.hostname)||u.hostname.includes(':')||u.hostname.includes('['))throw Error('explore_public_only');u.hash='';return u;}
+export async function readPublicPage(value,{signal,dns=lookup,maxBytes=1024*1024}={}){
+ let url=publicURL(value);const combined=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
+ for(let redirects=0;redirects<4;redirects++){
+  combined.throwIfAborted();const addresses=await dns(url.hostname,{family:4,all:true});if(!addresses.length||addresses.some(a=>!publicIPv4(a.address)))throw Error('explore_public_only');
+  const response=await new Promise((resolve,reject)=>{
+   const req=request(url,{method:'GET',signal:combined,headers:{'User-Agent':'FishRings/0.12 (public-page research)','Accept':'text/html,text/plain,application/json'},lookup:(_host,options,cb)=>cb(null,options.all?addresses:addresses[0].address,4)},res=>{
+    if([301,302,303,307,308].includes(res.statusCode)){res.resume();resolve({redirect:res.headers.location});return;}
+    if(res.statusCode!==200){res.resume();reject(Error('explore_http_'+res.statusCode));return;}
+    const type=res.headers['content-type']??'';if(!/^(text\/html|text\/plain|application\/json)(;|$)/i.test(type)){res.resume();reject(Error('explore_unsupported_media'));return;}
+    let size=0;const chunks=[];res.on('data',b=>{size+=b.length;if(size>maxBytes){req.destroy(Error('explore_too_large'));return;}chunks.push(b);});res.on('error',reject);res.on('end',()=>resolve({raw:Buffer.concat(chunks).toString('utf8'),type}));
+   });req.on('error',reject);req.end();
+  });
+  if(response.redirect){url=publicURL(new URL(response.redirect,url).href);continue;}
+  const html=response.raw,title=html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g,'').trim().slice(0,200)??url.hostname;
+  const text=response.type.startsWith('text/html')?html.replace(/<(script|style|nav|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim():html;
+  const links=[];if(response.type.startsWith('text/html'))for(const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){try{const link=publicURL(new URL(m[1].replaceAll('&amp;','&'),url).href),label=m[2].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);if(label&&link.hostname===url.hostname&&link.href!==url.href&&!links.some(l=>l.url===link.href))links.push({url:link.href,title:label});}catch{}if(links.length>=100)break;}
+  return {url:url.href,title,text:text.slice(0,24000),truncated:text.length>24000,links,contentType:response.type,bytes:Buffer.byteLength(html),retrievedAt:new Date().toISOString(),scope:'public-page-text; not a video transcript or logged-in content'};
+ }
+ throw Error('explore_redirect_limit');
+}
