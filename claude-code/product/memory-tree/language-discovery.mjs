@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {observedOriginal} from './observed-original.mjs';
 import {organizationPages} from './organization-model.mjs';
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -44,13 +45,9 @@ export function createLanguageDiscovery(tree,db,{knowledge,binding}){
    ORDER BY e.rowid LIMIT 3`).all();
   for(const row of rows){
    const job=JSON.parse(row.data),items=[];
-   if(row.id===digest({channel:row.channel,turnKey:job.turnKey})&&job.sourceId&&job.bindingHash===(await binding(row.channel)).hash){
-    let source;
-    try{source=await tree.original(job.sourceId);}catch(e){if(e.message!=='source_unavailable')throw e;}
-    if(source&&!source.corrected){
-     let turn;try{turn=JSON.parse(source.text);}catch{}
-     if(turn?.format==='dsh-observed-turn-v1'&&turn.channel===row.channel&&turn.turnKey===job.turnKey&&
-        turn.assistantKind===job.input?.assistantKind&&JSON.stringify(turn.dialogue)===JSON.stringify(job.input.dialogue)){
+   const observed=await observedOriginal(tree,binding,row.channel,row.id,job);
+   if(observed){
+      const {source,turn}=observed;
       const units=organizationPages(source).flatMap(p=>p.units);
       const dialogue=turn.dialogue.filter(m=>m.role==='user'||turn.assistantKind!=='recorder_ack');
       for(const [part,message] of dialogue.entries()){
@@ -63,8 +60,6 @@ export function createLanguageDiscovery(tree,db,{knowledge,binding}){
          ...def,status:'pending'});
        }
       }
-     }
-    }
    }
    if(watch(row.channel)?.epoch!==row.epoch)continue;
    db.transaction(()=>{

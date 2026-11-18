@@ -17,7 +17,7 @@ async function refresh(){const s=await api('library/state'),cfg=s.learning.setti
  $('explorations').replaceChildren();for(const j of s.exploration.jobs){const row=el('div');row.className='file-row';row.append(el('p',j.title+' · '+(labels[j.status]??j.status)),button('查看阅读结果',()=>exploreDetail(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试',async()=>{await api('library/explore-retry',{id:j.id});await refresh();}));$('explorations').append(row);}
 }
 function appendJobs(page){
- for(const j of page.jobs){const row=el('div');row.className='file-row';row.append(el('p',({organize:'整理原话',semantic:'分类与关联',vocabulary:'用词候选'})[j.kind]+' · '+(labels[j.status]??j.status)+' · '+j.effort+' · '+j.count+' 条'+(j.section?' · 第 '+(j.section.index+1)+'/'+j.section.total+' 段':'')),button('查看结果',()=>inspectJob(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试这项任务',async()=>{await api('library/retry',{id:j.id});await refresh();}));if(['queued','running','failed','interrupted'].includes(j.status))row.append(button('取消',async()=>{await api('library/cancel',{id:j.id});await refresh();}));$('jobs').append(row);}
+ for(const j of page.jobs){const row=el('div');row.className='file-row';row.append(el('p',({organize:'整理原话',semantic:'分类与关联',vocabulary:'用词候选'})[j.kind]+({future:' · 后续对话',selected:' · 手工挑选的旧话'}[j.intakeKind]??'')+' · '+(labels[j.status]??j.status)+' · '+j.effort+' · '+j.count+' 条'+(j.section?' · 第 '+(j.section.index+1)+'/'+j.section.total+' 段':'')),button('查看结果',()=>inspectJob(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试这项任务',async()=>{await api('library/retry',{id:j.id});await refresh();}));if(['queued','running','failed','interrupted'].includes(j.status))row.append(button('取消',async()=>{await api('library/cancel',{id:j.id});await refresh();}));$('jobs').append(row);}
  if(page.nextBefore!==null&&page.nextBefore!==undefined){
   const more=button('再看较早的整理任务',async()=>{
    const earlier=await api('library/jobs',{before:page.nextBefore});
@@ -124,14 +124,38 @@ function archiveSearch(preview){
 }
 async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));}
 async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}for(const [index,p]of j.pages.entries()){const d=el('details');d.append(el('summary',p.title),el('p',p.url),el('p','读取时间：'+p.retrievedAt+(p.truncated?'（只保留前 24000 字符）':'')),el('pre',p.text));if(j.status==='ready')d.append(button('保留这篇网页作为原始资料',async()=>{await api('library/explore-keep',{id,index,confirm:true});$('status').textContent='资料已保留；还没有成为已发布记忆。可在整理记忆中继续核对。';}));out.append(d);}if(j.status==='ready')out.append(button('这次探索有收获',()=>api('library/explore-feedback',{id,useful:true})),button('不太相关',()=>api('library/explore-feedback',{id,useful:false})));}
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
+document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['learn','language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
 $('refresh').onclick=()=>act(refresh);$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);
 $('classify').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'semantic',paths:[...selectedPaths],effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
 $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[...selectedSources],effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
-$('channel').onchange=()=>{$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+$('channel').onchange=()=>{$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+async function renderIntake(channel,before){
+ const data=await api('library/intake-preview',{channel,before});
+ if($('channel').value!==channel)return;
+ const container=$('intakeChoices');
+ if(before===undefined){
+  container.replaceChildren(el('p','只列这段聊天在鱼的年轮中已保存、尚未排队或发布的原话。选择后按后台时间和档位整理。'));
+  container.append(button(data.enabled?'停止自动排队':'以后这段聊天自动排队',async()=>{
+   await api('library/intake-watch',{channel,enabled:!data.enabled});await renderIntake(channel);
+  }));
+  if(data.enabled)container.append(el('p','停止时会取消尚未发出的自动任务。已经返回的候选仍可核对。'));
+ }
+ const chosen=new Set(),group=el('div');
+ for(const item of data.items)group.append(checkbox(item.snippet,item.id,chosen));
+ if(data.items.length)group.append(button('把这页选中的对话排入整理',async()=>{
+  if(!chosen.size)throw Error('请先勾选想整理的对话。');
+  const result=await api('library/intake-submit',{channel,ids:[...chosen],confirm:true});
+  await refresh();await renderIntake(channel);
+  container.prepend(el('p','这次有 '+result.queued+' 段原话进入队列。'));
+ }));
+ else group.append(el('p',data.nextBefore?'这页没有待整理的对话。':'这一页已经看完。'));
+ container.append(group);
+ if(data.nextBefore){const more=button('再看早一些的对话',async()=>{await renderIntake(channel,data.nextBefore);more.remove();});container.append(more);}
+}
+$('intakePreview').onclick=()=>act(()=>{if(!$('channel').value)throw Error('请先在上方选择一段聊天。');return renderIntake($('channel').value);});
 $('loadLanguage').onclick=()=>act(showLanguage);$('languageSource').onchange=()=>{$('quote').value=(()=>{if(!$('languageSource').value)return '';const [id,ref]=JSON.parse($('languageSource').value);return originals.get(id)?.evidence.find(u=>u.ref===ref)?.text.slice(0,1000)??'';})();};
 $('learnWord').onclick=()=>act(async()=>{if(!$('languageSource').value)throw Error('请先选择一段原话。');const [source,ref]=JSON.parse($('languageSource').value);await api('library/learn',{channel:$('channel').value,term:$('term').value,meaning:$('meaning').value,sourceIds:[source],basis:[{ref,quote:$('quote').value}],confirm:true});await showLanguage();});
 $('suggestWords').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'vocabulary',sourceIds:[...selectedSources],channel:$('channel').value,effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});

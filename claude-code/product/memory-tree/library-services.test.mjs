@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
 import {createCompanionState} from '../companion-state/index.mjs';
+import {createLearningIntake} from './learning-intake.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
 import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
@@ -81,6 +82,55 @@ test('only future explicit human definitions in the watched conversation become 
  await discover.configure({channel:'owner',enabled:false});await observe('owner','「猫窝」是指摄影棚。');
  await discover.configure({channel:'owner',enabled:true});await discover.tick();assert.deepEqual((await discover.list('owner')).suggestions,[]);
  await f.tree.restrict(item.sourceId);assert.deepEqual(await f.knowledge.languageContext('owner','收网'),[]);
+});
+test('only selected history and future verified turns enter learning; opt-out cancels only automatic work',async t=>{
+ const f=await fixture(t),agency=createCompanionState({db:f.db,sources:f.tree});
+ const flow=createPostTurn({db:f.db,sources:f.tree,agency}),binding=id=>agency.binding(id);
+ let calls=0;
+ const link={state:()=>({route:{provider:'recorder',model:'local'}}),callBackground:async()=>{calls++;return {ok:true,text:JSON.stringify({version:1,candidates:[],questions:[]})};}};
+ const learning=createLearningJobs(f.tree,f.db,{knowledge:f.knowledge,maintenance:createMaintenance(f.tree,f.db),intakeBinding:binding,link});
+ const makeIntake=()=>createLearningIntake(f.tree,f.db,{binding,learning});
+ let intake=makeIntake();
+ t.after(async()=>{await learning.close();await flow.close();await agency.close();});
+ for(const [channel,kind] of [['owner','private'],['club','group']])await agency.registerChannel({channel,audience:{kind,key:channel},identityKey:'whale'});
+ async function turn(channel,text){
+  const j=await flow.submit({channel,turnKey:randomUUID(),bindingHash:(await binding(channel)).hash,input:{dialogue:[{role:'user',text},{role:'assistant',text:'回执'}],assistantKind:'recorder_ack'}});
+  const ended=await flow.wait(j.id);assert.ok(['completed','no_change'].includes(ended.status));return ended;
+ }
+ const old=await turn('owner','合成积压一'),keep=await turn('owner','合成积压二'),other=await turn('club','合成群聊');
+ await f.tree.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:'owner',turnKey:'fake',dialogue:[{role:'user',text:'伪装的导入'}]}));
+ const page=await intake.preview({channel:'owner'});assert.equal(page.enabled,false);
+ assert.deepEqual(page.items.map(v=>v.id),[keep.id,old.id]);
+ await assert.rejects(intake.submit({channel:'owner',ids:[old.id],confirm:false}),/learning_invalid/);
+ await assert.rejects(intake.submit({channel:'owner',ids:[other.id],confirm:true}),/learning_stale/);
+ learning.configure({enabled:false,effort:'max',startHour:0,endHour:24});
+ await intake.configure({channel:'owner',enabled:true});await intake.tick();
+ assert.equal(learning.history().jobs.length,0);
+ assert.equal((await intake.submit({channel:'owner',ids:[old.id],confirm:true})).queued,1);
+ assert.equal((await intake.submit({channel:'owner',ids:[old.id],confirm:true})).queued,0);
+ const next=await turn('owner','开启后的原话');await turn('club','群里的后来一句');
+ await intake.tick();intake=makeIntake();await intake.tick();await learning.tick();
+ let jobs=learning.history().jobs;assert.equal(jobs.length,2);assert.equal(calls,0);
+ const auto=jobs.find(j=>j.intakeKind==='future'),manual=jobs.find(j=>j.intakeKind==='selected');
+ assert.deepEqual((await learning.inspect(auto.id)).sourceIds,[next.sourceId]);assert.equal(auto.effort,'max');
+ const backup=createBackup(f.tree,f.db,{dataHome:f.dataHome}),saved=await backup.create();
+ const copy=await backup.restore({...backup.preview(saved.id),confirm:true});
+ const db=new Database(join(copy.destination,'owner/workbench.sqlite'),{readonly:true});
+ try{
+  assert.equal(db.prepare('SELECT count(*) n FROM learning_watches').get().n,0);
+  const lookup=db.prepare("SELECT json_extract(data,'$.status') state FROM learning_jobs WHERE id=?");
+  assert.equal(lookup.get(auto.id).state,'cancelled');assert.equal(lookup.get(manual.id).state,'queued');
+ }finally{db.close();}
+ assert.equal((await intake.preview({channel:'owner'})).enabled,true);
+ assert.equal((await intake.configure({channel:'owner',enabled:false})).cancelled,1);
+ assert.equal((await learning.inspect(auto.id)).status,'cancelled');assert.equal((await learning.inspect(manual.id)).status,'queued');
+ await f.tree.restrict(old.sourceId);
+ learning.configure({enabled:true,effort:'max',startHour:0,endHour:24});await learning.tick();
+ assert.equal(calls,0);assert.equal(learning.history().jobs.find(j=>j.id===manual.id).status,'failed');
+ assert.deepEqual((await intake.preview({channel:'owner'})).items.map(x=>x.id),[keep.id]);
+ await intake.submit({channel:'owner',ids:[keep.id],confirm:true});await learning.tick();
+ assert.equal(calls,1);assert.equal(learning.history().jobs[0].status,'ready');
+ assert.equal((await f.tree.current()).generation,1);
 });
 test('semantic proposals require evidence from both endpoints and explicit publication; historical removal remains readable',async t=>{
  const f=await fixture(t),k=f.knowledge,p=await k.request({paths:f.nodes.map(n=>n.path)}),units=p.evidence.units;

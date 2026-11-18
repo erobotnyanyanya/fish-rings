@@ -23,6 +23,7 @@ import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
+import {createLearningIntake} from './learning-intake.mjs';
 import {createLearningJobs} from './learning-jobs.mjs';
 import {createExploration} from './exploration.mjs';
 import {organizationEvidence} from './organization-model.mjs';
@@ -99,7 +100,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const publications=createPublicationTools(tree,db,dataHome);
  const knowledge=createKnowledge(tree,db);
  const localWords=createLanguageDiscovery(tree,db,{knowledge,binding:channel=>agency.binding(channel)});
- const learning=createLearningJobs(tree,db,{maintenance,knowledge,link:configuredLink,idle:()=>!activeChats.size&&!exploration.busy()});
+ const learning=createLearningJobs(tree,db,{maintenance,knowledge,link:configuredLink,intakeBinding:channel=>agency.binding(channel),idle:()=>!activeChats.size&&!exploration.busy()});
+ const intake=createLearningIntake(tree,db,{binding:channel=>agency.binding(channel),learning});
  const exploration=createExploration(tree,db,{agency,idle:()=>!activeChats.size&&!learning.busy()});
  const backups=createBackup(tree,db,{dataHome,idle:()=>!activeChats.size&&!background.busy()&&!learning.busy()&&!exploration.busy()});
  // The current product milestone is offline-only. A saved route, a forged UI
@@ -164,6 +166,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
    case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([s]).units}))};}
    case '/api/library/enqueue':return learning.enqueue(b);
+   case '/api/library/intake-preview':return intake.preview(b);
+   case '/api/library/intake-submit':return intake.submit(b);
+   case '/api/library/intake-watch':return intake.configure(b);
    case '/api/library/batch':return learning.batch(b);
    case '/api/library/jobs':return learning.history(b.before??null);
    case '/api/library/section-preview':return learning.refreshSection(b.id);
@@ -357,7 +362,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const background=backgroundCycle([
   ()=>work.tick(),()=>exampleWork?.tick(),()=>agency.tick(),()=>exampleAgency?.tick(),
-  ()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick()
+  ()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
  function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await example?.close();db.close();await tree.close();})();}

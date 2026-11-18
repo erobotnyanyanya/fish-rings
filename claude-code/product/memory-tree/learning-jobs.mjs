@@ -2,7 +2,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const fail=x=>{throw Error(x);};
-export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>true,clock=()=>Date.now(),fault=()=>{}}){
+export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBinding,idle=()=>true,clock=()=>Date.now(),fault=()=>{}}){
  db.exec(`CREATE TABLE IF NOT EXISTS learning_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_batches(operation TEXT PRIMARY KEY,signature TEXT NOT NULL);
@@ -14,13 +14,13 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>
  const saveCall=a=>db.prepare('INSERT INTO learning_calls VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id,a.job,JSON.stringify(a));
  let running=null,closing=false,abort;
  const active=j=>{if(get(j.id).status==='cancelled')fail('learning_cancelled');if(closing)fail('learning_interrupted');};
- async function validate(j){if(j.sourceIds)for(const id of j.sourceIds)if((await tree.original(id)).corrected)fail('source_unavailable');if(j.request&&await tree.head()!==j.request.controlHead)fail('learning_stale');}
- function buildJob({kind='organize',sourceIds,paths,effort='high',dueAt=null,operationId,channel},section){
+ async function validate(j){if(j.intake&&(!intakeBinding||(await intakeBinding(j.intake.channel)).hash!==j.intake.bindingHash))fail('learning_stale');if(j.sourceIds)for(const id of j.sourceIds)if((await tree.original(id)).corrected)fail('source_unavailable');if(j.request&&await tree.head()!==j.request.controlHead)fail('learning_stale');}
+ function buildJob({kind='organize',sourceIds,paths,effort='high',dueAt=null,operationId,channel},section,intake){
   if(!['organize','semantic','vocabulary'].includes(kind)||!['high','max'].includes(effort)||dueAt!==null&&!Number.isSafeInteger(dueAt)||typeof operationId!=='string'||operationId.length>100)fail('learning_invalid');
   const selected=kind==='semantic'?paths:sourceIds;if(!Array.isArray(selected)||!selected.length||selected.length>20||new Set(selected).size!==selected.length||selected.some(x=>typeof x!=='string'||x.length>200))fail('learning_invalid');
   if(kind==='vocabulary'&&typeof channel!=='string')fail('continuity_missing');
-  const signature=hash({kind,sourceIds,paths,effort,dueAt,channel,section}),old=db.prepare('SELECT data FROM learning_jobs WHERE operation=?').get(operationId);if(old){const j=JSON.parse(old.data);if(j.signature!==signature)fail('learning_conflict');return j;}
-  return {id:randomUUID(),operationId,signature,kind,sourceIds,paths,channel,effort,section,dueAt:dueAt??clock(),attempts:0,status:'queued',createdAt:clock()};
+  const signature=hash({kind,sourceIds,paths,effort,dueAt,channel,section,intake}),old=db.prepare('SELECT data FROM learning_jobs WHERE operation=?').get(operationId);if(old){const j=JSON.parse(old.data);if(j.signature!==signature)fail('learning_conflict');return j;}
+  return {id:randomUUID(),operationId,signature,kind,sourceIds,paths,channel,effort,section,intake,dueAt:dueAt??clock(),attempts:0,status:'queued',createdAt:clock()};
  }
  async function enqueue(input){
   const j=buildJob(input);await validate(j);
@@ -31,11 +31,11 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>
   if(db.prepare('SELECT 1 FROM learning_jobs WHERE operation=?').get(j.operationId))return buildJob(input);
   save(j);return j;
  }
- async function batch({sourceIds,effort='high',dueAt=null,operationId}){
+ async function batch({sourceIds,effort='high',dueAt=null,operationId},intake){
   if(!Array.isArray(sourceIds)||!sourceIds.length||sourceIds.length>2000||
      new Set(sourceIds).size!==sourceIds.length||sourceIds.some(id=>typeof id!=='string'||id.length>200)||
      typeof operationId!=='string'||!operationId.trim()||operationId.length>90)fail('learning_invalid');
-  const signature=hash({sourceIds,effort,dueAt});
+  const signature=hash({sourceIds,effort,dueAt,intake});
   const groups=[];
   let small=[],characters=0,units=0;
   function flush(){
@@ -64,7 +64,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>
    if(old&&old.signature!==signature)fail('learning_conflict');
    const tasks=groups.map((group,index)=>{
     const key=operationId+':'+index;
-    const j=buildJob({sourceIds:group.sourceIds,effort,dueAt,operationId:key},group.section);
+    const j=buildJob({sourceIds:group.sourceIds,effort,dueAt,operationId:key},group.section,intake);
     if(!db.prepare('SELECT 1 FROM learning_jobs WHERE operation=?').get(key))save(j);
     return j;
    });
@@ -114,6 +114,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>
   active(j);j.status='ready';j.error=null;j.finishedAt=clock();save(j);
  }
  async function execute(j){j.status='running';save(j);try{
+  if(j.intake)await validate(j);
   await prepare(j);await validate(j);active(j);
   let a=j.callId?JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data):null;
   if(a?.status==='received'){if(!a.response.ok)fail(a.response.code??'model_failed');await applyResponse(j,a);return;}
@@ -136,11 +137,21 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,idle=()=>
   const jobs=rows.slice(0,100).map(row=>{
    const j=JSON.parse(row.data);
    return {id:j.id,kind:j.kind,status:j.status,effort:j.effort,dueAt:j.dueAt,attempts:j.attempts,
-    error:j.error,...(j.section?{section:{index:j.section.index,total:j.section.total}}:{}),count:j.sourceIds?.length??j.paths?.length};
+    error:j.error,...(j.intake?{intakeKind:j.intake.kind}:{}),...(j.section?{section:{index:j.section.index,total:j.section.total}}:{}),count:j.sourceIds?.length??j.paths?.length};
   });
   return {jobs,nextBefore:rows.length>100?rows[99].rowid:null};
  }
- return {enqueue,batch,tick,refreshSection,history,
+ function stopWatching(channel){
+  const rows=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.intake.channel')=? AND json_extract(data,'$.intake.kind')='future' AND json_extract(data,'$.status') IN ('queued','running')").all(channel);
+  let cancelled=0;
+  for(const row of rows){
+   const j=JSON.parse(row.data);
+   if(j.status==='running'&&j.callId)continue;
+   j.status='cancelled';j.cancelledAt=clock();save(j);cancelled++;
+  }
+  return cancelled;
+ }
+ return {enqueue,batch,tick,refreshSection,history,stopWatching,settings,
   configure(b){if(typeof b.enabled!=='boolean'||!['high','max'].includes(b.effort)||!Number.isInteger(b.startHour)||b.startHour<0||b.startHour>23||!Number.isInteger(b.endHour)||b.endHour<1||b.endHour>24||b.startHour===b.endHour||b.timeZone!==undefined&&b.timeZone!=='Asia/Shanghai')fail('learning_invalid');const s={enabled:b.enabled,effort:b.effort,startHour:b.startHour,endHour:b.endHour,timeZone:'Asia/Shanghai'};db.prepare('INSERT INTO learning_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(s));return s;},
   state(){return {settings:settings(),running:!!running,route:link.state().route??null,automaticPublish:false,...history()};},
   async inspect(id){const j=get(id);await validate(j);return j;},
