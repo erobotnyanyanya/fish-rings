@@ -257,6 +257,32 @@ export function createKnowledge(tree,db){
   return [...terms.values()].slice(0,4).map(({term,meanings})=>({term,meanings:[...meanings].slice(0,3),ambiguous:meanings.size>1}));
  }
  function retire({id,channel,expectedRevision,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const r=db.prepare('SELECT data FROM language_meanings WHERE id=? AND scope=?').get(id,scope(channel));if(!r)throw Error('knowledge_missing');const m=JSON.parse(r.data);if(m.status!=='active'||m.revision!==expectedRevision)throw Error('knowledge_stale');m.status='retired';m.revision++;db.prepare('UPDATE language_meanings SET data=? WHERE id=?').run(JSON.stringify(m),id);return m;}
+ async function referenceCounts(touched){
+  const known=new Map();
+  const result={meanings:0,proposals:0,jobs:0};
+  const queries=[
+   ['meanings','language_meanings',"json_extract(data,'$.sourceIds')","json_extract(data,'$.status')='active'"],
+   ['proposals','knowledge_proposals',"json_extract(data,'$.sourceIds')","json_extract(data,'$.status') IN ('requested','preview')"],
+   ['jobs','learning_jobs',"coalesce(json_extract(data,'$.sourceIds'),json_extract(data,'$.request.sourceIds'))","json_extract(data,'$.status') IN ('queued','running','ready','failed','interrupted')"]
+  ];
+  const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  const selected=JSON.stringify([...touched]);
+  for(const [name,table,refs,status] of queries){
+   if(!exists.get(table))continue;
+   // Identifiers and predicates come only from the three fixed queries above.
+   const candidates=db.prepare('SELECT '+refs+' AS refs FROM '+table+' WHERE '+status+
+    ' AND EXISTS (SELECT 1 FROM json_each('+refs+') WHERE value IN (SELECT value FROM json_each(?)))').all(selected);
+   for(const row of candidates){
+    const sources=JSON.parse(row.refs);
+    for(const id of sources)if(!known.has(id)){
+     try{known.set(id,!(await tree.original(id)).corrected);}
+     catch(e){if(e.message!=='source_unavailable')throw e;known.set(id,false);}
+    }
+    if(sources.every(id=>known.get(id)))result[name]++;
+   }
+  }
+  return result;
+ }
  async function removalPreview({paths,topic,sourceIds,mode='memory'}){
   if(!['memory','source'].includes(mode)||(!paths&&!sourceIds&&!topic))throw Error('knowledge_invalid');
   if(paths)ids(paths);if(sourceIds)ids(sourceIds);if(topic)topic=normalizeTopic(topic);
@@ -280,7 +306,7 @@ export function createKnowledge(tree,db){
    const affectedPaths=new Set(affected.map(n=>n.path)),selectedPaths=new Set(selected.map(n=>n.path));
    const siblings=visible.filter(n=>!selectedPaths.has(n.path)&&mentions(n,touched));
    const confirmedLinks=evidencedLinks(visible).filter(edge=>affectedPaths.has(edge.from)||affectedPaths.has(edge.to)).length;
-   const impact={selected:selected.length,shared:siblings.map(n=>({path:n.path,title:n.title})),evidenceLinks:confirmedLinks};
+   const impact={selected:selected.length,shared:siblings.map(n=>({path:n.path,title:n.title})),evidenceLinks:confirmedLinks,references:await referenceCounts(touched)};
    const plan={id:randomUUID(),...b,mode,paths:[...affectedPaths],titles:affected.map(n=>n.title),sourceIds:[...touched],impact,status:'preview',done:[],
     note:mode==='memory'?'移出后，这些条目退出当前记忆。引用同一原话的其他记忆仍可使用。':'停用后，这些原话和引用它们的记忆退出本库的日常使用。'};
    await guard(b);plan.previewHash=hash(plan);put('removal_plans',plan);return plan;

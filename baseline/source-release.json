@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-34-2026-11-19",
-  "previousCommit": "9d0c4a470c138cbdbb5f25275ba56752734e7cb1",
+  "exportId": "FISH-RINGS-P0-35-2026-11-19",
+  "previousCommit": "57937cef7093ef19046675501ef1b341659bf40c",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "48c277c9bd613c08eb1aea912a049683ca6438f60d94899fccafd6f1b8575930",
+  "previousManifestSha256": "e79349bd396f816caa2c31538503ef5fa5058236bf78b4a57c35e09df5cd20b7",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "0a10f9221d3de1eff9dc2465ae40e37473a9f2f35140c475aadc79f5c7ea31bc"
+      "sha256": "8960b4d439c23b2034cf5f88ba8526df5a0f3138bf7359108eca6b75a88983eb"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -196,6 +196,10 @@
       "sha256": "48c277c9bd613c08eb1aea912a049683ca6438f60d94899fccafd6f1b8575930"
     },
     {
+      "path": "baseline/source-release-P0-34.json",
+      "sha256": "e79349bd396f816caa2c31538503ef5fa5058236bf78b4a57c35e09df5cd20b7"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -269,7 +273,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
-      "sha256": "035320c9443725645f9bd932f0146337b1df17e78ab41bfa4b893f63bcc02cbd"
+      "sha256": "3d01897011b066841d5fa4a9e1af8ff9993ff721c72b05e9a1c1992ba98476cd"
     },
     {
       "path": "claude-code/product/memory-tree/boundary-demo.mjs",
@@ -389,7 +393,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "37c0e047ee73aeadaa77d27691c56bd5f811e3dbfae1a9c0a299d236435acd8f"
+      "sha256": "e6b9078a980448b74b9f1c80989ed58d83cf44b288e70503b7fb908aa36deb99"
     },
     {
       "path": "claude-code/product/memory-tree/language-discovery.mjs",
@@ -409,11 +413,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "2328cdd6deeb59c12685acd6e2f4d100915489cfbde2dc22d0e225c0c5b83ac9"
+      "sha256": "c3d6cc0dd57383bd137b06e764424cc14af2e309bf62f15970a8abfb5b8340bc"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "766311003f233598290e4b33050037f8f4358c0ed4b6c21e3707a28ea7dc1792"
+      "sha256": "32a7879f741ba6ecb04bb3669870e32fd18016bccab6acb00ed20c4fcc4d1110"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
@@ -569,7 +573,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "56cc72b87556f69c5e7ed21af09d4fff2ec34e96ba42bfd65b6c2cd967aeb1b6"
+      "sha256": "93255e92f63930189b392373cb30581ae6c3a879d485389d6b2604b44cebeb53"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -997,7 +1001,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "b9c2f47c2d090cafe60b52eb31affdad9aeb2ca3c80020ad9d92ccea51b4efdf"
+      "sha256": "85912c74781361bea062c9273f96bc6ce031a5928c6d69f6138be78397f64068"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1148,6 +1152,10 @@
       "sha256": "a49dd3aece647da25653643a5eab2e8bcae9b013aee86d33d64f981a860dbfe7"
     },
     {
+      "path": "docs/P0-35-BACKUP-HISTORY.md",
+      "sha256": "1a842e942d2d13d1782f70a544748574d34825afb465bb72090f2f67fe584fab"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1161,7 +1169,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "b62a66d174a2030a855d5f974f1699feb2b8080d8ac00d668e07469724b94b7e"
+      "sha256": "d6e61a396c6d4f68e05ea9e6e4e2f04cf6e83abc6677c6f65a63856dd96e4543"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1229,7 +1237,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "e04826e9358af6a9ab860186fe683e5427fa3d892960d95b4f570f071ae980c2"
+      "sha256": "e31ee8e1bbc4989883bff663f4a958f26777cb4ed4538707ee22b5b8d86e92fb"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1345,7 +1353,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "c6e0c779b1f18419eb4080d5f2b773bce1b2c222a61745e213d5f2fbcde47406"
+      "sha256": "dbd5b9d4f8748edb868a38c2332f64f24804eb25788d48f448d7ed53f0753354"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1353,7 +1361,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "24516e2278d274580505f974b8ddd1899238425b6101056d2b699f9a7544b292"
+      "sha256": "a55238e9fea2a769d476460f10a3af8b338900bb6a13bfed2024cdf0469d642a"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1364,8 +1372,12 @@
       "sha256": "1c42b66de985e7c68bb0e9446b3ee4ce8c67ee5354cd1560b2fbb9d0f0c5e165"
     },
     {
+      "path": "scripts/verify-backup-history.mjs",
+      "sha256": "e3b5d52ccf2340622ac98ee7004984f96d82c5e4db2edfa498267fb1656c9dc2"
+    },
+    {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "121580a512a85015668a776ac4386500ae663f9ca9fe1d909f5c207a615cd5ae"
+      "sha256": "aa406b51bb2c54882d9893511e225d84a0976e28f0c51689fde04642cc08d190"
     },
     {
       "path": "scripts/verify-learning-intake.mjs",
@@ -1389,13 +1401,13 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.23.0",
+    "packageVersion": "0.24.0",
     "packageFiles": 96,
-    "packageSha256": "cd9bdec055cb175cef4108bafad94d47d1cf3fe5d0037ad8b23628a761d5f6a5",
-    "product": 181,
+    "packageSha256": "32ba3f2be1704fc2d3f40be4ee2d5817a1a5131344fcf13ca7a9d2a8223ed8ee",
+    "product": 183,
     "dsh": 27,
-    "recorder": "本地网页记录器与 ENGCORE 实际读取 SQLite 官网两页，候选标有来源与理由，重复确认只建一个任务。",
-    "browser": "实际点选阅读建议、打开新读到的页面、撤回不相关方向。",
+    "recorder": "ENGCORE 实建 31 份合成备份，沿分页回到最早一份核对原话，同时分项核对直接引用。",
+    "browser": "实际勾选记忆、打开两种移除预览、翻页核验首份备份并点开原话。",
     "qq": "not_run",
     "provider": "not_run"
   },

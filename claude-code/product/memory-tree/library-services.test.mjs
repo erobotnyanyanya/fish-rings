@@ -149,6 +149,40 @@ test('high/max queue persists responses before staging, recovers without repeat 
  const link={state:()=>({route:{provider:'recorder',model:'synthetic'}}),async callBackground(a){calls++;assert.equal(a.effort,'max');const r=JSON.parse(a.wire.messages[1].content[0].text);return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'观察月球',topic:'兴趣/天文',text:'本周学会辨认环形山',kind:'report',basis:[{ref:r.units[0].ref,quote:r.units[0].text}]}],questions:[]}),usage:{outputTokens:20}};}};
  let jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link,fault(point){if(point==='after-response-record'&&crash){crash=false;throw Error('simulated_crash');}}});jobs.configure({enabled:true,effort:'high',startHour:0,endHour:24});const j=await jobs.enqueue({sourceIds:[source.eventId],effort:'max',operationId:randomUUID()});await jobs.tick();assert.equal((await jobs.inspect(j.id)).status,'failed');assert.equal(calls,1);await jobs.close();jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link});await jobs.retry(j.id);await jobs.tick();assert.equal((await jobs.inspect(j.id)).status,'ready');assert.equal(calls,1);assert.equal((await f.tree.current()).generation,1);await jobs.close();
 });
+test('backup history reaches the earliest copy even when another backup arrives while paging',async t=>{
+ const f=await fixture(t),backup=createBackup(f.tree,f.db,{dataHome:f.dataHome});
+ const first=await backup.create();
+ const insert=f.db.prepare('INSERT INTO full_backups VALUES(?,?)');
+ for(let i=0;i<30;i++){
+  const b={id:randomUUID(),createdAt:first.createdAt,bytes:10,files:1,externalOnly:true};
+  insert.run(b.id,JSON.stringify(b));
+ }
+ const page=backup.state();assert.equal(page.backups.length,30);assert.ok(page.backups.every(b=>!b.available));
+ const extra=await backup.create();assert.notEqual(extra.id,first.id);
+ const older=backup.history(page.nextBefore);assert.deepEqual(older.backups.map(b=>b.id),[first.id]);assert.equal(older.nextBefore,null);
+ assert.ok(older.backups[0].available);assert.equal(backup.preview(first.id).manifestSha256,first.manifestSha256);
+ assert.throws(()=>backup.history(-5),/backup_page/);
+});
+test('removal preview counts direct use in vocabulary, proposals and background jobs without counting inaccessible siblings',async t=>{
+ const f=await fixture(t),k=f.knowledge,c=createContinuity(f.db);
+ c.register({channel:'owner',audience:{kind:'private',key:'owner'},identityKey:'whale'});
+ await k.learn({channel:'owner',term:'出片',meaning:'海边拍照',sourceIds:[f.a.eventId],basis:[{ref:'S1-0',quote:'海边拍照'}],confirm:true});
+ await k.request({paths:[f.nodes[0].path]});
+ const jobs=createLearningJobs(f.tree,f.db,{maintenance:createMaintenance(f.tree,f.db),knowledge:k,link:{state:()=>({})}});
+ await jobs.enqueue({sourceIds:[f.a.eventId],operationId:'one'});
+ const hidden=await f.tree.appendOriginal('后来停用的另一份依据。');
+ await jobs.enqueue({sourceIds:[f.a.eventId,hidden.eventId],operationId:'mixed'});
+ const cancelled=await jobs.enqueue({sourceIds:[f.a.eventId],operationId:'cancelled'});jobs.cancel(cancelled.id);
+ await f.tree.restrict(hidden.eventId);
+ const expected={meanings:1,proposals:1,jobs:1};
+ for(const mode of ['memory','source']){
+  const plan=await k.removalPreview({paths:[f.nodes[0].path],mode});
+  assert.deepEqual(plan.impact.references,expected);assert.equal(plan.status,'preview');
+ }
+ const untouched=await k.removalPreview({paths:[f.nodes[1].path],mode:'source'});
+ assert.deepEqual(untouched.impact.references,{meanings:0,proposals:0,jobs:0});
+ assert.equal((await f.tree.original(f.a.eventId)).text,f.nodes[0].text);await jobs.close();
+});
 test('full plugin backup restores into a fresh directory, verifies all files, retains source controls and ordinary receipts',async t=>{
  const f=await fixture(t);await f.tree.restrict(f.a.eventId);const ordinary=new Database(join(f.dataHome,'ordinary-conversation.sqlite'));ordinary.exec("CREATE TABLE receipts(value TEXT); INSERT INTO receipts VALUES('synthetic receipt')");ordinary.close();mkdirSync(join(f.dataHome,'notes'));writeFileSync(join(f.dataHome,'notes','private.txt'),'synthetic private bytes');const backup=createBackup(f.tree,f.db,{dataHome:f.dataHome});const b=await backup.create(),preview=backup.preview(b.id);assert.ok(preview.files>5);const result=await backup.restore({...preview,confirm:true});assert.notEqual(result.destination,f.dataHome);assert.equal(readFileSync(join(result.destination,'notes','private.txt'),'utf8'),'synthetic private bytes');const restored=await MemoryTree.open(join(result.destination,'owner'),{dataHome:result.destination});try{await assert.rejects(restored.original(f.a.eventId),/source_unavailable/);assert.equal((await restored.original(f.b.eventId)).text,(await f.tree.original(f.b.eventId)).text);}finally{await restored.close();}const copied=new Database(join(result.destination,'ordinary-conversation.sqlite'));assert.equal(copied.prepare('SELECT count(*) n FROM receipts').get().n,1);copied.close();
  const state=backup.state();writeFileSync(join(state.location,b.id,'data','notes','private.txt'),'changed');assert.throws(()=>backup.preview(b.id),/backup_corrupt/);assert.equal(readFileSync(join(f.dataHome,'notes','private.txt'),'utf8'),'synthetic private bytes');

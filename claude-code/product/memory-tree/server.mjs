@@ -194,6 +194,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
     return plan;
    }
    case '/api/library/backup':return backups.create();
+   case '/api/library/backup-history':return backups.history(b.before);
    case '/api/library/backup-inspect':return backups.inspectArchive(b);
    case '/api/library/restore-preview':return backups.preview(b.id);
    case '/api/library/restore':return backups.restore(b);

@@ -36,8 +36,18 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
   const p=safe(join(root,'data'),resolve(root,'data',f.path)),stat=lstatSync(p);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==f.bytes)throw Error('backup_corrupt');return p;
  }
+ function history(before=null){
+  if(before!==null&&(!Number.isSafeInteger(before)||before<1))throw Error('backup_page');
+  const rows=db.prepare('SELECT rowid,data FROM full_backups WHERE rowid<? ORDER BY rowid DESC LIMIT 31').all(before??Number.MAX_SAFE_INTEGER);
+  const backups=rows.slice(0,30).map(row=>{
+   const b=JSON.parse(row.data);
+   return {...b,available:!b.externalOnly&&existsSync(join(home,b.id,'MANIFEST.json'))};
+  });
+  return {backups,nextBefore:rows.length>30?rows[29].rowid:null};
+ }
  return {
-  state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',backups:db.prepare('SELECT data FROM full_backups ORDER BY rowid DESC LIMIT 30').all().map(r=>{const b=JSON.parse(r.data);return {...b,available:!b.externalOnly&&existsSync(join(home,b.id,'MANIFEST.json'))};})};},
+  history,
+  state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',...history()};},
   async create(){if(!idle())throw Error('backup_busy');return tree.run(()=>{
    if(!idle())throw Error('backup_busy');const id=randomUUID(),temp=join(home,id+'.incomplete'),target=join(temp,'data');mkdirSync(target,{recursive:true});
    const skipped=[],records=[],ensureDirectory=directories();
