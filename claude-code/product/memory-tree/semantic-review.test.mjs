@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {planEvidence,planContext,corroboratedCategory} from './semantic-review.mjs';
+import {planEvidence,planContext,corroboratedCategory,continuedPlanEvidence} from './semantic-review.mjs';
 import {evidencedLinks,explainEdge} from './visual-links.mjs';
 import {createOfflineExample} from './offline-example.mjs';
 import {createKnowledge} from './knowledge.mjs';
@@ -11,6 +11,15 @@ test('explicit reschedules require two matching anchors, the original slot and a
  for(const other of ['高林把周二的车间测绘改到周六。','小敏把周二的屋顶测绘改到周六。','高林问周二的屋顶测绘要不要改到周六？','高林没把周二的屋顶测绘改到周六，现在取消。','高林周二的屋顶测绘做好了，周六休息。','高林周二的屋顶测绘照旧，周二的车棚测量改到周六。'])assert.equal(planEvidence(change,former,other),false);
  assert.equal(planEvidence({...change,newTime:'星期二'},former,'高林把周二的屋顶测绘改到星期二。'),false);
  assert.equal(planEvidence(change,former,planContext('如果'+later,later)),false);
+});
+test('a contextual change requires one announced plan and a complete, committed time update',()=>{
+ const first='我原定周二做南窗测量。',reply='还是那件事，只是改到周五。',d={anchor:'南窗测量',oldTime:'周二',newTime:'周五'};
+ assert.ok(continuedPlanEvidence(d,first,reply));assert.ok(continuedPlanEvidence(d,first,'那就改到周五吧，定了。'));
+ for(const other of ['要不改到周五？','改到周五吧','没有改到周五。','北门测量改到周五。','周五再说。','改到周五，要是能订到票。'])assert.equal(continuedPlanEvidence(d,first,other),false);
+ for(const ambiguous of ['我原定周二做南窗测量，还要看北门。','我原定周二做南窗和北门测量。','我原定周二做南窗测量已经完成了。'])assert.equal(continuedPlanEvidence({...d,anchor:ambiguous.slice(6,-1)},ambiguous,reply),false);
+ assert.equal(continuedPlanEvidence({...d,anchor:'那件事情'},'我原定周二做那件事情。',reply),false);
+ assert.equal(continuedPlanEvidence({...d,actor:'另一人'},first,reply),false);
+ assert.equal(continuedPlanEvidence({...d,newTime:'星期二'},first,'改到星期二。'),false);
 });
 test('bulk filing preserves exact evidence and defers short or unsupported guesses',()=>{
  assert.deepEqual(corroboratedCategory({topic:'sleep',quote:'昨天没有睡好'},'她说昨天没有睡好。'),{topic:'日常/睡眠与休息',quote:'昨天没有睡好'});

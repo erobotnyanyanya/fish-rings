@@ -62,6 +62,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
   for(const seq of nodes)replace(agent,seq,createUserMessage({source:{kind:RETIRED_SOURCE,form:'notice',summary:'本轮没有提供记忆正文'},content:[{type:'text',text:'鱼的年轮：当前未提供记忆正文。'}]}));
   return nodes.length;
  }
+ // A live session object distinguishes reopened histories and forks even if numbering repeats.
+ const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
  const disposers=[];
  try{
   if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:get,frames,app,save,isClosed:()=>closed}));
@@ -72,6 +74,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
    if((event.type==='user/message'&&isHuman(event.data))||(event.type==='assistant/message'&&!event.data.interrupted)){
     const body=text(event.type==='user/message'?event.data:event.data.message);if(!body.trim())return;captured.size+=body.length;
     if(body.length>8000||captured.size>28000||captured.dialogue.length>=12){captured.overflow=true;return;}
+    if(event.type==='user/message')captured.userMessageId=event.data.id;
     captured.dialogue.push({role:event.type==='user/message'?'user':'assistant',text:body});return;
    }
    if(event.type!=='turn/end')return;app.chatActivity?.(session.id,false);turnInputs.delete(session.id);
@@ -82,7 +85,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
    if(captured.overflow){saveTurn({id,sessionId:session.id,workspace:frame.workspace,status:'failed',error:'post_turn_invalid'});return;}
    const dialogue=captured.dialogue;
    if(!dialogue.some(m=>m.role==='user')||!dialogue.some(m=>m.role==='assistant'))return;
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const bindingHash=frame.companionState.agency.bindingRevision,previous=previousPrivateTurn.get(session);
+   const privateTurn=!channelBinding&&['own','example'].includes(frame.workspace)&&frame.rehearsal==='none'&&
+    dialogue.length===2&&dialogue[0].role==='user'&&dialogue[1].role==='assistant'&&
+    typeof captured.userMessageId==='string'&&frame.userIds.at(-1)===captured.userMessageId&&Number.isSafeInteger(frame.turn);
+   const continues=privateTurn&&previous&&previous.turn+1===frame.turn&&previous.bindingHash===bindingHash&&
+    previous.workspace===frame.workspace&&precedingHuman.get(frame)?.id===previous.messageId&&precedingHuman.get(frame)?.textHash===previous.textHash;
+   if(privateTurn)previousPrivateTurn.set(session,{turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
+   else previousPrivateTurn.delete(session);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -151,6 +162,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
      const inspection=inspectInput(wire.messages,frame),blocked=inspection.diagnostics.some(d=>d.blocking);
      const receipt=save(frame,blocked?'blocked':'recorded',{...inspection,wire,wireSha256:sha(wire),generated:false,scope:'Actual ordinary DSH agent-loop adapter input; no provider HTTP serialization'});
      if(blocked)throw Error('ordinary_input_conflict');
+     const humans=wire.messages.filter(isHuman),previous=humans.at(-2);
+     if(!channelBinding&&previous&&humans.at(-1).id===frame.userIds.at(-1))precedingHuman.set(frame,{id:previous.id,textHash:sha(text(previous))});
+     else precedingHuman.delete(frame);
      frame.recorded=true;frame.identity=wire.messages.filter(m=>m.role==='system').map(text).join('\n');
      if(optionsForProbe(agent.id)&&frame.enabled&&frame.memories.length&&!frame.memoryCalls){
       const id='read-'+randomUUID(),args=JSON.stringify({ref:frame.memories[0].ref??'M1',source:0,offset:0});

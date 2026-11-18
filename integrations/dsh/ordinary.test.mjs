@@ -8,12 +8,37 @@ import {Service} from '@deepseek-ai/cordis';
 import {testHost} from './test-host.mjs';
 import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput} from './ordinary.mjs';
 import {activate} from '../dsh-plugin/index.mjs';
-import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+import Database from 'better-sqlite3';
+import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
+import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 
 const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'text',text:message}],source:{kind:'user'}}),'next-turn',true);await agent.whenIdle();};
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('an omitted plan is linked only across directly witnessed private turns, with both saved quotes',async()=>{
+ const ctx=await testHost(),dataHome=data(),first='我原定周二做南窗测量。',reply='还是那件事，只是改到周五。';
+ let plugin,tree,db;
+ try{
+  plugin=await activate(ctx,{dataHome});const recorder=plugin.ordinary,a=await recorder.start({workspace:'own'}),b=await recorder.start({workspace:'own'});
+  await send(ctx.agents.get(a.sessionId),first);await send(ctx.agents.get(a.sessionId),reply);
+  await send(ctx.agents.get(b.sessionId),reply);
+  const [later,prior]=await recorder.waitEvaluations({sessionId:a.sessionId}),[other]=await recorder.waitEvaluations({sessionId:b.sessionId});
+  assert.equal(later.previousPrivateTurnKey,prior.turnKey);assert.equal(other.previousPrivateTurnKey,undefined);
+  await plugin.close();plugin=null;
+  const root=join(dataHome,'owner');tree=await MemoryTree.open(root,{dataHome});db=new Database(join(root,'workbench.sqlite'));
+  const fake=await tree.appendOriginal((await tree.original(later.sourceId)).text);
+  const paths=['plans/before.md','plans/after.md','plans/elsewhere.md','plans/imported.md'];
+  const nodes=[prior.sourceId,later.sourceId,other.sourceId,fake.eventId].map((id,i)=>({path:paths[i],topic:'合成/安排',title:['原安排','新时间','另一会话','导入文本'][i],text:i?reply:first,sourceIds:[id]}));
+  const start=tree.latest();const draft=await tree.draft(nodes,start?.snapshot_id??null),review=await tree.review(draft.candidateId);await tree.publish(review.reviewId,start?.generation??0);
+  const k=createKnowledge(tree,db),req=await k.request({paths});assert.deepEqual(req.observedPairs,[{from:prior.sourceId,to:later.sourceId}]);
+  const proposals=nodes.slice(1).map(n=>({from:paths[0],to:n.path,kind:'rescheduled',reason:'改期',detail:{actor:'我',anchor:'南窗测量',oldTime:'周二',newTime:'周五'},basis:[prior.sourceId,n.sourceIds[0]].map(id=>{const u=req.evidence.units.find(x=>x.sourceId===id&&x.speaker==='user');return {ref:u.ref,quote:u.text};})}));
+  const staged=await k.stage({id:req.id,requestHash:req.requestHash,output:{version:1,relations:proposals,categories:[],questions:[]}});assert.equal(staged.proposal.questions.length,2);assert.deepEqual(staged.proposal.relations.map(r=>r.to),[paths[1]]);
+  await k.apply({id:req.id,previewHash:staged.previewHash,confirm:true});
+  const {view,entries}=await tree.openEntries();try{const edge=evidencedLinks(entries).find(e=>e.kind==='reviewed_relation');assert.ok(edge);const sides=explainEdge(edge,...[edge.from,edge.to].map(p=>entries.find(n=>n.path===p))).sides;assert.deepEqual(new Set(sides.map(s=>s.quote)),new Set([first,reply]));}finally{await tree.release(view.viewId);}
+ }finally{db?.close();await tree?.close();await plugin?.close();await ctx.fiber.dispose();}
+});
 test('native ordinary turn completion automatically evaluates only this pair, shares adopted interest after explicit binding, and keeps replies unchanged',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
  try{

@@ -14,6 +14,20 @@ function timeKey(value){
  if(typeof value!=='string'||value.length>20||time.exec(value)?.[0]!==value)return null;
  return value.normalize('NFKC').replace(/(?:星期|礼拜)/g,'周').replace(/周天/g,'周日').replace(/(?:这|本)(?:个)?周/g,'周');
 }
+// Only a verified consecutive pair can supply the missing subject. Keep the grammar narrow
+// so another plan or a time embedded in a question cannot be mistaken for a decision.
+export function continuedPlanEvidence(detail,first,reply){
+ const day=/^(?:周|星期|礼拜)[一二三四五六日天]$/u;
+ if(!detail||![detail.oldTime,detail.newTime].every(t=>typeof t==='string'&&day.test(t))||
+    timeKey(detail.oldTime)===timeKey(detail.newTime)||typeof first!=='string'||typeof reply!=='string')return false;
+ const original=/^我(?:原定|原来定在|计划|约好|定在)((?:周|星期|礼拜)[一二三四五六日天])(?:要|去做|去|做|进行|参加)?([\p{L}\p{N}]{3,24})[。！!]?$/u.exec(first.trim());
+ if(!original||(detail.actor!==undefined&&detail.actor!=='我')||original[1]!==detail.oldTime||original[2]!==detail.anchor||
+    /这件|那件|那个|这个|几件|两件|几项|两项|一些事|^(?:日常)?(?:做事|办事|事情|任务|活动|工作|安排|原计划)$/u.test(original[2])||
+    /和|及|或|还|再|并|又|另|顺便|一边|完成|结束|已经|后来|然后|过后|了|可能|考虑|不|取消|听说|问|提议|建议|(?:星期|周|礼拜)[一二三四五六日天]/u.test(original[2]))return false;
+ const update=/^(?:(?:还是那件事|还是那个|就刚才那件事)[，,]?)?(?:只是|那就|就)?(?:改到|改成|挪到|推迟到|提前到)((?:周|星期|礼拜)[一二三四五六日天])(?:吧[，,]定了|[，,]定了)?[。！!]?$/u.exec(reply.trim());
+ return !!update&&update[1]===detail.newTime;
+}
+
 export function planEvidence(detail,left,right){
  if(!detail||typeof left!=='string'||typeof right!=='string')return false;
  const {actor,anchor,oldTime,newTime}=detail;

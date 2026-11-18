@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-25-2026-11-19",
-  "previousCommit": "f91fbb4047cd6abe6b53309167813a2818fd89fb",
+  "exportId": "FISH-RINGS-P0-26-2026-11-19",
+  "previousCommit": "0e0c3bd87cb37cc7902a85ee96e54c92c84dc196",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "79f493f3fc620ddb1c5ad4361da0c708253437f02264c170c2fadcc2c3d4b258",
+  "previousManifestSha256": "61a815e1396578e955caa5d975d81f38d65619558e31ec9d979ccfce0c311ec5",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "440af61165bc7dfb296d9869196710ddf0123f37d570aca033f3da34b0a78a36"
+      "sha256": "138b257e942df63d0ab235a2bcec0585ec9468f8a266e0c4b139cd88b578e612"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -160,6 +160,10 @@
       "sha256": "79f493f3fc620ddb1c5ad4361da0c708253437f02264c170c2fadcc2c3d4b258"
     },
     {
+      "path": "baseline/source-release-P0-25.json",
+      "sha256": "61a815e1396578e955caa5d975d81f38d65619558e31ec9d979ccfce0c311ec5"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -205,7 +209,7 @@
     },
     {
       "path": "claude-code/product/companion-state/post-turn.mjs",
-      "sha256": "c96596156377d38eb76b7d4ee62d6f3d85222e675963edb4158609a39269c2e2"
+      "sha256": "bc484b8db3d952f2e54b70c0e6d14fb2e69d21603bfb3ef74378f59f8cb2fcc1"
     },
     {
       "path": "claude-code/product/memory-tree/DSH-OFFLINE-CONTRACT.md",
@@ -341,7 +345,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "46056736c539a3bfd49b725a70f0c82113828c50c2914bf1ad7840a87dd63c97"
+      "sha256": "fe5d58111808f0d84e840048cbaf05acd19c2c2072dd7e4723bb743a08164ffb"
     },
     {
       "path": "claude-code/product/memory-tree/large-library.test.mjs",
@@ -489,11 +493,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/semantic-review.mjs",
-      "sha256": "2a2b75e5b28d8f32953c406623f62b495e04ff055e0f985595b9520363c49719"
+      "sha256": "62869f23331e2960d5419407b016a6560d4beae47659af692b2bdda8701ada3a"
     },
     {
       "path": "claude-code/product/memory-tree/semantic-review.test.mjs",
-      "sha256": "e97926d62fda97c3c3e53e45740aa0e38f53c418736c22f76225e32b8ac9ca45"
+      "sha256": "3f666f156f41f409cfc41859a150e09b42de3a2c37f2049300bdbf554c2b1ce7"
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
@@ -925,7 +929,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "40df09231f594f58d13e6f334841f436acbac5b76d009597f35b6f5ac6b9a78c"
+      "sha256": "2daf4180acd11a326c858c20a258b519140ec5d74d952401100273c5c10fb18b"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1040,6 +1044,10 @@
       "sha256": "7365f0e9ad378eeddf0e64517f0e5cd661a4b1be3d56757ed21865a4ebe2b864"
     },
     {
+      "path": "docs/P0-26-CONTEXT.md",
+      "sha256": "4cbd1d7619bff3a289355d5f02ddc05af9c5137c0fb25ec28087a3fd223a1ca2"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1053,7 +1061,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "d4e6973113f0ba9c890837381773823bfa69b545f21392edf23d922e993ce0f9"
+      "sha256": "5fe77f15a50d9de0a8245de454e5fa8b20ae4590d113f12941d809e70f045a19"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1121,7 +1129,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "f3fe21f20fa7b616cd1e6cfdadcbd09f1ba5ec603f10d3b334e07181933e48a4"
+      "sha256": "8bc85cdf0ab94686a244a8211daf0748dfbc26de38bf7b590e3acf7d4c59d6c2"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1169,11 +1177,11 @@
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "94067eab395093ae4d3da8dd0847155d211e14660b2042825ba03bf5907da8ee"
+      "sha256": "1785ecd5202e5ad9aa033c957196e01cd168d404e882104586eb94606f866bc1"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "977e8dd0ee792164a139fa42fa5d148396a80b24838c4a51c1ec9b2396fddabe"
+      "sha256": "272ce577103a8d49e7a97f5bd986377216c418e497fa118943c7ce92ed9138e6"
     },
     {
       "path": "integrations/dsh/package-lock.json",
@@ -1237,7 +1245,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "297336cc6c8704a48bff3db7d55a391cd58f0529d52d9e5f3162c4d90d57cd46"
+      "sha256": "b58293469d526021775b6d0d077b6c7a1dfb7a72b4143e0917532f8a67f68f50"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1245,7 +1253,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "134c682d967136d6330d1bfcc68dbb2a82b57ef6d2ee93f668a1705fd224b3bd"
+      "sha256": "ef58a95374a7389e58ea52cce3f43698b3609c7e8be240dd350469e574220c29"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1265,13 +1273,13 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.14.3",
+    "packageVersion": "0.15.1",
     "packageFiles": 90,
-    "packageSha256": "3d7e48e4351f32c4cae08544e2dc7b76433550092492af885c12e0a2837fecc6",
-    "product": 162,
-    "dsh": 25,
-    "browser": "Navigate from a topic to its saved classification quote and open both sides of an evidence-backed link. A similar independent event stays unlinked.",
-    "data": "Single-source isolated copy. Only aggregated acceptance in docs/P0-25-FISH-REVIEW.md",
+    "packageSha256": "2d4ca373cfe7edbb43b30055963ee51956618ceda8229185c723e46dd9492c50",
+    "product": 163,
+    "dsh": 26,
+    "browser": "19 sampled records; five classification previews. Inspect both endpoints of a directly observed reschedule, and verify cross-session and copied-text controls.",
+    "data": "Single-source isolated copy. Only aggregated acceptance in docs/P0-26-CONTEXT.md",
     "qq": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
