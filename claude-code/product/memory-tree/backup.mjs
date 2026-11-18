@@ -1,4 +1,4 @@
-import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync,chmodSync,openSync,readSync,closeSync,constants} from 'node:fs';
+import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync,chmodSync,openSync,readSync,closeSync,unlinkSync,constants} from 'node:fs';
 import {join,resolve,relative,dirname,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -26,13 +26,33 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
  dataHome=resolve(dataHome);const home=join(dirname(dataHome),'.fish-rings-backups-'+hash(dataHome).slice(0,12));mkdirSync(home,{recursive:true});
  db.exec('CREATE TABLE IF NOT EXISTS full_backups(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
  const get=id=>{if(!/^[a-f0-9-]{36}$/.test(id??''))throw Error('backup_missing');const r=db.prepare('SELECT data FROM full_backups WHERE id=?').get(id);if(!r)throw Error('backup_missing');return JSON.parse(r.data);};
- function readBackup(id){
+ function readManifest(id){
   const b=get(id),root=join(home,id);
   if(b.externalOnly||!existsSync(join(root,'MANIFEST.json')))throw Error('backup_unavailable');
   const raw=readFileSync(join(root,'MANIFEST.json'));if(hash(raw)!==b.manifestSha256)throw Error('backup_manifest');
   return {...b,manifest:JSON.parse(raw),root};
  }
- function sourceFile(root,f){
+ function fullBase(id,expectedHash){
+  const base=readManifest(id);
+  if(base.manifestSha256!==expectedHash||base.manifest.format!=='fish-rings-full-backup-v1')throw Error('backup_base');
+  return base;
+ }
+ function readBackup(id){
+  const backup=readManifest(id);
+  if(backup.manifest.format==='fish-rings-full-backup-v1')return backup;
+  if(backup.manifest.format!=='fish-rings-differential-backup-v1')throw Error('backup_manifest');
+  const ref=backup.manifest.base;
+  if(!ref||ref.id!==backup.baseId||ref.manifestSha256!==backup.baseManifestSha256)throw Error('backup_manifest');
+  const base=fullBase(ref.id,ref.manifestSha256);
+  return {...backup,base,baseFiles:new Map(base.manifest.files.map(f=>[f.path,f]))};
+ }
+ function sourceFile(backup,f){
+  let root=backup.root;
+  if(f.fromBase){
+   const original=backup.baseFiles?.get(f.path);
+   if(!original||original.bytes!==f.bytes||original.sha256!==f.sha256)throw Error('backup_corrupt');
+   root=backup.base.root;
+  }
   const p=safe(join(root,'data'),resolve(root,'data',f.path)),stat=lstatSync(p);
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==f.bytes)throw Error('backup_corrupt');return p;
  }
@@ -41,29 +61,59 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
   const rows=db.prepare('SELECT rowid,data FROM full_backups WHERE rowid<? ORDER BY rowid DESC LIMIT 31').all(before??Number.MAX_SAFE_INTEGER);
   const backups=rows.slice(0,30).map(row=>{
    const b=JSON.parse(row.data);
-   return {...b,available:!b.externalOnly&&existsSync(join(home,b.id,'MANIFEST.json'))};
+   const baseAvailable=!b.baseId||existsSync(join(home,b.baseId,'MANIFEST.json'));
+   return {...b,available:!b.externalOnly&&baseAvailable&&existsSync(join(home,b.id,'MANIFEST.json')),
+    ...(!baseAvailable?{availabilityNote:'恢复需要这份差量备份及其完整底本，当前缺少底本。'}:{})};
   });
   return {backups,nextBefore:rows.length>30?rows[29].rowid:null};
  }
  return {
   history,
   state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',...history()};},
-  async create(){if(!idle())throw Error('backup_busy');return tree.run(()=>{
-   if(!idle())throw Error('backup_busy');const id=randomUUID(),temp=join(home,id+'.incomplete'),target=join(temp,'data');mkdirSync(target,{recursive:true});
+  async create({baseId,baseManifestSha256}={}){if(!idle())throw Error('backup_busy');return tree.run(()=>{
+   if(!idle())throw Error('backup_busy');
+   if((baseId===undefined)!==(baseManifestSha256===undefined))throw Error('backup_base');
+   const base=baseId===undefined?null:fullBase(baseId,baseManifestSha256);
+   const baseFiles=new Map(base?.manifest.files.map(f=>[f.path,f]));
+   const id=randomUUID(),temp=join(home,id+'.incomplete'),target=join(temp,'data');mkdirSync(target,{recursive:true});
+   try{
    const skipped=[],records=[],ensureDirectory=directories();
    // Synchronous snapshot while the product coordinator is held: no JS writer
    // can interleave. SQLite copies are logical snapshots, never raw WAL copies.
    for(const file of files(dataHome)){
     if(/(?:\.lock|\.tmp|-wal|-shm|-journal)$/.test(file)||/WORKBENCH-SESSION\.json$/.test(file)){skipped.push(file);continue;}
-    const source=join(dataHome,file),to=join(target,file);ensureDirectory(to);
-    if(file.endsWith('.sqlite')){const d=new Database(source,{readonly:true,fileMustExist:true});try{d.prepare('VACUUM INTO ?').run(to);}finally{d.close();}checkDatabase(to);}else copyFileSync(source,to);
-    const bytes=lstatSync(to).size;records.push({path:file,bytes,sha256:fileHash(to,bytes)});
+    const source=join(dataHome,file),to=join(target,file),previous=baseFiles.get(file);
+    const sqlite=file.endsWith('.sqlite');
+    if(sqlite){
+     ensureDirectory(to);
+     const d=new Database(source,{readonly:true,fileMustExist:true});
+     try{d.prepare('VACUUM INTO ?').run(to);}finally{d.close();}
+     checkDatabase(to);
+    }
+    const snapshot=sqlite?to:source,bytes=lstatSync(snapshot).size;
+    if(previous&&previous.bytes===bytes&&fileHash(snapshot,bytes)===previous.sha256){
+     if(fileHash(sourceFile(base,previous),bytes)!==previous.sha256)throw Error('backup_corrupt');
+     records.push({path:file,bytes,sha256:previous.sha256,fromBase:true});
+     if(sqlite)unlinkSync(to);
+    }else{
+     if(!sqlite){ensureDirectory(to);copyFileSync(source,to,constants.COPYFILE_EXCL);}
+     const stored=lstatSync(to).size;
+     records.push({path:file,bytes:stored,sha256:fileHash(to,stored)});
+    }
    }
-   const manifest={format:'fish-rings-full-backup-v1',createdAt:new Date().toISOString(),sourceRoot:dataHome,owner:relative(dataHome,tree.root).replaceAll('\\','/'),files:records,skipped,externalDshSessions:false};
+   const manifest={format:base?'fish-rings-differential-backup-v1':'fish-rings-full-backup-v1',
+    ...(base?{base:{id:base.id,manifestSha256:base.manifestSha256}}:{}),createdAt:new Date().toISOString(),sourceRoot:dataHome,owner:relative(dataHome,tree.root).replaceAll('\\','/'),files:records,skipped,externalDshSessions:false};
    const raw=JSON.stringify(manifest,null,2);writeFileSync(join(temp,'MANIFEST.json'),raw,{flag:'wx'});renameSync(temp,join(home,id));
-   const b={id,createdAt:manifest.createdAt,files:records.length,bytes:records.reduce((n,f)=>n+f.bytes,0),manifestSha256:hash(raw)};db.prepare('INSERT INTO full_backups VALUES(?,?)').run(id,JSON.stringify(b));return b;
+   const b={id,createdAt:manifest.createdAt,files:records.length,bytes:records.reduce((n,f)=>n+f.bytes,0),manifestSha256:hash(raw)};
+   if(base)Object.assign(b,{baseId:base.id,baseManifestSha256:base.manifestSha256,baseCreatedAt:base.createdAt,
+    storedBytes:records.reduce((n,f)=>n+(f.fromBase?0:f.bytes),0),reusedFiles:records.filter(f=>f.fromBase).length});
+   db.prepare('INSERT INTO full_backups VALUES(?,?)').run(id,JSON.stringify(b));return b;
+   }catch(error){
+    if(dirname(temp)===home&&existsSync(temp))rmSync(temp,{recursive:true,force:true,maxRetries:3});
+    throw error;
+   }
   });},
-  preview(id){const b=readBackup(id);for(const f of b.manifest.files){if(fileHash(sourceFile(b.root,f),f.bytes)!==f.sha256)throw Error('backup_corrupt');}return {id,manifestSha256:b.manifestSha256,files:b.files,bytes:b.bytes,destination:'新的隔离副本；当前库不覆盖',scope:this.state().scope};},
+  preview(id){const b=readBackup(id);for(const f of b.manifest.files){if(fileHash(sourceFile(b,f),f.bytes)!==f.sha256)throw Error('backup_corrupt');}return {id,manifestSha256:b.manifestSha256,files:b.files,bytes:b.bytes,...(b.base?{baseId:b.base.id,baseCreatedAt:b.base.createdAt,storedBytes:b.storedBytes,reusedFiles:b.reusedFiles}:{}),destination:'新的隔离副本；当前库不覆盖',scope:this.state().scope};},
   async inspectArchive({id,manifestSha256,query,offset=0,confirm}){
    if(confirm!==true||typeof query!=='string'||!query.trim()||query.length>120||!Number.isSafeInteger(offset)||offset<0)throw Error('backup_inspect_query');
    const b=readBackup(id);if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');
@@ -77,7 +127,7 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
      if(!f.path.startsWith(prefix))continue;
      const name=f.path.slice(prefix.length);
      if(!['prototype.json','archive.sqlite','publication.sqlite'].includes(name)&&!name.startsWith('memory.git/'))continue;
-     const dest=safe(owner,resolve(owner,name));ensure(dest);copyFileSync(sourceFile(b.root,f),dest,constants.COPYFILE_EXCL);
+     const dest=safe(owner,resolve(owner,name));ensure(dest);copyFileSync(sourceFile(b,f),dest,constants.COPYFILE_EXCL);
      // Windows copies Git's read-only file attribute as well as its bytes.
      // The desktop runtime must be able to delete its own temporary copy.
      if(process.platform==='win32')chmodSync(dest,0o600);
@@ -103,7 +153,7 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
    mkdirSync(target);const ensureDirectory=directories();
    for(const f of b.manifest.files){
     const to=safe(target,resolve(target,f.path));ensureDirectory(to);
-    copyFileSync(sourceFile(b.root,f),to,constants.COPYFILE_EXCL);
+    copyFileSync(sourceFile(b,f),to,constants.COPYFILE_EXCL);
     if(fileHash(to,f.bytes)!==f.sha256)throw Error('backup_corrupt');
     if(f.path.endsWith('.sqlite'))checkDatabase(to);
    }

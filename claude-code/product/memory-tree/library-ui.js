@@ -19,7 +19,7 @@ async function refresh(){const s=await api('library/state'),cfg=s.learning.setti
 function appendBackups(page){
  const list=$('backups');
  for(const b of page.backups){
-  const label=new Date(b.createdAt).toLocaleString()+' · '+(b.bytes/1048576).toFixed(1)+' MB';
+  const label=new Date(b.createdAt).toLocaleString()+' · '+(b.baseId?'差量 · 文件占用 '+(b.storedBytes/1048576).toFixed(1):'完整 · '+(b.bytes/1048576).toFixed(1))+' MiB';
   if(b.available===false){
    const row=el('div');row.className='file-row';
    row.append(el('p',label+' · 仅有历史记录'),el('p',b.availabilityNote??'此处没有这份备份文件，请从原备份位置取回。'));list.append(row);
@@ -153,7 +153,17 @@ function archiveSearch(preview){
  box.ontoggle=()=>{if(!box.open){results.replaceChildren();query.value='';}};
  return box;
 }
-async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));}
+async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));
+ if(p.baseId){
+  out.append(el('p','这份差量备份沿用了 '+p.reusedFiles+' 个文件。请同时保留 '+new Date(p.baseCreatedAt).toLocaleString()+' 的完整底本。'));
+ }else{
+  out.append(el('p','以后再备份时，可以保留这个完整底本，只另外存发生变化的文件。恢复时两份都需要。'),
+   button('用这份底本创建差量备份',async()=>{
+    const saved=await api('library/backup',{baseId:id,baseManifestSha256:p.manifestSha256});
+    await refresh();await restore(saved.id);
+   }));
+ }
+}
 async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.followup)out.append(el('p','这页来自《'+j.followup.pageTitle+'》，当时选它是因为标题提到了“'+j.followup.matched.join('、')+'”。'));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}for(const [index,p]of j.pages.entries()){const d=el('details');d.append(el('summary',p.title),el('p',p.url),el('p','读取时间：'+p.retrievedAt+(p.truncated?'（只保留前 24000 字符）':'')),el('pre',p.text));if(j.status==='ready')d.append(button('保留这篇网页作为原始资料',async()=>{await api('library/explore-keep',{id,index,confirm:true});$('status').textContent='资料已保留；还没有成为已发布记忆。可在整理记忆中继续核对。';}));out.append(d);}if(j.status==='ready')out.append(button('这次探索有收获',async()=>{await api('library/explore-feedback',{id,useful:true});if($('channel').value===j.channel)await readingIdeas();}),button('不太相关',async()=>{await api('library/explore-feedback',{id,useful:false});if($('channel').value===j.channel)await readingIdeas();}));}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['learn','language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
 $('refresh').onclick=()=>act(refresh);$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);

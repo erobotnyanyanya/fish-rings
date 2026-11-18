@@ -5,6 +5,13 @@ import {createLearningIntake} from './learning-intake.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
 import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
+test('a differential backup reads unchanged bytes from a verified full base and restores only that date',async()=>{
+ const {verifyBackupDifferences}=await import('../../../scripts/verify-backup-differences.mjs');
+ const {fileURLToPath}=await import('node:url');
+ const root=fileURLToPath(new URL('../../../',import.meta.url));
+ const check=await verifyBackupDifferences(root,mkdtempSync(join(RUNS,'difference-')),{testDamage:true});
+ assert.ok(check.reusedFiles>0);assert.ok(check.restored);
+});
 test('background work yields to chat, resumes the next worker and survives a failed sibling',async()=>{
  let idle=true,release,started;
  const order=[],errors=[];
