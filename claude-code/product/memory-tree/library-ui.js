@@ -123,7 +123,7 @@ function archiveSearch(preview){
  return box;
 }
 async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));}
-async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}for(const [index,p]of j.pages.entries()){const d=el('details');d.append(el('summary',p.title),el('p',p.url),el('p','读取时间：'+p.retrievedAt+(p.truncated?'（只保留前 24000 字符）':'')),el('pre',p.text));if(j.status==='ready')d.append(button('保留这篇网页作为原始资料',async()=>{await api('library/explore-keep',{id,index,confirm:true});$('status').textContent='资料已保留；还没有成为已发布记忆。可在整理记忆中继续核对。';}));out.append(d);}if(j.status==='ready')out.append(button('这次探索有收获',()=>api('library/explore-feedback',{id,useful:true})),button('不太相关',()=>api('library/explore-feedback',{id,useful:false})));}
+async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.followup)out.append(el('p','这页来自《'+j.followup.pageTitle+'》，当时选它是因为标题提到了“'+j.followup.matched.join('、')+'”。'));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}for(const [index,p]of j.pages.entries()){const d=el('details');d.append(el('summary',p.title),el('p',p.url),el('p','读取时间：'+p.retrievedAt+(p.truncated?'（只保留前 24000 字符）':'')),el('pre',p.text));if(j.status==='ready')d.append(button('保留这篇网页作为原始资料',async()=>{await api('library/explore-keep',{id,index,confirm:true});$('status').textContent='资料已保留；还没有成为已发布记忆。可在整理记忆中继续核对。';}));out.append(d);}if(j.status==='ready')out.append(button('这次探索有收获',async()=>{await api('library/explore-feedback',{id,useful:true});if($('channel').value===j.channel)await readingIdeas();}),button('不太相关',async()=>{await api('library/explore-feedback',{id,useful:false});if($('channel').value===j.channel)await readingIdeas();}));}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['learn','language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
 $('refresh').onclick=()=>act(refresh);$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);
 $('classify').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'semantic',paths:[...selectedPaths],effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
@@ -131,7 +131,7 @@ $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[..
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
-$('channel').onchange=()=>{$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+$('channel').onchange=()=>{$('readingPlan').replaceChildren();$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
 async function renderIntake(channel,before){
  const data=await api('library/intake-preview',{channel,before});
  if($('channel').value!==channel)return;
@@ -160,6 +160,25 @@ $('loadLanguage').onclick=()=>act(showLanguage);$('languageSource').onchange=()=
 $('learnWord').onclick=()=>act(async()=>{if(!$('languageSource').value)throw Error('请先选择一段原话。');const [source,ref]=JSON.parse($('languageSource').value);await api('library/learn',{channel:$('channel').value,term:$('term').value,meaning:$('meaning').value,sourceIds:[source],basis:[{ref,quote:$('quote').value}],confirm:true});await showLanguage();});
 $('suggestWords').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'vocabulary',sourceIds:[...selectedSources],channel:$('channel').value,effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
 $('loadInterests').onclick=()=>act(async()=>{const r=await api('agency/interest-page',{channel:$('channel').value,limit:100});$('interest').replaceChildren();for(const i of r.items.filter(i=>!i.contentUnavailable&&i.choice.status==='adopted')){const o=el('option',i.title);o.value=i.key;$('interest').append(o);}});
+async function readingIdeas(){
+ const channel=$('channel').value;
+ if(!channel)throw Error('请先选择一段聊天。');
+ const items=await api('library/explore-suggest',{channel});
+ if($('channel').value!==channel)return;
+ const out=$('readingPlan');out.replaceChildren();
+ if(!items.length)out.append(el('p','暂时没有合适的新文章。可以先安排一次阅读，或去谈谈别的兴趣。'));
+ for(const item of items){
+  const card=el('div');card.className='file-row';
+  card.append(el('h3',item.title),el('p','在《'+item.pageTitle+'》里看到这条链接。标题提到了“'+item.matched.join('、')+'”，和“'+item.interest+'”有关。'),
+   el('p',item.url));
+  if(item.positiveFeedback)card.append(el('p','你觉得上次阅读有收获，所以优先推荐。'));
+  card.append(button('安排阅读这一页',async()=>{
+   await api('library/explore-accept',{channel,id:item.id,confirm:true});
+   await refresh();await readingIdeas();
+  }));out.append(card);
+ }
+}
+$('readingIdeas').onclick=()=>act(readingIdeas);
 $('exploreStart').onclick=()=>act(async()=>{await api('library/explore',{channel:$('channel').value,key:$('interest').value,discover:$('discover').checked,urls:$('urls').value.split('\n').map(s=>s.trim()).filter(Boolean),operationId:crypto.randomUUID()});await refresh();});
 const asInstant=id=>$(id).value?new Date($(id).value).toISOString():null;
 function validityText(window){

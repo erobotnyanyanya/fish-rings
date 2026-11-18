@@ -1,4 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
+import {createReadingPlanner} from './exploration-plan.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=>true}={}){
@@ -7,15 +8,22 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
  const save=j=>db.prepare('INSERT INTO exploration_jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.operationId,JSON.stringify(j));
  const get=id=>{const r=db.prepare('SELECT data FROM exploration_jobs WHERE id=?').get(id);if(!r)throw Error('explore_missing');return JSON.parse(r.data);};
  let running=null,controller,closed=false;
- async function guard(j){const r=await agency.interestInspect({channel:j.channel,key:j.key}),binding=await agency.binding(j.channel);if(!r.item||r.item.contentUnavailable||r.item.choice.status!=='adopted'||hash(binding)!==j.binding)throw Error('explore_interest_changed');for(const id of j.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
- async function enqueue({channel,key,urls,operationId,discover=false}){
-  if(!Array.isArray(urls)||urls.length<1||urls.length>5||typeof discover!=='boolean'||typeof operationId!=='string'||operationId.length>100)throw Error('explore_invalid');const checked=urls.map(u=>publicURL(u).href),signature=hash({channel,key,urls:checked,discover});
+ async function guard(j){
+  if(j.followup){
+   const parent=get(j.followup.parentId);
+   if(parent.followup||parent.channel!==j.channel||parent.key!==j.key||parent.status!=='ready'||parent.feedback?.useful===false)throw Error('explore_plan_changed');
+   await guard(parent);
+  }
+  const r=await agency.interestInspect({channel:j.channel,key:j.key}),binding=await agency.binding(j.channel);if(!r.item||r.item.contentUnavailable||r.item.choice.status!=='adopted'||hash(binding)!==j.binding)throw Error('explore_interest_changed');for(const id of j.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
+ async function enqueue({channel,key,urls,operationId,discover=false},followup){
+  if(!Array.isArray(urls)||urls.length<1||urls.length>5||typeof discover!=='boolean'||typeof operationId!=='string'||operationId.length>100)throw Error('explore_invalid');const checked=urls.map(u=>publicURL(u).href),signature=hash({channel,key,urls:checked,discover,followup:followup?.id});
+  if(operationId.startsWith('suggest:')&&!followup)throw Error('explore_invalid');
   const old=db.prepare('SELECT data FROM exploration_jobs WHERE operation=?').get(operationId);if(old){const j=JSON.parse(old.data);if(j.signature!==signature)throw Error('explore_conflict');return j;}
   const interest=await agency.interestInspect({channel,key});if(!interest.item||interest.item.choice.status!=='adopted'||interest.item.contentUnavailable)throw Error('explore_interest_changed');
-  const j={id:randomUUID(),operationId,signature,channel,key,title:interest.item.title,sourceIds:interest.item.sourceIds,urls:checked,discover,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],createdAt:Date.now()};await guard(j);save(j);return j;
+  const j={id:randomUUID(),operationId,signature,channel,key,title:interest.item.title,sourceIds:interest.item.sourceIds,followup,urls:checked,discover,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],createdAt:Date.now()};await guard(j);save(j);return j;
  }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
-  await guard(j);for(const url of j.urls){if(j.pages.some(p=>p.requestedURL===url))continue;const page=await reader(url,{signal:controller.signal});await guard(j);j.pages.push({...page,requestedURL:url});save(j);}
+  await guard(j);for(const url of j.urls){if(j.pages.some(p=>p.requestedURL===url))continue;const page=await reader(url,{signal:controller.signal,...(j.followup?{allowedOrigins:[publicURL(url).origin]}:{})});await guard(j);j.pages.push({...page,requestedURL:url});save(j);}
   if(j.discover){
    if(!j.discovered){const words=[...new Intl.Segmenter('zh-CN',{granularity:'word'}).segment(j.title)].filter(s=>s.isWordLike&&s.segment.length>1).map(s=>s.segment.toLowerCase()),links=j.pages.flatMap(p=>p.links??[]),ranked=links.map(l=>({...l,score:words.filter(w=>(l.title+' '+l.url).toLowerCase().includes(w)).length})).filter(l=>l.score>0&&!j.pages.some(p=>p.url===l.url)&&j.urls.some(u=>new URL(u).hostname===new URL(l.url).hostname)).sort((a,b)=>b.score-a.score||a.url.localeCompare(b.url));j.discovered=[...new Map(ranked.map(l=>[l.url,l])).values()].slice(0,2);save(j);}
    for(const link of j.discovered){if(j.pages.some(p=>p.requestedURL===link.url))continue;const page=await reader(link.url,{signal:controller.signal});await guard(j);j.pages.push({...page,requestedURL:link.url,discoveredBecause:link.title});save(j);}
@@ -23,7 +31,8 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
   j.status='ready';j.error=null;save(j);
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
- return {enqueue,tick,busy:()=>!!running,
+ const planner=createReadingPlanner(db,{inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
+ return {enqueue,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
   async context(channel){const items=[];for(const r of db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.status')='ready' ORDER BY rowid DESC LIMIT 8").all(channel)){const j=JSON.parse(r.data);if(j.feedback?.useful===false)continue;try{await guard(j);items.push({interest:j.title,readPages:j.pages.length,status:'已阅读，内容尚未核实',feedback:j.feedback?.useful===true?'主人觉得有收获':'尚待反馈'});}catch{}if(items.length===2)break;}return items;},
   state(){return {jobs:db.prepare('SELECT data FROM exploration_jobs ORDER BY rowid DESC LIMIT 50').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,title:j.title,status:j.status,attempts:j.attempts,error:j.error,pages:j.pages.length};}),scope:'公开网页文字；视频理解、登录动态和商品交易未接入'};},
   async inspect(id){const j=get(id);await guard(j);return j;},

@@ -4,9 +4,10 @@ import {isIP} from 'node:net';
 // Public pages only: no browser profile, cookies, login, posting or purchases.
 export function publicIPv4(ip){if(isIP(ip)!==4)return false;const [a,b,c]=ip.split('.').map(Number);return !(a===0||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&(c===0||c===2)||b===88&&c===99)||a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);}
 export function publicURL(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443'||u.href.length>2000||u.hostname==='localhost'||u.hostname.endsWith('.local')||isIP(u.hostname)&&!publicIPv4(u.hostname)||u.hostname.includes(':')||u.hostname.includes('['))throw Error('explore_public_only');u.hash='';return u;}
-export async function readPublicPage(value,{signal,dns=lookup,maxBytes=1024*1024}={}){
+export async function readPublicPage(value,{signal,dns=lookup,maxBytes=1024*1024,allowedOrigins}={}){
  let url=publicURL(value);const combined=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
  for(let redirects=0;redirects<4;redirects++){
+  if(allowedOrigins&&!allowedOrigins.includes(url.origin))throw Error('explore_site_changed');
   combined.throwIfAborted();const addresses=await dns(url.hostname,{family:4,all:true});if(!addresses.length||addresses.some(a=>!publicIPv4(a.address)))throw Error('explore_public_only');
   const response=await new Promise((resolve,reject)=>{
    const req=request(url,{method:'GET',signal:combined,headers:{'User-Agent':'FishRings/0.12 (public-page research)','Accept':'text/html,text/plain,application/json'},lookup:(_host,options,cb)=>cb(null,options.all?addresses:addresses[0].address,4)},res=>{

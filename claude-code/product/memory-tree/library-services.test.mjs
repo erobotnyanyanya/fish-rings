@@ -166,6 +166,41 @@ test('public exploration blocks internal addresses before connecting, resumes pa
  for(const ip of ['127.0.0.1','10.0.0.1','100.64.0.1','172.16.1.1','192.168.0.1','169.254.169.254','::1','198.18.1.1'])assert.equal(publicIPv4(ip),false);assert.equal(publicIPv4('93.184.216.34'),true);for(const u of ['http://example.com','https://user:pass@example.com','https://127.0.0.1','https://[::1]','https://example.com:9999'])assert.throws(()=>publicURL(u));await assert.rejects(readPublicPage('https://example.com',{dns:async()=>[{address:'127.0.0.1',family:4}]}),/public_only/);
  const f=await fixture(t);let calls=0,fail=true,adopted=true;const agency={interestInspect:async()=>({item:{choice:{status:adopted?'adopted':'paused'},title:'天文',sourceIds:[f.a.eventId]}}),binding:async()=>({channel:'owner',revision:1})};const explore=createExploration(f.tree,f.db,{agency,reader:async url=>{calls++;if(url.endsWith('/two')&&fail){fail=false;throw Error('temporary_network');}return {url,title:'合成公开资料',text:'合成页面内容',retrievedAt:new Date().toISOString()};}});const j=await explore.enqueue({channel:'owner',key:'astronomy',urls:['https://example.com/one','https://example.com/two'],operationId:randomUUID()});await explore.tick();assert.equal((await explore.inspect(j.id)).pages.length,1);await explore.retry(j.id);await explore.tick();assert.equal(calls,3);const a=await explore.keep({id:j.id,index:0,confirm:true}),b=await explore.keep({id:j.id,index:0,confirm:true});assert.equal(a.sourceId,b.sourceId);assert.equal((await f.tree.current()).generation,1);adopted=false;await assert.rejects(explore.inspect(j.id),/interest_changed/);await explore.close();
 });
+test('reading suggestions use same-site evidence and feedback, isolate chats and recheck before one-page dispatch',async t=>{
+ const f=await fixture(t),agency={interestInspect:async()=>({item:{choice:{status:'adopted'},title:'SQLite',sourceIds:[f.a.eventId]}}),binding:async c=>({channel:c,hash:c})};
+ const calls=[];
+ const base='https://example.com';
+ const reader=async(url,options)=>{
+  calls.push({url,origins:options.allowedOrigins});
+  const links=url.endsWith('/good')?[{url:base+'/a',title:'SQLite topics'},{url:base+'/b#top',title:'SQLite storage'},
+   {url:base+'/b',title:'SQLite storage'},{url:base+'/bad',title:'SQLiteish'},{url:'https://example.org/other',title:'SQLite outside'}]:
+   url.endsWith('/neutral')?[{url:base+'/0',title:'SQLite docs'}]:[];
+  return {url,title:'索引页',text:'合成公开说明',links};
+ };
+ const x=createExploration(f.tree,f.db,{agency,reader});t.after(()=>x.close());
+ const seed=async suffix=>{const j=await x.enqueue({channel:'mine',key:'db',urls:[base+suffix],operationId:randomUUID()});await x.tick();return j;};
+ const good=await seed('/good');await seed('/neutral');
+ await x.feedback({id:good.id,useful:true});
+ let ideas=await x.suggest('mine');
+ assert.deepEqual(ideas.map(p=>p.url),['/a','/b','/0'].map(p=>base+p));
+ assert.deepEqual(ideas[0].matched,['sqlite']);assert.equal(ideas[0].pageURL,base+'/good');assert.equal(ideas[0].positiveFeedback,true);
+ assert.deepEqual(await x.suggest('other'),[]);assert.equal(calls.length,2);
+ const input={channel:'mine',id:ideas[0].id,confirm:true};
+ await assert.rejects(x.acceptSuggestion({...input,confirm:false}),/explore_invalid/);
+ await assert.rejects(x.acceptSuggestion({...input,channel:'other'}),/explore_plan_changed/);
+ const [a,b]=await Promise.all([x.acceptSuggestion(input),x.acceptSuggestion(input)]);assert.equal(a.id,b.id);
+ await x.tick();assert.equal(calls.length,3);assert.deepEqual(calls[2].origins,[base]);
+ assert.equal((await x.inspect(a.id)).pages.length,1);assert.equal((await x.inspect(a.id)).discover,false);
+ assert.equal((await x.acceptSuggestion(input)).repeated,true);
+ await assert.rejects(x.acceptSuggestion({...input,channel:'other'}),/explore_plan_changed/);
+ assert.equal((await x.suggest('mine')).some(p=>p.url===base+'/a'),false);
+ const follow=await x.acceptSuggestion({...input,id:ideas[1].id});
+ await x.feedback({id:good.id,useful:false});await x.tick();assert.equal(calls.length,3);
+ assert.equal(x.state().jobs.find(j=>j.id===follow.id).status,'failed');
+ assert.deepEqual((await x.suggest('mine')).map(p=>p.url),[base+'/0']);
+ await f.tree.restrict(f.a.eventId);assert.deepEqual(await x.suggest('mine'),[]);
+ let lookups=0;await assert.rejects(readPublicPage('https://example.org/path',{allowedOrigins:[base],dns:()=>{lookups++;throw Error();}}),/explore_site_changed/);assert.equal(lookups,0);
+});
 test('large derived recall index is bounded, rebuilds on publication change, and supports synonym candidates',()=>{
  const db=new Database(':memory:'),nodes=Array.from({length:5000},(_,i)=>({path:'memory/'+i+'.md',title:'记录 '+i,topic:'工作',text:'普通内容 '+i}));nodes[4999].text='海边摄影安排';assert.ok(indexedCandidates(db,'a',{nodes},'去海滩拍照').includes(nodes[4999].path));assert.equal(indexedCandidates(db,'a',{nodes},'普通内容').length,128);nodes[4999].text='山区行程';assert.ok(!indexedCandidates(db,'b',{nodes},'去海滩拍照').includes(nodes[4999].path));db.close();
 });
