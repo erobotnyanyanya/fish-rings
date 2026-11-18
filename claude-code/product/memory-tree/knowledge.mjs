@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {categoryGuide,corroboratedCategory,planGuide,planEvidence,continuedPlanEvidence,planContext,topics as reviewTopics} from './semantic-review.mjs';
 import {normalizeTopic} from './retrieval.mjs';
 import {evidencedLinks} from './visual-links.mjs';
-import {organizationEvidence} from './organization-model.mjs';
+import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n=200)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('knowledge_invalid');return x.trim();};
 const ids=x=>{if(!Array.isArray(x)||!x.length||x.length>20||new Set(x).size!==x.length)throw Error('knowledge_invalid');return x.map(v=>str(v));};
@@ -10,6 +10,8 @@ export function createKnowledge(tree,db){
  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_proposals(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS language_meanings(id TEXT PRIMARY KEY,scope TEXT NOT NULL,term TEXT NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS language_scope ON language_meanings(scope,term);
+ CREATE TABLE IF NOT EXISTS language_corrections(scope TEXT NOT NULL,operation TEXT NOT NULL,signature TEXT NOT NULL,
+  previous TEXT NOT NULL,replacement TEXT NOT NULL,PRIMARY KEY(scope,operation));
  CREATE TABLE IF NOT EXISTS removal_plans(id TEXT PRIMARY KEY,data TEXT NOT NULL);`);
  const put=(table,v)=>db.prepare('INSERT INTO '+table+' VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(v.id,JSON.stringify(v));
  const get=(table,id)=>{const r=db.prepare('SELECT data FROM '+table+' WHERE id=?').get(str(id));if(!r)throw Error('knowledge_missing');return JSON.parse(r.data);};
@@ -140,16 +142,121 @@ export function createKnowledge(tree,db){
  // Audience and persona identity are supplied by the existing trusted channel
  // binding. Text cannot turn a group meaning into a private/owner meaning.
  function scope(channel){const row=db.prepare('SELECT data FROM companion_channels WHERE id=?').get(str(channel));if(!row)throw Error('continuity_missing');const c=JSON.parse(row.data);return JSON.stringify({audience:c.audience,identityKey:c.identityKey});}
- async function learn({channel,term,meaning,sourceIds,basis,confirm}){
-  if(confirm!==true)throw Error('knowledge_confirmation');ids(sourceIds);await sourceCheck(sourceIds);const originals=await Promise.all(sourceIds.map(id=>tree.original(id))),evidence=organizationEvidence(originals),proof=quotes(basis,evidence);
-  const item={id:randomUUID(),channel,term:str(term,40),meaning:str(meaning,300),sourceIds,proof,status:'active',revision:1,confirmedAt:new Date().toISOString()};db.prepare('INSERT INTO language_meanings VALUES(?,?,?,?)').run(item.id,scope(channel),item.term,JSON.stringify(item));return item;
+ function word(id,audience){
+  const row=db.prepare('SELECT data FROM language_meanings WHERE id=? AND scope=?').get(str(id),audience);
+  if(!row)throw Error('knowledge_missing');
+  return JSON.parse(row.data);
+ }
+ function insertWord(item,audience){
+  db.prepare('INSERT INTO language_meanings VALUES(?,?,?,?)').run(item.id,audience,item.term,JSON.stringify(item));
+ }
+ async function checkedWord(channel,term,meaning,sourceIds,basis){
+  ids(sourceIds);
+  const originals=await Promise.all(sourceIds.map(id=>tree.original(id)));
+  if(originals.some(o=>o.corrected))throw Error('source_unavailable');
+  const evidence=originals.length===1&&Array.isArray(basis)&&basis.some(b=>typeof b?.ref==='string'&&b.ref.includes('@'))
+   ?{units:organizationPages(originals[0]).flatMap(p=>p.units)}:organizationEvidence(originals);
+  const proof=quotes(basis,evidence);
+  return {id:randomUUID(),channel,term:str(term,40),meaning:str(meaning,300),sourceIds,proof,
+   status:'active',revision:1,confirmedAt:new Date().toISOString()};
+ }
+ async function learn({channel,term,meaning,sourceIds,basis,confirm},recordDecision){
+  if(confirm!==true)throw Error('knowledge_confirmation');
+  const audience=scope(channel),head=await tree.head();
+  const item=await checkedWord(channel,term,meaning,sourceIds,basis);
+  if(scope(channel)!==audience||await tree.head()!==head)throw Error('knowledge_stale');
+  return db.transaction(()=>{
+   if(recordDecision)recordDecision(item.id);
+   insertWord(item,audience);return item;
+  })();
+ }
+ async function correctWord({channel,id,meaning,expectedRevision,operationId,sourceIds,basis,confirm}){
+  if(confirm!==true)throw Error('knowledge_confirmation');
+  if(!Number.isSafeInteger(expectedRevision)||(basis===undefined)!==(sourceIds===undefined))throw Error('knowledge_invalid');
+  const audience=scope(channel),operation=str(operationId,100),head=await tree.head();
+  const prior=word(id,audience);
+  await sourceCheck(prior.sourceIds);
+  const item=await checkedWord(channel,prior.term,meaning,sourceIds??prior.sourceIds,basis??prior.proof);
+  const signature=hash([id,expectedRevision,item.meaning,item.sourceIds,item.proof]);
+  if(scope(channel)!==audience||await tree.head()!==head)throw Error('knowledge_stale');
+  return db.transaction(()=>{
+   const receipt=db.prepare('SELECT * FROM language_corrections WHERE scope=? AND operation=?').get(audience,operation);
+   if(receipt){
+    if(receipt.signature!==signature)throw Error('knowledge_operation_conflict');
+    return {id:receipt.replacement,previous:receipt.previous,repeated:true};
+   }
+   const old=word(id,audience);
+   if(old.status!=='active'||old.revision!==expectedRevision)throw Error('knowledge_stale');
+   if(old.meaning===item.meaning&&hash(old.proof)===hash(item.proof))throw Error('language_no_change');
+   old.status='superseded';old.revision++;old.replacementId=item.id;
+   item.previousId=old.id;
+   db.prepare('UPDATE language_meanings SET data=? WHERE id=?').run(JSON.stringify(old),old.id);
+   insertWord(item,audience);
+   db.prepare('INSERT INTO language_corrections VALUES(?,?,?,?,?)').run(audience,operation,signature,old.id,item.id);
+   return {id:item.id,previous:old.id,repeated:false};
+  })();
+ }
+ async function wordHistory({channel,id}){
+  const audience=scope(channel),head=await tree.head(),versions=[];
+  let cursor=id;
+  while(cursor&&versions.length<25){
+   const m=word(cursor,audience);
+   try{await sourceCheck(m.sourceIds);}catch(e){if(!versions.length)throw e;cursor=null;break;}
+   versions.push({term:m.term,meaning:m.meaning,proof:m.proof,confirmedAt:m.confirmedAt,status:m.status});
+   cursor=m.previousId??null;
+  }
+  if(cursor){
+   try{await sourceCheck(word(cursor,audience).sourceIds);}catch(e){if(e.message==='source_unavailable')cursor=null;else throw e;}
+  }
+  if(scope(channel)!==audience||await tree.head()!==head)throw Error('knowledge_stale');
+  return {versions,nextId:cursor};
+ }
+ const canonical=value=>value.normalize('NFKC').toLowerCase();
+ function mentions(query,term){
+  let from=0;
+  while(from<query.length){
+   const pos=query.indexOf(term,from);if(pos===-1)return false;
+   const end=pos+term.length;
+   const attached=(a,b)=>/[a-z0-9_]/.test(a??' ')&&/[a-z0-9_]/.test(b??' ');
+   if(!attached(query[pos-1],term[0])&&!attached(term.at(-1),query[end]))return true;
+   from=pos+1;
+  }
+  return false;
  }
  async function language(channel,query=''){
-  const result=[];for(const r of db.prepare('SELECT data FROM language_meanings WHERE scope=? ORDER BY rowid DESC LIMIT 200').all(scope(channel))){const m=JSON.parse(r.data);if(m.status!=='active'||(query&&!query.normalize('NFKC').toLowerCase().includes(m.term.normalize('NFKC').toLowerCase())))continue;try{await sourceCheck(m.sourceIds);result.push(m);}catch{}}
-  return result;
+  const audience=scope(channel),needle=canonical(query),result=[];
+  let before=Number.MAX_SAFE_INTEGER;
+  const page=db.prepare("SELECT rowid,data FROM language_meanings WHERE scope=? AND rowid<? AND json_extract(data,'$.status')='active' ORDER BY rowid DESC LIMIT 100");
+  while(true){
+   const rows=page.all(audience,before);
+   for(const row of rows){
+    const m=JSON.parse(row.data);
+    if(needle&&!mentions(needle,canonical(m.term)))continue;
+    try{
+     await sourceCheck(m.sourceIds);
+     if(m.previousId){
+      const previous=m.previousId;delete m.previousId;
+      if(!needle){try{await sourceCheck(word(previous,audience).sourceIds);m.hasHistory=true;}catch(e){if(e.message!=='source_unavailable')throw e;}}
+     }
+     result.push(m);
+    }catch(e){if(e.message!=='source_unavailable')throw e;}
+    if(!needle&&result.length===200)return result;
+   }
+   if(rows.length<100)return result;
+   before=rows.at(-1).rowid;
+  }
  }
- async function languageContext(channel,query){if(!channel)return [];const all=await language(channel,query),terms=new Map();for(const m of all){if(!terms.has(m.term))terms.set(m.term,[]);terms.get(m.term).push(m.meaning);}return [...terms].slice(0,4).map(([term,meanings])=>({term,meanings:[...new Set(meanings)].slice(0,3),ambiguous:new Set(meanings).size>1}));}
- function retire({id,channel,expectedRevision,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const r=db.prepare('SELECT data FROM language_meanings WHERE id=? AND scope=?').get(id,scope(channel));if(!r)throw Error('knowledge_missing');const m=JSON.parse(r.data);if(m.revision!==expectedRevision)throw Error('knowledge_stale');m.status='retired';m.revision++;db.prepare('UPDATE language_meanings SET data=? WHERE id=?').run(JSON.stringify(m),id);return m;}
+ async function languageContext(channel,query){
+  if(!channel||!query?.trim())return [];
+  const all=await language(channel,query),terms=new Map();
+  for(const m of all){
+   const key=canonical(m.term);
+   if(!terms.has(key))terms.set(key,{term:m.term,meanings:new Set()});
+   terms.get(key).meanings.add(m.meaning);
+  }
+  return [...terms.values()].slice(0,4).map(({term,meanings})=>({term,meanings:[...meanings].slice(0,3),ambiguous:meanings.size>1}));
+ }
+ function retire({id,channel,expectedRevision,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const r=db.prepare('SELECT data FROM language_meanings WHERE id=? AND scope=?').get(id,scope(channel));if(!r)throw Error('knowledge_missing');const m=JSON.parse(r.data);if(m.status!=='active'||m.revision!==expectedRevision)throw Error('knowledge_stale');m.status='retired';m.revision++;db.prepare('UPDATE language_meanings SET data=? WHERE id=?').run(JSON.stringify(m),id);return m;}
  async function removalPreview({paths,topic,sourceIds,mode='memory'}){
   if(!['memory','source'].includes(mode)||(!paths&&!sourceIds&&!topic))throw Error('knowledge_invalid');
   if(paths)ids(paths);if(sourceIds)ids(sourceIds);if(topic)topic=normalizeTopic(topic);
@@ -189,7 +296,7 @@ export function createKnowledge(tree,db){
   p.status='done';put('removal_plans',p);return p;
  }
  function languageRevision(channel){return hash([scope(channel),db.prepare('SELECT id,data FROM language_meanings WHERE scope=? ORDER BY id').all(scope(channel))]);}
- return {request,stage,apply,rebase,conflict,learn,language,languageContext,languageRevision,retire,removalPreview,remove,
+ return {request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,languageContext,languageRevision,retire,removalPreview,remove,
   async inspect(id){const p=get('knowledge_proposals',id);await sourceCheck(p.sourceIds);return {...p,stale:hash(await base())!==hash({snapshotId:p.snapshotId,controlHead:p.controlHead})};},
   async catalog(){const result=[];for(const r of db.prepare('SELECT data FROM knowledge_proposals ORDER BY rowid DESC LIMIT 30').all()){const p=JSON.parse(r.data);result.push({id:p.id,status:p.status,count:p.paths.length});}return result;}
  };

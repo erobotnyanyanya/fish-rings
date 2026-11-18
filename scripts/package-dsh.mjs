@@ -28,6 +28,6 @@ writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag
 copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
 for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest={label:'DSH-FISH-RINGS-P0-31',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+const manifest={label:'DSH-FISH-RINGS-P0-32',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
 writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(output);

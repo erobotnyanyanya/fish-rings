@@ -1,5 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+import {createCompanionState} from '../companion-state/index.mjs';
+import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {createLanguageDiscovery} from './language-discovery.mjs';
 import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
 test('background work yields to chat, resumes the next worker and survives a failed sibling',async()=>{
  let idle=true,release,started;
@@ -15,6 +18,70 @@ test('background work yields to chat, resumes the next worker and survives a fai
  cycle.stop();idle=true;await cycle.tick();assert.equal(cycle.busy(),false);assert.equal(order.length,3);
 });
 async function fixture(t){const dataHome=mkdtempSync(join(RUNS,'library-services-')),root=join(dataHome,'owner'),tree=await MemoryTree.create(root,{dataHome}),db=new Database(join(root,'workbench.sqlite'));t.after(async()=>{db.close();await tree.close();});const a=await tree.appendOriginal('周日去海边拍照，带三脚架。'),b=await tree.appendOriginal('周日去海边观察潮汐，与拍照是两件事。');const nodes=[{path:'memories/photo.md',title:'海边摄影',text:'周日去海边拍照，带三脚架。',topic:'待分类',sourceIds:[a.eventId]},{path:'memories/tide.md',title:'潮汐观察',text:'周日去海边观察潮汐，与拍照是两件事。',topic:'待分类',sourceIds:[b.eventId]}];const d=await tree.draft(nodes,null),r=await tree.review(d.candidateId);await tree.publish(r.reviewId,0);return {tree,db,dataHome,root,a,b,nodes,knowledge:createKnowledge(tree,db)};}
+test('a confirmed word correction replaces one meaning atomically and preserves only readable history',async t=>{
+ const f=await fixture(t),k=f.knowledge,c=createContinuity(f.db);
+ for(const id of ['owner','group'])c.register({channel:id,audience:{kind:id==='owner'?'private':'group',key:id},identityKey:'whale'});
+ const original={channel:'owner',term:'AI',sourceIds:[f.a.eventId],basis:[{ref:'S1-0',quote:'海边拍照'}],confirm:true};
+ const old=await k.learn({...original,meaning:'拍照'}),other=await k.learn({...original,term:'ＡＩ',meaning:'拍早潮'});
+ const change={channel:'owner',id:old.id,operationId:randomUUID(),expectedRevision:1,meaning:'观察潮汐',sourceIds:[f.b.eventId],basis:[{ref:'S1-0',quote:'观察潮汐'}],confirm:true};
+ assert.deepEqual(await k.languageContext('owner','train ride'),[]);
+ assert.deepEqual(await k.languageContext('owner',''),[]);
+ await assert.rejects(k.correctWord({...change,basis:[{ref:'S1-0',quote:'不在原话'}]}),/knowledge_evidence/);
+ assert.deepEqual((await k.languageContext('owner','今天Ai吗'))[0].meanings.sort(),['拍早潮','拍照'].sort());
+ await assert.rejects(k.correctWord({...change,channel:'group'}),/knowledge_missing/);
+ // Simulate an interruption between retiring the old meaning and inserting its replacement.
+ f.db.exec("CREATE TEMP TRIGGER test_correction BEFORE INSERT ON language_meanings BEGIN SELECT RAISE(ABORT,'test_interruption'); END");
+ await assert.rejects(k.correctWord(change),/test_interruption/);
+ f.db.exec('DROP TRIGGER test_correction');
+ assert.equal((await k.language('owner')).find(x=>x.id===old.id).status,'active');
+ const revised=await k.correctWord(change);assert.equal((await k.correctWord(change)).id,revised.id);
+ await assert.rejects(k.correctWord({...change,meaning:'无关'}),/knowledge_operation_conflict/);
+ await assert.rejects(k.correctWord({...change,operationId:randomUUID()}),/knowledge_stale/);
+ const seed=f.db.prepare('SELECT scope,data FROM language_meanings WHERE id=?').get(other.id);
+ const filler=f.db.prepare('INSERT INTO language_meanings VALUES(?,?,?,?)');
+ f.db.transaction(()=>{for(let n=0;n<205;n++){const id='filler-'+n,term='资料词'+n;filler.run(id,seed.scope,term,JSON.stringify({...JSON.parse(seed.data),id,term}));}})();
+ const active=await k.languageContext('owner','ＡＩ');assert.equal(active.length,1);
+ assert.deepEqual(active[0].meanings.sort(),['观察潮汐','拍早潮'].sort());assert.equal(active[0].ambiguous,true);
+ const past=await k.wordHistory({id:revised.id,channel:'owner'});
+ assert.deepEqual(past.versions.map(x=>x.meaning),['观察潮汐','拍照']);assert.equal(past.nextId,null);
+ await f.tree.restrict(f.a.eventId);
+ assert.deepEqual((await k.wordHistory({id:revised.id,channel:'owner'})).versions.map(x=>x.meaning),['观察潮汐']);
+ assert.deepEqual((await k.language('owner','AI')).map(x=>[x.id,x.hasHistory,x.previousId]),[[revised.id,undefined,undefined]]);
+ assert.notEqual(revised.id,other.id);
+});
+test('only future explicit human definitions in the watched conversation become candidates; acceptance is scoped and replayable',async t=>{
+ const f=await fixture(t),agency=createCompanionState({db:f.db,sources:f.tree}),flow=createPostTurn({db:f.db,sources:f.tree,agency});
+ const discover=createLanguageDiscovery(f.tree,f.db,{knowledge:f.knowledge,binding:id=>agency.binding(id)});
+ t.after(async()=>{await flow.close();await agency.close();});
+ for(const [id,kind] of [['owner','private'],['club','group']])await agency.registerChannel({channel:id,audience:{kind,key:id},identityKey:'whale'});
+ async function observe(channel,user,assistant='「助手词」是指助手自己的转述。'){
+  const job=await flow.submit({channel,turnKey:randomUUID(),bindingHash:(await agency.binding(channel)).hash,
+   input:{dialogue:[{role:'user',text:user},{role:'assistant',text:assistant}],assistantKind:'recorder_ack'}});
+  const observed=await flow.wait(job.id);assert.ok(['completed','no_change'].includes(observed.status),observed.error);
+ }
+ await observe('owner','「从前」是指开启前的词。');
+ await discover.configure({channel:'owner',enabled:true});
+ await observe('owner','我说的「收网」是指把照片收齐。\n“退潮”是指停拍吗？\n“晒图”可能是指发照片。');
+ await observe('club','「收网」是指把群作业收齐。');
+ await f.tree.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:'owner',turnKey:'invented',dialogue:[{role:'user',text:'「假词」是指文件自称聊天。'}]}));
+ await discover.tick();await discover.tick();
+ const suggestions=(await discover.list('owner')).suggestions;
+ assert.deepEqual(suggestions.map(x=>x.term),['收网']);assert.deepEqual((await discover.list('club')).suggestions,[]);
+ assert.deepEqual(await f.knowledge.languageContext('owner','要收网了吗'),[]);
+ const item=suggestions[0],decision={channel:'owner',id:item.id,choice:'accept',confirm:true};
+ await assert.rejects(discover.decide({...decision,channel:'club'}),/knowledge_missing/);
+ f.db.exec("CREATE TEMP TRIGGER test_word_insert BEFORE INSERT ON language_meanings BEGIN SELECT RAISE(ABORT,'test_rollback'); END");
+ await assert.rejects(discover.decide(decision),/test_rollback/);
+ f.db.exec('DROP TRIGGER test_word_insert');
+ assert.equal((await discover.list('owner')).suggestions.length,1);
+ assert.deepEqual(await f.knowledge.languageContext('owner','收网'),[]);
+ await discover.decide(decision);assert.equal((await discover.decide(decision)).repeated,true);
+ assert.deepEqual((await f.knowledge.languageContext('owner','要收网了吗'))[0].meanings,['把照片收齐']);
+ assert.deepEqual(await f.knowledge.languageContext('club','收网'),[]);
+ await discover.configure({channel:'owner',enabled:false});await observe('owner','「猫窝」是指摄影棚。');
+ await discover.configure({channel:'owner',enabled:true});await discover.tick();assert.deepEqual((await discover.list('owner')).suggestions,[]);
+ await f.tree.restrict(item.sourceId);assert.deepEqual(await f.knowledge.languageContext('owner','收网'),[]);
+});
 test('semantic proposals require evidence from both endpoints and explicit publication; historical removal remains readable',async t=>{
  const f=await fixture(t),k=f.knowledge,p=await k.request({paths:f.nodes.map(n=>n.path)}),units=p.evidence.units;
  const output={version:1,categories:[{path:f.nodes[0].path,topic:'兴趣/摄影',basis:[{ref:units[0].ref,quote:units[0].text}]}],relations:[{from:f.nodes[0].path,to:f.nodes[1].path,kind:'same_topic',reason:'同为海边活动，但不合并成同一件事',basis:[{ref:units[0].ref,quote:units[0].text}]}],questions:[]};

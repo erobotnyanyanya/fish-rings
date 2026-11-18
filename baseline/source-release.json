@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-31-2026-11-19",
-  "previousCommit": "894db49afdcb38870aaeb562b155e8e56e169bd7",
+  "exportId": "FISH-RINGS-P0-32-2026-11-19",
+  "previousCommit": "9f6db3698a604490e7774b72353ab14c7e291784",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "b345dcbb595c50d3fb79eee81b60a1f7ca67cf7d5d2d6dc0581b3895185232fb",
+  "previousManifestSha256": "7e86246b91600e3a3398d5f1d64f0347b8a2cb3100e58728c1908230ceeceaa5",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "9809f61ba826c778ab1fc4aa09cb187e58aa8beed9cc44252c4d299e5e307a43"
+      "sha256": "a231aa16ea397bb918b67826f6d4582071509205fc702ff583df3b3e1f23b04c"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -184,6 +184,10 @@
       "sha256": "b345dcbb595c50d3fb79eee81b60a1f7ca67cf7d5d2d6dc0581b3895185232fb"
     },
     {
+      "path": "baseline/source-release-P0-31.json",
+      "sha256": "7e86246b91600e3a3398d5f1d64f0347b8a2cb3100e58728c1908230ceeceaa5"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -257,7 +261,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
-      "sha256": "f01739986d602e7edbfa076920d7310b4f4015c5789e9b46bfc2f99cc538d354"
+      "sha256": "3dd7fca240c4efd6aa6aa8a810281fcd1d24b700982357e560d6f9e6be3e4632"
     },
     {
       "path": "claude-code/product/memory-tree/boundary-demo.mjs",
@@ -373,7 +377,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "a09162331b09f39554db6d079c02d31f00eef11aa0f02a7b7c4f30cfaf6148f1"
+      "sha256": "37c0e047ee73aeadaa77d27691c56bd5f811e3dbfae1a9c0a299d236435acd8f"
+    },
+    {
+      "path": "claude-code/product/memory-tree/language-discovery.mjs",
+      "sha256": "7e83779112fa1f20eb7848250ea95075d12e35800eb9083662d0ef2e1fca2c91"
     },
     {
       "path": "claude-code/product/memory-tree/large-library.test.mjs",
@@ -385,15 +393,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "42890814a4880d0c239caa378852313402cee8e39a843c8e276eed327c5e9298"
+      "sha256": "60b1b155efd0a4032ce5b5b539b081c190f3999c5a92233f2b63c1e53b33ed44"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "64fc8f76f21730e6bcf9cb3fce3de3c3e3d63aa9809f932bcd0177eb7858ab51"
+      "sha256": "addcccdf8658cd4451bcc2c07e013323f1479b319712655f190671c9b6c73730"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "5b04cd20305a40adfeb954cdb0aa974a47f7bdc947109737e3ca3c5a90b67991"
+      "sha256": "87cc9f0866989b58c49f0fd9bf16eff5c0ec637ba210a08f106aa703a00a6754"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -541,7 +549,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "ef691000f302fef13325b5437ea6272a0f633e3ff14b021b0c09e6632221b8b1"
+      "sha256": "9a213dd6285dba46f340f23c6975a756f56ba2a6b78659926f11aa28fa0e2cf1"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -969,7 +977,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "8e8a01ac9f65c8dbd761b0f11b44d9dff0db4254e7746f4fe8190bc101295fe2"
+      "sha256": "cd7db987cff3c647a06a146ff94293b27cd9df73472ce4f90c62fb6397ae4ce3"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1108,6 +1116,10 @@
       "sha256": "f94c328006a28d2042a62a9072d4fcb7130ce20c76a95205284cddb55499a20c"
     },
     {
+      "path": "docs/P0-32-VOCABULARY.md",
+      "sha256": "8b1e0527082d3d9148b49f159620ba32f4bda426341f0beb6a9a92df459ff9e1"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1121,7 +1133,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "7270b7e210d43c67b4a738f243ac96ec3264a09d14ef8067c7af0df10b8c3c93"
+      "sha256": "8f70051dba019b0638d2d813c76800a3e5b38ca98cbe505478d6a79fe64c4c93"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1189,7 +1201,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "5421ff362665f95494873c518fefb32cbffd830b26e4c65db3ec34bc87548e34"
+      "sha256": "161d84f51b830f22f0ef00ac4be5ec40c0996b24a7639c9ddf6d6fb52c87cd0f"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1305,7 +1317,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "18ccfd9587d7b0b80456f9f8bef9a5d7094525923c2d44182469652a8884be6a"
+      "sha256": "d25985a955c5828a5c7d4cfb925a1d2699f35349c5a224224dba545ce6b2ee8a"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1313,7 +1325,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "ae9e1b771770fd3ac5ed010e8c4c56e382ecb4bb492b362608a55b69988c56cd"
+      "sha256": "bb49ed82d95fa31bc5f9549da982a2d743e758f8a99aded9165fc576e8af498f"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1325,7 +1337,11 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "5db30cb95be24ee9de24f4ec35c859a36ab38ee864e8b7864f66e1cb904e871a"
+      "sha256": "f3f07d62e39dd823b0dff4142a69071b9d89c1a483f59623afa8fdce85d70f6d"
+    },
+    {
+      "path": "scripts/verify-observed-words.mjs",
+      "sha256": "d855aaa2c9f8919d153004d9a341f7c7a483546040e95c0f7a510cf1f00e7e86"
     },
     {
       "path": "scripts/verify-restored-chat.mjs",
@@ -1337,13 +1353,13 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.20.0",
-    "packageFiles": 92,
-    "packageSha256": "ff278a7e9b4c5cd997f4d405ec6d42ea0aee7e9f24ace456d3af5c0da58a3089",
-    "product": 177,
+    "packageVersion": "0.21.0",
+    "packageFiles": 93,
+    "packageSha256": "65261e7a63d3ae212282febcd6d7fc749a0ea80405ee0620b28238811e0334db",
+    "product": 179,
     "dsh": 27,
-    "recorder": "在指定副本中组合长资料，完整分段并逐字核实原话，重开候选复用已收回的结果。",
-    "browser": "ENGCORE 的 DSH 中从任务分段打开当前版本候选。",
+    "recorder": "DSH 普通聊天从实际输入核对新词发现、未确认过滤、纠正后只带新义及修改记录。",
+    "browser": "ENGCORE 页面打开已确认释义，修改指定义项、回看两次旧解释、切换本地观察开关。",
     "qq": "not_run",
     "provider": "not_run"
   },

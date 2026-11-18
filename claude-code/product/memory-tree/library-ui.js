@@ -44,7 +44,59 @@ function proposalEvidence(basis,units){
  return details;
 }
 async function proposal(id){const p=await api('library/proposal',{id}),out=$('proposalDetail');out.replaceChildren(el('h3','分类和关联预览'));if(!p.proposal){out.append(el('p','模型结果尚未返回。'));return;}if(p.proposal.newTopics?.length)out.append(el('p','准备新增主题：'+p.proposal.newTopics.join('、')+'。请核对是否应沿用已有主题。'));for(const c of p.proposal.categories)out.append(el('p',(p.nodes.find(n=>n.path===c.path)?.title??c.path)+' → '+c.topic),proposalEvidence(c.basis,p.evidence.units));for(const r of p.proposal.relations)out.append(el('p',(p.nodes.find(n=>n.path===r.from)?.title??r.from)+' ↔ '+(p.nodes.find(n=>n.path===r.to)?.title??r.to)),el('p',r.reason),proposalEvidence(r.basis,p.evidence.units));for(const q of p.proposal.questions)out.append(el('p','待确认：'+q));if(p.status==='preview'&&p.stale)out.append(button('对照建议所用版本和现在的正文',async()=>{const v=await api('library/conflict-detail',{id});if(!v.changes.length)out.append(el('p','这批记忆及其同源条目没有改动。'));for(const n of v.changes){const d=el('details');d.append(el('summary',(n.sharedSource?'引用了同一份原话 · ':'')+n.path),el('p',n.before?.topic??'当时没有这条记忆'),el('blockquote',n.before?.text??''),el('p',n.after?.topic??'已移出或不可读'),el('blockquote',n.after?.text??''));out.append(d);}}));if(p.status==='preview'&&p.stale)out.append(el('p','记忆已有新版本。先核对所选内容是否仍一致，再确认应用。'),button('重新核对当前版本',async()=>{const fresh=await api('library/rebase',{id});await refresh();await proposal(fresh.id);}));if(p.status==='preview'&&!p.stale)out.append(button('确认应用这些分类和关联',async()=>{await api('library/apply',{id,previewHash:p.previewHash,confirm:true});await refresh();await catalog(true);out.replaceChildren(el('p','已发布为新的记忆版本。旧版本保留。'));}));}
-async function showLanguage(){const words=await api('library/language',{channel:$('channel').value});$('meanings').replaceChildren();for(const m of words){const row=el('div');row.className='file-row';row.append(el('h3',m.term),el('p',m.meaning),el('blockquote',m.proof.map(p=>p.quote).join('\n')),button('停用这个解释',async()=>{await api('library/retire',{id:m.id,channel:$('channel').value,expectedRevision:m.revision,confirm:true});await showLanguage();}));$('meanings').append(row);}if(!words.length)$('meanings').append(el('p','这个范围还没有已确认的用词。'));}
+async function showWordSuggestions(channel,before){
+ const data=await api('library/word-suggestions',{channel,before});
+ if($('channel').value!==channel)return;
+ const box=$('wordDiscovery');
+ if(before===undefined){
+  box.replaceChildren(el('h3','聊天里新解释的词'),el('p','开启后，只留意这段聊天里人明确解释的说法，例如“收网”是指把照片收齐。核对后才会用于聊天。'));
+  box.append(button(data.enabled?'停止留意这段聊天':'从现在起留意这段聊天',async()=>{
+   await api('library/watch-words',{channel,enabled:!data.enabled});await showWordSuggestions(channel);
+  }));
+ }
+ for(const item of data.suggestions){
+  const row=el('div');row.className='file-row';row.append(el('h3',item.term),el('p',item.meaning),el('blockquote',item.quote));
+  for(const [choice,label] of [['accept','确认这个解释'],['dismiss','略过']])row.append(button(label,async()=>{
+   await api('library/decide-word',{channel,id:item.id,choice,confirm:true});await showLanguage();
+  }));
+  box.append(row);
+ }
+ if(data.nextBefore){const more=button('再看较早的候选',async()=>{await showWordSuggestions(channel,data.nextBefore);more.remove();});box.append(more);}
+}
+async function showLanguage(){
+ const channel=$('channel').value,words=await api('library/language',{channel});
+ if($('channel').value!==channel)return;
+ $('meanings').replaceChildren();
+ for(const m of words){
+  const row=el('div');row.className='file-row';
+  const edit=el('details'),label=el('label','改成什么解释'),meaning=el('textarea');
+  meaning.value=m.meaning;meaning.maxLength=300;label.append(meaning);
+  const note=el('label','使用左侧刚选的原话和引用'),different=el('input');different.type='checkbox';note.prepend(different);
+  let key=crypto.randomUUID();function changed(){key=crypto.randomUUID();}
+  meaning.oninput=changed;different.onchange=changed;
+  edit.append(el('summary','纠正这个解释'),label,note,button('确认替换这一个解释',async()=>{
+   const payload={channel,id:m.id,meaning:meaning.value,expectedRevision:m.revision,operationId:key,confirm:true};
+   if(different.checked){
+    if(!$('languageSource').value)throw Error('请先从左侧选择支持新解释的原话。');
+    const [id,ref]=JSON.parse($('languageSource').value);payload.sourceIds=[id];payload.basis=[{ref,quote:$('quote').value}];
+   }
+   await api('library/correct-word',payload);await showLanguage();
+  }));
+  row.append(el('h3',m.term),el('p',m.meaning),el('blockquote',m.proof.map(p=>p.quote).join('\n')),edit);
+  if(m.hasHistory){
+   const past=el('div');let next=m.id;
+   const older=button('查看解释的修改记录',async()=>{
+    const page=await api('library/word-history',{channel,id:next});
+    for(const v of page.versions){past.append(el('p',v.confirmedAt.slice(0,10)+' · '+v.meaning),el('blockquote',v.proof.map(p=>p.quote).join('\n')));}
+    next=page.nextId;if(next)older.textContent='继续看更早的解释';else older.remove();
+   });row.append(older,past);
+  }
+  row.append(button('停用这个解释',async()=>{await api('library/retire',{id:m.id,channel,expectedRevision:m.revision,confirm:true});await showLanguage();}));
+  $('meanings').append(row);
+ }
+ if(!words.length)$('meanings').append(el('p','这个范围还没有已确认的用词。'));
+ await showWordSuggestions(channel);
+}
 async function locations(){
  const s=await api('library/locations');$('libraryLocations').hidden=false;const choices=$('switchChoices');choices.replaceChildren();
  for(const v of s.libraries){const label=v.id==='original'?'原库':'恢复副本 · '+new Date(v.created).toLocaleString()+' · '+v.id.slice(-4);
@@ -79,7 +131,7 @@ $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[..
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
-$('channel').onchange=()=>{$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+$('channel').onchange=()=>{$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
 $('loadLanguage').onclick=()=>act(showLanguage);$('languageSource').onchange=()=>{$('quote').value=(()=>{if(!$('languageSource').value)return '';const [id,ref]=JSON.parse($('languageSource').value);return originals.get(id)?.evidence.find(u=>u.ref===ref)?.text.slice(0,1000)??'';})();};
 $('learnWord').onclick=()=>act(async()=>{if(!$('languageSource').value)throw Error('请先选择一段原话。');const [source,ref]=JSON.parse($('languageSource').value);await api('library/learn',{channel:$('channel').value,term:$('term').value,meaning:$('meaning').value,sourceIds:[source],basis:[{ref,quote:$('quote').value}],confirm:true});await showLanguage();});
 $('suggestWords').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'vocabulary',sourceIds:[...selectedSources],channel:$('channel').value,effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
