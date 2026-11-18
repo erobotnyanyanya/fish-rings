@@ -39,7 +39,25 @@ function appendJobs(page){
   $('jobs').append(more);
  }
 }
-async function inspectJob(id){const j=await api('library/job',{id}),out=$('jobDetail');out.replaceChildren(el('p','状态：'+(labels[j.status]??j.status)));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}if(j.section&&j.result?.maintenanceId)out.append(button('在当前版本核对第 '+(j.section.index+1)+' 段',async()=>{const reviewed=await api('library/section-preview',{id});out.append(link('打开这段的候选和原话','/manage#job='+reviewed.result.maintenanceId));}));
+function receiptRows(j,out){
+ if(!j.callReceipts?.length)return;
+ out.append(el('h3','模型调用记录'));
+ for(const a of j.callReceipts){
+  const item=el('div');item.className='file-row';
+  const state=a.state==='dispatched'?'交付结果尚不清楚':a.dispatched===false?'模型未收到':a.success?'已收到回答':'调用返回了错误';
+  item.append(el('p',new Date(a.startedAt).toLocaleString()+' · '+a.effort+' · '+(a.model??'未登记模型')+' · '+state));
+  const use=a.usage;
+  item.append(el('p',use?'输入 '+(use.inputTokens??'未知')+'，输出 '+(use.outputTokens??'未知')+' tokens。':'没有收到用量数字。'));
+  if(a.recovered)item.append(el('p','这份回答是从 DSH 取回的。'));
+  if(a.id===j.callId&&a.state==='dispatched'&&['failed','interrupted'].includes(j.status)){
+   if(a.lastCheck)item.append(el('p',a.lastCheck.state==='pending'?'上次查询时 DSH 仍在处理。':'上次查询时 DSH 没有可以取回的回答。是否计费仍未知。'));
+   item.append(button('只查询上次回执',async()=>{await api('library/recover-receipt',{id:j.id});await refresh();await inspectJob(j.id);}));
+   if(j.attempts<3)item.append(button('重新发送一次（可能再次计费）',async()=>{await api('library/retry',{id:j.id,replaceUnknownCall:a.id});await refresh();await inspectJob(j.id);}));
+  }
+  out.append(item);
+ }
+}
+async function inspectJob(id){const j=await api('library/job',{id}),out=$('jobDetail');out.replaceChildren(el('p','状态：'+(labels[j.status]??j.status)));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}receiptRows(j,out);if(j.section&&j.result?.maintenanceId)out.append(button('在当前版本核对第 '+(j.section.index+1)+' 段',async()=>{const reviewed=await api('library/section-preview',{id});out.append(link('打开这段的候选和原话','/manage#job='+reviewed.result.maintenanceId));}));
  else if(j.result?.maintenanceId)out.append(link('核对整理候选并发布','/manage#job='+j.result.maintenanceId));if(j.result?.proposalId)out.append(button('核对分类和关联',()=>proposal(j.result.proposalId)));
  if(j.kind==='organize'&&Number.isInteger(j.result?.candidates))out.append(el('p','共 '+j.result.candidates+' 条整理候选。'));
  for(const c of j.kind==='vocabulary'?(j.result?.candidates??[]):[]){const part=el('div');part.className='file-row';part.append(el('h3',c.term),el('p',c.meaning),el('blockquote',c.basis.map(b=>b.quote).join('\n')),button('确认这个用法',async()=>{await api('library/learn',{channel:j.channel,term:c.term,meaning:c.meaning,sourceIds:j.sourceIds,basis:c.basis,confirm:true});await showLanguage();}));out.append(part);}

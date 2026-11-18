@@ -25,7 +25,8 @@ export function createCognitionLink(db,root){
  async choose(b){const routes=(await this.models()).routes;if(!routes.some(r=>r.provider===b.provider&&r.model===b.model))throw Error('link_route_missing');
   if(b.reasoningEffort!==undefined&&(typeof b.reasoningEffort!=='string'||b.reasoningEffort.length>60))throw Error('cognition_invalid');
   const c=get();c.route={provider:b.provider,model:b.model,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};save(c);return state();},
- async callBackground(a,signal){const c=get();if(!c?.route||!['high','max'].includes(a.effort))throw Error('link_route_missing');return request('/call',{attemptId:a.id,...c.route,reasoningEffort:a.effort,maxTokens:2048,messages:a.wire.messages,tools:[]},signal);},
+ lookupBackground:({id,receiptKey})=>request('/receipt',{attemptId:id,receiptKey}),
+ async callBackground(a,signal){const c=get();if(!c?.route||!['high','max'].includes(a.effort))throw Error('link_route_missing');return request('/call',{attemptId:a.id,receiptKey:a.receiptKey,...c.route,reasoningEffort:a.effort,maxTokens:2048,messages:a.wire.messages,tools:[]},signal);},
  async call(a,signal){const c=get();if(!c?.route)throw Error('link_route_missing');
   if(JSON.stringify(c.route)!==JSON.stringify(a.route))throw Error('link_route_changed');
   const cancel=()=>{request('/cancel',{attemptId:a.id}).catch(()=>{});};signal?.addEventListener('abort',cancel,{once:true});

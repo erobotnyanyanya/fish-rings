@@ -5,6 +5,19 @@ import {Context} from '@deepseek-ai/cordis';
 import * as Llm from '@deepseek-ai/dsh-llm';
 import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 
+test('read-only receipt polling distinguishes absent and in-flight work and never calls the model again',async()=>{
+ let count=0,started,finish;const running=new Promise(r=>started=r),gate=new Promise(r=>finish=r);
+ const llm={prepareCall:async config=>({config,async *stream(){count++;started();await gate;yield {type:'text-delta',text:'recorded'};yield {type:'finish',reason:'stop'};}})};
+ const bridge=await startBridge(llm,{port:0,pairCode:'b'.repeat(64),listen:false});
+ const key={attemptId:randomUUID(),receiptKey:'f'.repeat(64)};
+ try{
+  assert.deepEqual(bridge.lookup(key),{state:'unavailable'});
+  const answer=bridge.call({...key,provider:'local',model:'recorder',maxTokens:512,messages:[{role:'user',content:[{type:'text',text:'synthetic'}]}]});
+  await running;assert.deepEqual(bridge.lookup(key),{state:'pending'});finish();await answer;
+  assert.deepEqual(bridge.lookup({...key,receiptKey:'0'.repeat(64)}),{state:'unavailable'});
+  assert.equal(bridge.lookup(key).response.text,'recorded');assert.equal(bridge.lookup(key).state,'received');assert.equal(count,1);
+ }finally{finish();await bridge.close();}
+});
 test('high-output allowance is explicit and bounded; ordinary bridge keeps its smaller default',async()=>{
  let calls=0;const llm={prepareCall:async config=>({config,async *stream(){calls++;yield {type:'text-delta',text:'done'};yield {type:'finish',reason:'stop'};}})},args={port:0,pairCode:'d'.repeat(64),listen:false};
  const normal=await startBridge(llm,args),high=await startBridge(llm,{...args,maxOutputTokens:8192});

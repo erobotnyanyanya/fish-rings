@@ -144,6 +144,30 @@ test('vocabulary remains audience scoped, preserves ambiguity, and source restri
  const args={term:'赶海',meaning:'去海边拍照',sourceIds:[f.a.eventId],basis:[{ref:'S1-0',quote:'海边拍照'}],confirm:true};const m=await f.knowledge.learn({...args,channel:'owner'});assert.equal((await f.knowledge.languageContext('owner2','要不要赶海')).length,1);assert.deepEqual(await f.knowledge.languageContext('g1','赶海'),[]);
  await f.knowledge.learn({...args,channel:'owner',meaning:'观察潮汐',sourceIds:[f.b.eventId],basis:[{ref:'S1-0',quote:'观察潮汐'}]});assert.equal((await f.knowledge.languageContext('owner','赶海'))[0].ambiguous,true);await f.knowledge.retire({id:m.id,channel:'owner',expectedRevision:1,confirm:true});assert.equal((await f.knowledge.languageContext('owner','赶海'))[0].ambiguous,false);await f.tree.restrict(f.b.eventId);assert.deepEqual(await f.knowledge.languageContext('owner','赶海'),[]);
 });
+test('a lost learning reply can be recovered without resending and missing receipts do not imply zero usage',async t=>{
+ const f=await fixture(t),maintenance=createMaintenance(f.tree,f.db),replies=new Map();let calls=0,available=true;
+ const link={state:()=>({route:{model:'recorder'}}),async callBackground({id,receiptKey}){
+  calls++;replies.set(receiptKey,{id,ok:true,text:JSON.stringify({version:1,candidates:[],questions:[]}),dispatched:true,usage:{outputTokens:3}});
+  throw Error('lost_reply');
+ },lookupBackground:async({id,receiptKey})=>available&&replies.get(receiptKey)?.id===id?{state:'received',response:replies.get(receiptKey)}:{state:'unavailable'}};
+ const jobs=createLearningJobs(f.tree,f.db,{maintenance,knowledge:f.knowledge,link});
+ jobs.configure({enabled:true,startHour:0,endHour:24,effort:'max'});
+ const input={sourceIds:[f.a.eventId],effort:'max',operationId:'lost'};
+ const job=await jobs.enqueue(input);await jobs.tick();assert.equal(calls,1);
+ const lost=await jobs.inspect(job.id);assert.equal(lost.callReceipts[0].usage,null);assert.equal(lost.status,'failed');
+ assert.ok(!JSON.stringify(lost).includes('receiptKey'));await assert.rejects(jobs.retry(job.id),/learning_delivery_unknown/);
+ available=false;assert.equal((await jobs.recoverReceipt(job.id)).state,'unavailable');assert.equal(calls,1);
+ await assert.rejects(jobs.retry(job.id,{replaceUnknownCall:'wrong'}),/learning_delivery_unknown/);
+ available=true;await Promise.all([jobs.recoverReceipt(job.id),jobs.recoverReceipt(job.id)]);await jobs.tick();
+ const done=await jobs.inspect(job.id);assert.equal(done.status,'ready');assert.equal(calls,1);
+ assert.equal(done.callReceipts[0].usage.outputTokens,3);assert.ok(done.callReceipts[0].recovered);
+ const other=await jobs.enqueue({...input,operationId:'unresolved'});await jobs.tick();available=false;
+ const unknown=await jobs.inspect(other.id);await jobs.recoverReceipt(other.id);
+ await jobs.retry(other.id,{replaceUnknownCall:unknown.callId});await jobs.tick();assert.equal(calls,3);
+ const ledger=(await jobs.inspect(other.id)).callReceipts;assert.equal(ledger.length,2);assert.equal(ledger[0].usage,null);
+ await f.tree.restrict(f.a.eventId);await assert.rejects(jobs.recoverReceipt(other.id),/source_unavailable|learning_stale/);
+ await jobs.close();
+});
 test('high/max queue persists responses before staging, recovers without repeat spending and never publishes',async t=>{
  const f=await fixture(t),source=await f.tree.appendOriginal('合成经历：本周学会了辨认月球环形山。'),maintenance=createMaintenance(f.tree,f.db);let calls=0,crash=true;
  const link={state:()=>({route:{provider:'recorder',model:'synthetic'}}),async callBackground(a){calls++;assert.equal(a.effort,'max');const r=JSON.parse(a.wire.messages[1].content[0].text);return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'观察月球',topic:'兴趣/天文',text:'本周学会辨认环形山',kind:'report',basis:[{ref:r.units[0].ref,quote:r.units[0].text}]}],questions:[]}),usage:{outputTokens:20}};}};

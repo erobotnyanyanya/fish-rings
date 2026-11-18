@@ -21,7 +21,8 @@ export function nativeLink(db,bridge){
    const selected={provider:b.provider,model:b.model,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};
    db.prepare('INSERT INTO dsh_native_route VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(selected));return state();
   },
-  async callBackground(a,signal){const selected=route();if(!selected||!['high','max'].includes(a.effort))throw Error('link_route_missing');const cancel=()=>bridge.cancel(a.id);signal?.throwIfAborted();signal?.addEventListener('abort',cancel,{once:true});try{return await bridge.call({attemptId:a.id,...selected,reasoningEffort:a.effort,maxTokens:8192,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}},
+  lookupBackground:({id,receiptKey})=>bridge.lookup({attemptId:id,receiptKey}),
+  async callBackground(a,signal){const selected=route();if(!selected||!['high','max'].includes(a.effort))throw Error('link_route_missing');const cancel=()=>bridge.cancel(a.id);signal?.throwIfAborted();signal?.addEventListener('abort',cancel,{once:true});try{return await bridge.call({attemptId:a.id,receiptKey:a.receiptKey,...selected,reasoningEffort:a.effort,maxTokens:8192,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}},
   async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');
    signal?.throwIfAborted();const cancel=()=>bridge.cancel(a.id);signal?.addEventListener('abort',cancel,{once:true});
    try{return await bridge.call({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}

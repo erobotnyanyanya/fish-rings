@@ -1,4 +1,4 @@
-import {randomUUID,createHash} from 'node:crypto';
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const fail=x=>{throw Error(x);};
@@ -122,10 +122,10 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   // Preparation reads can yield while someone starts chatting or pauses the schedule.
   if(!allowed()){j.status='queued';save(j);return;}
   if(typeof link.callBackground!=='function'||!link.state().route)fail('link_route_missing');
-  j.attempts++;a={id:randomUUID(),job:j.id,status:'dispatched',effort:j.effort,requestHash:hash(j.request),startedAt:clock(),route:link.state().route};j.callId=a.id;saveCall(a);save(j);fault('after-dispatch-record');abort=new AbortController();
+  j.attempts++;a={id:randomUUID(),receiptKey:randomBytes(32).toString('hex'),job:j.id,status:'dispatched',effort:j.effort,requestHash:hash(j.request),startedAt:clock(),route:link.state().route};j.callId=a.id;saveCall(a);save(j);fault('after-dispatch-record');abort=new AbortController();
   const repair=j.repair?' 上次候选未通过引用或格式检查。请使用来源中唯一出现的完整引用；如果原句重复，basis.start 必须是它在该 ref 文本中的准确字符位置。只返回完整 JSON，避免省略字段。':'';
   const wire={messages:[{role:'system',content:[{type:'text',text:j.request.instructions+repair+(j.shortReply?' 上次输出提前结束。只列最有依据的一项，给出足以核对的短引用，返回完整 JSON。':'')}]},{role:'user',content:[{type:'text',text:JSON.stringify({...j.request,instructions:undefined})}]}]};
-  const response=await link.callBackground({id:a.id,effort:j.effort,wire},abort.signal);a.response=response;a.status='received';a.finishedAt=clock();saveCall(a);fault('after-response-record');
+  const response=await link.callBackground({id:a.id,receiptKey:a.receiptKey,effort:j.effort,wire},abort.signal);a.response=response;a.status='received';a.finishedAt=clock();saveCall(a);fault('after-response-record');
   active(j);if(!response.ok)fail(response.code??'model_failed');await applyResponse(j,a);
  }catch(e){if(get(j.id).status==='cancelled')return;j.status=closing?'interrupted':'failed';j.error=e.message;if(j.callId&&(/^(organization_|knowledge_)/.test(e.message)||e instanceof SyntaxError)){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);a.validationError=e.message;saveCall(a);}save(j);}finally{abort=null;}}
  function allowed(){const s=settings(),hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:s.timeZone,hour:'2-digit',hourCycle:'h23'}).format(clock()));return s.enabled&&idle()&&(s.startHour<s.endHour?hour>=s.startHour&&hour<s.endHour:hour>=s.startHour||hour<s.endHour);}
@@ -141,6 +141,37 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   });
   return {jobs,nextBefore:rows.length>100?rows[99].rowid:null};
  }
+ function callReceipts(id){
+  return db.prepare("SELECT data FROM learning_calls WHERE job=? ORDER BY rowid").all(id).map(row=>{
+   const a=JSON.parse(row.data),r=a.response;
+   return {id:a.id,startedAt:a.startedAt,finishedAt:a.finishedAt??null,effort:a.effort,model:a.route?.model??null,
+    state:a.status,dispatched:r?.dispatched??null,success:r?.ok??null,usage:r?.usage??null,
+    recovered:!!a.recoveredAt,lastCheck:a.lastCheck??null};
+  });
+ }
+ async function recoverReceipt(id){
+  const j=get(id);await validate(j);
+  if(!j.callId||!['failed','interrupted','queued','ready'].includes(j.status))fail('learning_retry');
+  const read=()=>JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=? AND job=?').get(j.callId,id).data);
+  const a=read();
+  if(a.status==='received')return {state:'received',alreadySaved:true};
+  const checked=a.receiptKey&&link.lookupBackground?await link.lookupBackground({id:a.id,receiptKey:a.receiptKey}):{state:'unavailable'};
+  await validate(j);
+  return db.transaction(()=>{
+   const current=get(id),latest=read();
+   if(latest.status==='received')return {state:'received',alreadySaved:true};
+   if(current.callId!==a.id||!['interrupted','failed'].includes(current.status))fail('learning_stale');
+   if(!['pending','unavailable','received'].includes(checked?.state))fail('link_unavailable');
+   latest.lastCheck={state:checked.state,at:clock()};
+   if(checked.state==='received'){
+    if(typeof checked.response?.ok!=='boolean')fail('link_unavailable');
+    latest.status='received';latest.response=checked.response;latest.finishedAt=clock();latest.recoveredAt=clock();
+    current.status=checked.response.ok?'queued':'failed';current.error=checked.response.ok?null:checked.response.code??'model_failed';
+    current.dueAt=clock();save(current);
+   }
+   saveCall(latest);return {state:checked.state,recovered:checked.state==='received'};
+  })();
+ }
  function stopWatching(channel){
   const rows=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.intake.channel')=? AND json_extract(data,'$.intake.kind')='future' AND json_extract(data,'$.status') IN ('queued','running')").all(channel);
   let cancelled=0;
@@ -151,11 +182,11 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   }
   return cancelled;
  }
- return {enqueue,batch,tick,refreshSection,history,stopWatching,settings,
+ return {enqueue,batch,tick,refreshSection,history,stopWatching,settings,recoverReceipt,
   configure(b){if(typeof b.enabled!=='boolean'||!['high','max'].includes(b.effort)||!Number.isInteger(b.startHour)||b.startHour<0||b.startHour>23||!Number.isInteger(b.endHour)||b.endHour<1||b.endHour>24||b.startHour===b.endHour||b.timeZone!==undefined&&b.timeZone!=='Asia/Shanghai')fail('learning_invalid');const s={enabled:b.enabled,effort:b.effort,startHour:b.startHour,endHour:b.endHour,timeZone:'Asia/Shanghai'};db.prepare('INSERT INTO learning_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(s));return s;},
   state(){return {settings:settings(),running:!!running,route:link.state().route??null,automaticPublish:false,...history()};},
-  async inspect(id){const j=get(id);await validate(j);return j;},
-  async retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)fail('learning_retry');await validate(j);if(j.callId){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);if(a.status!=='received'||!a.response?.ok||a.validationError){j.repair=!!a.validationError;j.shortReply=a.response?.code==='incomplete_output';delete j.callId;}}j.status='queued';delete j.phase;j.dueAt=clock();j.error=null;save(j);return j;},
+  async inspect(id){const j=get(id);await validate(j);return {...j,callReceipts:callReceipts(id)};},
+  async retry(id,{replaceUnknownCall}={}){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)fail('learning_retry');await validate(j);const current=get(id);if(current.status!==j.status||current.callId!==j.callId)fail('learning_stale');if(j.callId){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);if(a.status!=='received'&&replaceUnknownCall!==a.id)fail('learning_delivery_unknown');if(a.status!=='received'||!a.response?.ok||a.validationError){j.repair=!!a.validationError;j.shortReply=a.response?.code==='incomplete_output';delete j.callId;}}j.status='queued';delete j.phase;j.dueAt=clock();j.error=null;save(j);return j;},
   cancel(id){const j=get(id);if(j.status==='ready')fail('learning_finished');if(j.status==='running'&&j.phase==='applying')fail('learning_applying');const wasRunning=j.status==='running';j.status='cancelled';j.cancelledAt=clock();save(j);if(wasRunning)abort?.abort();return j;},
   busy:()=>!!running,
   async close(){closing=true;abort?.abort();await running;}

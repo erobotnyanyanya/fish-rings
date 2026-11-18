@@ -32,6 +32,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   if(!/^[a-f0-9-]{36}$/.test(b.attemptId??'')||!validText(b.provider,200)||!validText(b.model,200)||!Array.isArray(b.messages)||!b.messages.length||JSON.stringify(b.messages).length>70000||b.tools?.length||!Number.isInteger(b.maxTokens)||b.maxTokens<128||b.maxTokens>maxOutputTokens)throw Error('invalid_request');
   for(const m of b.messages)if(!['system','user','assistant'].includes(m.role)||!Array.isArray(m.content)||m.content.some(c=>c.type!=='text'||typeof c.text!=='string'))throw Error('invalid_request');
   if(b.reasoningEffort!==undefined&&!validText(b.reasoningEffort,60))throw Error('invalid_request');
+  if(b.receiptKey!==undefined&&(typeof b.receiptKey!=='string'||!/^[a-f0-9]{64}$/.test(b.receiptKey)))throw Error('invalid_request');
   const input=preparedInput(b.messages,b.attemptId);
   const signature=hash(b),old=attempts.get(b.attemptId);
   if(old){if(old.signature!==signature)throw Error('attempt_conflict');return old.promise;}
@@ -66,7 +67,16 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   // A non-cooperative adapter cannot hang the HTTP caller. It keeps the busy
   // slot until it really stops, so timing out cannot open overlapping dispatches.
   const promise=Promise.race([work,aborted]).finally(()=>clearTimeout(timer));
-  attempts.set(b.attemptId,{signature,promise,controller});return promise;
+  const entry={signature,promise,controller,receiptKey:b.receiptKey};
+  attempts.set(b.attemptId,entry);
+  promise.then(result=>{entry.result=result;},()=>{});
+  return promise;
+ }
+ function lookup({attemptId,receiptKey}){
+  const entry=attempts.get(attemptId);
+  if(!entry?.receiptKey||typeof receiptKey!=='string'||!/^[a-f0-9]{64}$/.test(receiptKey)||
+   !timingSafeEqual(Buffer.from(receiptKey),Buffer.from(entry.receiptKey)))return {state:'unavailable'};
+  return entry.result?{state:'received',response:entry.result}:{state:'pending'};
  }
  async function models(){const providers=llm.listProviders(),routes=[];for(const p of providers.slice(0,30)){const provider=p.id??p.name;try{for(const m of (await llm.listModels(provider)).slice(0,100))routes.push({provider,model:m.id??m.name,label:m.name??m.id});}catch{}}return {ok:true,routes};}
  const server=createServer(async(req,res)=>{
@@ -82,6 +92,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     for(const p of providers.slice(0,30)){const provider=p.id??p.name;try{for(const m of (await llm.listModels(provider)).slice(0,100))routes.push({provider,model:m.id??m.name,label:m.name??m.id});}catch{/* An unavailable provider is not a configured route. */}}
     return send(200,{ok:true,routes});
    }
+   if(req.url==='/receipt')return send(200,lookup(b));
    if(req.url==='/cancel'){attempts.get(b.attemptId)?.controller.abort();return send(200,{ok:true});}
    if(req.url!=='/call')return send(404,{ok:false,code:'not_found'});
    return send(200,await dispatch(b));
@@ -89,6 +100,6 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
  });
  server.requestTimeout=130000;server.headersTimeout=10000;
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});origin=listen?'http://127.0.0.1:'+server.address().port:null;
- return {origin,call:dispatch,models,cancel(id){attempts.get(id)?.controller.abort();},async close(){closing=true;for(const c of active)c.abort();if(listen){server.closeIdleConnections();await new Promise(r=>server.close(r));}}};
+ return {origin,call:dispatch,models,lookup,cancel(id){attempts.get(id)?.controller.abort();},async close(){closing=true;for(const c of active)c.abort();if(listen){server.closeIdleConnections();await new Promise(r=>server.close(r));}}};
 }
 export async function apply(ctx,config){const bridge=await startBridge(ctx.llm,config);ctx.effect(()=>()=>bridge.close());}
