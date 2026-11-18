@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+const passageHash=text=>createHash('sha256').update(text).digest('hex');
 // Links describe evidence or a mechanical reading aid, never a new memory fact.
 const stop=new Set('这个 那个 他们 我们 你们 自己 什么 一个 一些 时候 可以 但是 因为 所以 还是 已经 不是 没有 真的 感觉 知道 觉得 就是 记忆 主人 用户 小鲸鱼 进行 表示 相关 本次 记录 对话 聊天 事情 使用 内容'.split(' '));
 const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
@@ -33,6 +35,7 @@ export function visibleLinks(entries,{similar=false}={}){
   if(!edge){edge={from:a,to:b,kind,count:0,sharedSourceCount:0,evidenceKinds:[],relations:[]};byPair.set(key,edge);seen.add(key);links.push(edge);}
   if(!edge.evidenceKinds.includes(kind))edge.evidenceKinds.push(kind);
   if(kind==='shared_source')edge.sharedSourceCount++;
+  if(kind==='shared_quote')edge.quoteHash=extra.quoteHash;
   if(kind==='reviewed_relation'){
    const relation={kind:extra.relation,reason:extra.reason};
    if(!edge.relations.some(r=>r.kind===relation.kind&&r.reason===relation.reason))edge.relations.push(relation);
@@ -52,9 +55,9 @@ export function visibleLinks(entries,{similar=false}={}){
   let paths=repeated.get(quote);if(!paths){paths=new Set();repeated.set(quote,paths);}
   if(paths.size<=5)paths.add(e.path);
  }
- for(const paths of repeated.values()){
+ for(const [quote,paths] of repeated){
   if(paths.size<2||paths.size>5)continue;
-  const members=[...paths];for(let i=1;i<members.length;i++)for(let j=0;j<i;j++)add(members[j],members[i],'shared_quote');
+  const members=[...paths],quoteHash=passageHash(quote);for(let i=1;i<members.length;i++)for(let j=0;j<i;j++)add(members[j],members[i],'shared_quote',{quoteHash});
  }
  if(!similar)return links;
  const terms=new Map();
@@ -65,24 +68,41 @@ export function visibleLinks(entries,{similar=false}={}){
  return links;
 }
 
+// Only draw relations for which the reader can open both passages now.
+export function evidencedLinks(entries,options){
+ const byPath=new Map(entries.map(e=>[e.path,e])),visible=[];
+ for(const edge of visibleLinks(entries,options)){
+  const left=byPath.get(edge.from),right=byPath.get(edge.to);
+  for(const kind of [edge.kind,...edge.evidenceKinds.filter(k=>k!==edge.kind)]){
+   if(kind==='imported_reference')continue;
+   const candidate=kind===edge.kind?edge:{from:edge.from,to:edge.to,kind,evidenceKinds:[kind],quoteHash:edge.quoteHash,sharedSourceCount:edge.sharedSourceCount,count:edge.sharedSourceCount||1};
+   const proof=explainEdge(candidate,left,right);
+   if(!proof.sides.every(s=>s.sourceId&&s.quote.trim())||!proof.verified&&kind!=='similar_words')continue;
+   // A pair can have several older proposals; expose only the reason actually checked.
+   visible.push(kind==='reviewed_relation'?{...candidate,relation:proof.relationKind,reason:proof.reason,relations:[{kind:proof.relationKind,reason:proof.reason}]}:candidate);break;
+  }
+ }
+ return visible;
+}
+
 export function explainEdge(edge,left,right) {
  if(left.status!=='ready'||right.status!=='ready')throw Error('source_unavailable');
  const sides=[left,right],paths=[edge.from,edge.to];
  const role=entry=>entry.provenance?.originalChat===false||entry.provenance?.sourceKind==='external-exported-memory-not-original-chat'||/^(fish-memory|xingxi)\//i.test(entry.topic)?'导入时保存的文字':'保存的原话';
  const sourceMatch=(entry,proof)=>entry.originals.find(o=>o.eventId===proof.sourceId&&sourceParts(o).some(t=>t.includes(proof.quote)));
  const common=new Set(right.originals.map(o=>o.eventId));
- let excerpts,reason,verified=false;
+ let excerpts,reason,relationKind,verified=false;
  if(edge.kind==='reviewed_relation'){
   const refs=sides.flatMap((s,i)=>(s.provenance?.references??[]).filter(r=>r.path===paths[1-i]&&r.kind==='reviewed_relation'));
   for(const r of refs){
    const choices=sides.map(s=>(r.basis??[]).filter(p=>p.quote&&sourceMatch(s,p)));
-   for(const a of choices[0]){const b=choices[1].find(b=>b.sourceId!==a.sourceId||b.quote!==a.quote);if(b){excerpts=[a,b];reason=r.reason;verified=true;break;}}
+   for(const a of choices[0]){const b=choices[1].find(b=>b.sourceId!==a.sourceId||b.quote!==a.quote);if(b){excerpts=[a,b];reason=r.reason;relationKind=r.relation;verified=true;break;}}
    if(verified)break;
   }
   reason??='旧版关联没有保存可逐字复核的两端引文。';
  } else if(edge.kind==='shared_quote'){
   const first=new Map();for(const o of left.originals)for(const q of passages(o))first.set(q,o.eventId);
-  for(const o of right.originals){const q=[...passages(o)].find(q=>first.has(q));if(q){excerpts=[{sourceId:first.get(q),quote:q},{sourceId:o.eventId,quote:q}];break;}}
+  for(const o of right.originals){const q=[...passages(o)].find(q=>first.has(q)&&(!edge.quoteHash||passageHash(q)===edge.quoteHash));if(q){excerpts=[{sourceId:first.get(q),quote:q},{sourceId:o.eventId,quote:q}];break;}}
   if(!excerpts)throw Error('source_unavailable');
   verified=true;reason='两份资料引用了相同的一段文字。两条记忆仍各自保留。';
  } else if(edge.kind==='shared_source'){
@@ -93,5 +113,5 @@ export function explainEdge(edge,left,right) {
   reason='两边出现了相近用词。仅供寻找线索，事件是否有关仍待核对。';
   excerpts=sides.map(s=>{for(const o of s.originals)for(const t of sourceParts(o)){const term=(edge.terms??[]).find(w=>t.toLowerCase().includes(w));if(term){const i=t.toLowerCase().indexOf(term);return {sourceId:o.eventId,quote:t.slice(Math.max(0,i-36),i+term.length+60)};}}return null;});
  }
- return {kind:edge.kind,reason,verified,sides:sides.map((s,i)=>({path:paths[i],title:s.title,label:role(s),quote:excerpts?.[i]?.quote??'',sourceId:excerpts?.[i]?.sourceId??null}))};
+ return {kind:edge.kind,reason,relationKind,verified,sides:sides.map((s,i)=>({path:paths[i],title:s.title,label:role(s),quote:excerpts?.[i]?.quote??'',sourceId:excerpts?.[i]?.sourceId??null}))};
 }

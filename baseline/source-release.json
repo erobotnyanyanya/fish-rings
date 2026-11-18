@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-24-R3-2026-11-19",
-  "previousCommit": "5b0e6dfae10037bf48d4f2db8137dbb47f3805af",
+  "exportId": "FISH-RINGS-P0-25-2026-11-19",
+  "previousCommit": "f91fbb4047cd6abe6b53309167813a2818fd89fb",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "7850880443c350be765f049f1880d1bed628994d7ceeb2b87012e2db3f877a3d",
+  "previousManifestSha256": "79f493f3fc620ddb1c5ad4361da0c708253437f02264c170c2fadcc2c3d4b258",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "825dedd0d6e5367fdb41f068ad85f3d779126cc3f540c9a54fc710769dfa309c"
+      "sha256": "440af61165bc7dfb296d9869196710ddf0123f37d570aca033f3da34b0a78a36"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -154,6 +154,10 @@
     {
       "path": "baseline/source-release-P0-23-R3.json",
       "sha256": "7850880443c350be765f049f1880d1bed628994d7ceeb2b87012e2db3f877a3d"
+    },
+    {
+      "path": "baseline/source-release-P0-24-R3.json",
+      "sha256": "79f493f3fc620ddb1c5ad4361da0c708253437f02264c170c2fadcc2c3d4b258"
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -337,7 +341,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "54ffbd7f4d7c24f7b1a396245d6e50a096516e573ad431fcfdf2771c77c879ae"
+      "sha256": "46056736c539a3bfd49b725a70f0c82113828c50c2914bf1ad7840a87dd63c97"
     },
     {
       "path": "claude-code/product/memory-tree/large-library.test.mjs",
@@ -389,7 +393,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.js",
-      "sha256": "30d155b4e8566238e275bcc9c8ab9bef9d6bf6d2b3eb052e43806869275afdb4"
+      "sha256": "74666b33787ea57e18d159707e44f4c1cedddb0850c3245249f71f5955a33b4c"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.test.mjs",
@@ -401,7 +405,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "27cb09ee6e7d1fd55cff092fa09e7bb4cb703d5ce22419a3b7dab8c6e3ccf0ea"
+      "sha256": "4080f3fb6c39c68b5beb4aada5b9ba0475007c44541d292ca6e7ef8f7db70bf8"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
@@ -484,6 +488,14 @@
       "sha256": "4fb8569d70b4ecf03c56c5aa886856243a744846185eb01d8d0021b86856e659"
     },
     {
+      "path": "claude-code/product/memory-tree/semantic-review.mjs",
+      "sha256": "2a2b75e5b28d8f32953c406623f62b495e04ff055e0f985595b9520363c49719"
+    },
+    {
+      "path": "claude-code/product/memory-tree/semantic-review.test.mjs",
+      "sha256": "e97926d62fda97c3c3e53e45740aa0e38f53c418736c22f76225e32b8ac9ca45"
+    },
+    {
       "path": "claude-code/product/memory-tree/server.mjs",
       "sha256": "2b547c7aba30bc641949cb5b5f800110ce68ba5eb1a81605feffccdda8a205eb"
     },
@@ -509,11 +521,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/visual-links.mjs",
-      "sha256": "625774b4908b63960e0504ee7ffa96651c72d16e8e7f6581ec006557177c0e18"
+      "sha256": "cf8c91b14c81fb2dd9fbc10f5d8e54b3d7a7a3eea8a72f5cf632e551572bd7cc"
     },
     {
       "path": "claude-code/product/memory-tree/visual-memory.mjs",
-      "sha256": "6654adbf02588aeb08aa41c3d932706d954e875cb51a6d08f578f04924c3cd3d"
+      "sha256": "c6edfa128df9807603e672140a2c13b4e272ca1ed89d393682b82cfa6933cd9a"
     },
     {
       "path": "claude-code/product/memory-tree/visual.css",
@@ -913,7 +925,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "1deb17396ae241466c6aab7ccd57519a5b73b8aff433feb970ca5632bd088b16"
+      "sha256": "40df09231f594f58d13e6f334841f436acbac5b76d009597f35b6f5ac6b9a78c"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1024,6 +1036,10 @@
       "sha256": "937939fff6321494a2a383d312d2047a475c7e432a130f42ba1e58f0c7e09483"
     },
     {
+      "path": "docs/P0-25-FISH-REVIEW.md",
+      "sha256": "7365f0e9ad378eeddf0e64517f0e5cd661a4b1be3d56757ed21865a4ebe2b864"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1037,7 +1053,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "1045a328744478ab785479f18b9bb35d140ed71cb63c4ab469c6f0a4a3090144"
+      "sha256": "d4e6973113f0ba9c890837381773823bfa69b545f21392edf23d922e993ce0f9"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1105,7 +1121,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "e3984333fd882973aa68112294305f50835166db51617f2fa78d9f4f74e6e820"
+      "sha256": "f3fe21f20fa7b616cd1e6cfdadcbd09f1ba5ec603f10d3b334e07181933e48a4"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1221,7 +1237,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "c43bb0a1e1f9c57e28f0161a9f7db194d2a8449db9058c9d02b3f34105c38971"
+      "sha256": "297336cc6c8704a48bff3db7d55a391cd58f0529d52d9e5f3162c4d90d57cd46"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1229,7 +1245,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "ff1a38055a70298e9226bc36395cc3cf993289ce66c4c3fd22cd847b7abfb025"
+      "sha256": "134c682d967136d6330d1bfcc68dbb2a82b57ef6d2ee93f668a1705fd224b3bd"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1249,14 +1265,13 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.13.2",
-    "packageFiles": 89,
-    "packageSha256": "40403258a7100d81c0189741f4e93db1049b97da90c80417f19dbc505d6e2f30",
-    "product": 157,
+    "packageVersion": "0.14.3",
+    "packageFiles": 90,
+    "packageSha256": "3d7e48e4351f32c4cae08544e2dc7b76433550092492af885c12e0a2837fecc6",
+    "product": 162,
     "dsh": 25,
-    "browser": "DSH desktop-width and narrow layouts, persisted partition size, 182 square calendar cells, five levels, selected-day inline diff, citations from both endpoints",
-    "data": "Isolated copies only; aggregate coverage in docs/P0-24-MEMORY-VIEW.md",
-    "restore": "Restore, activate, talk using the local recorder, switch back, reopen original chat and verify isolated receipts",
+    "browser": "Navigate from a topic to its saved classification quote and open both sides of an evidence-backed link. A similar independent event stays unlinked.",
+    "data": "Single-source isolated copy. Only aggregated acceptance in docs/P0-25-FISH-REVIEW.md",
     "qq": "not_run"
   },
   "status": "development_checkpoint_not_accepted"

@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {browseGroup,groupKey} from './browse-groups.mjs';
-import {visibleLinks} from './visual-links.mjs';
+import {evidencedLinks} from './visual-links.mjs';
 
 // Current control checks apply to every historical node too. The graph only
 // represents topic membership and shared readable sources, never guessed links.
@@ -27,8 +27,9 @@ export async function visualOverview(tree,options={}){
    browse.nextOffset=match.nextOffset;browse.coverage.method=match.method;browse.coverage.pageSize=graphLimit;
   }
   const paths=new Set(browse.items.map(e=>e.path)),selected=entries.filter(e=>paths.has(e.path));
-  const linkedPool=options.group?entries.filter(e=>lookup.has(e.path)):selected;
-  const links=visibleLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to));
+  // Common export boilerplate stays common even when a search narrows the screen.
+  const linkedPool=entries;
+  const links=evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to));
   const titles=new Map(linkedPool.map(e=>[e.path,e.title]));
   for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
