@@ -183,6 +183,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/watch-words':return localWords.configure(b);
    case '/api/library/word-suggestions':return localWords.list(b.channel,b.before);
    case '/api/library/decide-word':return localWords.decide(b);
+   case '/api/library/word-page':return knowledge.wordPage(b);
    case '/api/library/language':return knowledge.language(b.channel,b.query??'');
    case '/api/library/learn':return knowledge.learn(b);
    case '/api/library/correct-word':return knowledge.correctWord(b);

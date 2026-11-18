@@ -223,28 +223,53 @@ export function createKnowledge(tree,db){
   }
   return false;
  }
- async function language(channel,query=''){
-  const audience=scope(channel),needle=canonical(query),result=[];
+ async function scanWords(channel,{include,showHistory,limit,after}){
+  const audience=scope(channel),control=await tree.head(),result=[],readable=new Map();
+  async function allowed(sourceIds){
+   for(const id of sourceIds){
+    if(!readable.has(id)){
+     try{await sourceCheck([id]);readable.set(id,true);}
+     catch(e){if(e.message!=='source_unavailable')throw e;readable.set(id,false);}
+    }
+    if(!readable.get(id))return false;
+   }
+   return true;
+  }
   let before=Number.MAX_SAFE_INTEGER;
+  if(after!==undefined&&after!==null){
+   const row=db.prepare('SELECT rowid,data FROM language_meanings WHERE scope=? AND id=?').get(audience,str(after));
+   if(!row||!await allowed(JSON.parse(row.data).sourceIds))throw Error('knowledge_stale');
+   before=row.rowid;
+  }
   const page=db.prepare("SELECT rowid,data FROM language_meanings WHERE scope=? AND rowid<? AND json_extract(data,'$.status')='active' ORDER BY rowid DESC LIMIT 100");
-  while(true){
+  let next=null;
+  scan:while(true){
    const rows=page.all(audience,before);
    for(const row of rows){
     const m=JSON.parse(row.data);
-    if(needle&&!mentions(needle,canonical(m.term)))continue;
-    try{
-     await sourceCheck(m.sourceIds);
-     if(m.previousId){
-      const previous=m.previousId;delete m.previousId;
-      if(!needle){try{await sourceCheck(word(previous,audience).sourceIds);m.hasHistory=true;}catch(e){if(e.message!=='source_unavailable')throw e;}}
-     }
-     result.push(m);
-    }catch(e){if(e.message!=='source_unavailable')throw e;}
-    if(!needle&&result.length===200)return result;
+    if(!include(m)||!await allowed(m.sourceIds))continue;
+    if(result.length===limit){next=result.at(-1).id;break scan;}
+    if(m.previousId){
+     const previous=m.previousId;delete m.previousId;
+     if(showHistory&&await allowed(word(previous,audience).sourceIds))m.hasHistory=true;
+    }
+    result.push(m);
    }
-   if(rows.length<100)return result;
+   if(rows.length<100)break;
    before=rows.at(-1).rowid;
   }
+  if(scope(channel)!==audience||await tree.head()!==control)throw Error('knowledge_stale');
+  return {words:result,next};
+ }
+ async function language(channel,query=''){
+  const needle=canonical(query);
+  return (await scanWords(channel,{include:m=>!needle||mentions(needle,canonical(m.term)),showHistory:!needle,limit:needle?Infinity:200})).words;
+ }
+ async function wordPage({channel,filter='',after}){
+  if(typeof filter!=='string'||filter.length>80)throw Error('knowledge_invalid');
+  const needle=canonical(filter.trim());
+  return scanWords(channel,{after,limit:50,showHistory:true,
+   include:m=>!needle||canonical(m.term).includes(needle)||canonical(m.meaning).includes(needle)});
  }
  async function languageContext(channel,query){
   if(!channel||!query?.trim())return [];
@@ -322,7 +347,7 @@ export function createKnowledge(tree,db){
   p.status='done';put('removal_plans',p);return p;
  }
  function languageRevision(channel){return hash([scope(channel),db.prepare('SELECT id,data FROM language_meanings WHERE scope=? ORDER BY id').all(scope(channel))]);}
- return {request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,languageContext,languageRevision,retire,removalPreview,remove,
+ return {request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,wordPage,languageContext,languageRevision,retire,removalPreview,remove,
   async inspect(id){const p=get('knowledge_proposals',id);await sourceCheck(p.sourceIds);return {...p,stale:hash(await base())!==hash({snapshotId:p.snapshotId,controlHead:p.controlHead})};},
   async catalog(){const result=[];for(const r of db.prepare('SELECT data FROM knowledge_proposals ORDER BY rowid DESC LIMIT 30').all()){const p=JSON.parse(r.data);result.push({id:p.id,status:p.status,count:p.paths.length});}return result;}
  };

@@ -94,10 +94,13 @@ async function showWordSuggestions(channel,before){
  }
  if(data.nextBefore){const more=button('再看较早的候选',async()=>{await showWordSuggestions(channel,data.nextBefore);more.remove();});box.append(more);}
 }
-async function showLanguage(){
- const channel=$('channel').value,words=await api('library/language',{channel});
+async function showLanguage(after=null,filter=$('wordFilter').value.trim()){
+ const channel=$('channel').value;
+ if(!channel)throw Error('请先选择要查看的聊天。');
+ const page=await api('library/word-page',{channel,filter,after});
  if($('channel').value!==channel)return;
- $('meanings').replaceChildren();
+ const words=page.words;
+ if(!after)$('meanings').replaceChildren();
  for(const m of words){
   const row=el('div');row.className='file-row';
   const edit=el('details'),label=el('label','改成什么解释'),meaning=el('textarea');
@@ -125,8 +128,12 @@ async function showLanguage(){
   row.append(button('停用这个解释',async()=>{await api('library/retire',{id:m.id,channel,expectedRevision:m.revision,confirm:true});await showLanguage();}));
   $('meanings').append(row);
  }
- if(!words.length)$('meanings').append(el('p','这个范围还没有已确认的用词。'));
- await showWordSuggestions(channel);
+ if(!words.length&&!after)$('meanings').append(el('p',filter?'没找到相符的用词。':'这个范围还没有已确认的用词。'));
+ if(page.next){
+  const more=button('再看较早的用词',async()=>{await showLanguage(page.next,filter);more.remove();});
+  $('meanings').append(more);
+ }
+ if(!after)await showWordSuggestions(channel);
 }
 async function locations(){
  const s=await api('library/locations');$('libraryLocations').hidden=false;const choices=$('switchChoices');choices.replaceChildren();
@@ -172,7 +179,12 @@ $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[..
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
-$('channel').onchange=()=>{$('readingPlan').replaceChildren();$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+$('findWords').onclick=()=>act(()=>showLanguage());
+$('wordFilter').onkeydown=event=>{
+ if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();act(()=>showLanguage());}
+};
+$('wordFilterClear').onclick=()=>act(async()=>{$('wordFilter').value='';await showLanguage();});
+$('channel').onchange=()=>{$('wordFilter').value='';$('readingPlan').replaceChildren();$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
 async function renderIntake(channel,before){
  const data=await api('library/intake-preview',{channel,before});
  if($('channel').value!==channel)return;

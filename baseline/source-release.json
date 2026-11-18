@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-37-2026-11-19",
-  "previousCommit": "b6530c46ea400837470cc3179d53ebd102a48b81",
+  "exportId": "FISH-RINGS-P0-38-2026-11-19",
+  "previousCommit": "f96c9b48ab0e6c669f738f9e6e6e6bc1219b9dbc",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "e6b3b1582ec453f8734374b4b9e9fe6a330f2eca782dfb79ef67577ee31174b3",
+  "previousManifestSha256": "678e5f2e0593d516016e62766fca6da4c3ddf0a5bcd868b73fd5dbe525654095",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "e48cf0b94a261b08198690aef93791af9e59ab1e0dab56013233ffb6b15e9a4e"
+      "sha256": "3215d88afd23b10229ba0ecda49adcc20df52961c39b7c6cd1017fef854c3a71"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -206,6 +206,10 @@
     {
       "path": "baseline/source-release-P0-36.json",
       "sha256": "e6b3b1582ec453f8734374b4b9e9fe6a330f2eca782dfb79ef67577ee31174b3"
+    },
+    {
+      "path": "baseline/source-release-P0-37.json",
+      "sha256": "678e5f2e0593d516016e62766fca6da4c3ddf0a5bcd868b73fd5dbe525654095"
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -401,7 +405,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "e6b9078a980448b74b9f1c80989ed58d83cf44b288e70503b7fb908aa36deb99"
+      "sha256": "b12b65e8122fdc36bf70583e0c81301ef95967dff7981e074ac7836bcae773a5"
     },
     {
       "path": "claude-code/product/memory-tree/language-discovery.mjs",
@@ -421,15 +425,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "412444ed705cc577ec6caecbecd80e68770a5c157a3971412307e615b7341d88"
+      "sha256": "9b6be9418c70956d8bfe587852847daaea453c865f939559a49bf37adcf01ee9"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "ced12a7a4e1515e5d58069a6bac7e2a0e697ccf6896b8eba6cc7d20811f38531"
+      "sha256": "7338f197df9c2fcdc4c3ddfc277bdb76f4eced84e9709d7183c89a5900509e7b"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "0ca4c4c2cc0d9dfc196935d473395151875ace495e992c701110295dcc874a20"
+      "sha256": "97b1009fadc7da9cd9e15417695fdb12465ed68d2f458fa300b0732792527eac"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -581,7 +585,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "0a5240f08e014bbc0b0e7a7db0eff48fd79b9129c7f0074e389906f397ad5d6e"
+      "sha256": "ffdf0ee00906e9f48bb2cd45ca80f9ec689fb60234b8c29ecebc39e37ddc78cf"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -1009,7 +1013,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "431c5541e9cc4c545f365c2ca1e2afffbebdb0a2395cab3d1cc8114d2f67e352"
+      "sha256": "611cc03af70783162ce534c71a09292fd62c3c251c0e0264f12516e40d4a676a"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1172,6 +1176,10 @@
       "sha256": "c4aa04c85b6ca69e6fcdcb4b2ccc35883db9d6e1181b74685c818dda4b50e5fa"
     },
     {
+      "path": "docs/P0-38-WORD-BOOK.md",
+      "sha256": "811b01137db3d0726221a0e6c03e68544ed6b75710af96c5c502d0c8c825a3a5"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1185,7 +1193,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "2cd57fac3dfc2fc8230a7ffcf3d2807347c6b8c92d95f7b9c1f62d32d0c09e37"
+      "sha256": "19f47580b04671e8909b6b6318922b3b7cc3e8d9fda6c3215c13ff20b31a3e9d"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1253,7 +1261,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "e7de0b6128068aa04f661a619bd646fc6a64e139cfa296aed4e40194580c214b"
+      "sha256": "1e1ad80af8d07e1916b52b04de618cfb12ee725b5ac4d38c582bd6be2cce59e7"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1369,7 +1377,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "af86ab2d7d91032e83787491f3e53c0841483aa93ebe3c82c928b8b808605dbe"
+      "sha256": "c6d20e23e16d1e184b75dbca51d3938d1d06a271e2058b7b0bff0a53db634f22"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1377,7 +1385,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "826e7cb432cd19a8070ecc5af81bc338bd4d5ae2ccd0e8419d9ef16ae375d6f4"
+      "sha256": "095ffcba2f4f5ff5e90d51be8a38578c1b5693e5c0f2454a7cc479d97b36376c"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1397,7 +1405,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "6e1695b5c0f2ef3f55ec1c2a7195e54c1aeb79df8afb5cd1c479615aa2ce6f24"
+      "sha256": "bf7238d1ba6a9ee20e17bee8dc873c458134b57a47f94267eb07b856a53287eb"
     },
     {
       "path": "scripts/verify-learning-intake.mjs",
@@ -1420,18 +1428,22 @@
       "sha256": "e525eab54e565b8ceee62dd6d1276ce884dbf84850e45270880f6c1ac8ddf814"
     },
     {
+      "path": "scripts/verify-word-book.mjs",
+      "sha256": "9d9f481ad5ce8ef702d6f71867877c0b3aae922335010d2f2b685b4474e2e3e7"
+    },
+    {
       "path": "打开鱼的年轮.cmd",
       "sha256": "8af716a940bc4e97979f6dc8fb6ec5b2fa8de185d684937c7d994a15001ec13f"
     }
   ],
   "verification": {
-    "packageVersion": "0.26.0",
+    "packageVersion": "0.27.0",
     "packageFiles": 96,
-    "packageSha256": "fdb89fce793d59c3a0c9905a992f66283f6e3420cf1a6210af717149217d2a46",
-    "product": 185,
+    "packageSha256": "29bba981757ab5ee9cd045dae1804251951e4e0b0c10e1784b6ec8704c9c66ac",
+    "product": 186,
     "dsh": 28,
-    "recorder": "ENGCORE 用 849 条 fish-memory 副本从完整底本与差量恢复第 31 版，核对新旧来源与初始副本。",
-    "browser": "DSH 页面选择底本、创建差量、查阅备份原话并恢复到独立目录。",
+    "recorder": "ENGCORE 核对 214 个合成词义翻页与隔离，并用 849 条副本重放差量备份停用、恢复与切回的普通聊天。",
+    "browser": "实际在 DSH 翻页、按释义查早期词、核对原话和旧解释、纠正，再切换到群与主人分别复核。",
     "qq": "not_run",
     "provider": "not_run"
   },
