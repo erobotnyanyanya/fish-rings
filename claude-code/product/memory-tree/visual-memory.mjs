@@ -29,7 +29,7 @@ export async function visualOverview(tree,options={}){
   const paths=new Set(browse.items.map(e=>e.path)),selected=entries.filter(e=>paths.has(e.path));
   // Common export boilerplate stays common even when a search narrows the screen.
   const linkedPool=entries;
-  const links=evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to));
+  const links=paths.size?evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to)):[];
   const titles=new Map(linkedPool.map(e=>[e.path,e.title]));
   for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
@@ -49,8 +49,8 @@ export function activitySummary(tree,viewId){return tree.run(async()=>{
  const sources=await tree.sourceProjection((await tree.pin()).readHandle);
  const snapshots=tree.db.prepare('SELECT * FROM publications WHERE generation<=? ORDER BY generation').iterate(view.p.generation);
  const history=[];let previous=new Map();
- for(const p of snapshots){
-  const nodes=tree.manifest(p,{allFiles:false}).nodes,actual=new Set(nodes.map(n=>n.path)),current=new Map();let count=0;
+ for(const [p,manifest] of tree.manifests(snapshots)){
+  const nodes=manifest.nodes,actual=new Set(nodes.map(n=>n.path)),current=new Map();let count=0;
   for(const n of nodes){
    if(!n.sourceIds.every(id=>sources.has(id)&&!sources.get(id).effective?.corrected))continue;
    const signature=JSON.stringify([n.title,n.topic??'未分类',n.text,n.sourceIds,n.validity??null,n.provenance??null]);
@@ -69,21 +69,27 @@ export function readableHistoryPage(tree,{viewId,offset=0,limit=3}={}){
 export function readableHistory(tree,{viewId,offset=0,limit=20,page=false}={}){return tree.run(async()=>{
  const view=viewId?tree.views.get(viewId):null;if(viewId&&!view)throw Error('view_expired');
  const rows=tree.db.prepare('SELECT * FROM publications WHERE generation<=? ORDER BY generation DESC LIMIT ? OFFSET ?').all(view?.p.generation??Number.MAX_SAFE_INTEGER,limit+1,offset);
- const handle=(await tree.pin()).readHandle;
- const projection=rows.some(p=>JSON.parse(p.manifest_json).nodes.length>50)?await tree.sourceProjection(handle):null;
+ const manifests=new Map(tree.manifests(rows)),handle=(await tree.pin()).readHandle;
+ const projection=rows.some(p=>manifests.get(p).nodes.length>50)?await tree.sourceProjection(handle):null;
+ // Share verified Git objects only inside this read. A new page must test
+ // the current file bytes and current source restrictions again.
+ const shared=new Map();shared.bytes=0;
  async function visible(p){
-  if(!p)return new Map();const id=randomUUID();tree.views.set(id,{p,manifest:tree.manifest(p),handle});
-  try{const result=new Map(),m=tree.views.get(id).manifest;for(const n of m.nodes){const r=await tree.readEntry(id,n.path,m.verifiedFiles,projection);if(r.status==='ready')result.set(n.path,{title:r.title,body:r.body,topic:r.topic,originals:r.originals,validity:r.validity??null,provenance:r.provenance??null});}return result;}
+  if(!p)return new Map();
+  const id=randomUUID(),m=manifests.get(p),files=tree.verifiedFiles(p,m.nodes,shared);
+  tree.views.set(id,{p,manifest:m,handle});
+  try{const result=new Map();for(const n of m.nodes){const r=await tree.readEntry(id,n.path,files,projection);if(r.status==='ready')result.set(n.path,{title:r.title,body:r.body,topic:r.topic,originals:r.originals,validity:r.validity??null,provenance:r.provenance??null});}return result;}
   finally{tree.views.delete(id);}
  }
  const result=[];let current=await visible(rows[0]);
  for(let i=0;i<Math.min(rows.length,limit);i++){
   const previous=await visible(rows[i+1]),changes=[];
   for(const [path,node] of current){const old=previous.get(path);if(!old||JSON.stringify(old)!==JSON.stringify(node))changes.push({path,title:node.title,kind:old?'updated':'added',before:old?.body??null,after:node.body,beforeTopic:old?.topic??null,afterTopic:node.topic,beforeValidity:old?.validity??null,afterValidity:node.validity,originals:node.originals});}
+  const actual=new Set(manifests.get(rows[i]).nodes.map(n=>n.path));
   for(const [path,node] of previous)if(!current.has(path)){
    // A missing path is a deletion only if absent from the actual manifest.
    // A source restriction must never be exposed as a removed historical body.
-   const actual=JSON.parse(rows[i].manifest_json).nodes;if(!actual.some(n=>n.path===path))changes.push({path,title:node.title,kind:'removed',before:node.body,after:null,originals:node.originals});
+   if(!actual.has(path))changes.push({path,title:node.title,kind:'removed',before:node.body,after:null,originals:node.originals});
   }
   // This timestamp belongs to the immutable Git version, which may have been
   // prepared before publication. Never present it as a separately recorded send/publish time.

@@ -80,8 +80,8 @@ try{
   if(releaseStage>=15){
    const s=await invoke('/api/agency/state',{workspace:'example',channel:ordinary.sessionId});await invoke('/api/agency/settings',{workspace:'example',...s.settings,expectedRevision:s.settings.revision,quietStart:0,quietEnd:0,dailyLimit:10});
    const activity=s.activities.items[0];assert.equal(activity.status,'suggested');await invoke('/api/activity/start',{workspace:'example',channel:ordinary.sessionId,id:activity.id,expectedRevision:activity.revision,operationId:randomUUID()});
-   let completed;for(let n=0;n<100;n++){completed=await invoke('/api/activity/inspect',{workspace:'example',channel:ordinary.sessionId,id:activity.id});if(completed.job.status==='completed')break;await new Promise(r=>setTimeout(r,50));}
-   assert.equal(completed.job.status,'completed');assert.equal(completed.job.result.modelDispatched,false);await invoke('/api/activity/feedback',{workspace:'example',channel:ordinary.sessionId,id:activity.id,expectedRevision:completed.job.revision,operationId:randomUUID(),kind:'helpful',note:'Synthetic package activity feedback'});
+   let completed;for(let n=0;n<100;n++){completed=await invoke('/api/activity/inspect',{workspace:'example',channel:ordinary.sessionId,id:activity.id});if(completed.job?.status==='completed')break;await new Promise(r=>setTimeout(r,50));}
+   assert.equal(completed.job?.status,'completed','completed activity must become readable');assert.equal(completed.job.result.modelDispatched,false);await invoke('/api/activity/feedback',{workspace:'example',channel:ordinary.sessionId,id:activity.id,expectedRevision:completed.job.revision,operationId:randomUUID(),kind:'helpful',note:'Synthetic package activity feedback'});
    writeFileSync(join(dataHome,'ACTIVITY-PACKAGE.json'),JSON.stringify(completed,null,2),{flag:'wx'});
   }
   const other=await invoke('/api/ordinary/start',{workspace:'example'});await invoke('/api/agency/partner-bind',{workspace:'example',channel:other.sessionId,partnerId:partner.id,expectedRevision:0,confirm:true});

@@ -101,5 +101,18 @@ $('exchangePreview').onclick=()=>act(async()=>{
  out.append(button('确认导入并发布',async()=>{const v=await api('library/import-confirm',{file,previewHash:p.previewHash,confirm:true});out.replaceChildren(el('p','已导入第 '+v.generation+' 次发布。'));await catalog(true);}));
 });
 $('backup').onclick=()=>act(async()=>{await api('library/backup');await refresh();});
-$('removalPreview').onclick=()=>act(async()=>{const p=await api('library/removal-preview',{paths:[...selectedPaths],mode:$('removalMode').value}),out=$('removalDetail');out.replaceChildren(el('p',p.note),el('p','影响 '+p.paths.length+' 条记忆、'+p.sourceIds.length+' 段原话。'));for(const t of p.titles)out.append(el('p',t));out.append(button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成，旧证据保留。'));}));});
+$('removalPreview').onclick=()=>act(async()=>{
+ const p=await api('library/removal-preview',{paths:[...selectedPaths],mode:$('removalMode').value}),out=$('removalDetail'),source=p.mode==='source';
+ out.replaceChildren(el('p',p.note),el('h3','当前库会怎样变化'),el('p','本次影响 '+p.paths.length+' 条可见记忆、'+p.sourceIds.length+' 段原话，相关的 '+p.impact.evidenceLinks+' 条有依据的连线会从当前图中消失。'));
+ for(const title of p.titles)out.append(el('p',title));
+ if(p.impact.shared.length){
+  const siblings=el('details');siblings.append(el('summary',p.impact.shared.length+' 条其他记忆共用这些原话 · '+(source?'一并停止使用':'继续保留')));
+  for(const n of p.impact.shared)siblings.append(el('p',n.title));out.append(siblings);
+ }
+ out.append(el('h3','搜索、聊天和历史'),
+  el('p',source?'新搜索、聊天检索和历史回看都按当前限制过滤。依赖这些原话的词义、整理建议也不能继续采用。':'新搜索和聊天不再找回所选条目。旧版本、保存的原话及有独立依据的词义仍可查，日后也可能从原话重新整理。'),
+  el('h3','已经保存的副本'),
+  el('p','这次操作不会擦除已经导出的文件、早先的备份、DSH 聊天记录或 Bot 原库。恢复旧备份时，使用的是备份当天的状态。'),
+  button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
+});
 act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();});

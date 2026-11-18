@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {categoryGuide,corroboratedCategory,planGuide,planEvidence,continuedPlanEvidence,planContext,topics as reviewTopics} from './semantic-review.mjs';
 import {normalizeTopic} from './retrieval.mjs';
+import {evidencedLinks} from './visual-links.mjs';
 import {organizationEvidence} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n=200)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('knowledge_invalid');return x.trim();};
@@ -150,12 +151,33 @@ export function createKnowledge(tree,db){
  async function languageContext(channel,query){if(!channel)return [];const all=await language(channel,query),terms=new Map();for(const m of all){if(!terms.has(m.term))terms.set(m.term,[]);terms.get(m.term).push(m.meaning);}return [...terms].slice(0,4).map(([term,meanings])=>({term,meanings:[...new Set(meanings)].slice(0,3),ambiguous:new Set(meanings).size>1}));}
  function retire({id,channel,expectedRevision,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const r=db.prepare('SELECT data FROM language_meanings WHERE id=? AND scope=?').get(id,scope(channel));if(!r)throw Error('knowledge_missing');const m=JSON.parse(r.data);if(m.revision!==expectedRevision)throw Error('knowledge_stale');m.status='retired';m.revision++;db.prepare('UPDATE language_meanings SET data=? WHERE id=?').run(JSON.stringify(m),id);return m;}
  async function removalPreview({paths,topic,sourceIds,mode='memory'}){
-  if(!['memory','source'].includes(mode))throw Error('knowledge_invalid');const b=await base(),all=await nodes();if(paths)ids(paths);if(sourceIds)ids(sourceIds);if(!paths&&!sourceIds&&!topic)throw Error('knowledge_invalid');if(topic)normalizeTopic(topic);
-  const selected=all.filter(n=>paths?.includes(n.path)||sourceIds?.some(id=>n.sourceIds.includes(id))||topic&&(n.topic===topic||n.topic.startsWith(topic+'/')));if(!selected.length||selected.some(n=>n.path==='identity/companion.md'||n.provenance?.kind==='role_card'))throw Error('removal_identity');
-  const affectedSources=[...new Set(sourceIds??selected.flatMap(n=>n.sourceIds))];await sourceCheck(affectedSources);
-  const affected=mode==='source'?all.filter(n=>n.sourceIds.some(id=>affectedSources.includes(id))):selected;
-  if(affected.some(n=>n.path==='identity/companion.md'||n.provenance?.kind==='role_card'))throw Error('removal_identity');
-  const plan={id:randomUUID(),...b,mode,paths:affected.map(n=>n.path),titles:affected.map(n=>n.title),sourceIds:affectedSources,status:'preview',done:[],note:mode==='memory'?'只移出当前记忆；原话和历史继续保留。':'相关原话停止使用；当前记忆、历史预览、黑话和后续整理都受来源限制。备份中的旧副本仍含原文。'};plan.previewHash=hash(plan);put('removal_plans',plan);return plan;
+  if(!['memory','source'].includes(mode)||(!paths&&!sourceIds&&!topic))throw Error('knowledge_invalid');
+  if(paths)ids(paths);if(sourceIds)ids(sourceIds);if(topic)topic=normalizeTopic(topic);
+  const b=await base(),{view,entries}=await tree.openEntries();
+  try{
+   const visible=entries.filter(n=>n.status==='ready');
+   const named=n=>paths?.includes(n.path)||topic&&(n.topic===topic||n.topic.startsWith(topic+'/'));
+   const mentions=(n,set)=>n.originals.some(o=>set.has(o.eventId));
+   const touched=new Set(sourceIds??[]);
+   const selected=visible.filter(n=>named(n)||mentions(n,touched));
+   if(!selected.length||paths?.some(path=>!selected.some(n=>n.path===path)))throw Error('source_unavailable');
+   for(const n of selected.filter(named))for(const o of n.originals)touched.add(o.eventId);
+   if(sourceIds?.some(id=>!selected.some(n=>n.originals.some(o=>o.eventId===id))))throw Error('source_unavailable');
+   const identity=n=>n.identityProfile||n.path==='identity/companion.md'||n.provenance?.kind==='role_card';
+   if(selected.some(identity))throw Error('removal_identity');
+   if(mode==='source'){
+    const manifest=tree.views.get(view.viewId).manifest;
+    if(touched.has(manifest.profile?.sourceEventId)||manifest.nodes.some(n=>identity(n)&&n.sourceIds.some(id=>touched.has(id))))throw Error('removal_identity');
+   }
+   const affected=mode==='source'?visible.filter(n=>mentions(n,touched)):selected;
+   const affectedPaths=new Set(affected.map(n=>n.path)),selectedPaths=new Set(selected.map(n=>n.path));
+   const siblings=visible.filter(n=>!selectedPaths.has(n.path)&&mentions(n,touched));
+   const confirmedLinks=evidencedLinks(visible).filter(edge=>affectedPaths.has(edge.from)||affectedPaths.has(edge.to)).length;
+   const impact={selected:selected.length,shared:siblings.map(n=>({path:n.path,title:n.title})),evidenceLinks:confirmedLinks};
+   const plan={id:randomUUID(),...b,mode,paths:[...affectedPaths],titles:affected.map(n=>n.title),sourceIds:[...touched],impact,status:'preview',done:[],
+    note:mode==='memory'?'移出后，这些条目退出当前记忆。引用同一原话的其他记忆仍可使用。':'停用后，这些原话和引用它们的记忆退出本库的日常使用。'};
+   await guard(b);plan.previewHash=hash(plan);put('removal_plans',plan);return plan;
+  }finally{if(view.viewId)await tree.release(view.viewId);}
  }
  async function remove({id,previewHash,confirm}){
   const p=get('removal_plans',id);if(confirm!==true||p.previewHash!==previewHash)throw Error('knowledge_confirmation');if(p.status==='done')return p;

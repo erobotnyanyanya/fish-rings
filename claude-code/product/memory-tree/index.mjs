@@ -11,6 +11,17 @@ import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {indexedCandidates} from './recall-index.mjs';
 
+// Limit each Git request by both item count and estimated response bytes.
+function* chunks(items,estimate){
+ let batch=[],bytes=0;
+ for(const item of items){
+  const size=estimate(item);
+  if(batch.length&&(batch.length>=1024||bytes+size>8*1024*1024)){yield batch;batch=[];bytes=0;}
+  batch.push(item);bytes+=size;
+ }
+ if(batch.length)yield batch;
+}
+
 export const PROJECT=resolve(import.meta.dirname,'../..');
 export const CORE=join(PROJECT,'dist/acceptance-entry.js');
 export const RUNS=join(import.meta.dirname,'runs');
@@ -76,23 +87,75 @@ export class MemoryTree {
  constructor(root){this.root=root;this.repo=join(root,'memory.git');this.tail=Promise.resolve();this.views=new Map();this.clock=Date.now;this.fault=null;}
  run(fn){const p=this.tail.then(()=>{if(this.closed)fail('closed');return fn();});this.tail=p.catch(()=>{});return p;}
  git(args,input,{raw=false}={}){
-  const r=spawnSync('git',['-c','core.longpaths=true','-c','core.fsync=all','-c','commit.gpgsign=false','-c','core.hooksPath='+join(this.root,'empty-hooks'),'--git-dir='+this.repo,...args],{input,encoding:raw?undefined:'utf8',maxBuffer:64*1024*1024,windowsHide:true,env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_AUTHOR_NAME:'Memfs synthetic prototype',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Memfs synthetic prototype',GIT_COMMITTER_EMAIL:'fixture@example.invalid'}});
+  const r=spawnSync('git',['-c','core.longpaths=true','-c','core.fsync=all','-c','commit.gpgsign=false','-c','core.hooksPath='+join(this.root,'empty-hooks'),'--git-dir=memory.git',...args],{cwd:this.root,input,encoding:raw?undefined:'utf8',maxBuffer:64*1024*1024,windowsHide:true,env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_AUTHOR_NAME:'Memfs synthetic prototype',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Memfs synthetic prototype',GIT_COMMITTER_EMAIL:'fixture@example.invalid'}});
   if(r.error||r.status!==0)throw new Error('git_failed: '+(r.error?.message??r.stderr));return raw?r.stdout:r.stdout.trimEnd();
  }
- verifiedFiles(p,nodes){
-  const files=new Map();
-  // Batch subprocesses, not integrity checks. Every requested blob is checked
-  // again for this read; no persistent cache can hide a later damaged object.
-  for(let start=0;start<nodes.length;){
-   const chunk=[];let budget=0;do{const n=nodes[start++];chunk.push(n);budget+=Buffer.byteLength(n.text??'')+Buffer.byteLength(n.title??'')+2048;}while(start<nodes.length&&chunk.length<1024&&budget<8*1024*1024);
-   const bytes=this.git(['cat-file','--batch'],chunk.map(n=>p.commit_sha+':MEMORY/'+n.path).join('\n')+'\n',{raw:true});let pos=0;
-   for(const n of chunk){const end=bytes.indexOf(10,pos);if(end<0)fail('published_content_corrupt');const header=bytes.subarray(pos,end).toString('ascii').match(/^[a-f0-9]+ blob (\d+)$/);if(!header)fail('published_content_corrupt');const size=Number(header[1]);pos=end+1;if(pos+size>=bytes.length||bytes[pos+size]!==10)fail('published_content_corrupt');const text=bytes.subarray(pos,pos+size).toString('utf8').trimEnd();pos+=size+1;if(hash(text)!==n.sha256)fail('published_content_corrupt');files.set(n.path,text);}
-   if(pos!==bytes.length)fail('published_content_corrupt');
+ gitBlobs(refs){
+  if(!refs.length)return [];
+  const bytes=this.git(['cat-file','--batch'],refs.join('\n')+'\n',{raw:true}),values=[];
+  let pos=0;
+  for(const ref of refs){
+   const end=bytes.indexOf(10,pos);
+   if(end<0)fail('published_content_corrupt');
+   const header=bytes.subarray(pos,end).toString('ascii').match(/^([a-f0-9]+) blob (\d+)$/);
+   if(!header||(/^[a-f0-9]+$/.test(ref)&&ref!==header[1]))fail('published_content_corrupt');
+   const size=Number(header[2]);pos=end+1;
+   if(pos+size>=bytes.length||bytes[pos+size]!==10)fail('published_content_corrupt');
+   values.push(bytes.subarray(pos,pos+size).toString('utf8').trimEnd());pos+=size+1;
+  }
+  if(pos!==bytes.length)fail('published_content_corrupt');
+  return values;
+ }
+ verifiedFiles(p,nodes,shared=null){
+  const files=new Map(),byPath=new Map();
+  // Read the committed directory once for bulk lookups. An object in Git
+  // only counts if this particular commit actually names it at the right path.
+  if(nodes.length>=96){
+   const listing=this.git(['ls-tree','-r','-z',p.commit_sha,'--','MEMORY/']);
+   for(const entry of listing.split('\0')){
+    const match=/^100644 blob ([a-f0-9]+)\tMEMORY\/(.+)$/.exec(entry);
+    if(match)byPath.set(match[2],match[1]);
+   }
+  }
+  for(const batch of chunks(nodes,n=>Buffer.byteLength(n.text??'')+Buffer.byteLength(n.title??'')+2048)){
+   const pending=[];
+   for(const n of batch){
+    const ref=nodes.length>=96?byPath.get(n.path):p.commit_sha+':MEMORY/'+n.path;
+    if(!ref)fail('published_content_corrupt');
+    const cached=shared?.get(ref);
+    if(cached){
+     if(cached.digest!==n.sha256)fail('published_content_corrupt');
+     files.set(n.path,cached.text);
+    }else pending.push({n,ref});
+   }
+   const texts=this.gitBlobs(pending.map(item=>item.ref));
+   for(const [i,{n,ref}] of pending.entries()){
+    const text=texts[i],digest=hash(text);
+    if(digest!==n.sha256)fail('published_content_corrupt');
+    files.set(n.path,text);
+    if(shared&&shared.size<8192&&shared.bytes+Buffer.byteLength(text)<=8*1024*1024){
+     shared.set(ref,{digest,text});shared.bytes+=Buffer.byteLength(text);
+    }
+   }
   }
   return files;
  }
  latest(){return this.db.prepare('SELECT * FROM publications ORDER BY generation DESC LIMIT 1').get()??null;}
- manifest(p,{allFiles=true}={}){const text=this.git(['show',p.commit_sha+':manifest.json']);if(hash(text)!==p.manifest_sha||text!==p.manifest_json)fail('published_manifest_corrupt');const m=JSON.parse(text);if(m.format!==1||m.namespace!=='owner-test')fail('unsupported_publication');if(allFiles)Object.defineProperty(m,'verifiedFiles',{value:this.verifiedFiles(p,m.nodes)});return m;}
+ parseManifest(p,text){
+  if(hash(text)!==p.manifest_sha||text!==p.manifest_json)fail('published_manifest_corrupt');
+  const m=JSON.parse(text);if(m.format!==1||m.namespace!=='owner-test')fail('unsupported_publication');return m;
+ }
+ manifest(p,{allFiles=true}={}){
+  const m=this.parseManifest(p,this.git(['show',p.commit_sha+':manifest.json']));
+  if(allFiles)Object.defineProperty(m,'verifiedFiles',{value:this.verifiedFiles(p,m.nodes)});
+  return m;
+ }
+ *manifests(rows){
+  for(const batch of chunks(rows,p=>Buffer.byteLength(p.manifest_json))){
+   const texts=this.gitBlobs(batch.map(p=>p.commit_sha+':manifest.json'));
+   for(const [i,p] of batch.entries())yield [p,this.parseManifest(p,texts[i])];
+  }
+ }
  async head(){const r=await this.archive.call('inspectStatus',INSPECT,{scopeId:'owner-test',purpose:'diagnostic'});if(r.status!=='status')fail('diagnostic_unavailable');return r.store.heads.controlHead;}
  async pin(){const r=await this.archive.call('pinRead',READ,{scopeId:'owner-test',purpose:'history',query:{stream:'archive',order:'logSeq-asc'}});if(r.status!=='pinned')fail('read_unavailable');return r;}
  async sources(ids,handle,projection=null){const result=[];for(const id of ids){const r=projection?projection.get(id):await this.archive.call('readById',READ,{readHandle:handle,eventId:id});if(!r||!projection&&r.status!=='record')fail('source_unavailable');result.push(r);}return result;}
