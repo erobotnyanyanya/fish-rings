@@ -6,10 +6,16 @@ export const ORGANIZATION_KINDS={report:'对原话的整理',interpretation:'有
 
 // Evidence units preserve the original bytes separately. A user's words and
 // an assistant's words are never concatenated into one unlabelled quotation.
-export function organizationEvidence(sources){
+function exportedParts(text){
+ // Only split the labelled dialogue form. Keep plain notes and repeated markers intact.
+ const match=/^和主人[：:][^\r\n]+\r?\n([\s\S]+?)\r?\n她回[：:]([^]*?)$/u.exec(text);
+ if(!match||!match[1].trim()||!match[2].trim()||/\n她回[：:]/u.test(match[2]))return null;
+ return [{speaker:'export_head',text:match[1]},{speaker:'export_reply',text:match[2]}];
+}
+export function organizationEvidence(sources,{fishSourceIds=new Set()}={}){
  const units=[];let used=0,omitted=0;
  for(const [i,source] of sources.entries()){
-  let parts=[{speaker:'source',text:source.text}];
+  let parts=(fishSourceIds.has(source.eventId)&&exportedParts(source.text))||[{speaker:'source',text:source.text}];
   try{const v=JSON.parse(source.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))parts=v.dialogue.filter(m=>m.role==='user'||v.assistantKind!=='recorder_ack').map(m=>({speaker:m.role,text:m.text}));}catch{}
   for(const [part,p]of parts.entries()){
    if(units.length>=40||used>=24000){omitted++;continue;}
