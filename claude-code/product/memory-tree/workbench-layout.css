@@ -1,0 +1,29 @@
+/* Page-specific layout only. Palette, type and controls live in visual.css. */
+.workbench-page .columns,.workbench-page .init-form{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.workbench-page .browse-grid{display:grid;grid-template-columns:180px minmax(0,1fr);gap:24px}
+.workbench-page .browse-heading,.workbench-page .actions,.offline-page .actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.workbench-page .actions,.offline-page .actions{margin:16px 0}
+.workbench-page .searchbar{display:flex;gap:12px;align-items:end}.workbench-page .searchbar label{flex:1}
+.workbench-page .topic-nav{display:grid;gap:6px}.workbench-page .topic{text-align:left;background:transparent;border-color:transparent}
+.workbench-page .panel,.offline-page .panel{margin-bottom:24px}
+.workbench-page .record,.workbench-page .leaf,.workbench-page .match{padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.workbench-page .record label,.workbench-page .checkline{display:flex;align-items:start;gap:12px}
+.workbench-page input[type=checkbox]{width:20px;min-height:20px;flex:none;accent-color:var(--mint)}
+.workbench-page .raw,.offline-page .raw,.workbench-page .source-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
+.workbench-page .detail{margin-top:24px;border-top:1px solid var(--line);padding-top:24px}
+.workbench-page .init-actions{padding:18px 0;border-top:1px solid var(--line);margin-top:24px}
+.workbench-page .init-doc{padding:18px 0;border-bottom:1px solid var(--line)}
+.workbench-page .init-candidate{margin:16px 0}.workbench-page .init-candidate textarea{min-height:100px}
+.workbench-page #initFlow>summary{font-weight:600;color:var(--text)}.workbench-page #initFlow[open]>summary{margin-bottom:20px}
+.workbench-page #notice:empty,.offline-page .notice:empty{display:none}
+.workbench-page #notice:not(:empty){padding:12px 16px;background:var(--soft);margin-bottom:20px;border-radius:8px}
+.workbench-page #notice.error,.offline-page .notice.error{color:var(--warning-text);background:var(--warning-bg)}
+.workbench-page .writing{margin-top:28px}.workbench-page .step{color:var(--muted);font-size:13px;margin-bottom:8px}
+.workbench-page .main>footer,.offline-page .main>footer{padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.8}
+.workbench-page[data-fish-hosted] #closeWorkbench{display:none}
+.init-page .intro,.init-page .read-area,.init-page #writing{display:none}
+.init-page #initFlow{border:0;padding:0;border-radius:0;background:transparent}
+.offline-page .layout{grid-template-columns:minmax(260px,.8fr) minmax(0,1.5fr)}.offline-page .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.offline-page .card{display:block;min-height:0;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:8px}
+@media(max-width:950px){.workbench-page .columns,.workbench-page .init-form,.offline-page .layout,.offline-page .grid{grid-template-columns:1fr}.workbench-page .browse-grid{grid-template-columns:1fr}.workbench-page .topic-nav{display:flex;flex-wrap:wrap}}
+@media(max-width:550px){.workbench-page .searchbar{flex-wrap:wrap}.workbench-page .searchbar label{flex-basis:100%}.workbench-page .init-actions button{width:100%}}

@@ -24,11 +24,12 @@ function usageOf(x){
 }
 // Only this bridge calls the selected DSH adapter. It does not register tools,
 // system-prompt callbacks or listeners on the user's existing sessions.
-export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,listen=true}={}){
+export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,listen=true,maxOutputTokens=2048}={}){
  if(!Number.isInteger(port)||port<0||port>65535||!/^\w{64}$/.test(pairCode??'')||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>120000)throw Error('invalid_link_config');
+ if(!Number.isInteger(maxOutputTokens)||maxOutputTokens<128||maxOutputTokens>8192)throw Error('invalid_link_config');
  const attempts=new Map(),active=new Set();let origin,closing=false;
  async function dispatch(b){
-  if(!/^[a-f0-9-]{36}$/.test(b.attemptId??'')||!validText(b.provider,200)||!validText(b.model,200)||!Array.isArray(b.messages)||!b.messages.length||JSON.stringify(b.messages).length>70000||b.tools?.length||!Number.isInteger(b.maxTokens)||b.maxTokens<128||b.maxTokens>2048)throw Error('invalid_request');
+  if(!/^[a-f0-9-]{36}$/.test(b.attemptId??'')||!validText(b.provider,200)||!validText(b.model,200)||!Array.isArray(b.messages)||!b.messages.length||JSON.stringify(b.messages).length>70000||b.tools?.length||!Number.isInteger(b.maxTokens)||b.maxTokens<128||b.maxTokens>maxOutputTokens)throw Error('invalid_request');
   for(const m of b.messages)if(!['system','user','assistant'].includes(m.role)||!Array.isArray(m.content)||m.content.some(c=>c.type!=='text'||typeof c.text!=='string'))throw Error('invalid_request');
   if(b.reasoningEffort!==undefined&&!validText(b.reasoningEffort,60))throw Error('invalid_request');
   const input=preparedInput(b.messages,b.attemptId);

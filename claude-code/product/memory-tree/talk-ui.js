@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id),active=new Set(['queued','understand','retrieve','respond']);
-let workspace='own',state,selected=null,jobId=null,current=null,previewHash=null,timer,routes=[],operation=null,viewEpoch=0;
+let workspace=window.FishWorkspace?.initial??'own',state,selected=null,jobId=null,current=null,previewHash=null,timer,routes=[],operation=null,viewEpoch=0;
 const labels={queued:'准备中',understand:'理解当前对话',retrieve:'找回相关经历',respond:'形成回应与候选',completed:'本轮完成',failed:'本轮未完成',cancelled:'已停止',interrupted:'上次运行中断'};
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function status(s){$('status').textContent=s;}
@@ -29,7 +29,7 @@ function render(j){current=j;const busy=active.has(j.status);$('send').disabled=
  $('inputs').replaceChildren(...(j.inputs??[]).map(a=>{const d=el('details');d.append(el('summary',a.stage==='understand'?'理解阶段收到的输入':'回应阶段收到的输入'));for(const m of a.messages)d.append(el('h3',m.category==='identity'?'规则与初始身份':m.category==='memory'?'本轮资料':'当前对话'),el('pre',m.text));return d;}));
 }
 async function inspect(id){const epoch=viewEpoch;clearTimeout(timer);jobId=id;previewHash=null;$('publish').disabled=true;$('previewBody').replaceChildren();const j=await api('inspect',{id});if(epoch!==viewEpoch||jobId!==id)return;render(j);if(active.has(j.status))timer=setTimeout(()=>safely(()=>inspect(id)),800);else await refresh();}
-for(const w of ['own','example'])$(w).onclick=()=>safely(async()=>{viewEpoch++;clearTimeout(timer);workspace=w;selected=null;jobId=null;operation=null;clearResult();for(const x of ['own','example'])$(x).setAttribute('aria-pressed',String(x===w));$('exampleNotice').classList.toggle('hidden',w!=='example');await refresh();status('已切换资料库。');});
+for(const w of ['own','example'])$(w).onclick=()=>safely(async()=>{viewEpoch++;clearTimeout(timer);workspace=w;window.FishWorkspace?.set(w);selected=null;jobId=null;operation=null;clearResult();for(const x of ['own','example'])$(x).setAttribute('aria-pressed',String(x===w));$('exampleNotice').classList.toggle('hidden',w!=='example');await refresh();status('已切换资料库。');});
  $('sessions').onchange=()=>safely(async()=>{viewEpoch++;clearTimeout(timer);selected=$('sessions').value;jobId=null;operation=null;clearResult();await refresh();});
  $('newSession').onclick=()=>safely(async()=>{viewEpoch++;clearTimeout(timer);const s=await api('session');selected=s.id;jobId=null;operation=null;clearResult();await refresh();status('新对话已准备好。');});
  $('transport').onchange=()=>{$('send').textContent=$('transport').value==='demo'?'开始本地演练':'交给已选 DSH 模型';operation=null;};$('input').oninput=()=>{operation=null;};

@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;if(tag==='button')e.disabled=busy;return e;};
-let workspace='own',state,busy=false,epoch=0,sourceLimit=50,sourceList=[];
+let workspace=window.FishWorkspace?.initial??'own',state,busy=false,epoch=0,sourceLimit=50,sourceList=[];
 const preferenceStatus=el('p',undefined,'muted');$('tone').after(preferenceStatus);
 const time=value=>new Date(value).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const workErrors={process_interrupted:'上次关闭时尚未准备完。检查原话后，可以明确重试。',work_stale:'来源或记忆版本已变化，请重新选择当前原话。',source_unavailable:'原话目前不可读取，请重新选择可用资料。',maintenance_stale:'整理依据已经变化，请重新安排任务。',maintenance_identity_source:'初始身份请到“初始身份”页面修改，不能当作普通经历整理。',work_followup_disabled:'近况草稿已关闭。要继续准备，请先开启该偏好。',preparation_failed:'准备未完成，旧记录已保留。可以检查资料后重试。'};
@@ -47,5 +47,5 @@ $('save').onclick=()=>act(async()=>{await api('work/settings',{expectedRevision:
 $('enqueue').onclick=()=>act(async()=>{const sourceIds=[...document.querySelectorAll('#sources input:checked')].map(x=>x.value);if(!sourceIds.length)throw Error('请勾选至少一段原话，每次最多 20 段。');await api('work/enqueue',{kind:$('kind').value,sourceIds,delayMinutes:Number($('delay').value),operationId:crypto.randomUUID()});await refresh();$('status').textContent='任务已保存到队列，结果会留在这里等你核对。';});
 $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};
 $('pauseQueue').onclick=()=>act(async()=>{await api('work/pause',{paused:!state.paused});await refresh();});
-for(const w of ['own','example'])$(w).onclick=()=>act(async()=>{epoch++;workspace=w;sourceLimit=50;$('sources').replaceChildren();$('tasks').replaceChildren();$('taskDetail').classList.add('hidden');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));$('exampleNotice').classList.toggle('hidden',w!=='example');await refresh(true);$('status').textContent='';});
+for(const w of ['own','example'])$(w).onclick=()=>act(async()=>{epoch++;workspace=w;window.FishWorkspace?.set(w);sourceLimit=50;$('sources').replaceChildren();$('tasks').replaceChildren();$('taskDetail').classList.add('hidden');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));$('exampleNotice').classList.toggle('hidden',w!=='example');await refresh(true);$('status').textContent='';});
 act(()=>refresh(true));const timer=setInterval(()=>{if(!busy)act(()=>refresh());},5000);addEventListener('pagehide',()=>clearInterval(timer),{once:true});

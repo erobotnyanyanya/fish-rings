@@ -58,7 +58,7 @@ try{
  const resumed=ctx.agents.get(ordinary.sessionId);resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'火星矿石玉米酥继续'}]}),'next-turn',true);await resumed.whenIdle();const resumedState=await invoke('/api/ordinary/state'),resumedReceipt=await invoke('/api/ordinary/inspect',{id:resumedState.recent[0].id});assert.equal(resumedReceipt.status,'recorded');assert.equal(resumedReceipt.wire.messages.filter(m=>m.source?.kind==='user').length,3);assert.equal(resumedReceipt.memories.length,0);
  writeFileSync(join(dataHome,'ORDINARY-PACKAGE-RESUME.json'),JSON.stringify(resumedReceipt,null,2),{flag:'wx'});
  let postTurnVerified=false;
- if(['DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label)){
+ if(['DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label)){
   await invoke('/api/ordinary/memory-probe',{sessionId:ordinary.sessionId,enabled:true});
   resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'海边拍照的计划还记得吗？'}]}),'next-turn',true);await resumed.whenIdle();
   const s=await invoke('/api/ordinary/state'),r=await invoke('/api/ordinary/inspect',{id:s.recent[0].id});
@@ -67,14 +67,14 @@ try{
   await invoke('/api/ordinary/memory-probe',{sessionId:ordinary.sessionId,enabled:false});
   writeFileSync(join(dataHome,'DEMAND-PACKAGE.json'),JSON.stringify(r,null,2),{flag:'wx'});
  }
- if(['DSH-FISH-RINGS-P0-14','DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label)){
+ if(['DSH-FISH-RINGS-P0-14','DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label)){
   async function evaluation(channel){const end=Date.now()+30000;while(Date.now()<end){const state=await invoke('/api/evaluation/state',{workspace:'example',channel}),j=state.jobs[0];if(j&&!['queued','evaluating','received','applying'].includes(j.status))return invoke('/api/evaluation/inspect',{workspace:'example',id:j.id});await new Promise(r=>setTimeout(r,100));}throw Error('post-turn package timeout');}
   const partner=await invoke('/api/agency/partner-create',{workspace:'example',channel:ordinary.sessionId,label:'Synthetic package companion',expectedRevision:0,confirm:true});
   await invoke('/api/ordinary/rehearsal',{sessionId:ordinary.sessionId,rehearsal:'spark'});
   resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'合成演练：想继续观察海边摄影的光线。'}]}),'next-turn',true);await resumed.whenIdle();
   const evaluated=await evaluation(ordinary.sessionId);assert.equal(evaluated.status,'completed');assert.equal(evaluated.input.dialogue.length,2);assert.equal(evaluated.result.appraisal.judgment.method,'post-turn-model-v1');
   await invoke('/api/agency/interest-choice',{workspace:'example',channel:ordinary.sessionId,key:'photography',action:'adopt',expectedRevision:0});
-  if(['DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label)){
+  if(['DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label)){
    const s=await invoke('/api/agency/state',{workspace:'example',channel:ordinary.sessionId});await invoke('/api/agency/settings',{workspace:'example',...s.settings,expectedRevision:s.settings.revision,quietStart:0,quietEnd:0,dailyLimit:10});
    const activity=s.activities.items[0];assert.equal(activity.status,'suggested');await invoke('/api/activity/start',{workspace:'example',channel:ordinary.sessionId,id:activity.id,expectedRevision:activity.revision,operationId:randomUUID()});
    let completed;for(let n=0;n<100;n++){completed=await invoke('/api/activity/inspect',{workspace:'example',channel:ordinary.sessionId,id:activity.id});if(completed.job.status==='completed')break;await new Promise(r=>setTimeout(r,50));}
@@ -84,10 +84,10 @@ try{
   const other=await invoke('/api/ordinary/start',{workspace:'example'});await invoke('/api/agency/partner-bind',{workspace:'example',channel:other.sessionId,partnerId:partner.id,expectedRevision:0,confirm:true});
   ctx.agents.get(other.sessionId).send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'合成演练：换个窗口继续。'}]}),'next-turn',true);await ctx.agents.get(other.sessionId).whenIdle();
   const shared=await invoke('/api/ordinary/inspect',{id:(await invoke('/api/ordinary/state')).recent[0].id});assert.equal(shared.companionState.agency.interests[0].key,'photography');assert.equal(shared.checks.memoryBlocks,1);assert.equal((await evaluation(other.sessionId)).status,'no_change');
-  if(['DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label))assert.equal(shared.companionState.agency.activities[0].feedback.note,'Synthetic package activity feedback');
+  if(['DSH-FISH-RINGS-P0-15','DSH-FISH-RINGS-P0-16','DSH-FISH-RINGS-P0-17','DSH-FISH-RINGS-P0-18','DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label))assert.equal(shared.companionState.agency.activities[0].feedback.note,'Synthetic package activity feedback');
   writeFileSync(join(dataHome,'POST-TURN-PACKAGE.json'),JSON.stringify({evaluated,shared,realModelCalls:0,additionalTurns:2},null,2),{flag:'wx'});postTurnVerified=true;
  }
- if(['DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label)){
+ if(['DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label)){
   const state=await invoke('/api/manage/state',{workspace:'example'}),source=state.originals.find(s=>s.organizable&&!s.corrected);
   const job=await invoke('/api/manage/prepare',{workspace:'example',sourceIds:[source.eventId]}),request=await invoke('/api/manage/model-request',{workspace:'example',id:job.id}),unit=request.units[0];
   await assert.rejects(invoke('/api/manage/model-request',{workspace:'own',id:job.id}));
@@ -98,6 +98,6 @@ try{
   writeFileSync(join(dataHome,'ORGANIZATION-PACKAGE.json'),JSON.stringify({request,rejected,staged,preview,realModelCalls:0,qq:false},null,2),{flag:'wx'});
  }
  await plugin.dispose();plugin=null;
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:['DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20'].includes(manifest.label),desktopUi:'not_run',actualProvider:'not_run'};
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:['DSH-FISH-RINGS-P0-19','DSH-FISH-RINGS-P0-20','DSH-FISH-RINGS-P0-21'].includes(manifest.label),desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}

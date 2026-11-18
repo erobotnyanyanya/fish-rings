@@ -5,6 +5,13 @@ import {Context} from '@deepseek-ai/cordis';
 import * as Llm from '@deepseek-ai/dsh-llm';
 import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 
+test('high-output allowance is explicit and bounded; ordinary bridge keeps its smaller default',async()=>{
+ let calls=0;const llm={prepareCall:async config=>({config,async *stream(){calls++;yield {type:'text-delta',text:'done'};yield {type:'finish',reason:'stop'};}})},args={port:0,pairCode:'d'.repeat(64),listen:false};
+ const normal=await startBridge(llm,args),high=await startBridge(llm,{...args,maxOutputTokens:8192});
+ const request={attemptId:randomUUID(),provider:'p',model:'m',reasoningEffort:'high',maxTokens:8192,messages:[{role:'user',content:[{type:'text',text:'synthetic organization'}]}],tools:[]};
+ try{await assert.rejects(normal.call(request),/invalid_request/);assert.equal(calls,0);assert.equal((await high.call(request)).ok,true);assert.equal(calls,1);await assert.rejects(high.call({...request,attemptId:randomUUID(),maxTokens:8193}),/invalid_request/);await assert.rejects(startBridge(llm,{...args,maxOutputTokens:Infinity}),/invalid_link_config/);}finally{await normal.close();await high.close();}
+});
+
 test('configured DSH adapter receives exact bounded messages once; pairing rejects browser origins; no tools/history injected',async()=>{
  const ctx=new Context();await ctx.plugin(Llm.default??Llm,{});const calls=[];
  class Adapter extends Llm.LlmAdapter{

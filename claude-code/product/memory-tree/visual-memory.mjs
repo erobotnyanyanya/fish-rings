@@ -23,7 +23,7 @@ export async function visualOverview(tree,options={}){
   }
   const history=options.includeHistory===false?[]:await readableHistory(tree);
   return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit:50,
-   items:browse.items.map(x=>({...x,kind:selected.find(e=>e.path===x.path)?.identityProfile?'identity':'memory'}))};
+   items:browse.items.map(x=>({...x,characterCount:selected.find(e=>e.path===x.path)?.body?.length??0,kind:selected.find(e=>e.path===x.path)?.identityProfile?'identity':'memory'}))};
  }catch(e){await tree.release(view.viewId);throw e;}
 }
 
@@ -46,7 +46,7 @@ export function readableHistory(tree,{viewId,offset=0,limit=20,page=false}={}){r
   for(const [path,node] of current){const old=previous.get(path);if(!old||JSON.stringify(old)!==JSON.stringify(node))changes.push({path,title:node.title,kind:old?'updated':'added',before:old?.body??null,after:node.body,originals:node.originals});}
   // This timestamp belongs to the immutable Git version, which may have been
   // prepared before publication. Never present it as a separately recorded send/publish time.
-  if(changes.length)result.push({generation:rows[i].generation,publishedAt:tree.git(['show','-s','--format=%cI',rows[i].commit_sha]),timeBasis:'git-version-created',changes});
+  if(changes.length)result.push({generation:rows[i].generation,commit:rows[i].commit_sha,publishedAt:tree.git(['show','-s','--format=%cI',rows[i].commit_sha]),timeBasis:'git-version-created',changes});
   current=previous;
  }
  return page?{history:result,nextOffset:rows.length>limit?offset+limit:null}:result;

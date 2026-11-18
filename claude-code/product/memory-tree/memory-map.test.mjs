@@ -42,3 +42,5 @@ test('selecting a memory retains the user viewport and keyboard focus (DOM contr
   assert.equal(parent.children[0].scrollTop,120);assert.equal(parent.children[0].scrollLeft,84);assert.equal(document.activeElement.dataset.nodeId,'memory:a');assert.notEqual(document.activeElement,leaf);
  }finally{globalThis.document=oldDocument;}
 });
+
+test('radial map retains all real topics and memories, including collapsed branches',()=>{const entries=Array.from({length:50},(_,i)=>({path:String(i),title:'合成 '+i,topic:'主题/'+i%5,kind:'memory',characterCount:i*50}));const m=FishMemoryMap.radial(entries);assert.equal(m.nodes.filter(n=>n.path).length,50);assert.equal(m.edges.length,m.nodes.length-1);assert.ok(m.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)&&n.x>=0&&n.x<=m.width&&n.y>=0&&n.y<=m.height));const hidden=FishMemoryMap.radial(entries,new Set(['topic:主题/0']));assert.equal(hidden.nodes.filter(n=>n.path).length,40);});

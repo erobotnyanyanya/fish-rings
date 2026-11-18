@@ -1,3 +1,4 @@
+import {pageShell} from './page-shell.mjs';
 import {createCompanionWork} from './companion-work.mjs';
 import {createAgency} from './companion-agency.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
@@ -73,15 +74,15 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
- const page=readFileSync(join(import.meta.dirname,'workbench.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
- const offlinePage=readFileSync(join(import.meta.dirname,'offline.html'),'utf8').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
- const visualPage=readFileSync(join(import.meta.dirname,'memory.html'),'utf8').replaceAll('__TOKEN__',token);
- const dshPage=readFileSync(join(import.meta.dirname,'dsh.html'),'utf8').replaceAll('__TOKEN__',token);
- const maintenancePage=readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8').replaceAll('__TOKEN__',token);
- const talkPage=readFileSync(join(import.meta.dirname,'talk.html'),'utf8').replaceAll('__TOKEN__',token);
- const companionPage=readFileSync(join(import.meta.dirname,'companion.html'),'utf8').replaceAll('__TOKEN__',token);
- const agencyPage=readFileSync(join(import.meta.dirname,'agency.html'),'utf8').replaceAll('__TOKEN__',token);
- const ordinaryPage=readFileSync(join(import.meta.dirname,'ordinary.html'),'utf8').replaceAll('__TOKEN__',token);
+ const page=pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/workbench').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
+ const offlinePage=pageShell(readFileSync(join(import.meta.dirname,'offline.html'),'utf8'),'/offline').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
+ const visualPage=pageShell(readFileSync(join(import.meta.dirname,'memory.html'),'utf8'),'/').replaceAll('__TOKEN__',token);
+ const dshPage=pageShell(readFileSync(join(import.meta.dirname,'dsh.html'),'utf8'),'/dsh').replaceAll('__TOKEN__',token);
+ const maintenancePage=pageShell(readFileSync(join(import.meta.dirname,'maintenance.html'),'utf8'),'/manage').replaceAll('__TOKEN__',token);
+ const talkPage=pageShell(readFileSync(join(import.meta.dirname,'talk.html'),'utf8'),'/talk').replaceAll('__TOKEN__',token);
+ const companionPage=pageShell(readFileSync(join(import.meta.dirname,'companion.html'),'utf8'),'/companion').replaceAll('__TOKEN__',token);
+ const agencyPage=pageShell(readFileSync(join(import.meta.dirname,'agency.html'),'utf8'),'/agency').replaceAll('__TOKEN__',token);
+ const ordinaryPage=pageShell(readFileSync(join(import.meta.dirname,'ordinary.html'),'utf8'),'/ordinary').replaceAll('__TOKEN__',token);
  const visualViews=new Map();
  async function expireVisual(){for(const [key,v] of visualViews)if(Date.now()-v.time>30*60*1000||visualViews.size>30){await v.tree.release(key);visualViews.delete(key);}}
  const browseViews=new Map();
@@ -228,9 +229,10 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&['/visual.css','/memory-garden.css'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/css; charset=utf-8');
-  if(req.method==='GET'&&req.url==='/init')return send(200,page.replace('<details id="initFlow"','<details id="initFlow" open'),'text/html; charset=utf-8');
+  if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/history-calendar.js','/memory-diff.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/workspace-ui.js')return send(200,readFileSync(join(import.meta.dirname,'workspace-ui.js'),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&['/visual.css','/memory-garden.css','/workbench-layout.css'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/css; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/init')return send(200,pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline-ui.js')return send(200,readFileSync(join(import.meta.dirname,'offline-ui.js'),'utf8'),'text/javascript; charset=utf-8');
@@ -252,7 +254,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const ticker=setInterval(()=>{if(!activeChats.size){work.tick().catch(()=>{});exampleWork?.tick().catch(()=>{});agency.tick().catch(()=>{});exampleAgency?.tick().catch(()=>{});}},1000);ticker.unref();
  function close(){return closing??=(async()=>{clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await example?.close();db.close();await tree.close();})();}
- const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':page.replace('<details id="initFlow"','<details id="initFlow" open'),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
+ const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  return {origin,root,close,server,
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
@@ -266,7 +268,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   async readMemory(workspace,request){return (await selectedTree({workspace})).readMaterial(request);},
   async validateMemory(workspace,snapshotId,controlHead){return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead);},
   page(path){if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['visual.css','memory-garden.css','memory-ui.js','memory-map.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
  };
 }
