@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const words={ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
+const words={ordinary_stopped_history:'这段聊天曾用过已停用的原话，请新开聊天继续。',ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e;};
 async function api(method,body={}){const r=await fetch('/api/ordinary/'+method,{method:'POST',headers:{'Content-Type':'application/json','x-memfs-token':token},body:JSON.stringify(body)}),v=await r.json();if(!r.ok)throw Error(v.error||'连接中断，请刷新后重试。');return v;}
 function status(s){$('status').textContent=s;}

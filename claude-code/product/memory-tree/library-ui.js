@@ -39,12 +39,27 @@ async function locations(){
  for(const v of s.libraries){const label=v.id==='original'?'原库':'恢复副本 · '+new Date(v.created).toLocaleString()+' · '+v.id.slice(-4);
   if(v.id===s.active){$('currentLibrary').textContent=label;continue;}
   choices.append(button('切换到'+label,async()=>{
-   const out=$('restorePreview');out.replaceChildren(el('p','切换后，新测试聊天会读取「'+label+'」。你随时可以切回来。'),button('确认切换',async()=>{await api('library/switch',{target:v.id,expected:s.active,confirm:true});window.fishNavigate('/library#locations-'+crypto.randomUUID());}));
+   const out=$('restorePreview');out.replaceChildren(el('p','切换前会先沿用这个伙伴后来停用的原话。完成后，新聊天会读取「'+label+'」。你随时可以切回来。'),button('确认切换',async()=>{await api('library/switch',{target:v.id,expected:s.active,confirm:true});window.fishNavigate('/library#locations-'+crypto.randomUUID());}));
   }));
  }
 }
 $('chatInLibrary').onclick=()=>act(async()=>{const r=await api('ordinary/start',{workspace:'own'});window.fishOpenSession(r.sessionId);});
-async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));}
+function archiveSearch(preview){
+ const box=el('details'),label=el('label','标题或原话关键词'),query=el('input'),results=el('div');
+ box.append(el('summary','只读核对备份当天的原话'),el('p','这里按备份当天的权限显示。查看不会切库，内容不会送入聊天。'));
+ query.maxLength=120;label.append(query);
+ const run=async(q,offset)=>{
+  const page=await api('library/backup-inspect',{id:preview.id,manifestSha256:preview.manifestSha256,confirm:true,query:q,offset});
+  if(!offset)results.replaceChildren();
+  for(const item of page.items){const row=el('details');row.append(el('summary',item.title),el('p',item.body));for(const quote of item.originals)row.append(el('blockquote',quote));results.append(row);}
+  if(!page.items.length&&!offset)results.append(el('p','这份备份里没有找到可核对的条目。'));
+  if(page.nextOffset!=null){const more=button('再看五条',async()=>{await run(q,page.nextOffset);more.remove();});results.append(more);}
+ };
+ box.append(label,button('在旧备份里查找',()=>run(query.value,0)),results);
+ box.ontoggle=()=>{if(!box.open){results.replaceChildren();query.value='';}};
+ return box;
+}
+async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));}
 async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}for(const [index,p]of j.pages.entries()){const d=el('details');d.append(el('summary',p.title),el('p',p.url),el('p','读取时间：'+p.retrievedAt+(p.truncated?'（只保留前 24000 字符）':'')),el('pre',p.text));if(j.status==='ready')d.append(button('保留这篇网页作为原始资料',async()=>{await api('library/explore-keep',{id,index,confirm:true});$('status').textContent='资料已保留；还没有成为已发布记忆。可在整理记忆中继续核对。';}));out.append(d);}if(j.status==='ready')out.append(button('这次探索有收获',()=>api('library/explore-feedback',{id,useful:true})),button('不太相关',()=>api('library/explore-feedback',{id,useful:false})));}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
 $('refresh').onclick=()=>act(refresh);$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);
@@ -112,7 +127,7 @@ $('removalPreview').onclick=()=>act(async()=>{
  out.append(el('h3','搜索、聊天和历史'),
   el('p',source?'新搜索、聊天检索和历史回看都按当前限制过滤。依赖这些原话的词义、整理建议也不能继续采用。':'新搜索和聊天不再找回所选条目。旧版本、保存的原话及有独立依据的词义仍可查，日后也可能从原话重新整理。'),
   el('h3','已经保存的副本'),
-  el('p','这次操作不会擦除已经导出的文件、早先的备份、DSH 聊天记录或 Bot 原库。恢复旧备份时，使用的是备份当天的状态。'),
+  el('p','这次操作不会擦除已经导出的文件、早先的备份、DSH 聊天记录或 Bot 原库。旧备份可单独核对；恢复副本接入聊天前，会自动沿用后来停用的原话。'),
   button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
 });
 act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();});

@@ -1,6 +1,7 @@
-import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,openSync,readSync,closeSync,constants} from 'node:fs';
+import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync,chmodSync,openSync,readSync,closeSync,constants} from 'node:fs';
 import {join,resolve,relative,dirname,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import Database from 'better-sqlite3';
 import {MemoryTree} from './index.mjs';
@@ -53,6 +54,39 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
    const b={id,createdAt:manifest.createdAt,files:records.length,bytes:records.reduce((n,f)=>n+f.bytes,0),manifestSha256:hash(raw)};db.prepare('INSERT INTO full_backups VALUES(?,?)').run(id,JSON.stringify(b));return b;
   });},
   preview(id){const b=readBackup(id);for(const f of b.manifest.files){if(fileHash(sourceFile(b.root,f),f.bytes)!==f.sha256)throw Error('backup_corrupt');}return {id,manifestSha256:b.manifestSha256,files:b.files,bytes:b.bytes,destination:'新的隔离副本；当前库不覆盖',scope:this.state().scope};},
+  async inspectArchive({id,manifestSha256,query,offset=0,confirm}){
+   if(confirm!==true||typeof query!=='string'||!query.trim()||query.length>120||!Number.isSafeInteger(offset)||offset<0)throw Error('backup_inspect_query');
+   const b=readBackup(id);if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');
+   // Opening a tree writes a trace. Open a disposable copy of just the
+   // archival reader's inputs, never the backup and never a registered library.
+   const tempRoot=resolve(tmpdir()),scratch=mkdtempSync(join(tempRoot,'fish-rings-archive-'));
+   const owner=join(scratch,'owner'),prefix=b.manifest.owner+'/';let reader;
+   try{
+    const ensure=directories();
+    for(const f of b.manifest.files){
+     if(!f.path.startsWith(prefix))continue;
+     const name=f.path.slice(prefix.length);
+     if(!['prototype.json','archive.sqlite','publication.sqlite'].includes(name)&&!name.startsWith('memory.git/'))continue;
+     const dest=safe(owner,resolve(owner,name));ensure(dest);copyFileSync(sourceFile(b.root,f),dest,constants.COPYFILE_EXCL);
+     // Windows copies Git's read-only file attribute as well as its bytes.
+     // The desktop runtime must be able to delete its own temporary copy.
+     if(process.platform==='win32')chmodSync(dest,0o600);
+     if(fileHash(dest,f.bytes)!==f.sha256)throw Error('backup_corrupt');
+    }
+    for(const dir of ['objects','refs/heads','refs/tags'])mkdirSync(join(owner,'memory.git',dir),{recursive:true});
+    reader=await MemoryTree.open(owner,{dataHome:scratch});const view=await reader.beginView();
+    if(view.status==='empty')return {items:[],nextOffset:null};
+    const page=await reader.browse(view.viewId,{query:query.trim(),includeOriginals:true,limit:5,offset});
+    const items=[];
+    for(const n of page.items){
+     const entry=await reader.read(view.viewId,n.path);
+     if(entry.status==='ready')items.push({title:entry.title,body:entry.body,originals:entry.originals.map(o=>o.text)});
+    }
+    return {items,nextOffset:page.nextOffset};
+   }finally{
+    try{await reader?.close();}finally{if(dirname(scratch)===tempRoot)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
+   }
+  },
   async restore({id,manifestSha256,confirm}){
    if(confirm!==true)throw Error('backup_confirmation');const b=readBackup(id);if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');
    const destination=join(dirname(dataHome),'fish-rings-restored-'+randomUUID()),target=destination+'.incomplete';

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import Database from 'better-sqlite3';
+import {MemoryTree,RUNS} from './index.mjs';
+import {createKnowledge} from './knowledge.mjs';
+import {createBackup} from './backup.mjs';
+import {libraryRegister} from '../../../integrations/dsh-plugin/libraries.mjs';
+
+test('profile carries confirmed stops, never previews or leaf removals; inspection preserves the archived source',async t=>{
+ const home=mkdtempSync(join(RUNS,'stops-')),reg=libraryRegister(home);
+ const tree=await MemoryTree.create(join(home,'owner'),{dataHome:home}),db=new Database(join(tree.root,'workbench.sqlite'));
+ t.after(async()=>{db.close();await tree.close();reg.close();});
+ const k=createKnowledge(tree,db),b=createBackup(tree,db,{dataHome:home});
+ const a=await tree.appendOriginal('南棚的钟在白色木盒里'),other=await tree.appendOriginal('东棚的钟在绿色木盒里');
+ const nodes=[a,other].map((o,i)=>({path:'notes/n'+i+'.md',title:i?'东棚':'南棚',topic:'设备',text:i?'东棚绿盒':'南棚白盒',sourceIds:[o.eventId]}));
+ const draft=await tree.draft(nodes,null),review=await tree.review(draft.candidateId);await tree.publish(review.reviewId,0);
+ const snap=await b.create(),opts={id:snap.id,manifestSha256:snap.manifestSha256,confirm:true};
+ const manifest=join(b.state().location,snap.id,'MANIFEST.json'),before=readFileSync(manifest);
+ const preview=await k.removalPreview({paths:[nodes[0].path],mode:'source'});
+ await k.removalPreview({paths:[nodes[1].path],mode:'source'});reg.collectStops(home);assert.deepEqual(reg.stops(),[]);
+ await k.remove({id:preview.id,previewHash:preview.previewHash,confirm:true});reg.collectStops(home);
+ assert.deepEqual(reg.stops(),[{source:a.eventId,operation:preview.id+'-0'}]);
+ const saved=await b.inspectArchive({...opts,query:'南棚'});assert.deepEqual(saved.items[0].originals,['南棚的钟在白色木盒里']);
+ await assert.rejects(b.inspectArchive({...opts,confirm:false,query:'南棚'}));await assert.rejects(b.inspectArchive({...opts,manifestSha256:'bad',query:'南棚'}));
+ const restrictedSnap=await b.create();assert.deepEqual((await b.inspectArchive({id:restrictedSnap.id,manifestSha256:restrictedSnap.manifestSha256,confirm:true,query:'南棚'})).items,[]);
+ const copy=await b.restore(opts),restored=await MemoryTree.open(join(copy.destination,'owner'),{dataHome:copy.destination});t.after(()=>restored.close());
+ const later=await tree.appendOriginal('存档之后的合成对照');
+ await restored.inheritStops([...reg.stops(),{source:later.eventId,operation:randomUUID()}]);const head=await restored.head();
+ await assert.rejects(restored.original(a.eventId));assert.equal((await restored.original(other.eventId)).text,'东棚的钟在绿色木盒里');
+ await restored.inheritStops(reg.stops());assert.equal(await restored.head(),head);
+ await assert.rejects(restored.inheritStops([{source:other.eventId,operation:reg.stops()[0].operation}]));
+ const verified=b.preview(snap.id);assert.equal(verified.manifestSha256,createHash('sha256').update(before).digest('hex'));assert.deepEqual(readFileSync(manifest),before);
+});

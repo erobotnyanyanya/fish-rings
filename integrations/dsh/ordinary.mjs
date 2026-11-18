@@ -32,11 +32,23 @@ export function inspectInput(messages,frame){
  return {diagnostics,checks:{messageIdsUnique:new Set(ids).size===ids.length,currentDialogueOnce:frame.userIds.every(id=>ids.filter(x=>x===id).length===1),memoryBlocks:own.length,pluginPersonaBlocks:0,personaAuthority:'DSH',semanticConflictReview:'manual_required'},parts:messages.map((m,index)=>({index,role:m.role,source:m.source?.kind,category:m.role==='system'?'identity':m.source?.kind===MEMORY_SOURCE?'memory':['runtime-context',RETIRED_SOURCE].includes(m.source?.kind)?'other-context':'conversation',text:text(m)}))};
 }
 
-export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
+export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSources=[]}={}){
  const db=new Database(join(dataHome,'ordinary-conversation.sqlite'));db.pragma('journal_mode=DELETE');db.pragma('synchronous=EXTRA');
  db.exec('CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,enabled INTEGER NOT NULL,created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL,session_id TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL);');
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_options(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ordinary_completed_turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,data TEXT NOT NULL);');
  db.exec('CREATE TABLE IF NOT EXISTS archived_bindings(id TEXT PRIMARY KEY)');
+ db.exec('CREATE TABLE IF NOT EXISTS stopped_chat_sessions(id TEXT PRIMARY KEY)');
+ function stopUsingSources(ids){
+  if(!ids.length)return;
+  // Keep the host transcript intact. A thread that already received this
+  // material must not re-send an old tool result as conversation history.
+  db.prepare(`INSERT OR IGNORE INTO stopped_chat_sessions
+   SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,
+    json_each(r.data,'$.memories') m, json_each(m.value,'$.sourceIds') s
+   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`).run(JSON.stringify(ids));
+ }
+ stopUsingSources(stoppedSources.map(r=>r.source));
+ const checkSession=id=>{if(db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id))throw Error('ordinary_stopped_history');};
  const localBindings='SELECT * FROM bindings WHERE id NOT IN (SELECT id FROM archived_bindings)';
  const get=id=>db.prepare(localBindings+' AND id=?').get(id);
  const isHuman=m=>m.source?.kind==='user'||(!!channelBinding&&m.source?.kind==='plugin:dsh-onebot');
@@ -97,6 +109,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
+   checkSession(agent.id);
    // An explicitly installed channel adapter supplies the audience, never the
    // message text or a model-selected workspace. Existing local sessions keep
    // their original binding path. A session cannot be rebound to another room.
@@ -143,6 +156,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
   // retries) must not fall through to a real provider either.
   disposers.push(ctx.on('llm/stream',async function*(options,next){
    const agent=ctx.agents.currentInitiator();
+   if(agent)checkSession(agent.id);
    if(agent&&get(agent.id)&&(options.provider!==RECORDER||options.model!==MODEL))throw Error('ordinary_recorder_only');
    yield* next();
   }));
@@ -218,6 +232,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
    if(agent)retire(agent);return state();
   }
   async function open({sessionId}){
+   checkSession(sessionId);
    if(closed||!get(sessionId))throw Error('ordinary_missing');
    let agent=ctx.agents.get(sessionId);
    if(!agent){const handle=await ctx.agents.resume({resumeSessionId:sessionId,agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona});handles.set(sessionId,handle);agent=handle.agent;}
@@ -235,6 +250,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding}={}){
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,close};
+  return {stopUsingSources,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

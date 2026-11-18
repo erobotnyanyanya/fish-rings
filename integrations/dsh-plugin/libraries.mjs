@@ -9,6 +9,22 @@ export function libraryRegister(home) {
  mkdirSync(parent,{recursive:true});
  const db=new Database(join(parent,'.fish-rings-libraries-'+tag+'.sqlite'));
  db.exec("CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY,created TEXT); CREATE TABLE IF NOT EXISTS choice(slot INTEGER PRIMARY KEY,id TEXT NOT NULL); INSERT OR IGNORE INTO choice VALUES(1,'original')");
+ db.exec('CREATE TABLE IF NOT EXISTS stopped_sources(source_id TEXT PRIMARY KEY, operation_id TEXT NOT NULL)');
+ // Confirmed removals live in each working library. The profile register is
+ // outside all snapshots and carries only IDs across switches and restarts.
+ function collectStops(location){
+  const file=join(location,'owner','workbench.sqlite');
+  if(!existsSync(file))return;
+  const from=new Database(file,{readonly:true,fileMustExist:true});
+  try{
+   if(!from.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='removal_plans'").get())return;
+   const rows=from.prepare(`SELECT p.id, s.value AS source, s.key AS position
+    FROM removal_plans p, json_each(p.data,'$.sourceIds') s
+    WHERE json_extract(p.data,'$.mode')='source' AND json_extract(p.data,'$.status') IN ('applying','done')`);
+   const insert=db.prepare('INSERT OR IGNORE INTO stopped_sources VALUES(?,?)');
+   db.transaction(()=>{for(const item of rows.iterate())insert.run(item.source,item.id+'-'+item.position);})();
+  }finally{from.close();}
+ }
  const active=()=>db.prepare('SELECT id FROM choice WHERE slot=1').get().id;
  const state=()=>({active:active(),libraries:[{id:'original',label:'原库'},...db.prepare('SELECT id,created FROM libraries ORDER BY rowid DESC').all().map(r=>({...r,label:'恢复副本 · '+r.created}))]});
  const pathFor=id=>{
@@ -17,7 +33,7 @@ export function libraryRegister(home) {
   const dir=join(parent,id);if(!existsSync(dir)||lstatSync(dir).isSymbolicLink()||!existsSync(join(dir,'owner','prototype.json')))throw Error('library_missing');
   return dir;
  };
- return {active,state,pathFor,record(receipt){
+ return {active,state,pathFor,collectStops,stops:()=>db.prepare('SELECT source_id AS source,operation_id AS operation FROM stopped_sources ORDER BY source_id').all(),record(receipt){
   const id=basename(receipt.destination);
   if(!receipt.verified||resolve(parent,id)!==resolve(receipt.destination)||!/^fish-rings-restored-[a-f0-9-]{36}$/.test(id))throw Error('library_missing');
   const r=JSON.parse(readFileSync(join(receipt.destination,'RESTORE-RECEIPT.json'),'utf8'));if(r.id!==receipt.id||!r.verified)throw Error('library_missing');

@@ -346,7 +346,25 @@ export class MemoryTree {
   const text=verifiedFiles?.get(path)??this.git(['show',v.p.commit_sha+':MEMORY/'+path]);if(hash(text)!==n.sha256)fail('published_content_corrupt');return {status:'ready',title:n.title,topic:normalizeTopic(n.topic),text,body:n.text,originals:original,...(n.validity?{validity:n.validity}:{}),snapshotId:v.p.snapshot_id,...(n.provenance?{provenance:n.provenance}:{}),...(v.manifest.profile&&path==='identity/companion.md'?{identityProfile:true}:{})};
  }
  correct(originalId,replacementId){return this.run(async()=>{const r=await this.archive.call('acceptControl',CONTROL,{operationId:randomUUID(),kind:'correct',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],replacementRefs:[replacementId]});if(r.status!=='accepted')fail('correction_'+r.status);return r;});}
- restrict(originalId,operationId=randomUUID()){return this.run(async()=>{const r=await this.archive.call('acceptControl',CONTROL,{operationId,kind:'restrict_use',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],applicability:{type:'unbounded'}});if(r.status!=='accepted')fail('restriction_'+r.status);return r;});}
+ stopSource(originalId,operationId){return this.archive.call('acceptControl',CONTROL,{operationId,kind:'restrict_use',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],applicability:{type:'unbounded'}});}
+ restrict(originalId,operationId=randomUUID()){return this.run(async()=>{const r=await this.stopSource(originalId,operationId);if(!['accepted','duplicate'].includes(r.status))fail('restriction_'+r.status);return r;});}
+ async inheritStops(stops){
+  if(!stops.length)return;
+  return this.run(async()=>{
+   const status=await this.archive.call('inspectStatus',INSPECT,{scopeId:'owner-test',purpose:'diagnostic'});
+   if(status.status!=='status'||status.scope?.underGap!==false||status.scope.blocked!==null)fail('library_stop_sync');
+   for(const {source,operation} of stops){
+    const result=await this.stopSource(source,operation);
+    // Sources created after this snapshot can be absent. Keep their IDs in
+    // the register for the next switch. Reuse each original operation ID.
+    if(result.status==='needs_resolution'&&result.code==='target_not_located')continue;
+    if(!['accepted','duplicate'].includes(result.status))fail('library_stop_sync');
+    const {readHandle}=await this.pin();
+    const read=await this.archive.call('readById',READ,{readHandle,eventId:source});
+    if(read.status!=='restricted'||read.code!=='restricted_by_control')fail('library_stop_sync');
+   }
+  });
+ }
  release(viewId){return this.run(()=>this.views.delete(viewId));}
  close(){if(this.closed)return Promise.resolve();return this.run(async()=>{this.closed=true;this.views.clear();await this.archive.close();this.db.close();});}
 }

@@ -35,8 +35,10 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  const bridge=await startBridge(ctx.llm,{port:0,pairCode:randomBytes(32).toString('hex'),listen:false,timeoutMs:120000,maxOutputTokens:8192});
  const registry=libraryRegister(dataHome);let app,ordinary,dispose,closed=false,switching=false,inflight=0;
  async function openStore(home){
-  const next=await startWorkbench({root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
-  try{const recorder=await attachOrdinary(ctx,next,{dataHome:home});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
+  registry.collectStops(home);
+  const stoppedSources=registry.stops();
+  const next=await startWorkbench({stoppedSources,root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
+  try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
  async function stopStore(){const a=app,o=ordinary;app=null;ordinary=null;try{await o?.close();}finally{await a?.close();}}
  async function switchTo(b){
@@ -46,6 +48,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   if(switching||inflight||app.switchBusy()||ordinary.busy())throw Error('library_busy');
   switching=true;
   try{
+   registry.collectStops(registry.pathFor(old));
    await stopStore();
    try{await openStore(dest);registry.select(b.target);}
    catch(e){await stopStore();await openStore(registry.pathFor(old));throw e;}
@@ -53,6 +56,10 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   }finally{switching=false;}
  }
  try{
+  // Collect pre-upgrade confirmations from registered local working copies.
+  for(const {id} of registry.state().libraries){
+   if(id==='original'||existsSync(join(dataHome,'..',id)))registry.collectStops(registry.pathFor(id));
+  }
   await openStore(registry.pathFor(registry.active()));
   dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
    if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
