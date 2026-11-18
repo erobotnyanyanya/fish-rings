@@ -72,20 +72,34 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    {name:'DSH 记忆插件',status:'本地集成已验证',detail:'原生侧栏与宿主通信；ENGCORE 桌面组合待核'},
    {name:'后台整理与反思准备',status:'本地可用',detail:'指定原话、持久队列、失败恢复、人工核对；后台模型反思未接入'},
    {name:'心情与主动安排',status:'状态与本地草稿可用',detail:'按对话保存心情与依据；活泼主动、约定/兴趣/探索提议、安静时段与预算。真实模型判断、联网探索、语音、QQ 待接入'}]};}
+ function importedFishSources(ids){
+  const selected=new Set(ids);
+  return tree.run(()=>{
+   const current=tree.latest();
+   const known=new Set();
+   if(current)for(const n of tree.manifest(current).nodes){
+    if(n.provenance?.dataset==='fish-memory')for(const id of n.sourceIds)if(selected.has(id))known.add(id);
+   }
+   return known;
+  });
+ }
  async function prepare(b){
   const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
+  if(b.sectionIndex!==undefined&&(b.sourceIds.length!==1||!Number.isSafeInteger(b.sectionIndex)||b.sectionIndex<0))fail('maintenance_invalid');
   if(b.operationId!==undefined){
    bounded(b.operationId,100);const prior=db.prepare("SELECT data FROM maintenance_jobs WHERE json_extract(data,'$.operationId')=?").get(b.operationId);
-   if(prior){const j=JSON.parse(prior.data);if(j.mode!==mode||json(j.sourceIds)!==json(b.sourceIds))fail('maintenance_invalid');return inspect(j.id);}
+   if(prior){const j=JSON.parse(prior.data);if(j.mode!==mode||j.sectionIndex!==b.sectionIndex||json(j.sourceIds)!==json(b.sourceIds))fail('maintenance_invalid');return inspect(j.id);}
   }
   const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});
-  const id=randomUUID();const j={id,status:'prepared',mode,createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
-   nodes:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:(displayOriginal(o).suggestedText??o.text).split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:displayOriginal(o).suggestedText??o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
+  const fishSourceIds=b.sectionIndex===undefined?new Set():await importedFishSources(b.sourceIds);
+  if(b.sectionIndex!==undefined)organizationRequest(sources,b.sectionIndex,fishSourceIds);
+  const id=randomUUID();const j={id,status:'prepared',mode,sectionIndex:b.sectionIndex,...(fishSourceIds.size?{fishSourceIds:[...fishSourceIds]}:{}),createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
+   nodes:b.sectionIndex!==undefined?[]:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:(displayOriginal(o).suggestedText??o.text).split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:displayOriginal(o).suggestedText??o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
   if(b.operationId!==undefined)j.operationId=b.operationId;
   await guard(j);save(j);return {...j,sources};
  }
  async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(displayOriginal)};}
- async function modelRequest(id){const j=job(id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');const request=organizationRequest(await Promise.all(j.sourceIds.map(id=>tree.original(id))));request.requestHash=hash([j.id,j.editRevision??0,request.requestHash]);request.jobRevision=j.editRevision??0;await guard(j);return request;}
+ async function modelRequest(id){const j=job(id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');const request=organizationRequest(await Promise.all(j.sourceIds.map(id=>tree.original(id))),j.sectionIndex,new Set(j.fishSourceIds));request.requestHash=hash([j.id,j.editRevision??0,request.requestHash]);request.jobRevision=j.editRevision??0;await guard(j);return request;}
  async function stageProposal(b){
   const j=job(b.id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');
   bounded(b.operationId,100);const raw=typeof b.output==='string'?b.output:json(b.output);bounded(raw,100000);const signature=hash({jobId:j.id,requestHash:b.requestHash,raw}),key=j.id+':'+b.operationId;
@@ -153,5 +167,5 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    note:'目录由当前可读版本生成；重建只刷新目录校验记录，不改原话、身份或发布内容。'};
  }
  function configure(b){if(typeof b.remind!=='boolean'||!Number.isInteger(b.threshold)||b.threshold<1||b.threshold>1000)fail('maintenance_invalid');const v={remind:b.remind,threshold:b.threshold,automaticModel:false};db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;}
- return Object.fromEntries(Object.entries({state,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
+ return Object.fromEntries(Object.entries({state,importedFishSources,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
 }

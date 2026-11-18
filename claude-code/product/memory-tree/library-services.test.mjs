@@ -1,6 +1,19 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
-import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
+import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
+test('background work yields to chat, resumes the next worker and survives a failed sibling',async()=>{
+ let idle=true,release,started;
+ const order=[],errors=[];
+ const first=new Promise(r=>started=r);
+ const cycle=backgroundCycle([async()=>{order.push('a');started();await new Promise(r=>release=r);},
+  ()=>{order.push('b');throw Error('test');},()=>{order.push('c');idle=false;}],
+  ()=>idle,(index)=>errors.push(index));
+ const pending=cycle.tick();await first;
+ assert.equal(cycle.tick(),pending);
+ idle=false;release();await pending;assert.deepEqual(order,['a']);
+ idle=true;await cycle.tick();assert.deepEqual(order,['a','b','c']);assert.deepEqual(errors,[1]);
+ cycle.stop();idle=true;await cycle.tick();assert.equal(cycle.busy(),false);assert.equal(order.length,3);
+});
 async function fixture(t){const dataHome=mkdtempSync(join(RUNS,'library-services-')),root=join(dataHome,'owner'),tree=await MemoryTree.create(root,{dataHome}),db=new Database(join(root,'workbench.sqlite'));t.after(async()=>{db.close();await tree.close();});const a=await tree.appendOriginal('周日去海边拍照，带三脚架。'),b=await tree.appendOriginal('周日去海边观察潮汐，与拍照是两件事。');const nodes=[{path:'memories/photo.md',title:'海边摄影',text:'周日去海边拍照，带三脚架。',topic:'待分类',sourceIds:[a.eventId]},{path:'memories/tide.md',title:'潮汐观察',text:'周日去海边观察潮汐，与拍照是两件事。',topic:'待分类',sourceIds:[b.eventId]}];const d=await tree.draft(nodes,null),r=await tree.review(d.candidateId);await tree.publish(r.reviewId,0);return {tree,db,dataHome,root,a,b,nodes,knowledge:createKnowledge(tree,db)};}
 test('semantic proposals require evidence from both endpoints and explicit publication; historical removal remains readable',async t=>{
  const f=await fixture(t),k=f.knowledge,p=await k.request({paths:f.nodes.map(n=>n.path)}),units=p.evidence.units;
@@ -102,4 +115,69 @@ test('three-source organization batches keep every original and truncated output
  await jobs.retry(tasks[0].id);await jobs.tick();
  assert.match(replies[2],/上次输出提前结束/);assert.equal((await jobs.inspect(tasks[0].id)).status,'ready');
  assert.equal((await f.tree.current()).generation,1);
+});
+
+test('long originals are read in full, without splitting speakers or sending the recorder acknowledgement',async t=>{
+ const f=await fixture(t);
+ const user='甲'.repeat(2999)+'🐳'+'乙'.repeat(3100)+'最后才确认改到周五。';
+ const raw=JSON.stringify({format:'dsh-observed-turn-v1',assistantKind:'recorder_ack',
+  dialogue:[{role:'user',text:user},{role:'assistant',text:'回执中的虚构事实'}]});
+ const source=await f.tree.appendOriginal(raw);
+ const pages=[],link={state:()=>({route:{model:'recorder'}}),async callBackground({wire,effort}){
+  assert.equal(effort,'max');
+  const req=JSON.parse(wire.messages[1].content[0].text);
+  pages.push(req);
+  const u=req.units.at(-1),quote=u.text.slice(-10);
+  return {ok:true,text:JSON.stringify({version:1,candidates:[{title:'分段核对',topic:'计划',text:'本段末尾的说明',kind:'plan',
+   basis:[{ref:u.ref,quote,start:u.text.length-quote.length}]}],questions:[]})};
+ }};
+ const maintenance=createMaintenance(f.tree,f.db),jobs=createLearningJobs(f.tree,f.db,{link,maintenance,knowledge:f.knowledge});
+ t.after(()=>jobs.close());jobs.configure({enabled:true,effort:'max',startHour:0,endHour:24});
+ const input={sourceIds:[source.eventId],effort:'max',operationId:randomUUID()};
+ const {tasks}=await jobs.batch(input);
+ assert.deepEqual(tasks.map(j=>[j.section.index,j.section.total]),[[0,2],[1,2]]);
+ assert.deepEqual((await jobs.batch(input)).tasks.map(j=>j.id),tasks.map(j=>j.id));
+ await assert.rejects(jobs.batch({...input,sourceIds:[f.b.eventId]}),/learning_conflict/);
+ await jobs.tick();await jobs.tick();
+ const units=pages.flatMap(p=>p.units);
+ assert.equal(units.map(u=>u.text).join(''),user);
+ assert.ok(units.every(u=>u.text.isWellFormed()&&u.speaker==='user'&&u.text.length<=3000));
+ assert.ok(pages.every(p=>p.characters<=6000&&p.section.total===2));
+ for(const u of units)assert.equal(user.slice(u.partOffset,u.partOffset+u.text.length),u.text);
+ const jobsAfter=await Promise.all(tasks.map(({id})=>jobs.inspect(id)));
+ assert.ok(jobsAfter.every(j=>j.status==='ready'));
+ const j1=await maintenance.inspect(jobsAfter[0].result.maintenanceId);
+ const preview=await maintenance.preview({id:j1.id,nodes:j1.nodes});
+ await maintenance.publish({id:j1.id,confirm:true,previewHash:preview.previewHash});
+ const originalId=jobsAfter[1].result.maintenanceId;
+ await assert.rejects(maintenance.inspect(originalId),/maintenance_stale/);
+ const renewed=await jobs.refreshSection(tasks[1].id);
+ assert.notEqual(renewed.result.maintenanceId,originalId);
+ assert.equal((await jobs.refreshSection(tasks[1].id)).result.maintenanceId,renewed.result.maintenanceId);
+ const m=await maintenance.inspect(renewed.result.maintenanceId),proof=m.nodes[0].provenance.evidence[0];
+ assert.equal(proof.end,user.length);assert.equal(user.slice(proof.start,proof.end),proof.quote);
+ assert.equal(proof.part,0);assert.equal(proof.sourceId,source.eventId);
+ assert.equal((await f.tree.original(source.eventId)).text,raw);
+ assert.equal((await f.tree.current()).generation,2);assert.equal(pages.length,2);
+ await f.tree.restrict(source.eventId);
+ await assert.rejects(jobs.refreshSection(tasks[1].id),/source_unavailable|learning_stale/);
+});
+test('batch discovery covers long whitespace prefixes and rejects a bad selection without queueing earlier sources',async t=>{
+ const f=await fixture(t),late=await f.tree.appendOriginal(' '.repeat(6100)+'这里才有文字。');
+ const jobs=createLearningJobs(f.tree,f.db,{link:{state:()=>({})},maintenance:createMaintenance(f.tree,f.db),knowledge:f.knowledge});
+ t.after(()=>jobs.close());
+ const id=randomUUID();
+ await assert.rejects(jobs.batch({sourceIds:[late.eventId,'missing'],operationId:id}));
+ assert.equal(jobs.state().jobs.length,0);
+ const result=await jobs.batch({sourceIds:[late.eventId],operationId:id});
+ assert.equal(result.tasks.length,2);
+ // Fill the first history page, then insert a newer task between page reads.
+ const insert=f.db.prepare('INSERT INTO learning_jobs VALUES(?,?,?)');
+ function add(i){const j={id:'history-'+i,operationId:'history-'+i,kind:'organize',sourceIds:[late.eventId],status:'queued'};insert.run(j.id,j.operationId,JSON.stringify(j));}
+ for(let i=0;i<101;i++)add(i);
+ const first=jobs.state();add(101);
+ const last=jobs.history(first.nextBefore);
+ assert.equal(first.jobs.length,100);assert.equal(last.jobs.length,3);
+ assert.equal(new Set([...first.jobs,...last.jobs].map(j=>j.id)).size,103);
+ assert.equal(last.nextBefore,null);assert.throws(()=>jobs.history(-1),/learning_invalid/);
 });
