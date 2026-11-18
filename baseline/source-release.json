@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-27-2026-11-19",
-  "previousCommit": "72ed95838c1a3e35f7f8e63c1267d8acec8f0bd1",
+  "exportId": "FISH-RINGS-P0-28-2026-11-19",
+  "previousCommit": "032a6ee76c2f17e7f7536e21edb5025f0c6bd1bf",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "81d6506f390cff918da39c3c20e328f8bce0392658b52b575272636d22e01e0a",
+  "previousManifestSha256": "ce584cdef1748944bc906858fa9673bbaa3ded7505545532abd5386a6e529196",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -13,7 +13,7 @@
     },
     {
       "path": ".gitignore",
-      "sha256": "325f4c84e7385fb5347072d5351c28ded7f5a4d0be9144d67573f83b377fde36"
+      "sha256": "0999f64be016b83c81c3242b5187e85ff89af71db5a3dc71f18454dd21d151f9"
     },
     {
       "path": ".impeccable/design.json",
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "7006f5a8ff0a52fe835a6bedb246819b2dcde699d0b3f5d154abac79090f0806"
+      "sha256": "6fb09c4fb835edddf9287f4499dbe5cf5f4362a74197fdbed23e0be2f52c68b8"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -168,6 +168,10 @@
       "sha256": "81d6506f390cff918da39c3c20e328f8bce0392658b52b575272636d22e01e0a"
     },
     {
+      "path": "baseline/source-release-P0-27.json",
+      "sha256": "ce584cdef1748944bc906858fa9673bbaa3ded7505545532abd5386a6e529196"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -265,7 +269,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/cognition.mjs",
-      "sha256": "3b934ec6b477c1f42876b0dc66d613172d92dee00d502215db11c2ccdb97f0b5"
+      "sha256": "957ca221b0c297c14c865a0cd91b3ddf8c40bb29cb4a31d73d76acaaa3828980"
     },
     {
       "path": "claude-code/product/memory-tree/cognition.test.mjs",
@@ -324,6 +328,10 @@
       "sha256": "f088ab4cc7d8b731ce147033cdb691aa42addf0965df860436b21c247ee9fa28"
     },
     {
+      "path": "claude-code/product/memory-tree/fact-window.mjs",
+      "sha256": "c28522a7de10b761409994aa53c2ab6be9b22897c08bac203fa05b285c6eaecd"
+    },
+    {
       "path": "claude-code/product/memory-tree/history-calendar.js",
       "sha256": "3b28362edfe3832927bf3a0245e3f9e2ec395ab888e22f71bc01fc1d4829355e"
     },
@@ -333,7 +341,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/index.mjs",
-      "sha256": "0090f696cc66d4d7e0e608495fd1dc2e81fe409cb89b1df79f8d30c8ca152ab8"
+      "sha256": "1f01b93aab843939956c1b73910c3411f1723c77993e80841b169f7a44b0d14f"
     },
     {
       "path": "claude-code/product/memory-tree/init-ui.js",
@@ -341,7 +349,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/initialization.mjs",
-      "sha256": "1fa0f71df0dff66a0517dec01f693d0edca396efea585e421e2d1ff23e5d6f86"
+      "sha256": "87820f3037ac43a9607c0b23a7cb2525837a7e7ed0c3833699363ffc07591163"
     },
     {
       "path": "claude-code/product/memory-tree/initialization.test.mjs",
@@ -349,7 +357,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "fdf4f29656cd7471457725629e0cf7cbe10330425430dfbe9a14fd3cf414cdd1"
+      "sha256": "330ee18b777654056850076d314a1bc78f45aed4509a4d58a25ac9e519432989"
     },
     {
       "path": "claude-code/product/memory-tree/large-library.test.mjs",
@@ -365,11 +373,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "3fd087656d6e6a691d834566c3f0e8c48b6db330d90f30f2b052f7a588964937"
+      "sha256": "e96bc33d8c81a988258b27fcaf378c5aa013622991e1e68c65a64c64cd48ef6b"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "ac425c79293e30c274327ef3c1a93906d0f522b20a7d2fcc2082b25bc7701261"
+      "sha256": "5b04cd20305a40adfeb954cdb0aa974a47f7bdc947109737e3ca3c5a90b67991"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -381,7 +389,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.mjs",
-      "sha256": "881efdf4ef36c8df58aef8d70436187b30cfee8c69f751aeb3c75529b2d0bc7c"
+      "sha256": "48ea3d70f77793f314d5b50a069150368a14969b3588ae9fffe900f3576004f7"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.test.mjs",
@@ -413,7 +421,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "703a947dbdea8c4bcfdcca34c4d3a2665421ed89146987a0ce95f4a2e8d93c9c"
+      "sha256": "6723fdd8513ffa51b2c66fc72450bbbb6df0c12b611d73c95f86187fedc0240d"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
@@ -445,7 +453,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/ordinary-ui.js",
-      "sha256": "16ab30a693b0abbf96ca0d444c92de5182c88bb09a630ca227fa8a33893f7a53"
+      "sha256": "f4d8145cd1e8dcb6b61f3661a621d6fb0a9daa352786fcc2e631de91ba9c9a1c"
     },
     {
       "path": "claude-code/product/memory-tree/ordinary.html",
@@ -472,6 +480,14 @@
       "sha256": "3ed4249af0cfa3756e349693281dd785161e38fa95a3d2bc0fd02723b6800de8"
     },
     {
+      "path": "claude-code/product/memory-tree/publication-tools.mjs",
+      "sha256": "de5fa33d13af372cb8e3d98b8c7a7cccc4490176c4a5eec702da67fff6ebffd9"
+    },
+    {
+      "path": "claude-code/product/memory-tree/publication-tools.test.mjs",
+      "sha256": "f6902629b0a4ae17a12a6d63491ce75ec6b3e6319a3a403c7d7ec354e341f976"
+    },
+    {
       "path": "claude-code/product/memory-tree/recall-index.mjs",
       "sha256": "d224e8c61f8996132c177c5a1fd5eccb4c1cf97cb30895e8f20f24d19a13155c"
     },
@@ -493,7 +509,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/retrieval.test.mjs",
-      "sha256": "4fb8569d70b4ecf03c56c5aa886856243a744846185eb01d8d0021b86856e659"
+      "sha256": "5cedda507ab0cb8232c432c7b8de70ea9b6d7ce1f90d587add627bc3f38fb63c"
     },
     {
       "path": "claude-code/product/memory-tree/semantic-review.mjs",
@@ -505,7 +521,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "2b547c7aba30bc641949cb5b5f800110ce68ba5eb1a81605feffccdda8a205eb"
+      "sha256": "fc6133e314843913b14efe87cc9dc82e5b4ee73bd9ad8a71ffef45782cf163de"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -533,7 +549,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/visual-memory.mjs",
-      "sha256": "c6edfa128df9807603e672140a2c13b4e272ca1ed89d393682b82cfa6933cd9a"
+      "sha256": "4b95ad10177a898e926669b2a98131d4b3fc55f2a3eccee8677f10939a58c994"
     },
     {
       "path": "claude-code/product/memory-tree/visual.css",
@@ -933,7 +949,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "85e692eb16acecab2f4fbcadb43a030fc7ed9dcbab2ce395f7f8115ee0e97510"
+      "sha256": "8a7ddf4eb21fa190e5f70d258628e844601a21085d68d0a64dab65fe7ed0cbb3"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1056,6 +1072,10 @@
       "sha256": "7067b5010467b5983bf8ab72850ceadf7c0284a04a3c87a2fe5f0a2370864d1e"
     },
     {
+      "path": "docs/P0-28-VERSIONS.md",
+      "sha256": "03c7a46ea2344d49e9a8caeb12911d6f6991b5c374715b5097831b7958f3bf19"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1089,7 +1109,7 @@
     },
     {
       "path": "docs/SUGGESTION-REVIEW-P0-23.md",
-      "sha256": "5d8c7ee779931520fef0659605412ed042ebe380676029642879fee747af5410"
+      "sha256": "fcd4da9738a26593b497c101959b99124acfbdf875e95d72a0042d5ab0edb0af"
     },
     {
       "path": "docs/TESTING.md",
@@ -1137,7 +1157,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "a1b30d3bbba80e1865116123d66d270bca93dcbc626c542dde19938ca0cd628c"
+      "sha256": "9f2dc2d3f96db6e97c3b504fedcbe6aef0bf9a3baf5aac54656c7b6c77301edf"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1157,7 +1177,7 @@
     },
     {
       "path": "integrations/dsh/demand.test.mjs",
-      "sha256": "85c69f48e6ad9bfc41dfa118667c2076b0f15b136246c6e1e8a2b9a8c6924ace"
+      "sha256": "5bb8a72c7bb95909b92dd696bec854883e6cf1e7857448d18184e673c329f1b3"
     },
     {
       "path": "integrations/dsh/host.mjs",
@@ -1181,11 +1201,11 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "21acd03529d13ad6533ffc30a1f9ac1994c5041f1409a16e79ec8c2a5040a51b"
+      "sha256": "54b3cdab2aa8bf8f09beef4dbad43377be690974e6a95072ebae0825c0284c06"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "1785ecd5202e5ad9aa033c957196e01cd168d404e882104586eb94606f866bc1"
+      "sha256": "efdd5ec0b6ebd17f7224c67fd11b7efa75f2efa8a792ee6b77f7dd8d8c56d097"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
@@ -1253,7 +1273,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "f5babbb8c9b09a5dfac154b82a1898029fabfc9b915d0dadfaa30d13bea8ec08"
+      "sha256": "77b51b2d171102fe0260b338376750f2522200cab929fdb06a2e4e3c73d694ea"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1261,7 +1281,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "82edd5c26b8ea8cc23cd764c4b2b5ea4d7f4f1bc83af964e6a88e75ea8bcf8cd"
+      "sha256": "e7b823c25fdb3f189aa8753d0ff2d14a6ffe7887f7dbd266269021ecead24ebd"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1281,14 +1301,15 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.16.0",
-    "packageFiles": 90,
-    "packageSha256": "b33c4d94a8f4f92f89d7e155a8be42c7c0ce8728abe3a9bfbe21c0dedc8e0731",
-    "product": 165,
-    "dsh": 26,
-    "browser": "Verified classification preview, saved citations, both ends of each clue, synthetic event controls, restore into a new library and switch back.",
-    "data": "Private review retained outside source control; aggregate results in docs/P0-27-TOPICS.md.",
-    "qq": "not_run"
+    "packageVersion": "0.17.0",
+    "packageFiles": 92,
+    "packageSha256": "772dc46fadddd374b8f341f829e6c24707294229eeb8c5ec8be31907a910b797",
+    "product": 169,
+    "dsh": 27,
+    "browser": "ENGCORE 独立 DSH，实际操作六组。日期和版本回看、同源冲突、用量设置、导出与冲突、预览导入与去重、历史记录使用方式。",
+    "data": "合成资料。原始验收记录留在本地。",
+    "qq": "not_run",
+    "provider": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
 }

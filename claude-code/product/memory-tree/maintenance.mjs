@@ -121,7 +121,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
  async function publish(b){
   const j=job(b.id);if(b.confirm!==true||b.previewHash!==j.previewHash||!j.reviewId)fail('maintenance_confirmation');
   const old=await receipt(j);if(old)return {status:'published',publication:old,repeated:true};await guard(j);
-  j.status='publishing';save(j);const p=await tree.publish(j.reviewId,j.generation);
+  j.status='publishing';save(j);const p=await tree.publish(j.reviewId,j.generation,{action:'organization',taskId:j.id});
   j.status='published';save(j);return {status:'published',publication:p,repeated:false};
  }
  async function doctor({query='',expectedSourceId=''}={}){

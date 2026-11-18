@@ -55,7 +55,7 @@ export function createInitializer(tree,db){
   const profile={id:p.profileId,fields:p.identity,sourceEventId:identitySource,origin:'owner-confirmed-initialization',modelProvider:null};
   if(!p.candidateId){const d=await tree.draftInitialization(nodes,p.baseSnapshotId,profile,{planId:p.id,previewHash:p.preview.hash});p.candidateId=d.candidateId;put(p);}
   const reviewed=await tree.review(p.candidateId);p.reviewId=reviewed.reviewId;put(p);
-  const receipt=await tree.publish(reviewed.reviewId,p.baseGeneration);p.receipt=receipt;put(p);return {status:'published',receipt,duplicate:false};
+  const receipt=await tree.publish(reviewed.reviewId,p.baseGeneration,{action:'identity',taskId:p.id});p.receipt=receipt;put(p);return {status:'published',receipt,duplicate:false};
  }
  return {state,prepare,preview,publish};
 }

@@ -6,6 +6,7 @@ import {mkdirSync,existsSync,readFileSync,writeFileSync,openSync,writeSync,fsync
 import {deflateSync} from 'node:zlib';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import Database from 'better-sqlite3';
+import {factWindow,factStatus} from './fact-window.mjs';
 import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {indexedCandidates} from './recall-index.mjs';
@@ -67,11 +68,12 @@ export class MemoryTree {
    tree.db=new Database(join(root,'publication.sqlite'),{fileMustExist:!create});tree.db.pragma('journal_mode=DELETE');tree.db.pragma('synchronous=EXTRA');
    if(create){tree.db.exec('CREATE TABLE publications(generation INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE NOT NULL, commit_sha TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_sha TEXT NOT NULL)');tree.git(['init','--bare',tree.repo]);persistNew(marker,JSON.stringify({format:1,syntheticOnly:true,coreSeal:coreSeal.label}));}
    else if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');
+   if(!tree.db.pragma('table_info(publications)').some(c=>c.name==='publication_info'))tree.db.exec('ALTER TABLE publications ADD COLUMN publication_info TEXT');
    const p=tree.latest();if(p)tree.manifest(p); // Existing corrupt publication is never EMPTY.
    return tree;
   }catch(e){await tree.archive.close();tree.db?.close();throw e;}
  }
- constructor(root){this.root=root;this.repo=join(root,'memory.git');this.tail=Promise.resolve();this.views=new Map();this.fault=null;}
+ constructor(root){this.root=root;this.repo=join(root,'memory.git');this.tail=Promise.resolve();this.views=new Map();this.clock=Date.now;this.fault=null;}
  run(fn){const p=this.tail.then(()=>{if(this.closed)fail('closed');return fn();});this.tail=p.catch(()=>{});return p;}
  git(args,input,{raw=false}={}){
   const r=spawnSync('git',['-c','core.longpaths=true','-c','core.fsync=all','-c','commit.gpgsign=false','-c','core.hooksPath='+join(this.root,'empty-hooks'),'--git-dir='+this.repo,...args],{input,encoding:raw?undefined:'utf8',maxBuffer:64*1024*1024,windowsHide:true,env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_AUTHOR_NAME:'Memfs synthetic prototype',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_NAME:'Memfs synthetic prototype',GIT_COMMITTER_EMAIL:'fixture@example.invalid'}});
@@ -117,7 +119,7 @@ export class MemoryTree {
   if((this.latest()?.snapshot_id??null)!==baseSnapshotId)fail('base_changed');if(!Array.isArray(nodes)||(!nodes.length&&!extra.removalId))fail('empty_candidate');
   const names=new Set();for(const n of nodes){if(!/^[a-z0-9-]+\/[a-z0-9-]+\.md$/.test(n.path)||names.has(n.path))fail('invalid_memory_path');names.add(n.path);if(typeof n.title!=='string'||typeof n.text!=='string'||!n.title.trim()||!n.text.trim()||!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(x=>typeof x!=='string'))fail('invalid_node');}
   const latest=this.latest(),profile=extra.profile??(latest?this.manifest(latest).profile:null);
-  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic)})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
+  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic),...(n.validity?{validity:factWindow(n.validity)}:{})})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
  }
  // Editing one leaf retains every other leaf. The base check prevents a stale tab
  // from overwriting a newer publication; review still checks all sources.
@@ -127,6 +129,7 @@ export class MemoryTree {
   const previous=nodes.find(n=>n.path===node.path);
   if(current&&this.manifest(current).profile&&node.path==='identity/companion.md')fail('identity_edit_via_init');
   if(previous)await this.sources(previous.sourceIds,(await this.pin()).readHandle);
+  if(previous?.validity&&!Object.hasOwn(node,'validity'))node={...node,validity:previous.validity};
   if(previous?.provenance&&JSON.stringify(previous.sourceIds)===JSON.stringify(node.sourceIds))node={...node,provenance:{...previous.provenance,transformation:previous.text===node.text?previous.provenance.transformation:'人工编辑，尚未核实事实'}};
   const draft=this.saveDraft([...nodes.filter(n=>n.path!==node.path).map(({sha256,...n})=>n),node],baseSnapshotId);
   return {...draft,path:node.path};
@@ -154,7 +157,9 @@ export class MemoryTree {
  });}
  // One coordinated publication/control view for the offline host. Identity and
  // memories cannot accidentally come from different publication generations.
- requestMaterial(query='',{related=false,brief=false,injection={}}={}){return this.run(async()=>{
+ requestMaterial(query='',{related=false,brief=false,injection={},retrieval={}}={}){return this.run(async()=>{
+  const candidateLimit=retrieval?.maxCandidates??128;
+  if(!retrieval||typeof retrieval!=='object'||Array.isArray(retrieval)||!Number.isSafeInteger(candidateLimit)||candidateLimit<1||candidateLimit>128)fail('invalid_input');
   const maxCharacters=injection?.maxCharacters??(brief?1200:8000),maxMemories=injection?.maxMemories??4;
   if(!injection||typeof injection!=='object'||Array.isArray(injection)||!Number.isSafeInteger(maxCharacters)||maxCharacters<0||maxCharacters>(brief?1200:8000)||!Number.isSafeInteger(maxMemories)||maxMemories<0||maxMemories>4)fail('invalid_input');
   browseOptions({query});const p=this.latest();if(!p)return {status:'identity_required'};
@@ -164,14 +169,18 @@ export class MemoryTree {
   if(identitySources.some(s=>s.effective?.corrected))return {status:'identity_unavailable'};
   const cacheKey=JSON.stringify([p.snapshot_id,controlHead]);
   if(this.recallCache?.key!==cacheKey)this.recallCache={key:cacheKey,items:new Map()};
-  const queryKey=JSON.stringify([query,related,brief,maxCharacters,maxMemories]),cached=this.recallCache.items.get(queryKey);
-  if(cached){if(await this.head()!==controlHead)fail('request_stale');return structuredClone(cached);}
+  const queryKey=JSON.stringify([query,related,brief,maxCharacters,maxMemories,candidateLimit]),cached=this.recallCache.items.get(queryKey);
+  const now=this.clock();
+  if(cached&&now>=cached.at&&(cached.result.validUntil==null||now<cached.result.validUntil)){if(await this.head()!==controlHead)fail('request_stale');if(cached.result.validUntil==null||this.clock()<cached.result.validUntil)return structuredClone(cached.result);fail('request_stale');}
   const viewId=randomUUID();this.views.set(viewId,{p,manifest,handle:pinned.readHandle});
   try{
-   const readable=[];let roleCardsSkipped=0;
-   const paths=new Set(indexedCandidates(this.db,p.snapshot_id,manifest,query)),selected=manifest.nodes.filter(n=>paths.has(n.path)),files=this.verifiedFiles(p,selected);
+   const readable=[];let roleCardsSkipped=0,validUntil=null;
+   const paths=new Set(indexedCandidates(this.db,p.snapshot_id,manifest,query,{limit:candidateLimit})),selected=manifest.nodes.filter(n=>paths.has(n.path)),files=this.verifiedFiles(p,selected);
    for(const n of selected){if(n.path==='identity/companion.md')continue;const r=await this.readEntry(viewId,n.path,files);if(r.status!=='ready')continue;
-    if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}readable.push({path:n.path,...r});}
+    if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}
+    const validity=factStatus(n.validity,now);if(validity.next!==null)validUntil=Math.min(validUntil??Infinity,validity.next);
+    if(!validity.current)continue;
+    readable.push({path:n.path,...r});}
    const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
    for(const match of found){const n=readable.find(x=>x.path===match.path);
@@ -184,13 +193,14 @@ export class MemoryTree {
     if(memories.length>=maxMemories||(!brief&&n.body.length>4000)||used+excerpt.length>maxCharacters){omitted++;continue;}
     used+=excerpt.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:excerpt,sourceIds:n.originals.map(o=>o.eventId),...(brief?{ref:'M'+(memories.length+1),excerpt:true,offset:pos,truncated:pos>0||excerpt.length<n.body.length}:{}),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
    if(await this.head()!==controlHead)fail('request_stale');
-   const result={status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,profile,memories,retrieval:{query,method:related?'indexed-related-lexical-v2; current authority per candidate':'indexed literal title/topic/body; no model',candidateLimit:128,candidatesChecked:selected.length,matched:matches.total,partial:selected.length>=128,mode:brief?'bounded-excerpts':'legacy-bodies',injectionBudget:{unit:'UTF-16 characters, not tokens',maxCharacters,maxMemories},injectedCharacters:used,omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
-   this.recallCache.items.set(queryKey,structuredClone(result));if(this.recallCache.items.size>8)this.recallCache.items.delete(this.recallCache.items.keys().next().value);
+   const result={status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,validUntil,profile,memories,retrieval:{query,method:related?'indexed-related-lexical-v2; current authority per candidate':'indexed literal title/topic/body; no model',candidateLimit,candidatesChecked:selected.length,matched:matches.total,partial:selected.length>=candidateLimit,mode:brief?'bounded-excerpts':'legacy-bodies',injectionBudget:{unit:'UTF-16 characters, not tokens',maxCharacters,maxMemories},injectedCharacters:used,omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
+   if(validUntil!==null&&this.clock()>=validUntil)fail('request_stale');
+   this.recallCache.items.set(queryKey,{at:now,result:structuredClone(result)});if(this.recallCache.items.size>8)this.recallCache.items.delete(this.recallCache.items.keys().next().value);
    return result;
   }finally{this.views.delete(viewId);}
  });}
- validateRequest(snapshotId,controlHead){return this.run(async()=>{
-  if(this.latest()?.snapshot_id!==snapshotId||await this.head()!==controlHead)fail('request_stale');
+ validateRequest(snapshotId,controlHead,validUntil=null){return this.run(async()=>{
+  if(this.latest()?.snapshot_id!==snapshotId||await this.head()!==controlHead||(validUntil!=null&&this.clock()>=validUntil))fail('request_stale');
   return true;
  });}
  readMaterial({snapshotId,controlHead,path,source=-1,offset=0}){return this.run(async()=>{
@@ -200,10 +210,11 @@ export class MemoryTree {
   this.views.set(viewId,{p,manifest,handle:pinned.readHandle});
   try{
    const n=await this.readEntry(viewId,path);
-   if(n.status!=='ready'||n.identityProfile||n.provenance?.kind==='role_card')fail('source_unavailable');
+   if(n.status!=='ready'||n.identityProfile||n.provenance?.kind==='role_card'||!factStatus(n.validity,this.clock()).current)fail('source_unavailable');
    const body=source===-1?n.body:n.originals[source]?.text;if(typeof body!=='string'||offset>body.length)fail('invalid_input');
    const text=body.slice(offset,offset+1000),nextOffset=offset+text.length<body.length?offset+text.length:null;
    if(await this.head()!==controlHead)fail('request_stale');
+   if(!factStatus(n.validity,this.clock()).current)fail('request_stale');
    return {text,source,offset,nextOffset,sourceCount:n.originals.length,kind:source===-1?'reviewed-memory':'original-quote'};
   }finally{this.views.delete(viewId);}
  });}
@@ -226,7 +237,9 @@ export class MemoryTree {
   const review={candidateId,baseSnapshotId:c.baseSnapshotId,commit,manifestText,manifestSha:hash(manifestText),controlHead:await this.head(),reviewMode:'explicit synthetic structural review; no factual NLP judgment'};
   const id=randomUUID();persistNew(join(this.root,'reviews',id+'.json'),JSON.stringify(review));return {reviewId:id,candidateId,commit,published:false};
  });}
- publish(reviewId,expectedGeneration){return this.run(async()=>{
+ publish(reviewId,expectedGeneration,origin={action:'review',taskId:null}){return this.run(async()=>{
+  if(!['review','entry','identity','organization','knowledge','removal','dialogue','exchange','validity'].includes(origin.action)||(origin.taskId!=null&&(typeof origin.taskId!=='string'||origin.taskId.length>160)))fail('invalid_publication_origin');
+
   if(!/^[a-f0-9-]{36}$/.test(reviewId))fail('invalid_review_id');const review=JSON.parse(readFileSync(join(this.root,'reviews',reviewId+'.json'),'utf8')),c=this.candidate(review.candidateId),current=this.latest();
   if((current?.generation??0)!==expectedGeneration||(current?.snapshot_id??null)!==c.baseSnapshotId)fail('publication_conflict');
   if(await this.head()!==review.controlHead)fail('review_stale');const pinned=await this.pin(),projection=c.nodes.length>50?await this.sourceProjection(pinned.readHandle):null;for(const n of c.nodes){const s=await this.sources(n.sourceIds,pinned.readHandle,projection);if(s.some(s=>s.effective?.corrected))fail('source_corrected_needs_revision');}
@@ -236,12 +249,12 @@ export class MemoryTree {
   // Single coordinator owns every archive/control operation. No await follows this last control check
   // before the publication transaction, so a later queued control is ordered after publication.
   if(await this.head()!==review.controlHead)fail('review_stale');this.git(['update-ref','refs/memfs/published/'+id,review.commit]);
-  this.fault?.('beforePublication');this.db.exec('BEGIN IMMEDIATE');try{const now=this.latest();if((now?.generation??0)!==expectedGeneration)fail('publication_conflict');this.db.prepare('INSERT INTO publications VALUES(?,?,?,?,?)').run(expectedGeneration+1,id,review.commit,manifestText,review.manifestSha);this.fault?.('beforePublicationCommit');this.db.exec('COMMIT');}catch(e){if(this.db.inTransaction)this.db.exec('ROLLBACK');throw e;}
+  this.fault?.('beforePublication');this.db.exec('BEGIN IMMEDIATE');try{const now=this.latest();if((now?.generation??0)!==expectedGeneration)fail('publication_conflict');const info={at:new Date(this.clock()).toISOString(),actor:ARCHIVE.principalRef,action:origin.action,taskId:origin.taskId??null,reviewId,previous:current?.snapshot_id??null};this.db.prepare('INSERT INTO publications(generation,snapshot_id,commit_sha,manifest_json,manifest_sha,publication_info) VALUES(?,?,?,?,?,?)').run(expectedGeneration+1,id,review.commit,manifestText,review.manifestSha,JSON.stringify(info));this.fault?.('beforePublicationCommit');this.db.exec('COMMIT');}catch(e){if(this.db.inTransaction)this.db.exec('ROLLBACK');throw e;}
   return {snapshotId:id,generation:expectedGeneration+1,commit:review.commit};
  });}
  beginView(){return this.run(async()=>{const p=this.latest();if(!p)return {status:'empty'};const manifest=this.manifest(p),pinned=await this.pin(),id=randomUUID();this.views.set(id,{p,manifest,handle:pinned.readHandle});return {status:'ready',viewId:id,snapshotId:p.snapshot_id,generation:p.generation};});}
- openEntries(){return this.run(async()=>{
-  const p=this.latest();if(!p)return {view:{status:'empty'},entries:[]};
+ openEntries(snapshotId=null){return this.run(async()=>{
+  const p=snapshotId===null?this.latest():this.db.prepare('SELECT * FROM publications WHERE snapshot_id=?').get(snapshotId);if(!p)return {view:{status:'empty'},entries:[]};
   const manifest=this.manifest(p),pinned=await this.pin(),id=randomUUID();this.views.set(id,{p,manifest,handle:pinned.readHandle});
   // Reuse only within this single coordinated read. Later requests still
   // verify their blobs and current source controls again.
@@ -267,7 +280,7 @@ export class MemoryTree {
   let sources;try{sources=projection?n.sourceIds.map(id=>{const s=projection.get(id);if(!s)fail('source_unavailable');return s;}):await this.sources(n.sourceIds,v.handle);}catch(e){if(e.message==='source_unavailable')return {status:'restricted',message:'当前权限不允许使用这条记忆。'};throw e;}
   const original=sources.map(s=>({eventId:s.eventId,text:Buffer.from(s.payload.bytesBase64,'base64').toString('utf8'),corrected:!!s.effective?.corrected}));
   if(sources.some(s=>s.effective?.corrected))return {status:'needs_revision',title:n.title,topic:normalizeTopic(n.topic),message:'这条记忆的来源已更正，请修订后再使用。',originals:original,snapshotId:v.p.snapshot_id,...(n.provenance?{provenance:n.provenance}:{})};
-  const text=verifiedFiles?.get(path)??this.git(['show',v.p.commit_sha+':MEMORY/'+path]);if(hash(text)!==n.sha256)fail('published_content_corrupt');return {status:'ready',title:n.title,topic:normalizeTopic(n.topic),text,body:n.text,originals:original,snapshotId:v.p.snapshot_id,...(n.provenance?{provenance:n.provenance}:{}),...(v.manifest.profile&&path==='identity/companion.md'?{identityProfile:true}:{})};
+  const text=verifiedFiles?.get(path)??this.git(['show',v.p.commit_sha+':MEMORY/'+path]);if(hash(text)!==n.sha256)fail('published_content_corrupt');return {status:'ready',title:n.title,topic:normalizeTopic(n.topic),text,body:n.text,originals:original,...(n.validity?{validity:n.validity}:{}),snapshotId:v.p.snapshot_id,...(n.provenance?{provenance:n.provenance}:{}),...(v.manifest.profile&&path==='identity/companion.md'?{identityProfile:true}:{})};
  }
  correct(originalId,replacementId){return this.run(async()=>{const r=await this.archive.call('acceptControl',CONTROL,{operationId:randomUUID(),kind:'correct',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],replacementRefs:[replacementId]});if(r.status!=='accepted')fail('correction_'+r.status);return r;});}
  restrict(originalId,operationId=randomUUID()){return this.run(async()=>{const r=await this.archive.call('acceptControl',CONTROL,{operationId,kind:'restrict_use',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],applicability:{type:'unbounded'}});if(r.status!=='accepted')fail('restriction_'+r.status);return r;});}

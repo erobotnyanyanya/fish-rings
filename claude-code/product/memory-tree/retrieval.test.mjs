@@ -47,10 +47,13 @@ test('paging is complete and deterministic; Unicode and punctuation are literal,
  assert.equal((await tree.browse(view.viewId,{query:'[.*]'})).total,23);assert.equal((await tree.browse(view.viewId,{query:'[xxx]'})).total,0);await assert.rejects(tree.browse(view.viewId,{offset:-1}),/invalid_search/);saveEvidence(root,{first,second});
 });
 test('pre-topic immutable publication opens as unclassified without rewriting its manifest or original bytes',async t=>{
- const {tree,root}=await start(t),a=await tree.appendOriginal('P0-02 原件\r\n精确保留');
+ let {tree,root}=await start(t);const a=await tree.appendOriginal('P0-02 原件\r\n精确保留');
+ // Recreate the actual five-column catalog before reopening with the current reader.
+ tree.db.exec('ALTER TABLE publications DROP COLUMN publication_info');
  // Build the actual P0-02 manifest shape (no topic), then consume it through the new reader.
  const n=node('old',a.eventId),body='# '+n.title+'\n\n'+n.text+'\n\n原件引用：'+a.eventId,hash=s=>createHash('sha256').update(s).digest('hex');
  const manifest=JSON.stringify({format:1,builder:'memory-tree-v0',namespace:'owner-test',candidateId:'old-fixture',nodes:[{...n,sha256:hash(body)}]}),object=tree.treeObject([['MEMORY/'+n.path,body],['manifest.json',manifest]]),commit=tree.git(['commit-tree',object,'-m','Immutable pre-topic format fixture']);tree.db.prepare('INSERT INTO publications VALUES(?,?,?,?,?)').run(1,'legacy-snapshot',commit,manifest,hash(manifest));
+ await tree.close();tree=await MemoryTree.open(root);t.after(()=>tree.close());assert.equal(tree.latest().publication_info,null);
  const view=await tree.beginView(),found=await tree.browse(view.viewId,{topic:'未分类'});assert.equal(found.total,1);assert.equal(tree.latest().manifest_json,manifest);assert.equal(tree.git(['show',commit+':manifest.json']),manifest);assert.equal((await tree.read(view.viewId,n.path)).originals[0].text,'P0-02 原件\r\n精确保留');saveEvidence(root,found);
 });
 test('HTTP browse and detail share a view; fresh publications require deliberate refresh',async t=>{

@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id),selectedPaths=new Set(),selectedSources=new Set(),originals=new Map();let offset=0,cursor=null,models=[],busy=false;
+const $=id=>document.getElementById(id),selectedPaths=new Set(),selectedSources=new Set(),originals=new Map();let catalogSnapshot=null,offset=0,cursor=null,models=[],busy=false;
 const labels={queued:'等候处理',running:'正在处理',ready:'待核对',failed:'处理失败',interrupted:'重启后待恢复',cancelled:'已取消',preview:'待确认',published:'已发布',requested:'等待模型结果'};
 function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
 function button(label,fn){const n=el('button',label);n.disabled=busy;n.onclick=()=>act(fn);return n;}
@@ -6,9 +6,9 @@ function link(text,path){const a=el('a',text);a.href=path;return a;}
 async function api(route,body={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify(body)});const b=await r.json();if(!r.ok)throw Error(b.error??'操作未完成，请刷新进度。');return b;}
 async function act(fn){if(busy)return;busy=true;$('status').textContent='正在处理…';const disabled=new Map([...document.querySelectorAll('button')].map(b=>[b,b.disabled]));document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();$('status').textContent='已更新。';}catch(e){$('status').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=disabled.get(b)??false);}}
 function checkbox(label,value,selected){const n=el('label');n.className='source-option';const c=el('input');c.type='checkbox';c.checked=selected.has(value);c.onchange=()=>c.checked?selected.add(value):selected.delete(value);n.append(c,el('span',label));return n;}
-async function catalog(reset=false){if(reset){offset=0;$('memories').replaceChildren();}const r=await api('library/catalog',{offset,query:$('search').value});for(const m of r.items)$('memories').append(checkbox(m.title+' · '+m.topic,m.path,selectedPaths));offset=r.nextOffset;$('moreMemories').hidden=offset===null;}
+async function catalog(reset=false){if(reset){offset=0;$('memories').replaceChildren();}const r=await api('library/catalog',{offset,query:$('search').value});if(reset)catalogSnapshot=r.snapshotId??null;for(const m of r.items)$('memories').append(checkbox(m.title+' · '+m.topic,m.path,selectedPaths));offset=r.nextOffset;$('moreMemories').hidden=offset===null;}
 async function sourcePage(){const r=await api('library/originals',{cursor});for(const s of r.items){if(originals.has(s.eventId))continue;originals.set(s.eventId,s);$('originals').append(checkbox(s.text.slice(0,180),s.eventId,selectedSources));for(const unit of s.evidence??[]){const o=el('option',unit.speaker+'：'+unit.text.slice(0,90));o.value=JSON.stringify([s.eventId,unit.ref]);$('languageSource').append(o);}}cursor=r.next;$('moreOriginals').hidden=cursor===null;}
-async function refresh(){const s=await api('library/state'),cfg=s.learning.settings;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+async function refresh(){const s=await api('library/state'),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
  const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels){const o=el('option',(c.audience.kind==='group'?'群聊：':'私聊：')+c.audience.key+' · '+c.id.slice(0,8));o.value=c.id;$('channel').append(o);}$('channel').value=channel;
  $('jobs').replaceChildren();for(const j of s.learning.jobs){const row=el('div');row.className='file-row';row.append(el('p',({organize:'整理原话',semantic:'分类与关联',vocabulary:'用词候选'})[j.kind]+' · '+(labels[j.status]??j.status)+' · '+j.effort+' · '+j.count+' 条'),button('查看结果',()=>inspectJob(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试这项任务',async()=>{await api('library/retry',{id:j.id});await refresh();}));if(['queued','running','failed','interrupted'].includes(j.status))row.append(button('取消',async()=>{await api('library/cancel',{id:j.id});await refresh();}));$('jobs').append(row);}
@@ -32,7 +32,7 @@ function proposalEvidence(basis,units){
  }
  return details;
 }
-async function proposal(id){const p=await api('library/proposal',{id}),out=$('proposalDetail');out.replaceChildren(el('h3','分类和关联预览'));if(!p.proposal){out.append(el('p','模型结果尚未返回。'));return;}if(p.proposal.newTopics?.length)out.append(el('p','准备新增主题：'+p.proposal.newTopics.join('、')+'。请核对是否应沿用已有主题。'));for(const c of p.proposal.categories)out.append(el('p',(p.nodes.find(n=>n.path===c.path)?.title??c.path)+' → '+c.topic),proposalEvidence(c.basis,p.evidence.units));for(const r of p.proposal.relations)out.append(el('p',(p.nodes.find(n=>n.path===r.from)?.title??r.from)+' ↔ '+(p.nodes.find(n=>n.path===r.to)?.title??r.to)),el('p',r.reason),proposalEvidence(r.basis,p.evidence.units));for(const q of p.proposal.questions)out.append(el('p','待确认：'+q));if(p.status==='preview'&&p.stale)out.append(el('p','记忆已有新版本。先核对所选内容是否仍一致，再确认应用。'),button('重新核对当前版本',async()=>{const fresh=await api('library/rebase',{id});await refresh();await proposal(fresh.id);}));if(p.status==='preview'&&!p.stale)out.append(button('确认应用这些分类和关联',async()=>{await api('library/apply',{id,previewHash:p.previewHash,confirm:true});await refresh();await catalog(true);out.replaceChildren(el('p','已发布为新的记忆版本。旧版本保留。'));}));}
+async function proposal(id){const p=await api('library/proposal',{id}),out=$('proposalDetail');out.replaceChildren(el('h3','分类和关联预览'));if(!p.proposal){out.append(el('p','模型结果尚未返回。'));return;}if(p.proposal.newTopics?.length)out.append(el('p','准备新增主题：'+p.proposal.newTopics.join('、')+'。请核对是否应沿用已有主题。'));for(const c of p.proposal.categories)out.append(el('p',(p.nodes.find(n=>n.path===c.path)?.title??c.path)+' → '+c.topic),proposalEvidence(c.basis,p.evidence.units));for(const r of p.proposal.relations)out.append(el('p',(p.nodes.find(n=>n.path===r.from)?.title??r.from)+' ↔ '+(p.nodes.find(n=>n.path===r.to)?.title??r.to)),el('p',r.reason),proposalEvidence(r.basis,p.evidence.units));for(const q of p.proposal.questions)out.append(el('p','待确认：'+q));if(p.status==='preview'&&p.stale)out.append(button('对照建议所用版本和现在的正文',async()=>{const v=await api('library/conflict-detail',{id});if(!v.changes.length)out.append(el('p','这批记忆及其同源条目没有改动。'));for(const n of v.changes){const d=el('details');d.append(el('summary',(n.sharedSource?'引用了同一份原话 · ':'')+n.path),el('p',n.before?.topic??'当时没有这条记忆'),el('blockquote',n.before?.text??''),el('p',n.after?.topic??'已移出或不可读'),el('blockquote',n.after?.text??''));out.append(d);}}));if(p.status==='preview'&&p.stale)out.append(el('p','记忆已有新版本。先核对所选内容是否仍一致，再确认应用。'),button('重新核对当前版本',async()=>{const fresh=await api('library/rebase',{id});await refresh();await proposal(fresh.id);}));if(p.status==='preview'&&!p.stale)out.append(button('确认应用这些分类和关联',async()=>{await api('library/apply',{id,previewHash:p.previewHash,confirm:true});await refresh();await catalog(true);out.replaceChildren(el('p','已发布为新的记忆版本。旧版本保留。'));}));}
 async function showLanguage(){const words=await api('library/language',{channel:$('channel').value});$('meanings').replaceChildren();for(const m of words){const row=el('div');row.className='file-row';row.append(el('h3',m.term),el('p',m.meaning),el('blockquote',m.proof.map(p=>p.quote).join('\n')),button('停用这个解释',async()=>{await api('library/retire',{id:m.id,channel:$('channel').value,expectedRevision:m.revision,confirm:true});await showLanguage();}));$('meanings').append(row);}if(!words.length)$('meanings').append(el('p','这个范围还没有已确认的用词。'));}
 async function locations(){
  const s=await api('library/locations');$('libraryLocations').hidden=false;const choices=$('switchChoices');choices.replaceChildren();
@@ -59,6 +59,47 @@ $('learnWord').onclick=()=>act(async()=>{if(!$('languageSource').value)throw Err
 $('suggestWords').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'vocabulary',sourceIds:[...selectedSources],channel:$('channel').value,effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
 $('loadInterests').onclick=()=>act(async()=>{const r=await api('agency/interest-page',{channel:$('channel').value,limit:100});$('interest').replaceChildren();for(const i of r.items.filter(i=>!i.contentUnavailable&&i.choice.status==='adopted')){const o=el('option',i.title);o.value=i.key;$('interest').append(o);}});
 $('exploreStart').onclick=()=>act(async()=>{await api('library/explore',{channel:$('channel').value,key:$('interest').value,discover:$('discover').checked,urls:$('urls').value.split('\n').map(s=>s.trim()).filter(Boolean),operationId:crypto.randomUUID()});await refresh();});
+const asInstant=id=>$(id).value?new Date($(id).value).toISOString():null;
+function validityText(window){
+ if(!window)return '普通记忆';
+ if(window.state==='historical')return '仅作历史记录';
+ if(window.state==='needs_check')return '待核实';
+ const local=stamp=>new Date(stamp).toLocaleString();
+ return [window.from?'从 '+local(window.from)+' 起':'',window.until?'到 '+local(window.until)+' 前':''].filter(Boolean).join('，')+' 可用于聊天';
+}
+async function pastTree(selector){
+ const out=$('pastTree');out.replaceChildren();const result=await api('library/tree-at',selector);
+ if(result.status!=='ready'){out.append(el('p',result.status==='unknown_time'?'旧库没有保存准确发布时间，请按版本号查看。':'这个时间或版本没有可查看的发布。'));return;}
+ const receipt=result.receipt,actions={entry:'编辑记忆',identity:'初始化',organization:'整理原话',knowledge:'分类与关联',removal:'移出记忆',dialogue:'从对话发布',validity:'更新使用时段',exchange:'导入',review:'发布候选'};
+ out.append(el('h3','第 '+result.generation+' 次发布 · 当前可读 '+result.entries.length+' 条'));
+ if(receipt){out.append(el('p',new Date(receipt.at).toLocaleString()+' · '+(actions[receipt.action]??receipt.action)+' · 本机主人权限'));if(receipt.taskId)out.append(el('small','操作记录 '+receipt.taskId));}
+ else out.append(el('p','旧版本未登记发布时间和操作来源。'));
+ for(const n of result.entries){const row=el('details');row.append(el('summary',n.topic+' · '+n.title),el('small',validityText(n.validity)),el('p',n.text));out.append(row);}
+}
+$('timeTravel').onclick=()=>act(()=>pastTree({at:asInstant('treeAt')}));
+$('versionTravel').onclick=()=>act(()=>pastTree({generation:Number($('treeGeneration').value)}));
+$('recallSave').onclick=()=>act(()=>api('library/recall-settings',{maxCandidates:Number($('recallCandidates').value),maxMemories:Number($('recallCount').value),maxCharacters:Number($('recallChars').value)}));
+$('factSet').onclick=()=>act(async()=>{
+ if(selectedPaths.size!==1)throw Error('请先勾选一条记忆。');
+ const [path]=selectedPaths,state=$('factState').value,validity=state?{state,...(state==='bounded'?{from:asInstant('factFrom'),until:asInstant('factUntil')}:{})}:null;
+ const expectedSnapshot=catalogSnapshot,out=$('factResult');out.replaceChildren(el('p',path+' · '+$('factState').selectedOptions[0].textContent+(state==='bounded'?' · '+($('factFrom').value||'不限')+' 至 '+($('factUntil').value||'不限'):'')),button('确认并保存新版本',async()=>{const p=await api('library/validity',{path,validity,expectedSnapshot,confirm:true});out.replaceChildren(el('p','已保存为第 '+p.generation+' 次发布。'));await catalog(true);}));
+});
+$('exchangeExport').onclick=()=>act(async()=>{const v=await api('library/export',{paths:[...selectedPaths]});$('exchangeResult').replaceChildren(el('p','已导出 '+v.count+' 条记忆和 '+v.sources+' 份原话。文件在 DSH 所在电脑：'),el('code',v.location));});
+$('exchangeFile').onchange=()=>$('exchangeResult').replaceChildren();
+$('exchangePreview').onclick=()=>act(async()=>{
+ const input=$('exchangeFile').files[0],out=$('exchangeResult');out.replaceChildren();if(!input||input.size>1000000)throw Error('请选择一份 1 MB 以内的记忆交换文件。');
+ const file=JSON.parse(await input.text()),p=await api('library/import-preview',{file});
+ if(p.alreadyImported){out.append(el('p','这份文件已经导入过。'));return;}
+ out.append(el('p',p.count+' 条记忆，'+p.sources+' 份原话。'));
+ const sources=new Map(file.sources.map(s=>[s.id,s.text]));
+ for(const n of file.entries){
+  const entry=el('details');entry.append(el('summary',n.topic+' · '+n.title),el('small',validityText(n.validity)),el('p',n.text),el('strong','交换文件中的依据'));
+  for(const id of n.sourceIds)entry.append(el('blockquote',sources.get(id)));
+  out.append(entry);
+ }
+ if(p.conflicts.length){out.append(el('p','这些路径已存在：'+p.conflicts.join('、')));return;}
+ out.append(button('确认导入并发布',async()=>{const v=await api('library/import-confirm',{file,previewHash:p.previewHash,confirm:true});out.replaceChildren(el('p','已导入第 '+v.generation+' 次发布。'));await catalog(true);}));
+});
 $('backup').onclick=()=>act(async()=>{await api('library/backup');await refresh();});
 $('removalPreview').onclick=()=>act(async()=>{const p=await api('library/removal-preview',{paths:[...selectedPaths],mode:$('removalMode').value}),out=$('removalDetail');out.replaceChildren(el('p',p.note),el('p','影响 '+p.paths.length+' 条记忆、'+p.sourceIds.length+' 段原话。'));for(const t of p.titles)out.append(el('p',t));out.append(button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成，旧证据保留。'));}));});
 act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();});

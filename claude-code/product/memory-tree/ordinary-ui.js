@@ -8,6 +8,7 @@ async function action(button,fn){button.disabled=true;status('正在处理…');
 function openSession(id){if(window.fishOpenSession){window.fishOpenSession(id);status('正在打开 DSH 普通聊天。');}else status('请在 DSH 左侧会话列表打开：'+id+'。这个网页预览没有 DSH 聊天外壳。');}
 async function inspect(id){const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ if(r.retrieval)$('recall').append(node('p','查找了 '+r.retrieval.candidatesChecked+' 条候选（上限 '+r.retrieval.candidateLimit+'），匹配 '+r.retrieval.matched+' 条。带入的摘录共 '+r.retrieval.injectedCharacters+' 个字符单位。','muted'));
  if(r.contextBudget)$('recall').append(node('p','这轮记忆区使用 '+r.contextBudget.characters+' 字符；先给短摘录，展开原话后才增加正文。这个数字不包含 DSH 人设与对话历史。','muted'));
  for(const [i,m]of (r.memories??[]).entries()){
   const section=node('section',undefined,'input-part'),ref=m.ref??'M'+(i+1);section.append(node('h3',m.title),node('p',m.text,'prose'),node('small',m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。'));

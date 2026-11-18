@@ -8,6 +8,7 @@ audits/
 sealed/
 samples/
 memory.git/
+local-exports/
 *.sqlite*
 *.db
 *.db-*

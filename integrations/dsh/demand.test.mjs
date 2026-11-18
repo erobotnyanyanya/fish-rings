@@ -8,6 +8,13 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import {registerMemoryTools,memoryContext} from './ordinary-memory.mjs';
 
+test('a second query cannot switch a running turn to a different vocabulary revision',async()=>{
+ const defs=new Map(),ctx={tools:{register(d){defs.set(d.name,d);return ()=>defs.delete(d.name);}}},agent={id:'isolation'};
+ const frame={workspace:'own',snapshotId:'s',controlHead:'h',languageRevision:'first',memories:[],memoryCalls:0};
+ const app={validateMemory:async()=>true,memoryMaterial:async()=>({status:'ready',snapshotId:'s',controlHead:'h',languageRevision:'second',memories:[{path:'wrong'}]})};
+ const close=registerMemoryTools(ctx,{getBinding:()=>({enabled:true,workspace:'own'}),frames:new Map([[agent.id,frame]]),app,save:()=>{},isClosed:()=>false});
+ try{const tool=defs.get('fish_memory_search');await assert.rejects(tool.execute({query:'合成查询'},{agent,signal:new AbortController().signal}),/request_stale/);assert.deepEqual(frame.memories,[]);assert.equal(frame.languageRevision,'first');}finally{close();}
+});
 test('memory readers cap repeated tool work, refuse foreign references, and invalidate a changed source before exposing text',async()=>{
  const defs=new Map(),frames=new Map(),ctx={tools:{register(d){defs.set(d.name,d);return ()=>defs.delete(d.name);}}},agent={id:'a'},exec={agent,signal:new AbortController().signal};
  const frame={workspace:'own',snapshotId:'s',controlHead:'h',memories:[{ref:'M1',path:'allowed',title:'海边',text:'海边',sourceIds:['o']}],memoryCalls:0},saved=[];frames.set('a',frame);let changed=false,reads=0;

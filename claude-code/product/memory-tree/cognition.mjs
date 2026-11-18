@@ -23,7 +23,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
  // dispatched calls on startup. Received output is separately durable.
  db.prepare("UPDATE cognition_attempts SET data=json_set(data,'$.status','unknown','$.recoveredAt',?) WHERE json_extract(data,'$.status')='dispatched'").run(now());
  db.exec("UPDATE cognition_jobs SET data=json_set(data,'$.status','interrupted','$.error','process_interrupted') WHERE json_extract(data,'$.status') IN ('queued','understand','retrieve','respond')");
- async function guard(j,{historical=false}={}){await tree.validateRequest(j.snapshotId,j.controlHead);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');if(companion&&j.material.companionState?.revision!==(await companion(j.sessionId)).revision)fail('request_stale');if(agency&&j.material.companionState?.agency)await agency.validate(j.material.companionState.agency,{current:!historical&&!agency.applied('cognition:'+j.id)});}
+ async function guard(j,{historical=false}={}){await tree.validateRequest(j.snapshotId,j.controlHead,j.validUntil);const o=await tree.original(j.sourceId);if(o.corrected)fail('request_stale');if(companion&&j.material.companionState?.revision!==(await companion(j.sessionId)).revision)fail('request_stale');if(agency&&j.material.companionState?.agency)await agency.validate(j.material.companionState.agency,{current:!historical&&!agency.applied('cognition:'+j.id)});}
  async function publication(j){if(!j.preview)return null;return tree.run(()=>{const p=tree.db.prepare("SELECT snapshot_id,generation,commit_sha FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(j.preview.candidateId);return p?{snapshotId:p.snapshot_id,generation:p.generation,commit:p.commit_sha}:null;});}
  function receipt(j){return { ...meta(j),attempts:attempts(j.id).map(a=>({id:a.id,stage:a.stage,status:a.status,createdAt:a.createdAt,finishedAt:a.finishedAt,route:a.route,usage:a.usage??null,simulated:a.simulated??false,resolvedRoute:a.resolvedRoute??null,error:a.error??null,inputSha256:a.inputSha256,requestSha256:a.requestSha256})),cost:'费用未换算；未返回用量时显示未知，不按零计。'};}
  async function inspect(id){const j=job(id),r=receipt(j),p=await publication(j);try{await guard(j,{historical:true});}catch{return {...r,contentUnavailable:true,publication:p,notice:'记忆或来源已变化，旧回答与输入不再显示；调用回执和原始证据仍保留。'};}
@@ -61,7 +61,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
    j.status='retrieve';j.stage='retrieve';save(j);
    const memories=[],retrieval=[];let used=0;
    for(const query of j.understanding.queries){
-    signal.throwIfAborted();const found=await tree.requestMaterial(query,{related:true});if(found.status!=='ready'||found.snapshotId!==j.snapshotId||found.controlHead!==j.controlHead)fail('request_stale');retrieval.push(found.retrieval);
+    signal.throwIfAborted();const found=await tree.requestMaterial(query,{related:true});if(found.status!=='ready'||found.snapshotId!==j.snapshotId||found.controlHead!==j.controlHead)fail('request_stale');if(found.validUntil!=null)j.validUntil=Math.min(j.validUntil??Infinity,found.validUntil);retrieval.push(found.retrieval);
     for(const m of found.memories){if(memories.some(x=>x.path===m.path)||memories.length>=4)continue;
      const originals=[];for(const id of m.sourceIds){const o=await tree.original(id);if(o.corrected)fail('request_stale');originals.push({eventId:id,text:o.text.slice(0,2000),truncated:o.text.length>2000});}
      const n={...m,ref:'M'+(memories.length+1),originals};if(used+json(n).length>12000)continue;used+=json(n).length;memories.push(n);
@@ -89,7 +89,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
   const history=[];
   for(const prev of rows('cognition_jobs',"json_extract(data,'$.sessionId')=?",[session.id],5).reverse()){if(prev.status!=='completed')continue;try{await guard(prev,{historical:true});history.push({role:'user',content:prev.input},{role:'assistant',content:prev.result.reply,modelSource:prev.route});}catch{/* Never replay a stale assistant answer as evidence. */}}
   const source=await tree.appendOriginal(input,'cognition-'+b.operationId);
-  const j={id:randomUUID(),operationId:b.operationId,signature:sig,sessionId:session.id,input,mode:b.mode,route,sourceId:source.eventId,createdAt:now(),status:'queued',stage:'understand',snapshotId:material.snapshotId,controlHead:material.controlHead,material,history,historyWindow:{retainedTurns:history.length/2,omittedTurns:session.seq-history.length/2}};
+  const j={id:randomUUID(),operationId:b.operationId,signature:sig,sessionId:session.id,input,mode:b.mode,route,sourceId:source.eventId,createdAt:now(),status:'queued',stage:'understand',snapshotId:material.snapshotId,controlHead:material.controlHead,validUntil:material.validUntil,material,history,historyWindow:{retainedTurns:history.length/2,omittedTurns:session.seq-history.length/2}};
   db.transaction(()=>{save(j);session.seq++;put('cognition_sessions',session);})();launch(j);return meta(j);
  }
  async function preview(b){
@@ -102,7 +102,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
  async function publish(b){
   const j=job(b.id);if(b.confirm!==true||!j.preview||b.previewHash!==j.preview.hash)fail('cognition_confirmation');
   const existing=await publication(j);if(existing)return {publication:existing,repeated:true};await guard(j,{historical:true});
-  const p=await tree.publish(j.preview.reviewId,j.preview.expectedGeneration);j.published=p;save(j);return {publication:p,repeated:false};
+  const p=await tree.publish(j.preview.reviewId,j.preview.expectedGeneration,{action:'dialogue',taskId:j.id});j.published=p;save(j);return {publication:p,repeated:false};
  }
  return {start,inspect,preview,publish,
   create(label='一段新对话'){const s={id:randomUUID(),label:text(label,80),seq:0,jobs:[]};put('cognition_sessions',s);return s;},

@@ -40,6 +40,10 @@ export async function visualOverview(tree,options={}){
 }
 
 // The calendar needs counts, not all the historical bodies in the browser.
+function publicationTime(tree,p){
+ if(p.publication_info){const receipt=JSON.parse(p.publication_info);return {publishedAt:receipt.at,timeBasis:'publication',receipt};}
+ return {publishedAt:tree.git(['show','-s','--format=%cI',p.commit_sha]),timeBasis:'git-version-created',receipt:null};
+}
 export function activitySummary(tree,viewId){return tree.run(async()=>{
  const view=tree.views.get(viewId);if(!view)throw Error('view_expired');
  const sources=await tree.sourceProjection((await tree.pin()).readHandle);
@@ -49,11 +53,11 @@ export function activitySummary(tree,viewId){return tree.run(async()=>{
   const nodes=tree.manifest(p,{allFiles:false}).nodes,actual=new Set(nodes.map(n=>n.path)),current=new Map();let count=0;
   for(const n of nodes){
    if(!n.sourceIds.every(id=>sources.has(id)&&!sources.get(id).effective?.corrected))continue;
-   const signature=JSON.stringify([n.title,n.topic??'未分类',n.text,n.sourceIds]);
+   const signature=JSON.stringify([n.title,n.topic??'未分类',n.text,n.sourceIds,n.validity??null,n.provenance??null]);
    current.set(n.path,signature);if(previous.get(n.path)!==signature)count++;
   }
   for(const path of previous.keys())if(!actual.has(path))count++;
-  if(count)history.push({count,generation:p.generation,offset:view.p.generation-p.generation,publishedAt:tree.git(['show','-s','--format=%cI',p.commit_sha])});
+  if(count)history.push({count,generation:p.generation,offset:view.p.generation-p.generation,...publicationTime(tree,p)});
   previous=current;
  }
  return history.reverse();
@@ -69,13 +73,13 @@ export function readableHistory(tree,{viewId,offset=0,limit=20,page=false}={}){r
  const projection=rows.some(p=>JSON.parse(p.manifest_json).nodes.length>50)?await tree.sourceProjection(handle):null;
  async function visible(p){
   if(!p)return new Map();const id=randomUUID();tree.views.set(id,{p,manifest:tree.manifest(p),handle});
-  try{const result=new Map(),m=tree.views.get(id).manifest;for(const n of m.nodes){const r=await tree.readEntry(id,n.path,m.verifiedFiles,projection);if(r.status==='ready')result.set(n.path,{title:r.title,body:r.body,topic:r.topic,originals:r.originals});}return result;}
+  try{const result=new Map(),m=tree.views.get(id).manifest;for(const n of m.nodes){const r=await tree.readEntry(id,n.path,m.verifiedFiles,projection);if(r.status==='ready')result.set(n.path,{title:r.title,body:r.body,topic:r.topic,originals:r.originals,validity:r.validity??null,provenance:r.provenance??null});}return result;}
   finally{tree.views.delete(id);}
  }
  const result=[];let current=await visible(rows[0]);
  for(let i=0;i<Math.min(rows.length,limit);i++){
   const previous=await visible(rows[i+1]),changes=[];
-  for(const [path,node] of current){const old=previous.get(path);if(!old||JSON.stringify(old)!==JSON.stringify(node))changes.push({path,title:node.title,kind:old?'updated':'added',before:old?.body??null,after:node.body,originals:node.originals});}
+  for(const [path,node] of current){const old=previous.get(path);if(!old||JSON.stringify(old)!==JSON.stringify(node))changes.push({path,title:node.title,kind:old?'updated':'added',before:old?.body??null,after:node.body,beforeTopic:old?.topic??null,afterTopic:node.topic,beforeValidity:old?.validity??null,afterValidity:node.validity,originals:node.originals});}
   for(const [path,node] of previous)if(!current.has(path)){
    // A missing path is a deletion only if absent from the actual manifest.
    // A source restriction must never be exposed as a removed historical body.
@@ -83,7 +87,7 @@ export function readableHistory(tree,{viewId,offset=0,limit=20,page=false}={}){r
   }
   // This timestamp belongs to the immutable Git version, which may have been
   // prepared before publication. Never present it as a separately recorded send/publish time.
-  if(changes.length)result.push({generation:rows[i].generation,commit:rows[i].commit_sha,publishedAt:tree.git(['show','-s','--format=%cI',rows[i].commit_sha]),timeBasis:'git-version-created',changes});
+  if(changes.length)result.push({generation:rows[i].generation,commit:rows[i].commit_sha,...publicationTime(tree,rows[i]),changes});
   current=previous;
  }
  return page?{history:result,nextOffset:rows.length>limit?offset+limit:null}:result;
