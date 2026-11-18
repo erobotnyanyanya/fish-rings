@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-16T17:55:43Z",
+  "generatedAt": "2026-11-18T12:40:02.732Z",
   "title": "Design System: 鱼的年轮",
   "extensions": {
     "colorMeta": {
@@ -241,6 +241,272 @@
           "oklch(85% 0.0000 0.00)",
           "oklch(95% 0.0000 0.00)"
         ]
+      },
+      "host-edge": {
+        "role": "neutral",
+        "displayName": "宿主深灰边缘",
+        "tonalRamp": [
+          "oklch(15% 0.0000 89.88)",
+          "oklch(25% 0.0000 89.88)",
+          "oklch(35% 0.0000 89.88)",
+          "oklch(45% 0.0000 89.88)",
+          "oklch(60% 0.0000 89.88)",
+          "oklch(73% 0.0000 89.88)",
+          "oklch(85% 0.0000 89.88)",
+          "oklch(95% 0.0000 89.88)"
+        ]
+      },
+      "hosted-nav-current-bg": {
+        "role": "neutral",
+        "displayName": "宿主当前导航蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0246 255.44)",
+          "oklch(25% 0.0385 255.44)",
+          "oklch(35% 0.0481 255.44)",
+          "oklch(45% 0.0534 255.44)",
+          "oklch(60% 0.0513 255.44)",
+          "oklch(73% 0.0406 255.44)",
+          "oklch(85% 0.0246 255.44)",
+          "oklch(95% 0.0085 255.44)"
+        ]
+      },
+      "hosted-nav-text": {
+        "role": "neutral",
+        "displayName": "宿主导航文字",
+        "tonalRamp": [
+          "oklch(15% 0.0151 255.61)",
+          "oklch(25% 0.0236 255.61)",
+          "oklch(35% 0.0295 255.61)",
+          "oklch(45% 0.0327 255.61)",
+          "oklch(60% 0.0314 255.61)",
+          "oklch(73% 0.0249 255.61)",
+          "oklch(85% 0.0151 255.61)",
+          "oklch(95% 0.0052 255.61)"
+        ]
+      },
+      "relation-canvas-center": {
+        "role": "neutral",
+        "displayName": "关系画布中心蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0226 257.50)",
+          "oklch(25% 0.0353 257.50)",
+          "oklch(35% 0.0441 257.50)",
+          "oklch(45% 0.0490 257.50)",
+          "oklch(60% 0.0471 257.50)",
+          "oklch(73% 0.0373 257.50)",
+          "oklch(85% 0.0226 257.50)",
+          "oklch(95% 0.0078 257.50)"
+        ]
+      },
+      "relation-canvas-edge": {
+        "role": "neutral",
+        "displayName": "关系画布边缘蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0107 260.27)",
+          "oklch(25% 0.0167 260.27)",
+          "oklch(35% 0.0209 260.27)",
+          "oklch(45% 0.0232 260.27)",
+          "oklch(60% 0.0223 260.27)",
+          "oklch(73% 0.0176 260.27)",
+          "oklch(85% 0.0107 260.27)",
+          "oklch(95% 0.0037 260.27)"
+        ]
+      },
+      "relation-group-bg": {
+        "role": "neutral",
+        "displayName": "主题分组底色",
+        "tonalRamp": [
+          "oklch(15% 0.0161 259.51)",
+          "oklch(25% 0.0252 259.51)",
+          "oklch(35% 0.0314 259.51)",
+          "oklch(45% 0.0349 259.51)",
+          "oklch(60% 0.0335 259.51)",
+          "oklch(73% 0.0266 259.51)",
+          "oklch(85% 0.0161 259.51)",
+          "oklch(95% 0.0056 259.51)"
+        ]
+      },
+      "relation-group-line": {
+        "role": "neutral",
+        "displayName": "主题分组边框",
+        "tonalRamp": [
+          "oklch(15% 0.0166 254.91)",
+          "oklch(25% 0.0259 254.91)",
+          "oklch(35% 0.0324 254.91)",
+          "oklch(45% 0.0360 254.91)",
+          "oklch(60% 0.0346 254.91)",
+          "oklch(73% 0.0274 254.91)",
+          "oklch(85% 0.0166 254.91)",
+          "oklch(95% 0.0058 254.91)"
+        ]
+      },
+      "relation-group-label": {
+        "role": "neutral",
+        "displayName": "主题与弱化节点文字",
+        "tonalRamp": [
+          "oklch(15% 0.0149 251.16)",
+          "oklch(25% 0.0234 251.16)",
+          "oklch(35% 0.0292 251.16)",
+          "oklch(45% 0.0325 251.16)",
+          "oklch(60% 0.0312 251.16)",
+          "oklch(73% 0.0247 251.16)",
+          "oklch(85% 0.0149 251.16)",
+          "oklch(95% 0.0052 251.16)"
+        ]
+      },
+      "relation-memory": {
+        "role": "primary",
+        "displayName": "关系图经历蓝",
+        "tonalRamp": [
+          "oklch(15% 0.0176 249.52)",
+          "oklch(25% 0.0276 249.52)",
+          "oklch(35% 0.0345 249.52)",
+          "oklch(45% 0.0383 249.52)",
+          "oklch(60% 0.0368 249.52)",
+          "oklch(73% 0.0291 249.52)",
+          "oklch(85% 0.0176 249.52)",
+          "oklch(95% 0.0061 249.52)"
+        ]
+      },
+      "relation-identity": {
+        "role": "secondary",
+        "displayName": "关系图身份金",
+        "tonalRamp": [
+          "oklch(15% 0.0460 80.04)",
+          "oklch(25% 0.0720 80.04)",
+          "oklch(35% 0.0900 80.04)",
+          "oklch(45% 0.1000 80.04)",
+          "oklch(60% 0.0960 80.04)",
+          "oklch(73% 0.0760 80.04)",
+          "oklch(85% 0.0460 80.04)",
+          "oklch(95% 0.0160 80.04)"
+        ]
+      },
+      "relation-muted-node": {
+        "role": "neutral",
+        "displayName": "非当前节点蓝灰",
+        "tonalRamp": [
+          "oklch(15% 0.0198 250.70)",
+          "oklch(25% 0.0310 250.70)",
+          "oklch(35% 0.0387 250.70)",
+          "oklch(45% 0.0431 250.70)",
+          "oklch(60% 0.0413 250.70)",
+          "oklch(73% 0.0327 250.70)",
+          "oklch(85% 0.0198 250.70)",
+          "oklch(95% 0.0069 250.70)"
+        ]
+      },
+      "relation-label": {
+        "role": "neutral",
+        "displayName": "关系图节点文字",
+        "tonalRamp": [
+          "oklch(15% 0.0150 254.01)",
+          "oklch(25% 0.0235 254.01)",
+          "oklch(35% 0.0294 254.01)",
+          "oklch(45% 0.0326 254.01)",
+          "oklch(60% 0.0313 254.01)",
+          "oklch(73% 0.0248 254.01)",
+          "oklch(85% 0.0150 254.01)",
+          "oklch(95% 0.0052 254.01)"
+        ]
+      },
+      "relation-edge": {
+        "role": "neutral",
+        "displayName": "共用原话关系线",
+        "tonalRamp": [
+          "oklch(15% 0.0236 253.14)",
+          "oklch(25% 0.0369 253.14)",
+          "oklch(35% 0.0462 253.14)",
+          "oklch(45% 0.0513 253.14)",
+          "oklch(60% 0.0493 253.14)",
+          "oklch(73% 0.0390 253.14)",
+          "oklch(85% 0.0236 253.14)",
+          "oklch(95% 0.0082 253.14)"
+        ]
+      },
+      "relation-focus": {
+        "role": "primary",
+        "displayName": "关系图选择外环",
+        "tonalRamp": [
+          "oklch(15% 0.0552 256.20)",
+          "oklch(25% 0.0863 256.20)",
+          "oklch(35% 0.1079 256.20)",
+          "oklch(45% 0.1199 256.20)",
+          "oklch(60% 0.1151 256.20)",
+          "oklch(73% 0.0911 256.20)",
+          "oklch(85% 0.0552 256.20)",
+          "oklch(95% 0.0192 256.20)"
+        ]
+      },
+      "relation-label-outline": {
+        "role": "neutral",
+        "displayName": "关系图文字描边",
+        "tonalRamp": [
+          "oklch(15% 0.0163 257.68)",
+          "oklch(25% 0.0255 257.68)",
+          "oklch(35% 0.0318 257.68)",
+          "oklch(45% 0.0354 257.68)",
+          "oklch(60% 0.0340 257.68)",
+          "oklch(73% 0.0269 257.68)",
+          "oklch(85% 0.0163 257.68)",
+          "oklch(95% 0.0057 257.68)"
+        ]
+      },
+      "diff-add-bg": {
+        "role": "neutral",
+        "displayName": "新增行底色",
+        "tonalRamp": [
+          "oklch(15% 0.0201 185.93)",
+          "oklch(25% 0.0314 185.93)",
+          "oklch(35% 0.0393 185.93)",
+          "oklch(45% 0.0436 185.93)",
+          "oklch(60% 0.0419 185.93)",
+          "oklch(73% 0.0332 185.93)",
+          "oklch(85% 0.0201 185.93)",
+          "oklch(95% 0.0070 185.93)"
+        ]
+      },
+      "diff-add-text": {
+        "role": "neutral",
+        "displayName": "新增行文字",
+        "tonalRamp": [
+          "oklch(15% 0.0240 163.54)",
+          "oklch(25% 0.0375 163.54)",
+          "oklch(35% 0.0469 163.54)",
+          "oklch(45% 0.0521 163.54)",
+          "oklch(60% 0.0500 163.54)",
+          "oklch(73% 0.0396 163.54)",
+          "oklch(85% 0.0240 163.54)",
+          "oklch(95% 0.0083 163.54)"
+        ]
+      },
+      "diff-remove-bg": {
+        "role": "neutral",
+        "displayName": "移除行底色",
+        "tonalRamp": [
+          "oklch(15% 0.0174 345.60)",
+          "oklch(25% 0.0273 345.60)",
+          "oklch(35% 0.0341 345.60)",
+          "oklch(45% 0.0378 345.60)",
+          "oklch(60% 0.0363 345.60)",
+          "oklch(73% 0.0288 345.60)",
+          "oklch(85% 0.0174 345.60)",
+          "oklch(95% 0.0061 345.60)"
+        ]
+      },
+      "diff-remove-text": {
+        "role": "neutral",
+        "displayName": "移除行文字",
+        "tonalRamp": [
+          "oklch(15% 0.0230 1.00)",
+          "oklch(25% 0.0360 1.00)",
+          "oklch(35% 0.0451 1.00)",
+          "oklch(45% 0.0501 1.00)",
+          "oklch(60% 0.0481 1.00)",
+          "oklch(73% 0.0380 1.00)",
+          "oklch(85% 0.0230 1.00)",
+          "oklch(95% 0.0080 1.00)"
+        ]
       }
     },
     "typographyMeta": {
@@ -275,6 +541,14 @@
       "node-label": {
         "displayName": "树节点文字",
         "purpose": "SVG 内独立的中文系统字体栈。"
+      },
+      "workbench-headline": {
+        "displayName": "记忆工作台标题",
+        "purpose": "记忆页较紧凑的局部标题层级；不替换其他页面基础标题。"
+      },
+      "change-code": {
+        "displayName": "逐行变化",
+        "purpose": "行号、正负号与对照正文，等宽字体保留中文回退。"
       }
     },
     "shadows": [],
@@ -293,6 +567,16 @@
         "name": "detail-reveal",
         "value": "180ms ease-out",
         "purpose": "详情从横向 8px 回到原位；减少动态时关闭。"
+      },
+      {
+        "name": "relation-emphasis",
+        "value": "160ms",
+        "purpose": "关系线颜色与透明度过渡；节点整体保持不透明，减少动态时关闭。"
+      },
+      {
+        "name": "relation-settle",
+        "value": "requestAnimationFrame × 90 maximum",
+        "purpose": "进入或拖动后进行有界收敛，之后停止；不是固定毫秒时长。减少动态时同步完成 60 次布局迭代。"
       }
     ],
     "breakpoints": [
@@ -311,6 +595,34 @@
       {
         "name": "garden-wide-min",
         "value": "1650px"
+      },
+      {
+        "name": "hosted-navigation-stacked-max",
+        "value": "999px"
+      },
+      {
+        "name": "relation-reader-stacked-max",
+        "value": "900px"
+      },
+      {
+        "name": "history-detail-stacked-max",
+        "value": "500px"
+      },
+      {
+        "name": "workbench-form-stacked-max",
+        "value": "950px"
+      },
+      {
+        "name": "workbench-actions-full-width-max",
+        "value": "550px"
+      },
+      {
+        "name": "memory-workbench-wide-min",
+        "value": "1600px"
+      },
+      {
+        "name": "memory-workbench-compact-height-max",
+        "value": "800px"
       }
     ]
   },
@@ -343,17 +655,17 @@
       "name": "搜索输入",
       "kind": "input",
       "refersTo": "input-search",
-      "description": "保留可访问标签，使用中文提示、浅蓝光标与清晰焦点。",
+      "description": "共享表单的搜索输入基样式；记忆页局部高度声明 40px，仍受 44px 最小高度约束。占位文字不替代标签。",
       "html": "<label class=\"ds-input-label\" for=\"ds-memory-search\">找回记忆</label><input class=\"ds-input-search\" id=\"ds-memory-search\" placeholder=\"记不清原话也没关系，试试“海边拍照”…\" maxlength=\"200\">",
       "css": ".ds-input-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.ds-input-search{font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:15px;background:#102039;color:var(--text,#eaf2ff);border:1px solid #3d587e;border-radius:9px;padding:12px;width:100%;height:46px;min-height:44px;caret-color:#91bfff}.ds-input-search::placeholder{color:#9db3d1}.ds-input-search:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}"
     },
     {
-      "name": "主要导航",
+      "name": "宿主横向导航",
       "kind": "nav",
-      "refersTo": "nav-current",
-      "description": "中文入口，当前项保留 aria-current；片段链接仅锚定本地示例。",
-      "html": "<nav class=\"ds-nav\" aria-label=\"主要功能\"><a class=\"ds-nav-link\" href=\"#ds-memory-tree\" aria-current=\"page\">记忆树</a><a class=\"ds-nav-link\" href=\"#ds-memory-manage\">整理记忆</a></nav>",
-      "css": ".ds-nav{display:grid;gap:3px;font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;font-size:15px;background:#0e1e38}.ds-nav-link{color:var(--muted,#adc0dd);border-radius:9px;padding:12px 10px;text-decoration:none;text-underline-offset:4px;transition:background-color 140ms,border-color 140ms}.ds-nav-link[aria-current=page]{background:#243f66;color:#edf3ff}.ds-nav-link:hover{text-decoration:underline}.ds-nav-link:focus-visible{outline:2px solid #b1d2ff;outline-offset:4px}@media(max-width:900px){.ds-nav{display:flex;overflow:auto}.ds-nav-link{white-space:nowrap;font-size:14px}}@media(prefers-reduced-motion:reduce){.ds-nav-link{transition:none!important}}"
+      "refersTo": "hosted-nav-current",
+      "description": "九个入口共用定义；DSH 内横向滚动，窄视口品牌可另起一行。当前项保留 aria-current；此片段只示意入口外观。",
+      "html": "<nav class=\"ds-nav\" aria-label=\"主要功能\"><a class=\"ds-nav-link\" href=\"#ds-memory-tree\" aria-current=\"page\">记忆树</a><a class=\"ds-nav-link\" href=\"#ds-memory-manage\">整理记忆</a><a class=\"ds-nav-link\" href=\"#ds-memory-agency\">心情与主动安排</a><a class=\"ds-nav-link\" href=\"#ds-memory-companion\">伙伴与后台</a><a class=\"ds-nav-link\" href=\"#ds-memory-talk\">对话与理解</a><a class=\"ds-nav-link\" href=\"#ds-memory-init\">初始身份</a><a class=\"ds-nav-link\" href=\"#ds-memory-write\">记录原话</a><a class=\"ds-nav-link\" href=\"#ds-memory-ordinary\">普通对话接入</a><a class=\"ds-nav-link\" href=\"#ds-memory-check\">本轮输入检查</a></nav>",
+      "css": ".ds-nav{display:flex;gap:4px;overflow-x:auto;min-width:0;padding:10px 20px;font-family:'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;background:linear-gradient(90deg,#1b1b1b 0,#101722 40px,#0e182a 220px,#0b1424 100%);border-bottom:1px solid #263447}.ds-nav-link{display:flex;align-items:center;white-space:nowrap;min-height:40px;font-size:13px;color:#b3c2d6;border-radius:9px;padding:9px 10px;text-decoration:none;text-underline-offset:4px;transition:background-color 140ms,border-color 140ms}.ds-nav-link[aria-current=page]{background:#20344e}.ds-nav-link:hover{text-decoration:underline}.ds-nav-link:focus-visible{outline:2px solid var(--focus,#b1d2ff);outline-offset:4px}@media(prefers-reduced-motion:reduce){.ds-nav-link{transition:none!important}}"
     },
     {
       "name": "来源标记",
@@ -375,19 +687,36 @@
       "name": "记忆树节点",
       "kind": "custom",
       "refersTo": "tree-canvas",
-      "description": "提取主题实线、来源虚线、圆形节点和命中框。片段仅示意外观与焦点，不连接业务事件。",
+      "description": "目录树备用视图：主题实线、来源虚线、圆形节点和命中框。关系图是当前默认；片段仅示意外观，不连接业务事件。",
       "html": "<div class=\"ds-tree-canvas\"><svg class=\"ds-tree-svg\" viewBox=\"0 0 440 160\" role=\"group\" aria-label=\"记忆树外观示例\"><path class=\"ds-branch-line\" d=\"M50 80 C160 80 160 80 250 80\"></path><path class=\"ds-source-link\" d=\"M50 80 Q230 20 250 80\"></path><g class=\"ds-branch-node ds-root\" transform=\"translate(50 80)\" tabindex=\"0\" role=\"button\" aria-label=\"我们的记忆，外观示例\"><rect class=\"ds-node-hit\" x=\"-22\" y=\"-25\" width=\"190\" height=\"50\" rx=\"10\"></rect><circle class=\"ds-node-dot\" r=\"14\"></circle><circle class=\"ds-root-ring\" r=\"21\"></circle><circle class=\"ds-root-ring\" r=\"29\"></circle><text class=\"ds-node-title\" x=\"38\" y=\"5\">我们的记忆</text></g><g class=\"ds-branch-node ds-selected\" transform=\"translate(250 80)\" tabindex=\"0\" role=\"button\" aria-label=\"示例记忆，外观示例\"><rect class=\"ds-node-hit\" x=\"-22\" y=\"-25\" width=\"190\" height=\"50\" rx=\"10\"></rect><circle class=\"ds-node-dot\" r=\"7\"></circle><text class=\"ds-node-title\" x=\"18\" y=\"5\">示例记忆</text></g></svg></div>",
       "css": ".ds-tree-canvas{overflow:hidden;background:#0c1b32;border-radius:12px}.ds-tree-svg{width:100%;height:160px;user-select:none}.ds-branch-line{fill:none;stroke:#426794;stroke-width:1.5;stroke-linecap:round;animation:ds-branch-arrive .24s ease-out}.ds-source-link{fill:none;stroke:#e5c58a;stroke-width:1.5;stroke-dasharray:5 6}.ds-branch-node{cursor:pointer;outline:none}.ds-node-hit{fill:transparent;stroke:transparent}.ds-node-dot{fill:#9dc6ff;stroke:#132d4c;stroke-width:3}.ds-root .ds-node-dot{fill:#75a6ee}.ds-root-ring{fill:none;stroke:#557eaf;stroke-width:1}.ds-node-title{font:13px 'Microsoft YaHei UI','Segoe UI',sans-serif;fill:#e6efff}.ds-root .ds-node-title{font-size:14px;font-weight:600}.ds-branch-node:hover .ds-node-hit,.ds-branch-node:focus-visible .ds-node-hit{fill:#1c3556;stroke:#759ccc}.ds-selected .ds-node-hit{fill:#213f68;stroke:#b3d4ff}@keyframes ds-branch-arrive{from{stroke-dasharray:12 3;stroke-opacity:.5}to{stroke-dasharray:none;stroke-opacity:1}}@media(prefers-reduced-motion:reduce){.ds-branch-line{animation:none!important}}"
+    },
+    {
+      "name": "分组关系图",
+      "kind": "custom",
+      "refersTo": "relation-canvas",
+      "description": "主题矩形表示成员归属，虚线仅示意共用原话。蓝色经历、金色身份、字数大小和选择外环均有文字图例；这是外观样例，不声称真实关系或动态验证。",
+      "html": "<div class=\"ds-relation\"><svg class=\"ds-relation-svg\" viewBox=\"0 0 460 240\" role=\"group\" aria-label=\"分组关系图外观示例\"><g class=\"ds-memory-group\"><rect x=\"12\" y=\"30\" width=\"270\" height=\"144\" rx=\"4\"></rect><text x=\"24\" y=\"21\" role=\"button\" tabindex=\"0\" aria-label=\"示例主题，外观示例\">示例主题</text></g><g class=\"ds-memory-group\"><rect x=\"310\" y=\"30\" width=\"138\" height=\"144\" rx=\"4\"></rect><text x=\"322\" y=\"21\" role=\"button\" tabindex=\"0\" aria-label=\"伙伴身份，外观示例\">伙伴身份</text></g><line class=\"ds-memory-reference ds-connected\" x1=\"76\" y1=\"94\" x2=\"210\" y2=\"110\"></line><g class=\"ds-cluster-node ds-selected ds-neighbor\" transform=\"translate(76 94)\" tabindex=\"0\" role=\"button\" aria-pressed=\"true\" aria-label=\"示例经历，已选中\"><circle r=\"26\" class=\"ds-cluster-hit\"></circle><circle r=\"21\" class=\"ds-cluster-selection\"></circle><circle r=\"16\" class=\"ds-cluster-dot\"></circle><text y=\"36\" text-anchor=\"middle\">示例经历</text></g><g class=\"ds-cluster-node ds-neighbor\" transform=\"translate(210 110)\" tabindex=\"0\" role=\"button\" aria-pressed=\"false\" aria-label=\"相关经历，外观示例\"><circle r=\"21\" class=\"ds-cluster-hit\"></circle><circle r=\"16\" class=\"ds-cluster-selection\"></circle><circle r=\"11\" class=\"ds-cluster-dot\"></circle><text y=\"30\" text-anchor=\"middle\">相关经历</text></g><g class=\"ds-cluster-node ds-identity ds-dimmed\" transform=\"translate(378 94)\" tabindex=\"0\" role=\"button\" aria-pressed=\"false\" aria-label=\"伙伴身份，外观示例\"><circle r=\"24\" class=\"ds-cluster-hit\"></circle><circle r=\"19\" class=\"ds-cluster-selection\"></circle><circle r=\"14\" class=\"ds-cluster-dot\"></circle><text y=\"33\" text-anchor=\"middle\">伙伴身份</text></g></svg><p class=\"ds-map-legend\">蓝：经历 · 金：身份 · 大小：字数<br>虚线：共用原话 · 框：主题</p></div>",
+      "css": ".ds-relation{position:relative;background:radial-gradient(ellipse at 55% 45%,#122239,#090f19 88%);border:1px solid #263547;border-radius:8px;overflow:hidden}.ds-relation-svg{display:block;width:100%;height:auto}.ds-memory-group rect{fill:#101a2a;fill-opacity:.18;stroke:#344254;stroke-width:1;vector-effect:non-scaling-stroke}.ds-memory-group text{fill:#b9cadd;font:600 14px 'Microsoft YaHei UI','Segoe UI',sans-serif;cursor:pointer}.ds-memory-group text:focus-visible{outline:2px solid var(--focus,#b1d2ff);outline-offset:4px}.ds-memory-reference{stroke:#9bb4d2;stroke-opacity:.7;stroke-width:1;stroke-dasharray:4 5;vector-effect:non-scaling-stroke;transition:stroke-opacity 160ms,stroke 160ms}.ds-memory-reference.ds-connected{stroke:#e6bd77;stroke-opacity:.9;stroke-width:1.5}.ds-memory-reference.ds-dimmed{stroke-opacity:.55}.ds-cluster-node{cursor:pointer;outline:none;opacity:1}.ds-cluster-hit{fill:transparent;stroke:none}.ds-cluster-dot{fill:#b9cee4;stroke:#e5f0ff;stroke-width:1;vector-effect:non-scaling-stroke}.ds-cluster-node.ds-dimmed .ds-cluster-dot{fill:#8da3bb}.ds-cluster-node.ds-identity .ds-cluster-dot{fill:#e6bd77;stroke:#ffe4b5}.ds-cluster-selection{fill:none;stroke:#80b6ff;stroke-width:2;stroke-opacity:0;vector-effect:non-scaling-stroke}.ds-selected .ds-cluster-selection,.ds-cluster-node:focus-visible .ds-cluster-selection{stroke-opacity:1}.ds-neighbor .ds-cluster-dot,.ds-cluster-node:hover .ds-cluster-dot{stroke:#92c2ff;stroke-width:2}.ds-cluster-node text{fill:#c9d9ed;font:13px 'Microsoft YaHei UI','Segoe UI',sans-serif;paint-order:stroke;stroke:#101b2b;stroke-width:3}.ds-cluster-node.ds-dimmed text{fill:#b9cadd}.ds-map-legend{margin:0;position:absolute;left:10px;bottom:10px;padding:6px 8px;border-radius:5px;background:#101a29e8;color:var(--muted,#adc0dd);font:10px/1.8 'Microsoft YaHei UI','Segoe UI',sans-serif}@media(prefers-reduced-motion:reduce){.ds-memory-reference{transition:none}}"
+    },
+    {
+      "name": "单条历史与逐行变化",
+      "kind": "custom",
+      "refersTo": "diff-add",
+      "description": "阅读栏的历史范围、行号、正负号、折叠未变范围与完整历史内容。以下为明确标记的外观示例，不是真实发布记录。",
+      "html": "<section class=\"ds-history-preview\" aria-label=\"历史外观示例\"><div class=\"ds-history-scope\"><strong>示例记忆的历史</strong><button class=\"ds-history-button\" type=\"button\">全部记忆的历史</button></div><p class=\"ds-history-note\">外观示例 · 日期筛选独立保留</p><p class=\"ds-diff-summary\">新增 1 行 · 移除 1 行</p><div class=\"ds-line-diff\" aria-label=\"逐行变化，减号为旧内容，加号为新内容\"><div class=\"ds-diff-line ds-remove\"><span>1</span><span></span><span>−</span><span>示例旧内容</span></div><div class=\"ds-diff-line ds-add\"><span></span><span>1</span><span>+</span><span>示例新内容</span></div><details class=\"ds-diff-context\"><summary>3 行未改变 · 展开</summary><div class=\"ds-diff-line ds-same\"><span>2</span><span>2</span><span></span><span>示例相同内容一</span></div><div class=\"ds-diff-line ds-same\"><span>3</span><span>3</span><span></span><span>示例相同内容二</span></div><div class=\"ds-diff-line ds-same\"><span>4</span><span>4</span><span></span><span>示例相同内容三</span></div></details></div><details class=\"ds-historical-content\"><summary>预览当时的完整内容</summary><h4>变更前</h4><p>示例旧内容<br>示例相同内容一<br>示例相同内容二<br>示例相同内容三</p><h4>这个版本</h4><p>示例新内容<br>示例相同内容一<br>示例相同内容二<br>示例相同内容三</p><h4>这个版本所依据的原话</h4><p>此处为外观说明，不代表已保存的真实原话。</p></details></section>",
+      "css": ".ds-history-preview{background:var(--bg,#0b1730);color:var(--text,#eaf2ff);font:13px/1.8 'Segoe UI Variable Text','Microsoft YaHei UI','PingFang SC',sans-serif;padding:12px}.ds-history-scope{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0}.ds-history-scope strong{max-width:65%;overflow-wrap:anywhere}.ds-history-button{font:inherit;background:var(--button-bg,#172c49);color:var(--text,#eaf2ff);border:1px solid #395577;border-radius:8px;min-height:34px;padding:5px 8px;cursor:pointer}.ds-history-button:hover{background:var(--button-hover-bg,#29486f)}.ds-history-button:focus-visible,.ds-history-preview summary:focus-visible{outline:2px solid var(--focus,#b1d2ff);outline-offset:4px}.ds-history-note,.ds-diff-summary{font-size:12px;color:var(--muted,#adc0dd);margin:4px 0}.ds-line-diff{max-height:400px;overflow:auto;border:1px solid var(--line,#314b70);border-radius:6px;font:12px/1.85 Consolas,'Microsoft YaHei UI',monospace}.ds-diff-line{display:grid;grid-template-columns:25px 25px 14px minmax(0,1fr);padding:3px 8px;gap:3px;white-space:pre-wrap;overflow-wrap:anywhere}.ds-diff-line span:nth-child(-n+2){color:var(--muted,#adc0dd);text-align:right;font-variant-numeric:tabular-nums}.ds-diff-line.ds-add{background:#153b37;color:#c2ecd7}.ds-diff-line.ds-remove{background:#402a36;color:#ffd4df}.ds-diff-line.ds-same{color:var(--muted,#adc0dd)}.ds-diff-context{margin:0;border:0;background:#192638}.ds-diff-context summary{padding:8px;color:#b8cce2;font:12px/1.8 'Microsoft YaHei UI','Segoe UI',sans-serif;cursor:pointer}.ds-history-preview summary:hover{text-decoration:underline}.ds-historical-content{margin-top:12px;border:1px solid var(--line,#314b70);border-radius:10px;padding:14px}.ds-historical-content summary{cursor:pointer}.ds-historical-content h4{font-size:13px;margin:18px 0 6px}.ds-historical-content p{white-space:pre-wrap;overflow-wrap:anywhere}"
     }
   ],
   "narrative": {
     "northStar": "鱼的年轮",
-    "overview": "深蓝是用户已确认的品牌底色，也承接与 DeepSeek 的关联。年轮、枝条和有出处的记忆沿用产品已有名称与实现；这里没有新增品牌命名。界面使用中文系统字体和直白的动作词，帮助不熟悉电脑操作的人辨认入口、状态和结果。\n\n这是一份从当前本地源码提取的设计记录。以记忆树页面加载的 `visual.css` 与随后加载的 `memory-garden.css` 的层叠结果为依据，结合 `memory.html`、`memory-map.js` 和 `PRODUCT.md`。前置区保存当前记忆树主题的规范值；旧页面仍使用基础样式，不据此宣称它们已经统一。具体页面任务和布局策略见 [记忆插件界面](docs/MEMORY-SURFACE-P0-09.md)。\n\n本轮未获图形浏览器 origin 的自动批准，因此只做源码提取，没有访问或绕过该限制，也没有取得渲染验收结论。记录用于本地版准备；2026-11-18 的 ENGCORE 核验仍需检查实际字体、尺寸、缩放、交互和插件容器。本文不表示已经通过视觉发布验收。\n",
+    "overview": "深蓝是用户已确认的品牌底色，也承接与 DeepSeek 的关联。年轮、枝条和有出处的记忆沿用产品已有名称与实现；这里没有新增品牌命名。界面使用中文系统字体和直白的动作词，帮助不熟悉电脑操作的人辨认入口、状态和结果。\n\n这是一份从当前本地源码提取并按 P0-21 授权范围合并的设计记录。以 `visual.css`、`memory-garden.css`、`workbench-layout.css` 的层叠结果及 `page-shell.mjs` 为依据，结合记忆页的 HTML、关系图、阅读与差异实现。九个主要入口共用导航定义和表单基样式；各页仍保留自己的任务布局。已有基础令牌继续保留，新增关系图令牌记录实际使用值，并不要求旧组件改用新图形配色。页面策略见 [记忆插件界面](docs/MEMORY-SURFACE-P0-09.md) 与 [当前记忆页 brief](.impeccable/surfaces/claude-code-product-memory-tree-memory-html.md)。\n\n早期文档只做源码提取，当时图形浏览器 origin 未获自动批准，没有渲染验收结论；此为历史记录。2026-11-18 的 P0-21 R7 私有截图保留在 `../local-evidence/P0-21-20261118/ui/R7/`，作为选中可读性修正前的阶段证据。R8 同尺寸复拍保存在相邻 `R8/`：`user-1280.png`（1280×720）、`desktop.png`（1600×1000）、`mobile.png`（420×900），另有内容、单条历史、移动历史与拖动状态图。截图留在私有证据目录，本次没有新增交付用栅格图片。\n\n`../local-evidence/P0-21-20261118/ui/FINISH-VERDICT-R8.md` 的结论为 `ship`，仅覆盖 F1 选中时图形上下文可读、F2 拖动／平移／减少动态证据、F3 设计记录同步这三项修正。原生 Chrome 的 DSH 插件 iframe 中，`R8/DRAG-RECEIPT.json` 记录节点被拖离锚点后收敛、平移保留选择、“适合窗口”精确恢复视口；`R8/REDUCED-MOTION-VERIFIED.json` 在实际 iframe 上确认计算样式为 `transition: none`，原生拖动同步收敛，释放后及随后各节点位置一致，选择保留且媒体覆盖已重置。后者取代初次顶层模拟未生效的记录及前一回执中的减少动态部分。这是限定环境和三项问题的验收，不是整页重新评审、Letta 全功能对等认证、跨浏览器／设备／大数据量动态保证或 ENGCORE 部署验收。\n\n",
     "keyCharacteristics": [
       "深蓝底色、浅蓝操作提示，来源信息用暖金强调。",
       "通过细分隔线与明度差组织层次，当前实现不使用投影。",
       "中文名称、明确文字状态、图形与列表并存。",
-      "动效短暂且由操作触发，尊重减少动态效果偏好。"
+      "动效短暂且由操作触发，尊重减少动态效果偏好。",
+      "宿主内横向导航与深色过渡边缘统一入口，关系图、当前原话与真实版本变化在同一工作区核对。"
     ],
     "rules": [
       {
@@ -411,13 +740,16 @@
       "**Do** 用文字、线型和可访问状态共同说明关系、焦点与选择。",
       "**Do** 保留列表入口、键盘操作和减少动态效果规则。",
       "**Do** 先复用现有细线、色层、圆角和间距，再决定是否需要新样式。",
-      "**Do** 在 ENGCORE 实际容器中核验窄屏、中文字体、缩放与来源阅读。"
+      "**Do** 在 ENGCORE 实际容器中核验窄屏、中文字体、缩放与来源阅读。",
+      "**Do** 复用九个主要入口的导航与表单基样式；保留各页为任务服务的布局。",
+      "**Do** 区分主题归属、共用原话关系、当前内容和历史范围，并用文字说明统计覆盖。"
     ],
     "donts": [
       "**Don't** 因为变量名叫 mint 就把用户确认的浅蓝改成绿色。",
       "**Don't** 让装饰动画持续运行，或忽略减少动态效果偏好。",
       "**Don't** 把颜色、树枝或“原话可核对”标签单独当成事实可信度证明。",
-      "**Don't** 把本次源码提取说成渲染验收，也不要宣称旧页面已全部统一。"
+      "**Don't** 把 R8 对 F1–F3 的 `ship` 结论扩大为整页批准、Letta 全功能对等、全部动态验证或 ENGCORE 部署验收。",
+      "**Don't** 根据同主题生成关系边，或将节点大小、颜色与历史活动当成事实可信度。"
     ]
   }
 }

@@ -27,7 +27,9 @@
   }
   return {...model,width:size,height:size};
  }
- function render(parent,view,{select,selected=null,collapsed=new Set(),shape='tree'}={}){
+ function render(parent,view,{select,selectTopic,selected=null,collapsed=new Set(),shape='tree'}={}){
+  if(shape==='radial')return clusterRender(parent,view,{select,selectTopic,selected});
+  parent.fishCluster?.stop();parent.fishCluster=null;
   const ns='http://www.w3.org/2000/svg',s=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
   const saved=parent.fishMapState,focused=document.activeElement?.dataset?.nodeId;
   parent.fishMapObserver?.disconnect();parent.replaceChildren();const isRadial=shape==='radial',model=isRadial?radial(view.items,collapsed):layout(view.items,collapsed,{compact:true}),frame=document.createElement('div');frame.className='branch-frame'+(isRadial?' radial-frame':'');
@@ -63,5 +65,68 @@
   }
   const hint=document.createElement('span');hint.textContent=isRadial?'拖动空白处移动 · Ctrl + 滚轮缩放':'点主题展开 · 滚动查看更多';controls.append(hint);parent.append(controls);apply();if(restore){frame.scrollTop=saved.scrollTop??0;frame.scrollLeft=saved.scrollLeft??0;}if(focused)[...parent.querySelectorAll('[data-node-id]')].find(n=>n.dataset.nodeId===focused)?.focus({preventScroll:true});
  }
- globalThis.FishMemoryMap={layout,radial,render};
+ // Independent layout for our topic + shared-source projection. A box denotes
+ // membership; only supplied, visible shared-source edges become connections.
+ function clusters(view){
+  const buckets=new Map();
+  for(const item of view.items){const key=item.kind==='identity'?'伙伴身份':item.topic||'未分类';if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(item);}
+  const groups=[],nodes=[],ordered=[...buckets].sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]));
+  let y=40,rowHeight=0,x=40;const rowWidth=Math.max(680,Math.sqrt(view.items.length||1)*135);
+  for(const [key,items]of ordered){
+   const rings=Math.ceil((Math.sqrt(1+4*(items.length-1)/3)-1)/2),width=Math.max(180,rings*138+110),height=width+18;
+   if(x>40&&x+width>rowWidth){x=40;y+=rowHeight+52;rowHeight=0;}
+   const group={key,topic:items[0].topic||'',x,y,width,height};groups.push(group);
+   items.forEach((item,i)=>{const ring=i?Math.ceil((Math.sqrt(1+4*i/3)-1)/2):0,first=1+3*(ring-1)*ring,angle=ring?(i-first)/Math.min(6*ring,items.length-first)*Math.PI*2+ring*.35:0,tx=x+width/2+Math.cos(angle)*ring*68,ty=y+height/2+10+Math.sin(angle)*ring*68;nodes.push({id:item.path,item,group,radius:Math.min(23,9+Math.sqrt(item.characterCount||0)/9),tx,ty,x:tx+((i%3)-1)*22,y:ty+(i%2?18:-18),vx:0,vy:0});});
+   x+=width+52;rowHeight=Math.max(rowHeight,height);
+  }
+  const byId=new Map(nodes.map(n=>[n.id,n])),seen=new Set(),edges=[];
+  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(edge.kind!=='shared_source'||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,count:edge.count});}
+  return {groups,nodes,edges,width:Math.max(320,...groups.map(g=>g.x+g.width+40)),height:Math.max(280,...groups.map(g=>g.y+g.height+40))};
+ }
+ function relax(model){
+  for(const n of model.nodes){if(n.held)continue;n.vx+=(n.tx-n.x)*.035;n.vy+=(n.ty-n.y)*.035;}
+  for(let i=0;i<model.nodes.length;i++)for(let j=i+1;j<model.nodes.length;j++){
+   const a=model.nodes[i],b=model.nodes[j];if(a.group!==b.group)continue;let dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d<.01){dx=1;dy=.5;d=Math.hypot(dx,dy);}const gap=a.radius+b.radius+24;if(d>=gap)continue;const push=(gap-d)*.16;
+   if(!a.held){a.vx-=dx/d*push;a.vy-=dy/d*push;}if(!b.held){b.vx+=dx/d*push;b.vy+=dy/d*push;}
+  }
+  for(const n of model.nodes){if(n.held)continue;n.vx*=.7;n.vy*=.7;n.x+=n.vx;n.y+=n.vy;const g=n.group;n.x=Math.max(g.x+n.radius+12,Math.min(g.x+g.width-n.radius-12,n.x));n.y=Math.max(g.y+n.radius+30,Math.min(g.y+g.height-n.radius-24,n.y));}
+  return model;
+ }
+ function clusterRender(parent,view,{select,selectTopic,selected}){
+  const key=view.viewId+'|'+view.items.map(n=>n.path).join('|');
+  if(parent.fishCluster?.key===key){parent.fishCluster.selection(selected);return;}
+  parent.fishCluster?.stop();parent.fishMapObserver?.disconnect();parent.fishMapState=null;parent.replaceChildren();
+  const ns='http://www.w3.org/2000/svg',s=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
+  const model=clusters(view),frame=document.createElement('div');frame.className='branch-frame cluster-frame';
+  const svg=s('svg',{role:'group','aria-label':'按主题分组的记忆图，节点可拖动，Tab 和 Enter 查看内容'}),world=s('g');svg.append(world);frame.append(svg);parent.append(frame);
+  for(const g of model.groups){const box=s('g',{class:'memory-group'}),label=s('text',{x:g.x+12,y:g.y-12,role:'button',tabindex:0,'aria-label':'集中浏览主题：'+g.key},g.key);const choose=()=>selectTopic?.(g.topic);label.addEventListener('click',e=>{e.stopPropagation();choose();});label.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});box.append(s('rect',{x:g.x,y:g.y,width:g.width,height:g.height,rx:4}),label,s('title',{},g.key+' · '+model.nodes.filter(n=>n.group===g).length+' 条记忆'));world.append(box);}
+  const edgeElements=model.edges.map(e=>{const line=s('line',{class:'memory-reference'});line.append(s('title',{},'共用 '+e.count+' 份原话'));world.append(line);return {e,line};});
+  const elementById=new Map();let selectedPath=selected,hover=null,animation=null,remaining=0,drag=null,pan=null,stopped=false;
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let box={x:0,y:0,w:model.width,h:model.height};
+  const paint=()=>{for(const n of model.nodes)elementById.get(n.id)?.setAttribute('transform',`translate(${n.x},${n.y})`);for(const {e,line}of edgeElements){line.setAttribute('x1',e.a.x);line.setAttribute('y1',e.a.y);line.setAttribute('x2',e.b.x);line.setAttribute('y2',e.b.y);}};
+  const emphasize=()=>{const active=hover??selectedPath,neighbors=new Set([active]);for(const {e,line}of edgeElements){const hit=e.a.id===active||e.b.id===active;line.classList.toggle('connected',hit);line.classList.toggle('dimmed',!!active&&!hit);if(hit){neighbors.add(e.a.id);neighbors.add(e.b.id);}}for(const [id,node]of elementById){node.classList.toggle('selected',id===selectedPath);node.classList.toggle('neighbor',!!active&&neighbors.has(id));node.classList.toggle('dimmed',!!active&&!neighbors.has(id));node.setAttribute('aria-pressed',String(id===selectedPath));}};
+  const settle=()=>{if(reduced){for(let i=0;i<60;i++)relax(model);paint();return;}remaining=90;if(animation!==null)return;const tick=()=>{animation=null;if(stopped)return;relax(model);paint();if(--remaining>0)animation=requestAnimationFrame(tick);};animation=requestAnimationFrame(tick);};
+  const point=e=>{const matrix=svg.getScreenCTM();if(!matrix)return null;return new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());};
+  for(const n of model.nodes){
+   const node=s('g',{class:'cluster-node '+(n.item.kind==='identity'?'identity':'memory'),role:'button',tabindex:0,'aria-label':n.item.title+'，'+n.group.key+'，查看内容和原话'});node.dataset.memoryPath=n.id;
+   node.append(s('circle',{r:n.radius+10,class:'cluster-hit'}),s('circle',{r:n.radius+5,class:'cluster-selection'}),s('circle',{r:n.radius,class:'cluster-dot'}),s('text',{y:n.radius+19,'text-anchor':'middle'},n.item.title.length>10?n.item.title.slice(0,9)+'…':n.item.title),s('title',{},n.item.title+'\n'+n.group.key));world.append(node);elementById.set(n.id,node);
+   node.addEventListener('pointerenter',()=>{hover=n.id;emphasize();});node.addEventListener('pointerleave',()=>{hover=null;emphasize();});node.addEventListener('focus',()=>{hover=n.id;emphasize();});node.addEventListener('blur',()=>{hover=null;emphasize();});
+   node.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.stopPropagation();drag={n,startX:e.clientX,startY:e.clientY,moved:false};node.setPointerCapture(e.pointerId);});
+   node.addEventListener('pointermove',e=>{if(drag?.n!==n)return;if(Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)<5&&!drag.moved)return;const p=point(e);if(!p)return;drag.moved=true;n.held=true;n.x=Math.max(n.group.x+n.radius+12,Math.min(n.group.x+n.group.width-n.radius-12,p.x));n.y=Math.max(n.group.y+n.radius+30,Math.min(n.group.y+n.group.height-n.radius-24,p.y));n.vx=n.vy=0;settle();paint();});
+   const release=e=>{if(drag?.n!==n)return;node.dataset.dragged=String(drag.moved);n.held=false;drag=null;if(node.hasPointerCapture(e.pointerId))node.releasePointerCapture(e.pointerId);settle();};node.addEventListener('pointerup',release);node.addEventListener('pointercancel',release);
+   node.addEventListener('click',e=>{e.stopPropagation();if(node.dataset.dragged==='true'){node.dataset.dragged='false';return;}select(n.id);});node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(n.id);}});
+  }
+  const apply=()=>{svg.setAttribute('viewBox',[box.x,box.y,box.w,box.h].join(' '));const r=svg.getBoundingClientRect(),scale=Math.min(r.width/box.w,r.height/box.h)||1;frame.style.setProperty('--cluster-label-size',Math.max(13,11/scale)+'px');frame.classList.toggle('overview-scale',scale<.65);for(const n of model.nodes)elementById.get(n.id).querySelector('.cluster-hit').setAttribute('r',Math.max(n.radius+10,12/scale));};
+  const zoom=(factor,anchor)=>{const p=anchor??{x:box.x+box.w/2,y:box.y+box.h/2},w=Math.max(220,Math.min(model.width*3,box.w*factor)),ratio=w/box.w;box={x:p.x-(p.x-box.x)*ratio,y:p.y-(p.y-box.y)*ratio,w,h:box.h*ratio};apply();};
+  svg.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('[role="button"]'))return;const p=point(e);if(!p)return;pan={p,box:{...box}};svg.setPointerCapture(e.pointerId);});
+  svg.addEventListener('pointermove',e=>{if(!pan)return;const r=svg.getBoundingClientRect(),scale=Math.min(r.width/pan.box.w,r.height/pan.box.h);if(!scale)return;const p=point(e);if(p){box.x-=p.x-pan.p.x;box.y-=p.y-pan.p.y;apply();}});
+  svg.addEventListener('pointerup',()=>pan=null);svg.addEventListener('pointercancel',()=>pan=null);
+  svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.1:1/1.1,point(e));},{passive:false});
+  const controls=document.createElement('div');controls.className='map-controls';for(const[label,action]of [['放大',()=>zoom(.8)],['缩小',()=>zoom(1.25)],['适合窗口',()=>{box={x:0,y:0,w:model.width,h:model.height};apply();}]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;controls.append(b);}frame.append(controls);
+  const legend=document.createElement('p');legend.className='map-legend';legend.textContent='蓝：经历 · 金：身份 · 大小：字数\n虚线：共用原话 · 框：主题';frame.append(legend);
+  const observer=new ResizeObserver(apply);observer.observe(frame);parent.fishCluster={key,selection:path=>{selectedPath=path;emphasize();},stop:()=>{stopped=true;if(animation!==null)cancelAnimationFrame(animation);observer.disconnect();}};
+  paint();apply();emphasize();settle();
+ }
+ globalThis.FishMemoryMap={layout,radial,render,clusters,relax};
 })();

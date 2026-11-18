@@ -44,3 +44,12 @@ test('selecting a memory retains the user viewport and keyboard focus (DOM contr
 });
 
 test('radial map retains all real topics and memories, including collapsed branches',()=>{const entries=Array.from({length:50},(_,i)=>({path:String(i),title:'合成 '+i,topic:'主题/'+i%5,kind:'memory',characterCount:i*50}));const m=FishMemoryMap.radial(entries);assert.equal(m.nodes.filter(n=>n.path).length,50);assert.equal(m.edges.length,m.nodes.length-1);assert.ok(m.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)&&n.x>=0&&n.x<=m.width&&n.y>=0&&n.y<=m.height));const hidden=FishMemoryMap.radial(entries,new Set(['topic:主题/0']));assert.equal(hidden.nodes.filter(n=>n.path).length,40);});
+
+test('grouped map keeps true topic frames separate from readable-source edges and settles inside bounds',()=>{
+ const items=Array.from({length:50},(_,i)=>({path:String(i),title:'合成 '+i,topic:'主题/'+i%4,kind:i===0?'identity':'memory',characterCount:i*250}));
+ const m=FishMemoryMap.clusters({items,links:[{from:'1',to:'2',kind:'shared_source',count:1},{from:'2',to:'1',kind:'shared_source',count:1},{from:'3',to:'missing',kind:'shared_source'},{from:'4',to:'4',kind:'shared_source'},{from:'5',to:'6',kind:'guessed'}]});
+ assert.equal(m.nodes.length,50);assert.equal(m.groups.length,5);assert.equal(m.edges.length,1);assert.ok(m.groups.some(g=>g.key==='伙伴身份'));
+ for(let i=0;i<180;i++)FishMemoryMap.relax(m);
+ for(const n of m.nodes){assert.ok(Number.isFinite(n.x)&&Number.isFinite(n.y));assert.ok(n.x>=n.group.x&&n.x<=n.group.x+n.group.width);assert.ok(n.y>=n.group.y&&n.y<=n.group.y+n.group.height);assert.ok(Math.hypot(n.vx,n.vy)<.1);}
+ const n=m.nodes[1];n.x=n.group.x+25;n.held=true;const x=n.x;FishMemoryMap.relax(m);assert.equal(n.x,x);n.held=false;for(let i=0;i<90;i++)FishMemoryMap.relax(m);assert.ok(Math.abs(n.x-n.tx)<1);
+});

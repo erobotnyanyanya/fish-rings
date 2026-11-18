@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-21-CHECKPOINT-01-2026-11-18",
-  "previousCommit": "ca99ac9442fd7982505a675c4ab21ec65bd322f5",
+  "exportId": "FISH-RINGS-P0-21-R1-2026-11-18",
+  "previousCommit": "fc7fe7a8ab3eece7c68b68c046fd5a837fbc427f",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "688e255b435ed08890eb593f1d70f9b6d2995402bf6f163d2a23acbde9dc5693",
+  "previousManifestSha256": "e86263815e0d30619b6fdb32475ca27ad7162cf361098c6e3f019674dacff05d",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -17,11 +17,11 @@
     },
     {
       "path": ".impeccable/design.json",
-      "sha256": "b36593c62be142af8566c2339e2a97f799f9476ef11f6c824c60c4eea18d3399"
+      "sha256": "fe0adb79ad7e91a8906daecaf58487084c856c9557f11002e04622ade490c31f"
     },
     {
       "path": ".impeccable/surfaces/claude-code-product-memory-tree-memory-html.md",
-      "sha256": "08d0d948cd7478cda3dd2985f72709e9aacc5ee62445fcc6aafd3bc330ab40a5"
+      "sha256": "92aaf815a8497ca6d1cc7a90a937d4937846f8ab232540ca9f91cfb231497b7e"
     },
     {
       "path": ".node-version",
@@ -37,7 +37,7 @@
     },
     {
       "path": "DESIGN.md",
-      "sha256": "69170f4e6f5504ed3fbb101c24548fd7c02d1b9d37c45aa7cc98204114c99faa"
+      "sha256": "ced066e50e9b92b4a71ad526cdbd424b62085f2e21ecfa132436d3a15ddf6160"
     },
     {
       "path": "PRODUCT.md",
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "12e7706528493698cf63d819ea74fbaadbb49f6a25d53c8e33db05424948f620"
+      "sha256": "ad02528d51ee5fcf60253bb8f163fd7777d7662c308e8dfa7bfd29daa9e038fa"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -142,6 +142,10 @@
     {
       "path": "baseline/source-release-P0-20.json",
       "sha256": "688e255b435ed08890eb593f1d70f9b6d2995402bf6f163d2a23acbde9dc5693"
+    },
+    {
+      "path": "baseline/source-release-P0-21-CHECKPOINT-01.json",
+      "sha256": "e86263815e0d30619b6fdb32475ca27ad7162cf361098c6e3f019674dacff05d"
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -325,23 +329,23 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.js",
-      "sha256": "5019a36c9ad750fd2357351a51dc09b0804c98e646e65e3611953861b7e27793"
+      "sha256": "a2cf6055f2af7a18bca0796c5ac5b3f9ae51cf444269840a5c35802f118a7f15"
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.test.mjs",
-      "sha256": "e2fb14fc5ca85a44381aacea13f840be35519bc3f915b70799e918681434e1f4"
+      "sha256": "82f651c3aa3b373802f10cc09a84c4da11bfdfc25ed8451f6d5b728df43605ed"
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "3bb374942fc54880141219802ac7b29ead57e90b2fc226e825017535e4623ec6"
+      "sha256": "c61af4f327270aa1995cab4f7d384fcb7b2a8c61b0bb2eb62f41ba136a46cc71"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.js",
-      "sha256": "a39c18fc9b700a0e9bd936746072ae053ebae9ff94532bb055bbb33c2d043d87"
+      "sha256": "b0e841037ce483a58926966d775a2fe4d6b4fd7fd5f475f722d0e851b5f75b59"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.test.mjs",
-      "sha256": "dd70cf3272ab4750309ec137c1e74b97917748ec3d29bd11b3614ac756f02e52"
+      "sha256": "19cee0124151650815595f8298da2efa09774107721881ae692530845772df50"
     },
     {
       "path": "claude-code/product/memory-tree/memory-tree.test.mjs",
@@ -349,11 +353,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "ab2508f534b27180c7c51864f96ee3d116903ded2234383d1039141c003142a6"
+      "sha256": "3d2ac65f095df1d30dab084e39be456c5ebc7a0c25fec0123d83b844d42d39db"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
-      "sha256": "348e54c016a34f6aba165a8a67e81fad929117dee2f98744e67a715c25fb112c"
+      "sha256": "23258bffad54f766aa382d73fee82e1760437d1367fd17b8cd74cdae750e11bb"
     },
     {
       "path": "claude-code/product/memory-tree/mood-view.mjs",
@@ -437,7 +441,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/visual-dsh.test.mjs",
-      "sha256": "3ca114b0844bbf2d1bc1502cde138b00354ec8ef3063c78114cc91605bc76d7b"
+      "sha256": "a5794d46e43d8bfd6ea179d893a4856b4773ad60794d7e08bf2a17a9693f43fc"
     },
     {
       "path": "claude-code/product/memory-tree/visual-history.test.mjs",
@@ -845,7 +849,7 @@
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
-      "sha256": "6329045c1a23601525ceded69423f100b8d3f0683b0fa300b8fa2fec4f026267"
+      "sha256": "59ad0deb659417de96ee66ce57e7f33d693153bf3176a0937c6ee26906836cc2"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
@@ -941,7 +945,7 @@
     },
     {
       "path": "docs/P0-21-MEMORY-WORKSTATION.md",
-      "sha256": "d0f9b1352c806d2c537c6a6d1dfb07be4d66469714a47978b4c7334426f17990"
+      "sha256": "549a195b1ba4fd0784763bc59f5f34cd5e66454cf7b854f7e3fcd9e20ec2b494"
     },
     {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
@@ -1149,13 +1153,17 @@
     }
   ],
   "verification": {
-    "product": 132,
+    "product": 134,
     "dsh": 25,
     "packageFiles": 78,
-    "ui": "incomplete; owner requests further work on animation, graph links, and Git history; not accepted",
-    "postProductChange": "short desktop CSS only; package smoke passed",
-    "qq": "not_run",
-    "realModel": "15 dispatched requests retained privately; source recall 5/8"
+    "ui": "Native DSH grouped topic map, current/source/file-history/global-history/date navigation; zoom, drag, pan and reduced motion verified. R8 reviewer resolved F1-F3 only; no full Letta equivalence claim.",
+    "privateCopyLayout": {
+      "fishMemory": 849,
+      "xingxi": 600,
+      "pages": 29
+    },
+    "realModel": "P0-21 earlier model evidence preserved; no additional model requests in R1 UI work.",
+    "qq": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
 }
