@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-38-2026-11-19",
-  "previousCommit": "f96c9b48ab0e6c669f738f9e6e6e6bc1219b9dbc",
+  "exportId": "FISH-RINGS-P0-39-2026-11-19",
+  "previousCommit": "db600bf3c28f7c6805a5a6f20c56a65617ef47f0",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "678e5f2e0593d516016e62766fca6da4c3ddf0a5bcd868b73fd5dbe525654095",
+  "previousManifestSha256": "4e0db9c1c0c29c6526e2dd2c7455ce6c953db00bebb6e426e8c59792d1326197",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "3215d88afd23b10229ba0ecda49adcc20df52961c39b7c6cd1017fef854c3a71"
+      "sha256": "ba1fe161efee3bb96d7831fc51104db2ab24e87526a252b5fb348a1523fc531b"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -212,6 +212,10 @@
       "sha256": "678e5f2e0593d516016e62766fca6da4c3ddf0a5bcd868b73fd5dbe525654095"
     },
     {
+      "path": "baseline/source-release-P0-38.json",
+      "sha256": "4e0db9c1c0c29c6526e2dd2c7455ce6c953db00bebb6e426e8c59792d1326197"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -237,7 +241,7 @@
     },
     {
       "path": "claude-code/product/companion-state/continuity.mjs",
-      "sha256": "770a70757094080a66d840a12c55bfa1270e5da0dc1c809d150d3a6b6994c82c"
+      "sha256": "3b6c8dacf0836ef8ec8d0edbeb16d7ed6d2b2f6da92bee15c1ff9bb57f43c821"
     },
     {
       "path": "claude-code/product/companion-state/index.mjs",
@@ -425,15 +429,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "9b6be9418c70956d8bfe587852847daaea453c865f939559a49bf37adcf01ee9"
+      "sha256": "14b5a7c6e4013842b62e1427b965fd6ee15192e83563ad2cebd66279887983e4"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "7338f197df9c2fcdc4c3ddfc277bdb76f4eced84e9709d7183c89a5900509e7b"
+      "sha256": "7b9629fcad37d6f614fbf9b50b434add8efab274f728b9b3b117461a95e49831"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "97b1009fadc7da9cd9e15417695fdb12465ed68d2f458fa300b0732792527eac"
+      "sha256": "2a862b6de47a0abb0b555642cec73981bf959d2e279c8c1bb8ee6647f7acdbcb"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -585,7 +589,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "ffdf0ee00906e9f48bb2cd45ca80f9ec689fb60234b8c29ecebc39e37ddc78cf"
+      "sha256": "c226a3fd732947371435e9d06571b2dce6519906ec59267583f45e56705a7f38"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -1013,7 +1017,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "611cc03af70783162ce534c71a09292fd62c3c251c0e0264f12516e40d4a676a"
+      "sha256": "412b37f8db84ff61a6719280464a1d0e8946cf76e6ad1378dcdafc50b63870f9"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1180,6 +1184,10 @@
       "sha256": "811b01137db3d0726221a0e6c03e68544ed6b75710af96c5c502d0c8c825a3a5"
     },
     {
+      "path": "docs/P0-39-OLDER-CHATS.md",
+      "sha256": "f01603d7486686d37f33fa7dbfaee876f508521dbbd75b84ea40b723e3c26546"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1193,7 +1201,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "19f47580b04671e8909b6b6318922b3b7cc3e8d9fda6c3215c13ff20b31a3e9d"
+      "sha256": "afafd1f892c902f643fe3ff8206b4fece3be667172baac98124e7d695d6c1737"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1261,7 +1269,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "1e1ad80af8d07e1916b52b04de618cfb12ee725b5ac4d38c582bd6be2cce59e7"
+      "sha256": "dd37529cad6fe5eb3f52ae2b5ee7db7fbae494cc2e4ea324325519c80d7e6454"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1377,7 +1385,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "c6d20e23e16d1e184b75dbca51d3938d1d06a271e2058b7b0bff0a53db634f22"
+      "sha256": "daf330bea47f1af01c3daee9bd7a37ae65e62b34e937547e81d3357dbe0b90cb"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1385,7 +1393,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "095ffcba2f4f5ff5e90d51be8a38578c1b5693e5c0f2454a7cc479d97b36376c"
+      "sha256": "00326432b656149a301292c4ce39b27010f1828a90786735443122c0e0f052ba"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1404,8 +1412,12 @@
       "sha256": "e3b5d52ccf2340622ac98ee7004984f96d82c5e4db2edfa498267fb1656c9dc2"
     },
     {
+      "path": "scripts/verify-channel-directory.mjs",
+      "sha256": "505de46f8bd6a1cf47679469eaf002ba2b7e9a43f868204847fa6b5a22708c14"
+    },
+    {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "bf7238d1ba6a9ee20e17bee8dc873c458134b57a47f94267eb07b856a53287eb"
+      "sha256": "ce0f3332115a0228d3a36c7e44a46f0c2d55ebbbb8175a579b4c780edf83cbc9"
     },
     {
       "path": "scripts/verify-learning-intake.mjs",
@@ -1437,13 +1449,15 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.27.0",
+    "packageVersion": "0.28.0",
     "packageFiles": 96,
-    "packageSha256": "29bba981757ab5ee9cd045dae1804251951e4e0b0c10e1784b6ec8704c9c66ac",
-    "product": 186,
+    "packageSha256": "e95c9ca686660059f3a47ac866bf00e75454f6ee1a6b23c9d148ff622c9e01bd",
+    "core": 136,
+    "runner": 22,
+    "product": 187,
     "dsh": 28,
-    "recorder": "ENGCORE 核对 214 个合成词义翻页与隔离，并用 849 条副本重放差量备份停用、恢复与切回的普通聊天。",
-    "browser": "实际在 DSH 翻页、按释义查早期词、核对原话和旧解释、纠正，再切换到群与主人分别复核。",
+    "recorder": "ENGCORE 验证超过 100 段登记聊天后的明确选择、翻页与同名群私聊；849 条副本复核差量恢复与切回。",
+    "browser": "实际从 DSH 输入名称和会话编号，显式选择旧群或私聊，刷新仍能核对各自的词义。",
     "qq": "not_run",
     "provider": "not_run"
   },

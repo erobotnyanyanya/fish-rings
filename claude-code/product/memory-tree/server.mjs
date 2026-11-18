@@ -1,6 +1,7 @@
 import {pageShell} from './page-shell.mjs';
 import {createCompanionWork} from './companion-work.mjs';
 import {createAgency} from './companion-agency.mjs';
+import {registeredChannels} from '../companion-state/continuity.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -162,7 +163,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/validity':return publications.validity(b);
    case '/api/library/conflict-detail':return knowledge.conflict(b.id);
    case '/api/library/recall-settings':return setRecallSettings(b);
-   case '/api/library/state':return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),proposals:await knowledge.catalog(),channels:db.prepare('SELECT data FROM companion_channels ORDER BY rowid DESC LIMIT 100').all().map(r=>{const c=JSON.parse(r.data);return {id:c.id,audience:c.audience};})};
+   case '/api/library/channels':return registeredChannels(db,b);
+   case '/api/library/state':{
+    const group=registeredChannels(db,{selected:b.selectedChannel},100);
+    return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
+   }
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
    case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([s]).units}))};}
    case '/api/library/enqueue':return learning.enqueue(b);

@@ -1,6 +1,29 @@
 import {randomUUID} from 'node:crypto';
 
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('continuity_invalid');return x.trim();};
+// Only registered audience names and conversation identifiers belong in the picker.
+export function registeredChannels(db,{query='',after=null,selected=null}={},limit=25){
+ if(typeof query!=='string'||query.length>200)throw Error('continuity_invalid');
+ const get=id=>db.prepare('SELECT rowid,data FROM companion_channels WHERE id=?').get(str(id,200));
+ const info=row=>{const {id,audience}=JSON.parse(row.data);return {id,audience};};
+ const chosen=selected?get(selected):null;
+ let boundary=Number.MAX_SAFE_INTEGER;
+ if(after!==null){const row=get(after);if(!row)throw Error('continuity_missing');boundary=row.rowid;}
+ const normalize=s=>s.normalize('NFKC').toLowerCase();
+ const needle=normalize(query.trim()),channels=[];
+ const scan=db.prepare('SELECT rowid,data FROM companion_channels WHERE rowid<? ORDER BY rowid DESC LIMIT 100');
+ while(true){
+  const rows=scan.all(boundary);
+  for(const row of rows){
+   const item=info(row),kind=item.audience.kind==='group'?'群聊':'私聊';
+   if(needle&&![item.id,item.audience.key,kind].some(value=>normalize(value).includes(needle)))continue;
+   if(channels.length===limit)return {channels,next:channels.at(-1).id,selected:chosen?info(chosen):null};
+   channels.push(item);
+  }
+  if(rows.length<100)return {channels,next:null,selected:chosen?info(chosen):null};
+  boundary=rows.at(-1).rowid;
+ }
+}
 // Explicit owner bindings, never name-based identity resolution. Old local
 // events stay in their original channel; sharing starts after binding.
 export function createContinuity(db){

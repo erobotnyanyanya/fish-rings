@@ -8,9 +8,27 @@ async function act(fn){if(busy)return;busy=true;$('status').textContent='正在�
 function checkbox(label,value,selected){const n=el('label');n.className='source-option';const c=el('input');c.type='checkbox';c.checked=selected.has(value);c.onchange=()=>c.checked?selected.add(value):selected.delete(value);n.append(c,el('span',label));return n;}
 async function catalog(reset=false){if(reset){offset=0;$('memories').replaceChildren();}const r=await api('library/catalog',{offset,query:$('search').value});if(reset)catalogSnapshot=r.snapshotId??null;for(const m of r.items)$('memories').append(checkbox(m.title+' · '+m.topic,m.path,selectedPaths));offset=r.nextOffset;$('moreMemories').hidden=offset===null;}
 async function sourcePage(){const r=await api('library/originals',{cursor});for(const s of r.items){if(originals.has(s.eventId))continue;originals.set(s.eventId,s);$('originals').append(checkbox(s.text.slice(0,180),s.eventId,selectedSources));for(const unit of s.evidence??[]){const o=el('option',unit.speaker+'：'+unit.text.slice(0,90));o.value=JSON.stringify([s.eventId,unit.ref]);$('languageSource').append(o);}}cursor=r.next;$('moreOriginals').hidden=cursor===null;}
-async function refresh(){const s=await api('library/state'),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+function channelLabel(c){
+ const id=c.id.length>18?c.id.slice(0,8)+'…'+c.id.slice(-6):c.id;
+ return (c.audience.kind==='group'?'群聊：':'私聊：')+c.audience.key+' · '+id;
+}
+function addChannel(c){
+ if([...$('channel').options].some(o=>o.value===c.id))return;
+ const option=el('option',channelLabel(c));option.value=c.id;$('channel').append(option);
+}
+async function findChannels(after=null,query=$('channelQuery').value.trim()){
+ const page=await api('library/channels',{query,after}),out=$('channelResults');
+ if(!after)out.replaceChildren();
+ for(const c of page.channels)out.append(button(channelLabel(c),async()=>{
+  addChannel(c);$('channel').value=c.id;$('channel').dispatchEvent(new Event('change'));
+ }));
+ if(!page.channels.length&&!after)out.append(el('p','没有找到匹配的已登记聊天。'));
+ if(page.next){const more=button('再看较早的聊天',async()=>{await findChannels(page.next,query);more.remove();});out.append(more);}
+}
+async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
- const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels){const o=el('option',(c.audience.kind==='group'?'群聊：':'私聊：')+c.audience.key+' · '+c.id.slice(0,8));o.value=c.id;$('channel').append(o);}$('channel').value=channel;
+ const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels)addChannel(c);if(s.selectedChannel?.id===channel)addChannel(s.selectedChannel);
+ $('channel').value=channel;
  $('jobs').replaceChildren();appendJobs(s.learning);
  $('proposals').replaceChildren();for(const p of s.proposals)$('proposals').append(button((labels[p.status]??p.status)+' · '+p.count+' 条',()=>proposal(p.id)));
  $('backups').replaceChildren();$('backupLocation').textContent='备份留在本机：'+s.backups.location;appendBackups(s.backups);
@@ -179,12 +197,16 @@ $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[..
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
-$('findWords').onclick=()=>act(()=>showLanguage());
-$('wordFilter').onkeydown=event=>{
- if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();act(()=>showLanguage());}
-};
+function connectSearch(input,submit,run){
+ $(submit).onclick=()=>act(run);
+ $(input).onkeydown=event=>{
+  if(event.key==='Enter'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();act(run);}
+ };
+}
+connectSearch('wordFilter','findWords',()=>showLanguage());
 $('wordFilterClear').onclick=()=>act(async()=>{$('wordFilter').value='';await showLanguage();});
-$('channel').onchange=()=>{$('wordFilter').value='';$('readingPlan').replaceChildren();$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
+connectSearch('channelQuery','findChannels',()=>findChannels());
+$('channel').onchange=()=>{$('chooseChannel').open=false;$('channelQuery').value='';$('channelResults').replaceChildren();$('wordFilter').value='';$('readingPlan').replaceChildren();$('intakeChoices').replaceChildren();$('wordDiscovery').replaceChildren();$('meanings').replaceChildren();$('interest').replaceChildren();$('explorationDetail').replaceChildren();};
 async function renderIntake(channel,before){
  const data=await api('library/intake-preview',{channel,before});
  if($('channel').value!==channel)return;

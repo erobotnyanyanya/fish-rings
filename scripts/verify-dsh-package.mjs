@@ -31,7 +31,7 @@ async function rpc(endpoint,payload){
  assert.equal(response.status,200);const envelope=await response.json();assert.equal(envelope.result.ok,true,JSON.stringify(envelope));return envelope.result.value;
 }
 const invoke=(path,body={})=>rpc('invoke',{path,body});
-let plugin,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook;
+let plugin,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory;
 try{
  plugin=ctx.plugin(pluginModule,{dataHome});await plugin;
  const {html}=await rpc('page',{path:'/'});assert.match(html,/记忆树/);
@@ -126,6 +126,7 @@ try{
  if(releaseStage>=36){const {verifyLearningReceipts}=await import('./verify-learning-receipts.mjs');learningReceipts=await verifyLearningReceipts(root,dataHome+'-receipts');}
  if(releaseStage>=37){const {verifyBackupDifferences}=await import('./verify-backup-differences.mjs');backupDifferences=await verifyBackupDifferences(root,dataHome+'-differences');}
  if(releaseStage>=38){const {verifyWordBook}=await import('./verify-word-book.mjs');wordBook=await verifyWordBook(root,dataHome+'-words');}
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
+ if(releaseStage>=39){const {verifyChannelDirectory}=await import('./verify-channel-directory.mjs');channelDirectory=await verifyChannelDirectory(root,dataHome+'-channels');}
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}
