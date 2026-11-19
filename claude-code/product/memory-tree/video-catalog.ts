@@ -9,8 +9,8 @@ const demos = {
   youtube:{items:[{id:{videoId:'DemoPhoto01'},snippet:{title:'海边摄影练习：构图',channelTitle:'合成摄影室',description:'观察海岸线与天空的比例。'}},{id:{videoId:'DemoMusic01'},snippet:{title:'节奏与音乐',channelTitle:'合成乐队'}}]}
 };
 
-export function videoCatalog(platform: Platform, response: unknown, interest:string) {
-  if(!Object.hasOwn(demos,platform) || typeof interest!=='string' || !interest.trim() || interest.length>500) throw Error('catalog_invalid');
+export function videoCatalog(platform: Platform, response: unknown, interest:string, limit=12) {
+  if(!Object.hasOwn(demos,platform) || typeof interest!=='string' || !interest.trim() || interest.length>500 || !Number.isInteger(limit) || limit<1 || limit>200) throw Error('catalog_invalid');
   const synthetic = response == null, feed=object(synthetic ? demos[platform] : response);
   const rows = platform==='bilibili' ? object(feed.data).result : feed.items;
   if(!Array.isArray(rows) || rows.length>200) throw Error('catalog_invalid');
@@ -26,5 +26,5 @@ export function videoCatalog(platform: Platform, response: unknown, interest:str
     if(!title || !matched.length)continue;
     entries.set(id,{id,title,author,description,matched,url:bili?'https://www.bilibili.com/video/'+id:'https://www.youtube.com/watch?v='+id});
   }
-  return {platform,synthetic,items:[...entries.values()].sort((a,b)=>b.matched.length-a.matched.length||a.id.localeCompare(b.id)).slice(0,12)};
+  return {platform,synthetic,items:[...entries.values()].sort((a,b)=>b.matched.length-a.matched.length||a.id.localeCompare(b.id)).slice(0,limit)};
 }

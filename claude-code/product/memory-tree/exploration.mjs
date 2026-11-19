@@ -1,12 +1,13 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree/video-catalog.js';
+import {youtubeLists,playlistId,orderVideos} from '../../../dist/plugin/claude-code/product/memory-tree/youtube-list.js';
 import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
 import {recorderFilmId} from './recorder-film.mjs';
 import {streetRecorderSearch,streetRecorderWatch,streetFilmId,searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,idle=()=>true}={}){
+export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,lists=youtubeLists(),idle=()=>true}={}){
  db.exec('CREATE TABLE IF NOT EXISTS exploration_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL)');
  db.exec("UPDATE exploration_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running'");
  const save=j=>db.prepare('INSERT INTO exploration_jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.operationId,JSON.stringify(j));
@@ -45,12 +46,28 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   const label=entry.synthetic?'合成演练目录':'导入的视频目录';
   return {url:entry.url,title:entry.title,text:label+' · '+entry.author+'\n'+entry.description,scope:'recorded-video-catalog',medium:'video-catalog',retrievedAt:new Date().toISOString(),truncated:false,matched:entry.matched,synthetic:entry.synthetic,links:[]};
  }
- const modes=['recorder','subjects','public'],platforms=['bilibili','youtube','both'];
- async function queueVisit({channel,key,platform='both',mode='recorder',operationId}){
+ async function playlistOwner(channel){
+  const binding=await agency.binding(channel);
+  if(binding?.audience?.kind!=='private'||!binding.identityKey)throw Error('playlist_private');
+  return hash(binding);
+ }
+ async function playlistAccount({channel,action,list}){
+  const owner=await playlistOwner(channel);
+  if(action==='disconnect'){lists.disconnect(owner);return {connected:false};}
+  const id=playlistId(list);
+  if(action==='connect')return lists.connect(owner,id);
+  if(action==='status')return lists.state(owner,id);
+  throw Error('playlist_invalid');
+ }
+ const modes=['recorder','subjects','public','playlist','playlist-demo'],platforms=['bilibili','youtube','both'];
+ async function queueVisit({channel,key,platform='both',mode='recorder',operationId,list}){
   if(!modes.includes(mode)||!platforms.includes(platform)||typeof channel!=='string'||!channel||typeof operationId!=='string'||!operationId||operationId.length>90)throw Error('catalog_invalid');
-  const operation='visit:'+operationId,signature=hash({channel,key:key||null,platform,mode});
+  if(mode==='playlist-demo')platform='youtube';
+  if(mode==='playlist'){list=playlistId(list);platform='youtube';}
+  const operation='visit:'+operationId,signature=hash({channel,key:key||null,platform,mode,...(mode==='playlist'?{list}:{})});
   const existing=db.prepare('SELECT data FROM exploration_jobs WHERE operation=?').get(operation);
   if(existing){const j=JSON.parse(existing.data);if(j.signature!==signature)throw Error('explore_conflict');await guard(j);return {id:j.id,status:j.status};}
+  if(mode==='playlist'&&!lists.state(await playlistOwner(channel),list).connected)throw Error('playlist_auth');
   if(!key){
    let before=null,adopted=[];
    do{const page=await agency.interestPage({channel,before,limit:50});adopted.push(...page.items.filter(i=>!i.contentUnavailable&&i.choice.status==='adopted'&&i.stage!=='resting'));before=page.next;}while(before);
@@ -59,33 +76,44 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   }
   if(!key)throw Error('explore_interest_changed');
   const {item}=await agency.interestInspect({channel,key});if(!item||item.contentUnavailable||item.choice.status!=='adopted')throw Error('explore_interest_changed');
-  const j={id:randomUUID(),operationId:operation,signature,channel,key,title:item.title,sourceIds:item.sourceIds,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],urls:[],createdAt:Date.now(),visit:{mode,platform}};
+  const j={id:randomUUID(),operationId:operation,signature,channel,key,title:item.title,sourceIds:item.sourceIds,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],urls:[],createdAt:Date.now(),visit:{mode,platform,...(mode==='playlist'?{list}:{})}};
   await guard(j);save(j);return {id:j.id,status:j.status};
  }
  async function runVisit(j,signal){
-  const visit=j.visit,offline=visit.mode!=='public';
-  const search=visit.mode==='subjects'?streetRecorderSearch:offline?recorderSearch:videoSearch;
-  const watch=visit.mode==='subjects'?streetRecorderWatch:offline?recorderWatch:videoWatch;
+  const visit=j.visit,privateList=visit.mode==='playlist',offline=!privateList&&visit.mode!=='public';
+  const search=visit.mode==='playlist-demo'?(_site,query)=>videoCatalog('youtube',{items:[
+   {id:{videoId:'DemoPhoto01'},snippet:{title:'海边摄影入门：观察光线',channelTitle:'合成摄影室'}},
+   {id:{videoId:'StreetRec01'},snippet:{title:'进阶摄影：街头的主体与动作',channelTitle:'合成街头片场'}}
+  ]},query).items:visit.mode==='subjects'?streetRecorderSearch:offline?recorderSearch:videoSearch;
+  const watch=visit.mode==='playlist-demo'?(item,abort,interest)=>item.id==='StreetRec01'?streetRecorderWatch(item,abort,interest):recorderWatch(item,abort,interest):visit.mode==='subjects'?streetRecorderWatch:offline?recorderWatch:videoWatch;
   const check=async()=>{signal.throwIfAborted();await guard(j);if((await agency.context?.(j.channel))?.paused)throw Error('explore_interest_changed');};
   await check();
+  let listEntries;
+  if(privateList){listEntries=await lists.search(await playlistOwner(j.channel),visit.list,j.title,signal);await check();
+   if(visit.picked&&!listEntries.some(entry=>entry.id===visit.picked.id))throw Error('playlist_changed');}
   if(!visit.picked){
    const sites=visit.platform==='both'?['bilibili','youtube']:[visit.platform];
-   const results=await Promise.allSettled(sites.map(site=>search(site,j.title,signal)));
+   const results=await Promise.allSettled(sites.map(site=>privateList?listEntries:search(site,j.title,signal)));
    await check();visit.unavailable=sites.filter((_,i)=>results[i].status==='rejected');
    const candidates=results.flatMap((r,i)=>r.status==='fulfilled'?r.value.map(e=>({...e,platform:sites[i]})):[]);
-   const previous=db.prepare("SELECT json_extract(data,'$.visit.picked.url') AS url FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.visit.mode')=? AND json_extract(data,'$.status')='ready'").all(j.channel,visit.mode);
+   const previous=db.prepare("SELECT json_extract(data,'$.visit.picked.url') AS url FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.visit.mode')=? AND json_extract(data,'$.binding')=? AND json_extract(data,'$.visit.list') IS ? AND json_extract(data,'$.status')='ready'").all(j.channel,visit.mode,j.binding,visit.list??null);
    const seen=new Set(previous.map(r=>r.url));
-   candidates.sort((a,b)=>Number(seen.has(a.url))-Number(seen.has(b.url))||b.matched.length-a.matched.length||a.id.localeCompare(b.id));
+   let difficulty='any';
+   const feedback=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.key')=? AND json_extract(data,'$.visit.mode')=? AND json_extract(data,'$.binding')=? AND json_extract(data,'$.status')='ready' AND json_extract(data,'$.feedback.difficulty') IS NOT NULL ORDER BY json_extract(data,'$.feedback.at') DESC,rowid DESC").all(j.channel,j.key,visit.mode,j.binding);
+   for(const row of feedback){const parent=JSON.parse(row.data);if(privateList&&parent.visit.list!==visit.list)continue;
+    try{await guard(parent);}catch{continue;}difficulty=parent.feedback.difficulty;break;}
+   const ranked=orderVideos(candidates,seen,difficulty);
    if(!candidates.length){save(j);if(results.every(r=>r.status==='rejected'&&r.reason?.message==='visit_tools'))throw Error('visit_tools');throw Error(visit.unavailable.length===sites.length?'visit_search':'visit_no_match');}
-   visit.picked=candidates[0];visit.candidates=candidates.length;
-   visit.reason='我的兴趣是“'+j.title+'”，这条的标题或简介提到了“'+visit.picked.matched.join('、')+'”。本次有 '+candidates.length+' 条相关结果'+(seen.has(visit.picked.url)?'，这是重看。':'，优先看还没记过的。');
+   visit.picked=ranked.choices[0];visit.candidates=candidates.length;
+   visit.reason='我的兴趣是“'+j.title+'”，这条的标题或简介提到了“'+visit.picked.matched.join('、')+'”。本次有 '+candidates.length+' 条相关结果'+(seen.has(visit.picked.url)?'，这是重看。':'，优先看还没记过的。')+ranked.reason;
    save(j);
   }
   const frames=await watch(visit.picked,signal,j.title);await check();
+  if(privateList&&!lists.state(await playlistOwner(j.channel),visit.list).connected)throw Error('playlist_auth');
   if(!frames?.length)throw Error('visit_no_evidence');
   visit.frames=frames;visit.watchedAt=Date.now();
   visit.wholeTimeline=true;
-  if(offline)visit.filmId=visit.mode==='subjects'?streetFilmId:recorderFilmId;
+  if(offline)visit.filmId=visit.mode==='subjects'||(visit.mode==='playlist-demo'&&visit.picked.id==='StreetRec01')?streetFilmId:recorderFilmId;
  }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
   if(j.followup?.selection&&(await agency.context?.(j.channel))?.paused)throw Error('explore_plan_changed');
@@ -99,7 +127,7 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
  const planner=createReadingPlanner(db,{pageReadable:async p=>!p.sourceId||!(await tree.original(p.sourceId)).corrected,inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
- return {enqueue,catalog,selectVideo,queueVisit,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,chooseSuggestion:planner.choose,busy:()=>!!running,
+ return {enqueue,catalog,selectVideo,queueVisit,playlistAccount,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,chooseSuggestion:planner.choose,busy:()=>!!running,
   async diaryReading(channel,id,index){
    const job=get(id);
    if(job.channel!==channel||job.visit||job.status!=='ready')return [];
@@ -132,7 +160,7 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    const job=get(id),visit=job.visit;
    if(job.channel!==channel||job.status!=='ready'||!visit?.frames?.length)return [];
    try{await guard(job);}catch{return [];}
-   const picked=visit.picked,synthetic=visit.mode!=='public',cue=visit.frames.find(f=>f.caption)?.caption;
+   const picked=visit.picked,synthetic=!['playlist','public'].includes(visit.mode),cue=visit.frames.find(f=>f.caption)?.caption;
    let text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
    if(visit.wholeTimeline){
     const rank=f=>(f.subject?.status==='observed'?100:0)+(f.matches?.length?75:0)+(f.change??0);
@@ -175,23 +203,23 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   async inspect(id){const j=get(id);await guard(j);return j;},
   async retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)throw Error('explore_retry');await guard(j);j.status='queued';save(j);return j;},
   async keep({id,index,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const j=get(id);await guard(j);if(j.status!=='ready'||!Number.isInteger(index)||!j.pages[index])throw Error('explore_invalid');const p=j.pages[index];if(p.synthetic)throw Error('catalog_synthetic');if(!p.sourceId){const o=await tree.appendOriginal(JSON.stringify({format:'public-web-observation-v1',url:p.url,title:p.title,text:p.text,truncated:p.truncated,retrievedAt:p.retrievedAt,...(p.scope==='public-timed-captions'?{medium:'captions'}:p.medium?{medium:p.medium}:{}),claim:p.medium==='video-catalog'?'导入目录的标题与简介；未访问视频或核实内容':'网页当时这样写；未证实内容真实'}),'explore:'+id+':'+index,true);p.sourceId=o.eventId;save(j);}return {sourceId:p.sourceId,published:false};},
-  async feedback({id,useful,note='',operationId}){
-   if(typeof useful!=='boolean'||typeof note!=='string'||note.length>500||
+  async feedback({id,useful,note='',operationId,difficulty}){
+   if((typeof useful!=='boolean'&&!(useful===undefined&&difficulty!==undefined))||typeof note!=='string'||note.length>500||
      (operationId!==undefined&&(typeof operationId!=='string'||!operationId||operationId.length>100)))throw Error('explore_invalid');
    await guard(get(id));
    const j=get(id);
-   if(j.status!=='ready')throw Error('explore_invalid');
+   if(j.status!=='ready'||(difficulty!==undefined&&(!j.visit||!['easier','deeper','any'].includes(difficulty))))throw Error('explore_invalid');
    const history=j.feedbackHistory??(j.feedback?[j.feedback]:[]);
    const repeated=operationId&&history.find(f=>f.operationId===operationId);
    if(repeated){
-    if(repeated.useful!==useful||repeated.note!==note)throw Error('explore_conflict');
+    if(repeated.useful!==useful||repeated.note!==note||repeated.difficulty!==difficulty)throw Error('explore_conflict');
     return repeated;
    }
-   if(!operationId&&j.feedback?.useful===useful&&j.feedback.note===note)return j.feedback;
-   j.feedback={useful,note,at:Date.now(),...(operationId?{operationId}:{})};
+   if(!operationId&&j.feedback?.useful===useful&&j.feedback.note===note&&j.feedback.difficulty===difficulty)return j.feedback;
+   j.feedback={...(useful===undefined?{}:{useful}),note,...(difficulty?{difficulty}:{}),at:Date.now(),...(operationId?{operationId}:{})};
    j.feedbackHistory=[...history,j.feedback];save(j);return j.feedback;
   },
   cancel(id){const j=get(id);if(j.status==='running')throw Error('learning_busy');j.status='cancelled';save(j);return {id,status:j.status};},
-  async close(){closed=true;controller?.abort();await running;}
+  async close(){closed=true;controller?.abort();lists.close();await running;}
  };
 }

@@ -1,12 +1,36 @@
 (()=>{
  const choices=$('videoChoices');
- let pending=null;
+ let pending=null,accountView=0,previousSite='both';
+ const resetAccount=()=>{
+  accountView++;$('listReply').replaceChildren();
+  $('listControls').hidden=$('visitMode').value!=='playlist';
+  const site=$('visitSite'),fromList=['playlist','playlist-demo'].includes($('visitMode').value);
+  if(fromList&&!site.disabled){previousSite=site.value;site.value='youtube';}
+  if(!fromList&&site.disabled)site.value=previousSite;
+  site.disabled=fromList;
+ };
+ for(const id of ['visitMode','channel'])$(id).addEventListener('change',resetAccount);
+ $('listId').addEventListener('input',resetAccount);
+ for(const [id,action] of [['listConnect','connect'],['listStatus','status'],['listDisconnect','disconnect']]){
+  $(id).onclick=()=>act(async()=>{
+   const view=++accountView,channel=$('channel').value;
+   if(!channel)throw Error('请先选择已登记的私聊。');
+   const r=await api('library/youtube-list',{channel,action,list:$('listId').value});
+   if(view!==accountView)return;
+   const reply=$('listReply');reply.replaceChildren();
+   if(r.authorizeUrl){
+    const url=el('input');url.readOnly=true;url.value=r.authorizeUrl;url.setAttribute('aria-label','Google 授权地址');url.onclick=()=>url.select();
+    reply.append(el('p','在运行 DSH 的电脑上，把下面的地址复制到浏览器，按 Google 提示授权，然后回来查看连接状态。'),url);
+   }else reply.textContent=r.connected?'已连接这份列表。':r.waiting?'正在等待 Google 授权。':'当前未连接这份列表。';
+  });
+ }
  $('visitStart').onclick=()=>act(async()=>{
   const channel=$('channel').value,mode=$('visitMode').value,platform=$('visitSite').value;
   if(!channel)throw Error('请先选择已采纳兴趣的聊天。');
-  const signature=JSON.stringify([channel,mode,platform]);
+  const list=mode==='playlist'?$('listId').value:undefined,key=$('interest').value||undefined;
+  const signature=JSON.stringify([channel,mode,platform,list,key]);
   if(pending?.signature!==signature)pending={signature,operationId:crypto.randomUUID()};
-  const job=await api('library/video-visit',{channel,platform,mode,operationId:pending.operationId});
+  const job=await api('library/video-visit',{channel,platform,mode,list,key,operationId:pending.operationId});
   pending=null;$('visitStatus').textContent='已安排。到「探索所得」可查看选片和观看进度。';await refresh();await exploreDetail(job.id);
  });
  let generation=0,clipGeneration=0,stopDecode;
