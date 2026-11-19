@@ -1,4 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
+import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -33,7 +34,34 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
  const planner=createReadingPlanner(db,{inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
  return {enqueue,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
-  async context(channel){const items=[];for(const r of db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.status')='ready' ORDER BY rowid DESC LIMIT 8").all(channel)){const j=JSON.parse(r.data);if(j.feedback?.useful===false)continue;try{await guard(j);items.push({interest:j.title,readPages:j.pages.length,status:'已阅读，内容尚未核实',feedback:j.feedback?.useful===true?'主人觉得有收获':'尚待反馈'});}catch{}if(items.length===2)break;}return items;},
+  async context(channel,query=''){
+   const items=[];
+   const rows=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.status')='ready' ORDER BY rowid DESC LIMIT 8").all(channel);
+   for(const row of rows){
+    const j=JSON.parse(row.data);if(j.feedback?.useful===false)continue;
+    try{await guard(j);}catch{continue;}
+    const summary={interest:j.title,readPages:j.pages.length,status:'已阅读，内容尚未核实',feedback:j.feedback?.useful===true?'主人觉得有收获':'尚待反馈'};
+    for(const p of j.pages){
+     if(!p.sourceId||!readingRelevant(query,j.title,p.title??''))continue;
+     try{
+      const citation=webCitation(p.sourceId,await tree.original(p.sourceId),p.url);
+      if(citation){items.push({...summary,jobId:j.id,citation});break;}
+     }catch{continue;}
+    }
+    if(items.at(-1)?.jobId!==j.id)items.push(summary);
+   }
+   return items.sort((a,b)=>Number(!!b.citation)-Number(!!a.citation)).slice(0,2);
+  },
+  async validateContext(channel,items=[]){
+   for(const item of items){
+    if(!item.citation)continue;
+    const j=get(item.jobId),p=j.pages.find(p=>p.sourceId===item.citation.sourceId);
+    if(!p||j.channel!==channel||j.status!=='ready'||j.feedback?.useful===false)throw Error('source_unavailable');
+    await guard(j);
+    const visible=webCitation(p.sourceId,await tree.original(p.sourceId),p.url);
+    if(!visible||hash(visible)!==hash(item.citation))throw Error('source_unavailable');
+   }
+  },
   state(){return {jobs:db.prepare('SELECT data FROM exploration_jobs ORDER BY rowid DESC LIMIT 50').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,title:j.title,status:j.status,attempts:j.attempts,error:j.error,pages:j.pages.length};}),scope:'公开网页文字；视频理解、登录动态和商品交易未接入'};},
   async inspect(id){const j=get(id);await guard(j);return j;},
   async retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)throw Error('explore_retry');await guard(j);j.status='queued';save(j);return j;},

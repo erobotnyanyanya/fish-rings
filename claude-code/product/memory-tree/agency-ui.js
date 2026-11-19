@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id),el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const params=new URLSearchParams((window.FISH_ROUTE_HASH||location.hash).slice(1));
 let workspace=params.get('workspace')==='example'?'example':'own',channel=params.get('channel')||'local',state,busy=false;
-const reasons={motivation_deferred:'暂缓主动，稍后再考虑',needs_confirmation:'模型认为有一项约定，等你核对',eligible:'可以准备',waiting:'等一会儿',ready:'草稿已准备 · 尚未发送',not_due:'还没到时间',quiet_hours:'等安静时段结束',quiet_style:'安静陪伴中，先保留',paused:'主动已暂停',daily_limit:'今日已达到上限',cooldown:'先留一点间隔',expired:'已过期，可重新安排',dismissed:'这次先不聊',completed:'已标记完成',cancelled:'已取消',source_unavailable:'依据已变化'};
+const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动，稍后再考虑',needs_confirmation:'模型认为有一项约定，等你核对',eligible:'可以准备',waiting:'等一会儿',ready:'草稿已准备 · 尚未发送',not_due:'还没到时间',quiet_hours:'等安静时段结束',quiet_style:'安静陪伴中，先保留',paused:'主动已暂停',daily_limit:'今日已达到上限',cooldown:'先留一点间隔',expired:'已过期，可重新安排',dismissed:'这次先不聊',completed:'已标记完成',cancelled:'已取消',source_unavailable:'依据已变化'};
 const origins={owner:'你手动设置',model:'模型判断',rehearsal:'本地演练'};
 const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace,channel})}),v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成，请刷新后重试。');return v;}
@@ -19,13 +19,34 @@ function render(){
  $('activity').textContent=p.paused?'已暂停':({lively:'活泼主动',natural:'自然主动',quiet:'安静陪伴'})[p.style];$('pause').textContent=p.paused?'恢复主动':'暂停主动';$('pause').setAttribute('aria-pressed',String(p.paused));
  $('intents').replaceChildren();for(const j of state.intents){const row=el('article');row.className='agency-entry';row.append(el('h3',j.contentUnavailable?'依据已不可用的安排':j.title),el('small',j.contentUnavailable?'旧正文已隐藏':(reasons[j.reason]||j.reason)+' · '+time(j.dueAt)));
   if(!j.contentUnavailable){row.append(el('p',j.note));if(j.selection)row.append(el('p',(j.selection.decision==='defer'?'为什么暂缓：':'为什么先准备它：')+j.selection.reasons.join('；')));if(j.status==='ready'&&j.draft)row.append(el('pre',j.draft));const actions=el('div');actions.className='agency-actions';actions.append(action('看依据',()=>inspect('intent',j.id)));
-   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action('确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||r.reason;}));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
+   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action('确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||r.reason;}));if(j.status==='on_hold'||j.topicHoldUntil>Date.now())actions.append(action('继续聊这件事',()=>change(j,'resume')));else actions.append(action('先换个话题',()=>change(j,'hold')));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
   }$('intents').append(row);
  }if(!state.intents.length){$('intents').append(el('p','还没有挂念的事。可以记下一项约定或兴趣，模型之后提出的想法也会留在这里。'));}
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
  renderContinuity();renderInterests();renderEvaluations();renderActivities();
 }
-async function refresh(reset=false){state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
+let diaryOffset=null,diaryDay=null;
+function clearDiary(){diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
+async function openDiary(options={}){
+ const scope=[workspace,channel],page=await api('agency/diary',options);
+ if(scope[0]!==workspace||scope[1]!==channel)return;
+ const view=$('diaryPage');diaryDay=page.day;diaryOffset=page.nextOffset;$('diaryMore').hidden=diaryOffset===null;
+ if(!options.offset){
+  view.replaceChildren();
+  if(page.day)$('diaryDate').value=page.day;
+  if(!page.total){view.append(el('p',page.day?'这一天还没有可读的日记。':'这段对话还没有可读的日记。'));return;}
+  view.append(el('h3',page.day+' · 一日回顾'));
+  for(const paragraph of page.summary?.text.split('\n')??[])if(paragraph)view.append(el('p',paragraph));
+ }
+ const names={happened:'今天的经历',reflection:'回头看',next:'下次想做'};
+ for(const line of page.entries){const entry=el('details');entry.append(el('summary',names[line.section]+' · '+line.text),el('small',time(line.at)+' · '+line.origin));
+  for(const e of line.evidence)entry.append(el('p',e.speaker+'：'+e.text));view.append(entry);}
+}
+$('diaryOpen').onclick=()=>act(()=>openDiary($('diaryDate').value?{day:$('diaryDate').value}:{}));
+$('diaryLatest').onclick=()=>act(()=>openDiary());
+$('diaryRandom').onclick=()=>act(()=>openDiary({random:true,...(diaryDay?{exclude:diaryDay}:{})}));
+$('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset}));
+async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
  $('localActivities').checked=p.localActivities===true;
  $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}

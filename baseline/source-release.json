@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-46-2026-11-19",
-  "previousCommit": "1121d3568dc46534a274062bfedf539234d6a363",
+  "exportId": "FISH-RINGS-P0-47-2026-11-19",
+  "previousCommit": "67e97dc7dd4971b5391820ffed8b8fdab4b75bd5",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "a43d5fde13b80c93ac0fa6b3bd5403d5f2ead7b272aa45bd0b17fe2da62d6fd5",
+  "previousManifestSha256": "1deb49867fc8a64ab0723043dac53598f0c45d0fadb717c73471de9d4097a93d",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "39185b6289345894bd40d175087a4dabc7c1a13112c0d1aebfde0dbbff76b7ec"
+      "sha256": "0740aba37a47e3ebc164a6ac78057eea54eac9e2b8394f6aac99668b4b528cf5"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -244,6 +244,10 @@
       "sha256": "a43d5fde13b80c93ac0fa6b3bd5403d5f2ead7b272aa45bd0b17fe2da62d6fd5"
     },
     {
+      "path": "baseline/source-release-P0-46.json",
+      "sha256": "1deb49867fc8a64ab0723043dac53598f0c45d0fadb717c73471de9d4097a93d"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -272,8 +276,12 @@
       "sha256": "3b6c8dacf0836ef8ec8d0edbeb16d7ed6d2b2f6da92bee15c1ff9bb57f43c821"
     },
     {
+      "path": "claude-code/product/companion-state/diary.ts",
+      "sha256": "b11e5ee4db41a65735d624c7dfae4ef199ef8cf70a43bd8da22d2496299bcde1"
+    },
+    {
       "path": "claude-code/product/companion-state/index.mjs",
-      "sha256": "1367b5718daefd4f884902aaa6aa2291903c21edd30542fd3509d9cde916f13d"
+      "sha256": "86d3779f38ffff0829f5d1909dd5c19df763bd31efa11fa4325ccc86efcc0aee"
     },
     {
       "path": "claude-code/product/companion-state/interests.mjs",
@@ -285,11 +293,15 @@
     },
     {
       "path": "claude-code/product/companion-state/post-turn-model.mjs",
-      "sha256": "3575ead09ec2725e306fdc8377eecc87f5ddc5f46b72b8bfc89c253ae3584a06"
+      "sha256": "7dce47d8b20061ed4ca21e7eeb233985bbd443d04c2b6d71083f3518cfc1de6a"
     },
     {
       "path": "claude-code/product/companion-state/post-turn.mjs",
-      "sha256": "3098afec0346a4971c7e214198241aac4412392e1b436cdc2d40bbaefbe241df"
+      "sha256": "8dd7d5f299688f456315df127b6dee0671c1e01c98eebc58f26756d0affd900c"
+    },
+    {
+      "path": "claude-code/product/companion-state/topic-feedback.ts",
+      "sha256": "96ccffb5c5b869770f65eebf89541da82247acf2e8ad24f75918c25b02c2fca5"
     },
     {
       "path": "claude-code/product/memory-tree/DSH-OFFLINE-CONTRACT.md",
@@ -301,11 +313,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/activities.test.mjs",
-      "sha256": "ea765a73a32c9889d08c120ff3d7868d46779ea6df7300c23c99fdadca3f2ff4"
+      "sha256": "d660e636a293f0cce8e9f1d790ca15de1aec049a51647beb552b883ce542b75c"
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "3566e5a206828c07bda06478fdfadba371c6644b001dd65b58734baac39832a0"
+      "sha256": "8b205f67054f043099c01575f275fc6bec8264b31fdd916540f6d18d56f22fcc"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -313,7 +325,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency.html",
-      "sha256": "8aefb7655b6a88c1125e3b1faca1664e6df97faf994442ab0e269ca83af9d1f0"
+      "sha256": "09d53aee63f33dbf84c95e031a796dffa9fb9ab5aaeb5f4201519ecc381f17c7"
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
@@ -421,7 +433,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/exploration.mjs",
-      "sha256": "14ebdd78d7ccb509497de2ad7f54ae0de72668b88295710f7f6b767fa495b80e"
+      "sha256": "65259d7ceec8a269ee4cb1ae042ae06d38823afaa743e065a43c9c2ab0ac2373"
     },
     {
       "path": "claude-code/product/memory-tree/fact-window.mjs",
@@ -477,7 +489,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "155d4bae0090e726025ab27f80ccc27f0d49d9a05ddf925722a395b05e867e69"
+      "sha256": "ad8156f6cce5d63326ef95636e3e1ab8cd9b7b700d9fe4bd4e2b3534cc22dbc8"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
@@ -565,7 +577,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/ordinary-ui.js",
-      "sha256": "e9e416631904de018979a66b8433d9e8cee61662659567b17702a788f270f38a"
+      "sha256": "8a0a63581c393399df21a33b6d93bc2797238693c7a51900c0d60ec4e4eb11b0"
     },
     {
       "path": "claude-code/product/memory-tree/ordinary.html",
@@ -593,7 +605,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/post-turn.test.mjs",
-      "sha256": "054371aea78324ff2acc4ee70b45c3cc88434b9368d94dac7f060e95146ae9fd"
+      "sha256": "a337705eb3ea26545df52ce5ecc74415d8444fd91a0693e00c25d9b7328549e1"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -649,7 +661,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "f7b603f00d385e609770109620dc4da5d8fed9a551aeb3abef19c817d8aa2c9e"
+      "sha256": "97f978aa4498378834c172ddbcd1b9eae75dac5a70e04e80cab3df69a46706fa"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -682,6 +694,14 @@
     {
       "path": "claude-code/product/memory-tree/visual.css",
       "sha256": "af3e3dc10e349cc87b69b11f540711793302508113e799fd326c1e63e348772b"
+    },
+    {
+      "path": "claude-code/product/memory-tree/web-observation.ts",
+      "sha256": "f6227b6e61699b8ec6ad7bc3f04290ea7fd9de2002f93e6162b91bf3f49dd30c"
+    },
+    {
+      "path": "claude-code/product/memory-tree/word-choice.ts",
+      "sha256": "519260495e473ee688dda401eeadd4de54fb0ae4e91b3c469a1556d428ac4e29"
     },
     {
       "path": "claude-code/product/memory-tree/workbench-layout.css",
@@ -1077,7 +1097,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "824b597beaf176a940cbf298b18036ec90ae7025583a4e9b4b3a1446673f4aa3"
+      "sha256": "a86788fe39c375625c0edd8d050b43a1cf4c217b13c070dc749c175c965c47ac"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1276,6 +1296,10 @@
       "sha256": "d0a11e6f6b68eba954820bcc2f9c8552820191f88f53dd885516d29c09246930"
     },
     {
+      "path": "docs/P0-47-DIARY.md",
+      "sha256": "8e3e702673440aa361e115eda0acba014a502cc6a78c41045f88a4cfd8114b52"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1289,7 +1313,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "80239d24b5ac0f634bfb607ce8e2a9015c6f3f970ccc28052f2dd0ecfcf490fc"
+      "sha256": "eca2217b47d5489e4f1d90997a0956797f8b267233e79b2f95d9b679925b87be"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1301,7 +1325,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "0444ee1aea1c196c887444b0f8c466005f44629c1e349c886d1ab4967912d13b"
+      "sha256": "26b50b59d5645770c20268620e35e36b3fe5d0735a96b9b5e791da0a823105e8"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1357,7 +1381,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "98a17445e9058b836b8e14821f458dd3e9c64ea341e4cbf75442e7abd5745a99"
+      "sha256": "fb160e97bcf74deca015146d0a6952f59bc6bf0c11fd90fba08b75a34d35cb56"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1401,15 +1425,15 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "65110ca9df4c7d3f023cd135dbabc0ea24f68aa14d2ef810e063fc63c5b20334"
+      "sha256": "737465710381b2dc0d87e11ea2d96237383af469200b7b6b9ff28366cf4a7dff"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "782f2b9aa365564f3d36c6b1105c6c64cac26327b034be1121eaacc89712d0d3"
+      "sha256": "44cef7f3757e2fcfbf4fbd6e4d1b5c279144d930713cef0ac292ffbf54dbc852"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "a27c214b6d8ffb83bf2a22051aa5bf00c57c9f2b82d0a10d6845a8ab8173fd87"
+      "sha256": "c161f11bb681c0f453c5c0920f59a1fd5ca77932c1f31bca7da324206f6031b9"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1477,7 +1501,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "202b21941e39430468d86661f489d32235e20b4a34ff496b76c37b2dd9c3cde0"
+      "sha256": "162b7ab17c0e129516ccf4924738b30bd2dc49943ab4b0b948c18d5e127fa3b1"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1485,7 +1509,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "fba029fa9a1058d1d664ea4a02d7da9d275656cd9fb180ff0c89931e88210416"
+      "sha256": "db0f7f68070bc97380d2db4456fa18636f9c64acc53093ec5103e9276c85e63c"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1521,7 +1545,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "6c3cb9f335420d9fe4a31311f7f553a16ee6535aabacbf483ec8a509a0fa9259"
+      "sha256": "81468f2fd1c1de8d915d73bede3a203f5458ad6721d744b9598bea31dd47d241"
     },
     {
       "path": "scripts/verify-experience.mjs",
@@ -1560,12 +1584,16 @@
       "sha256": "e525eab54e565b8ceee62dd6d1276ce884dbf84850e45270880f6c1ac8ddf814"
     },
     {
+      "path": "scripts/verify-topic-feedback.mjs",
+      "sha256": "19b2b2ad8fe94ade1aaebe8a56abd67ccae9c8eccb9bc84c8925fbc9ba5e6e54"
+    },
+    {
       "path": "scripts/verify-word-book.mjs",
       "sha256": "9d9f481ad5ce8ef702d6f71867877c0b3aae922335010d2f2b685b4474e2e3e7"
     },
     {
       "path": "tsconfig.plugin.json",
-      "sha256": "9d925a9e33b4d80e3a6a76d22e8cd5e7dbe528d3f43fa8d0b0d25b937419a893"
+      "sha256": "6945de5454da198aeb1efaaae4680adaf3878d0bfa3f8f55e0f66edd2a36910a"
     },
     {
       "path": "打开鱼的年轮.cmd",
@@ -1573,15 +1601,15 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.35.0",
-    "packageFiles": 104,
-    "packageSha256": "a99abe554e496c41f1bbf9d751ca43281afcde1070c54a206633c840ad6692c0",
+    "packageVersion": "0.36.0",
+    "packageFiles": 108,
+    "packageSha256": "edcc51533469512e9bb88965c3fe1ef3ad59133bb48309ebac9d6597d75de24b",
     "core": 136,
     "runner": 22,
-    "product": 191,
-    "dsh": 37,
-    "recorder": "ENGCORE 本地记录器验证同一句话可直接回应或调工具核对原话，暂停来源后回执重新检查。",
-    "browser": "在 DSH 页面展开依据，核对两种读法与工具选读的标记。",
+    "product": 195,
+    "dsh": 38,
+    "recorder": "ENGCORE 本地记录器核对日记日期、来源停用、话题延后与恢复和当轮释义。",
+    "browser": "在 DSH 中按日期和随机翻日记，展开双方原话，并单独搁置和恢复话题。",
     "qq": "not_run",
     "provider": "not_run"
   },

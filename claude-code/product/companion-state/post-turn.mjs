@@ -3,6 +3,7 @@ import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from '.
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('post_turn_invalid');return x;};
+import {copyChoices,currentChoices} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
 export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
  if(!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>60000)throw Error('post_turn_invalid');
  db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -26,16 +27,16 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
     if(attempts(id).length>=3)throw Error('evaluation_retry_limit');j.previous=await agency.context(j.channel);j.status='evaluating';save(j);
-    const request=evaluationRequest(j.input,j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
+    const request=evaluationRequest({...j.input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
     const answer=await call({input:j.input,request},signal);
     if(answer?.simulated!==true||answer?.dispatched!==false)throw Error('offline_only');
     a.raw=answer.text;a.route=answer.route;a.usage=answer.usage??null;a.simulated=true;a.status='received';a.finishedAt=clock();put(a);j.status='received';save(j);
    }
    signal.throwIfAborted();await guard(j);let parsed;
-   try{parsed=parseEvaluation(a.raw,j.input);}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
+   try{parsed=parseEvaluation(a.raw,{...j.input,topicChoices:currentChoices(j.input.topicChoices,j.previous?.goals)});}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
    a.status='validated';put(a);j.status='applying';save(j);signal.throwIfAborted();
-   j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,simulated:true},{signal});
-   j.result=parsed;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
+   j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,...(parsed.topicResponse?{topicResponse:parsed.topicResponse}:{}),simulated:true},{signal});
+   j.result=parsed;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
   }catch(e){for(const a of attempts(id))if(a.status==='evaluating'){a.status=signal.aborted?'cancelled':'failed';a.error=e.message;a.finishedAt=clock();put(a);}j=get(id);j.status=signal.aborted?'cancelled':'failed';j.error=e.message;save(j);}
  }
  function launch(j){if(closed)throw Error('evaluation_closed');if(running.has(j.id))return;const controller=new AbortController();const promise=tail.then(()=>execute(j.id,controller)).finally(()=>running.delete(j.id));tail=promise.catch(()=>{});running.set(j.id,{controller,promise});}
@@ -44,7 +45,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   let users=0,assistants=0;const dialogue=input.dialogue.map(m=>{if(!['user','assistant'].includes(m.role))throw Error('post_turn_invalid');return {ref:(m.role==='user'?'U'+users++:'A'+assistants++),role:m.role,text:str(m.text,8000)};});
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
-  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
@@ -54,5 +55,6 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status))throw Error('evaluation_retry_invalid');await guard(j);j.status='queued';save(j);launch(j);return {id,status:j.status};}
  function cancel(id){const j=get(id);if(['completed','no_change','cancelled'].includes(j.status))return {id,status:j.status};running.get(id)?.controller.abort();j.status='cancelled';save(j);return {id,status:j.status};}
- return {submit,inspect,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ async function diaryTurn(id){const j=get(id);try{await guard(j);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
+ return {submit,inspect,diaryTurn,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

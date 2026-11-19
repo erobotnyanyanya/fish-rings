@@ -249,6 +249,21 @@ test('public exploration blocks internal addresses before connecting, resumes pa
  for(const ip of ['127.0.0.1','10.0.0.1','100.64.0.1','172.16.1.1','192.168.0.1','169.254.169.254','::1','198.18.1.1'])assert.equal(publicIPv4(ip),false);assert.equal(publicIPv4('93.184.216.34'),true);for(const u of ['http://example.com','https://user:pass@example.com','https://127.0.0.1','https://[::1]','https://example.com:9999'])assert.throws(()=>publicURL(u));await assert.rejects(readPublicPage('https://example.com',{dns:async()=>[{address:'127.0.0.1',family:4}]}),/public_only/);
  const f=await fixture(t);let calls=0,fail=true,adopted=true;const agency={interestInspect:async()=>({item:{choice:{status:adopted?'adopted':'paused'},title:'天文',sourceIds:[f.a.eventId]}}),binding:async()=>({channel:'owner',revision:1})};const explore=createExploration(f.tree,f.db,{agency,reader:async url=>{calls++;if(url.endsWith('/two')&&fail){fail=false;throw Error('temporary_network');}return {url,title:'合成公开资料',text:'合成页面内容',retrievedAt:new Date().toISOString()};}});const j=await explore.enqueue({channel:'owner',key:'astronomy',urls:['https://example.com/one','https://example.com/two'],operationId:randomUUID()});await explore.tick();assert.equal((await explore.inspect(j.id)).pages.length,1);await explore.retry(j.id);await explore.tick();assert.equal(calls,3);const a=await explore.keep({id:j.id,index:0,confirm:true}),b=await explore.keep({id:j.id,index:0,confirm:true});assert.equal(a.sourceId,b.sourceId);assert.equal((await f.tree.current()).generation,1);adopted=false;await assert.rejects(explore.inspect(j.id),/interest_changed/);await explore.close();
 });
+test('ordinary chat uses a kept webpage quotation only for the current reader and rechecks its source',async t=>{
+ const f=await fixture(t),agency={binding:async channel=>({channel,hash:channel}),interestInspect:async()=>({item:{choice:{status:'adopted'},title:'潮汐摄影',sourceIds:[f.a.eventId]}})};
+ const reader=async url=>({url,title:'海边用光',text:'逆光下先测量海面的亮度。',retrievedAt:'2026-11-19T04:00:00Z'});
+ const ex=createExploration(f.tree,f.db,{agency,reader});t.after(()=>ex.close());
+ const j=await ex.enqueue({channel:'A',key:'light',urls:['https://example.org/light'],operationId:randomUUID()});await ex.tick();
+ assert.ok(!(await ex.context('A','最近读了什么'))[0].citation);
+ const saved=await ex.keep({id:j.id,index:0,confirm:true});
+ const view=await ex.context('A','你读过关于潮汐摄影的文章吗？');
+ assert.equal(view[0].citation.quote,'逆光下先测量海面的亮度。');assert.equal(view[0].citation.url,'https://example.org/light');
+ assert.equal(view[0].citation.kind,'web-observation');
+ assert.deepEqual(await ex.context('B','最近读了什么'),[]);assert.ok(!(await ex.context('A','去喝茶吗'))[0].citation);
+ await ex.validateContext('A',view);await assert.rejects(ex.validateContext('B',view));
+ await f.tree.restrict(saved.sourceId);await assert.rejects(ex.validateContext('A',view));
+ assert.ok(!(await ex.context('A','最近读了什么'))[0].citation);
+});
 test('reading suggestions use same-site evidence and feedback, isolate chats and recheck before one-page dispatch',async t=>{
  const f=await fixture(t),agency={interestInspect:async()=>({item:{choice:{status:'adopted'},title:'SQLite',sourceIds:[f.a.eventId]}}),binding:async c=>({channel:c,hash:c})};
  const calls=[];

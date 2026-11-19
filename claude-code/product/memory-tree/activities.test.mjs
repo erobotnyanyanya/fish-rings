@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
+import {readDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
+import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {recordExploration} from '../companion-state/activities.mjs';
 
 function fixture(t, options = {}) {
@@ -55,6 +57,18 @@ test('adjustment creates one linked next step with feedback; helpful feedback al
   await x.agency.activityFeedback(feedback); await x.agency.activityFeedback(feedback);
   const jobs = (await x.agency.activityPage({channel: 'A'})).items;
   assert.equal(jobs.length, 2); assert.equal(jobs[0].previousId, first.id); assert.equal(jobs[0].plan.question, feedback.note);
+  // These receipts have the same timestamp. Replay must follow recorded event order.
+  const flow=createPostTurn({db:x.db,sources:{},agency:x.agency});
+  try{
+    const day=await readDiary(x.db,{channel:'A'},async ref=>{
+      if(ref.kind!=='activity')return [];
+      const {job}=await x.agency.activityInspect({channel:'A',id:ref.id});
+      return activityDiary(ref.action,job,[{speaker:'保存的原话',text:x.originals.get('S1').text}]);
+    });
+    assert.deepEqual(day.entries.map(e=>e.origin),['本地行动计划','完成回执','你的反馈','本地行动计划']);
+    assert.equal(day.summary.outcomes,1); assert.equal(day.summary.review,feedback.note);
+    assert.equal(day.summary.next,feedback.note); assert.equal(day.entries.at(-1).evidence[0].text,feedback.note);
+  }finally{await flow.close();}
   const gated = await x.agency.activityStart({channel: 'A', id: jobs[0].id, expectedRevision: 0, operationId: 'next'});
   assert.equal(gated.reason, 'cooldown');
   x.advance(31*60000); const next = await x.start(jobs[0], {operationId: 'next-now'});

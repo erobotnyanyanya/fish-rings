@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {readDiary,turnDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {parseEvaluation,evaluationRequest} from '../companion-state/post-turn-model.mjs';
 
 function fixture(t,evaluate,options={}){
@@ -42,6 +43,57 @@ test('transport acknowledgements cannot become feelings, new interests or fabric
  assert.equal(done.status,'no_change');assert.equal((await x.agency.state('A')).history.length,0);assert.equal(done.input.dialogue.length,2);
  assert.throws(()=>parseEvaluation(JSON.stringify(answer()),done.input),/ack_not_experience/);
  assert.throws(()=>parseEvaluation(JSON.stringify(answer({affect:{...answer().affect,sourceRefs:['A0']}})),done.input),/unknown_source/);
+});
+
+test('daily diary groups genuine turns by Shanghai midnight, random selects a readable day, restrictions apply after restart',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null,diary:{reflection:'我有点好奇，还没有试过。',next:'下次想看看侧光。',sourceRefs:['U0']}})));
+ const write=async(channel,key)=>{
+  const b=await x.input(channel,key);const j=await x.flow.submit(b);const r=await x.flow.wait(j.id);assert.equal(r.status,'completed');return r;};
+ const open=(channel,params={})=>readDiary(x.db,{channel,...params},async ref=>turnDiary(await x.flow.diaryTurn(ref.id)));
+ const early=await write('A','early');x.advance(10*3600000);const late=await write('A','late');await write('B','other');
+ const newest=await open('A');assert.equal(newest.day,'2026-11-18');assert.equal(newest.summary.next,'下次想看看侧光。');
+ assert.equal(newest.summary.reviewOrigin,'本地演练中的想法');
+ assert.match(newest.summary.text,/你说过：“今天的摄影计划失败了/);
+ assert.deepEqual(newest.entries.find(e=>e.section==='reflection').evidence.map(e=>e.speaker),['你']);
+ assert.equal((await open('A',{random:true,exclude:newest.day})).day,'2026-11-17');
+ assert.equal((await open('A',{day:'2026-11-17'})).summary.conversations,1);
+ await x.flow.close();await x.reopen(async()=>{throw Error('reading a diary must not call an evaluator');});
+ x.records.get(early.sourceId).denied=true;assert.equal((await open('A',{day:'2026-11-17'})).total,0);
+ assert.equal((await open('A',{random:true})).day,'2026-11-18');
+ x.records.get(late.sourceId).denied=true;assert.equal((await open('A',{random:true})).day,null);
+ assert.ok((await open('B')).total);await assert.rejects(open('B',{day:'2026-02-30'}),/diary_invalid/);
+ const activity={plan:{title:'侧光',question:'换角度会怎样？'},priorFeedback:{note:'这次试侧面'},feedback:{note:'看出了区别',kind:'helpful'},sourceIds:[]};
+ assert.equal(activityDiary('proposed',activity,[])[0].evidence[0].text,'这次试侧面');
+ assert.equal(activityDiary('failed',activity,[])[0].section,'happened');
+ assert.equal(activityDiary('completed',activity,[])[0].evidence[0].text,'换角度会怎样？');
+ assert.equal(activityDiary('feedback',activity,[])[0].origin,'你的反馈');
+});
+
+test('topic feedback uses the exact user quote and only a shown target, survives retry and expires on time',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null,topicResponse:{target:'G1',action:'later',minutes:30,sourceRef:'U0',quote:'想换一种办法'}})));
+ const id=(await x.agency.offer({channel:'A',operationId:'goal',kind:'interest',title:'摄影灯光',note:'调整一次',sourceIds:[]})).id;
+ const b=await x.input();b.input.topicChoices=[{id,revision:0}];
+ const job=await x.flow.submit(b),done=await x.flow.wait(job.id);
+ assert.equal(done.effects.topicChanged,true);assert.deepEqual((await x.agency.context('A')).goals,[]);
+ const choices=[{id,revision:0}],res=done.result.topicResponse;
+ for(const correction of [{sourceRef:'A0'},{target:'G2'},{quote:'不是对方说的'},{minutes:-10}])
+  assert.throws(()=>parseEvaluation(JSON.stringify(answer({topicResponse:{target:'G1',sourceRef:'U0',action:'later',quote:res.quote,minutes:30,...correction}})),{...done.input,topicChoices:choices}));
+ x.advance(29*60000);assert.deepEqual((await x.agency.context('A')).goals,[]);
+ assert.equal((await x.flow.submit(b)).id,job.id);
+ x.advance(60000);assert.equal((await x.agency.context('A')).goals[0].id,id);
+ assert.equal((await x.agency.state('A')).history.filter(e=>e.intentId===id).length,1);
+});
+
+test('late model feedback cannot undo a newer owner decision on the same arrangement',async t=>{
+ let entered,release;const ready=new Promise(r=>entered=r);
+ const x=fixture(t,async()=>{entered();await new Promise(r=>release=r);return result(answer({affect:null,topicResponse:{target:'G1',action:'continue',sourceRef:'U0',quote:'想换一种办法'}}));});
+ const id=(await x.agency.offer({channel:'A',operationId:'offer',kind:'followup',title:'光线',note:'看日落',sourceIds:[]})).id;
+ const b=await x.input();b.input.topicChoices=[{id,revision:0}];
+ const j=await x.flow.submit(b);await ready;await x.agency.change({id,channel:'A',action:'hold'});release();
+ const done=await x.flow.wait(j.id);assert.equal(done.effects.topicChanged,false);
+ assert.equal((await x.agency.state('A')).intents[0].status,'on_hold');
+ await x.agency.change({id,channel:'A',action:'resume'});
+ assert.equal((await x.agency.context('A')).goals[0].id,id);
 });
 
 test('received result survives a crash after commit without another evaluation or duplicate growth',async t=>{

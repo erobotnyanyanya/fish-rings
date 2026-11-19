@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {adjustTopic} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
 import {assess} from './appraisal.mjs';
 import {motives,selectIntent} from './motivation.mjs';
 import {createContinuity} from './continuity.mjs';
@@ -84,7 +85,25 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const j=b.initiative?intentInput({...b.initiative,channel:b.channel,sourceIds:b.sourceIds,dueAt:observedAt+b.initiative.delayMinutes*60000},b.simulated?'rehearsal':'model'):null;
   if(!b.sourceIds?.length)fail('agency_invalid');await verifiedSources(refs(b.sourceIds));
   signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);const result={eventId:e?.id??null,intentId:j?.id??null};
-  db.transaction(()=>{if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length)bump(resolve(b.channel));remember(op,result);})();await proposeActivities(b.channel);return result;
+  const feedback=b.topicResponse;
+  let target=null;
+  if(feedback){
+   const row=db.prepare('SELECT data FROM agency_intents WHERE channel=? AND id=?').get(resolve(b.channel),feedback.target);
+   if(row){
+    const item=JSON.parse(row.data);
+    if(!settings().paused&&item.confirmed!==false&&['waiting','ready'].includes(item.status)&&item.expiresAt>clock()&&(item.topicRevision??0)===feedback.revision&&await usable(item))target=item;
+   }
+   result.topicChanged=!!target;
+  }
+  signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);
+  db.transaction(()=>{
+   if(target){
+    adjustTopic(target,feedback.action,observedAt,feedback.minutes);
+    put(target);
+    const record={kind:'intent_action',action:feedback.action,intentId:target.id,channel:target.channel,createdAt:observedAt,note:feedback.quote,sourceIds:[...new Set([...target.sourceIds,...b.sourceIds])]};
+    db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),target.channel,JSON.stringify(record));
+   }
+   if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length||target)bump(resolve(b.channel));remember(op,result);})();await proposeActivities(b.channel);return result;
  }
  function quiet(p){const h=Math.floor(((clock()+p.utcOffsetMinutes*60000)%86400000+86400000)%86400000/3600000);return p.quietStart!==p.quietEnd&&(p.quietStart<p.quietEnd?h>=p.quietStart&&h<p.quietEnd:h>=p.quietStart||h<p.quietEnd);}
  function gate(j,p){
@@ -109,8 +128,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function context(c='local'){
   const requested=channel(c),bound=binding(requested);c=bound.stateChannel;db.prepare('INSERT OR IGNORE INTO agency_channels(id) VALUES(?)').run(c);const p=settings(),actionRevision=revision(c),events=await moodEvents(c,p),mood=projectMood(events,p,clock()),sourceIds=new Set(mood.sourceIds);
   const goals=[];let before=Number.MAX_SAFE_INTEGER;
-  while(!p.paused&&goals.length<5){const rows=db.prepare("SELECT rowid,data FROM agency_intents WHERE channel=? AND rowid<? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.status') IN ('waiting','ready') AND json_extract(data,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 32").all(c,before,clock());if(!rows.length)break;
-   for(const row of rows){before=row.rowid;const j=JSON.parse(row.data);if(!await usable(j))continue;for(const id of j.sourceIds)sourceIds.add(id);goals.push({id:j.id,kind:j.kind,title:j.title,note:j.note,dueAt:j.dueAt,expiresAt:j.expiresAt,status:j.status,origin:j.origin});if(goals.length===5)break;}if(rows.length<32)break;
+  while(!p.paused&&goals.length<5){const rows=db.prepare("SELECT rowid,data FROM agency_intents WHERE channel=? AND rowid<? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.status') IN ('waiting','ready') AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.topicHoldUntil'),0)<=? ORDER BY rowid DESC LIMIT 32").all(c,before,clock(),clock());if(!rows.length)break;
+   for(const row of rows){before=row.rowid;const j=JSON.parse(row.data);if(!await usable(j))continue;for(const id of j.sourceIds)sourceIds.add(id);goals.push({id:j.id,kind:j.kind,title:j.title,note:j.note,dueAt:j.dueAt,expiresAt:j.expiresAt,status:j.status,origin:j.origin,topicRevision:j.topicRevision??0});if(goals.length===5)break;}if(rows.length<32)break;
   }
   const grown=await interests.active(c);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
   const activityView=p.paused?[]:await activities.context(requested);for(const j of activityView)for(const id of j.sourceIds)sourceIds.add(id);
@@ -134,11 +153,17 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   db.transaction(()=>{put(j);bump(j.channel);db.prepare('INSERT INTO agency_preparations VALUES(?,?,?,?,?)').run(randomUUID(),j.id,j.channel,j.preparedAt,JSON.stringify(j));})();return {id:j.id,reason:'ready'};
  }
  function change(b){const row=db.prepare('SELECT data FROM agency_intents WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const j=JSON.parse(row.data);
-  if(!['dismiss','complete','cancel','snooze','confirm'].includes(b.action))fail('agency_invalid');
+  if(!['dismiss','complete','cancel','snooze','confirm','hold','resume'].includes(b.action))fail('agency_invalid');
   if(['completed','cancelled','dismissed'].includes(j.status))return {id:j.id,status:j.status};
   if(b.action==='confirm'){if(j.kind!=='promise')fail('agency_invalid');j.confirmed=true;}
-  else if(b.action==='snooze'){if(![30,120,480,1440].includes(b.minutes))fail('agency_invalid');j.status='waiting';j.dueAt=clock()+b.minutes*60000;j.expiresAt=Math.max(j.expiresAt,j.dueAt+86400000);j.draft=null;}
+  else if(b.action==='snooze'){if(![30,120,480,1440].includes(b.minutes))fail('agency_invalid');adjustTopic(j,'later',clock(),b.minutes);}
+  else if(b.action==='hold')adjustTopic(j,'change',clock());
+  else if(b.action==='resume'){
+   if(j.status!=='on_hold'&&!(j.topicHoldUntil>clock()))fail('agency_invalid');
+   adjustTopic(j,'continue',clock());
+  }
   else j.status={dismiss:'dismissed',complete:'completed',cancel:'cancelled'}[b.action];
+  if(!['hold','resume','snooze'].includes(b.action))j.topicRevision=(j.topicRevision??0)+1;
   db.transaction(()=>{db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),j.channel,JSON.stringify({kind:'intent_action',intentId:j.id,action:b.action,createdAt:clock(),sourceIds:[],channel:j.channel}));put(j);bump(j.channel);})();return {id:j.id,status:j.status};
  }
  async function page(b){

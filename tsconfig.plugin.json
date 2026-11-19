@@ -10,6 +10,10 @@
     "noEmitOnError": true
   },
   "include": [
+    "claude-code/product/companion-state/topic-feedback.ts",
+    "claude-code/product/companion-state/diary.ts",
+    "claude-code/product/memory-tree/word-choice.ts",
+    "claude-code/product/memory-tree/web-observation.ts",
     "claude-code/product/memory-tree/plan-language.ts",
     "claude-code/product/memory-tree/recall-reading.ts",
     "integrations/dsh/owner-plan-history.ts"
