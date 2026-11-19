@@ -17,6 +17,10 @@ export function libraryRegister(home) {
   if(!existsSync(file))return;
   const from=new Database(file,{readonly:true,fileMustExist:true});
   try{
+   if(from.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='carried_stops'").get()){
+    const insert=db.prepare('INSERT OR IGNORE INTO stopped_sources VALUES(?,?)');
+    db.transaction(()=>{for(const row of from.prepare('SELECT source_id,operation_id FROM carried_stops').iterate())insert.run(row.source_id,row.operation_id);})();
+   }
    if(!from.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='removal_plans'").get())return;
    const rows=from.prepare(`SELECT p.id, s.value AS source, s.key AS position
     FROM removal_plans p, json_each(p.data,'$.sourceIds') s
@@ -33,7 +37,14 @@ export function libraryRegister(home) {
   const dir=join(parent,id);if(!existsSync(dir)||lstatSync(dir).isSymbolicLink()||!existsSync(join(dir,'owner','prototype.json')))throw Error('library_missing');
   return dir;
  };
- return {active,state,pathFor,collectStops,stops:()=>db.prepare('SELECT source_id AS source,operation_id AS operation FROM stopped_sources ORDER BY source_id').all(),record(receipt){
+ const stops=()=>db.prepare('SELECT source_id AS source,operation_id AS operation FROM stopped_sources ORDER BY source_id').all();
+ const transfer={root:join(parent,'.fish-rings-transfer-'+tag),collect(){
+  for(const {id} of state().libraries){
+   if(id==='original'||existsSync(join(parent,id)))collectStops(pathFor(id));
+  }
+  return stops();
+ }};
+ return {active,state,pathFor,collectStops,stops,transfer,record(receipt){
   const id=basename(receipt.destination);
   if(!receipt.verified||resolve(parent,id)!==resolve(receipt.destination)||!/^fish-rings-restored-[a-f0-9-]{36}$/.test(id))throw Error('library_missing');
   const r=JSON.parse(readFileSync(join(receipt.destination,'RESTORE-RECEIPT.json'),'utf8'));if(r.id!==receipt.id||!r.verified)throw Error('library_missing');

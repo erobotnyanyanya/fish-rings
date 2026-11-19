@@ -38,7 +38,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  async function openStore(home){
   registry.collectStops(home);
   const stoppedSources=registry.stops();
-  const next=await startWorkbench({stoppedSources,root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
+  const next=await startWorkbench({stoppedSources,transfer:registry.transfer,root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
  async function stopStore(){const a=app,o=ordinary;app=null;ordinary=null;try{await o?.close();}finally{await a?.close();}}

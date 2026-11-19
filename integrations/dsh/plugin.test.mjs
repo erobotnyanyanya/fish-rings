@@ -11,6 +11,34 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import {testHost} from './test-host.mjs';
 
+test('a second DSH profile receives a self-contained older backup with newer stop decisions',async()=>{
+ const {prepareSyntheticTransfer,copySyntheticTransfer,receiveSyntheticTransfer}=await import('../../scripts/verify-portable-backup.mjs');
+ const root=mkdtempSync(join(RUNS,'portable-host-'));
+ async function profile(name,run){
+  const ctx=await testHost(),dataHome=join(root,name);let plugin;
+  const handler=ctx.connection.createSharedFetchHandler('/api');
+  async function invoke(path,body={}){
+   const payload={type:'client-request',rpcId:randomUUID(),method:'fish-rings/invoke',payload:{path,body}};
+   const r=await handler.fetch(new Request('http://localhost/api/fish-rings/invoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),ctx.connection.browserPeer);
+   const envelope=(await r.json()).result;
+   if(!envelope.ok)throw Error(envelope.error.message);return envelope.value;
+  }
+  async function send(sessionId,text){
+   const agent=ctx.agents.get(sessionId);agent.send(Llm.createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}),'next-turn',true);
+   await agent.whenIdle();const state=await invoke('/api/ordinary/state');
+   const rec=await invoke('/api/ordinary/inspect',{id:state.recent.find(r=>r.session_id===sessionId).id});
+   assert.equal(rec.status,'recorded');return rec;
+  }
+  async function restart(){await plugin?.close();plugin=await activate(ctx,{dataHome});}
+  try{await restart();return await run({invoke,send,restart});}finally{await plugin?.close();await ctx.fiber.dispose();}
+ }
+ const pack=await profile('sender',({invoke})=>prepareSyntheticTransfer(invoke));
+ await profile('recipient',async host=>{
+  await copySyntheticTransfer(pack,host.invoke,{testDamage:true});
+  assert.ok((await receiveSyntheticTransfer({...host,code:pack.code})).switchedBack);
+ });
+});
+
 test('client script registers a lazy DSH factory without Node globals, then uses shared React and owned slots',()=>{
  const registrations=[],required=[],slots=[],cleaned=[],effects=[];
  const context=vm.createContext({window:{__ModuleLoader__:{load:r=>registrations.push(r)}}});

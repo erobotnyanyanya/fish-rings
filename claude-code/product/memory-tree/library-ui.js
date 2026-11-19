@@ -31,6 +31,8 @@ async function refresh(){const s=await api('library/state',{selectedChannel:$('c
  $('channel').value=channel;
  $('jobs').replaceChildren();appendJobs(s.learning);
  $('proposals').replaceChildren();for(const p of s.proposals)$('proposals').append(button((labels[p.status]??p.status)+' · '+p.count+' 条',()=>proposal(p.id)));
+ $('transferReceive').hidden=!s.backups.transfer;
+ if(s.backups.transfer)$('transferInbox').textContent=s.backups.transfer.inbox;
  $('backups').replaceChildren();$('backupLocation').textContent='备份留在本机：'+s.backups.location;appendBackups(s.backups);
  $('explorations').replaceChildren();for(const j of s.exploration.jobs){const row=el('div');row.className='file-row';row.append(el('p',j.title+' · '+(labels[j.status]??j.status)),button('查看阅读结果',()=>exploreDetail(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试',async()=>{await api('library/explore-retry',{id:j.id});await refresh();}));$('explorations').append(row);}
 }
@@ -178,7 +180,18 @@ function archiveSearch(preview){
  box.ontoggle=()=>{if(!box.open){results.replaceChildren();query.value='';}};
  return box;
 }
+function transferSummary(p){
+ return '备份时间 '+new Date(p.createdAt).toLocaleString()+'。停用决定截至 '+new Date(p.asOf).toLocaleString()+'，共 '+p.stopped+' 条。';
+}
+function prepareTransfer(p,out){
+ return button('准备换机副本',async()=>{
+  const pack=await api('library/transfer-prepare',{id:p.id,manifestSha256:p.manifestSha256,confirm:true});
+  const code=el('input');code.readOnly=true;code.value=pack.code;code.setAttribute('aria-label','原机核对码');code.onclick=()=>code.select();
+  out.replaceChildren(el('p',transferSummary(pack)),el('p','将以下整个文件夹复制到新电脑的接收目录。里面含原话，请自己保管。'),el('p',pack.folder),el('p','在新电脑粘贴此核对码。打包后若又停用原话，请重新准备换机副本。'),code);
+ });
+}
 async function restore(id){const p=await api('library/restore-preview',{id}),out=$('restorePreview');out.replaceChildren(el('p','已逐项核验 '+p.files+' 个文件。恢复会创建一个新副本，当前库不变。'),archiveSearch(p),button('确认恢复到新目录',async()=>{const r=await api('library/restore',{id,manifestSha256:p.manifestSha256,confirm:true});out.replaceChildren(el('p','恢复与完整性核验完成。新副本：'+r.destination),el('p','尚未切换正在使用的库。'));if(window.fishNavigate)await locations();}));
+ if(!$('transferReceive').hidden)out.append(prepareTransfer(p,out));
  if(p.baseId){
   out.append(el('p','这份差量备份沿用了 '+p.reusedFiles+' 个文件。请同时保留 '+new Date(p.baseCreatedAt).toLocaleString()+' 的完整底本。'));
  }else{
@@ -295,6 +308,17 @@ $('exchangePreview').onclick=()=>act(async()=>{
  }
  if(p.conflicts.length){out.append(el('p','这些路径已存在：'+p.conflicts.join('、')));return;}
  out.append(button('确认导入并发布',async()=>{const v=await api('library/import-confirm',{file,previewHash:p.previewHash,confirm:true});out.replaceChildren(el('p','已导入第 '+v.generation+' 次发布。'));await catalog(true);}));
+});
+$('transferCode').oninput=()=>$('transferResult').replaceChildren();
+$('transferPreview').onclick=()=>act(async()=>{
+ const code=$('transferCode').value.trim(),out=$('transferResult');
+ out.replaceChildren();
+ const p=await api('library/transfer-preview',{code});
+ out.replaceChildren(el('p',transferSummary(p)),el('p','已核对 '+p.files+' 个文件。接收后，你可以先查旧原话，再选择是否切换。'),
+  button('确认接收到备份列表',async()=>{
+   const loaded=await api('library/transfer-accept',{code,confirm:true});
+   await refresh();out.replaceChildren(el('p','副本已接收。'));await restore(loaded.id);
+  }));
 });
 $('backup').onclick=()=>act(async()=>{await api('library/backup');await refresh();});
 $('removalPreview').onclick=()=>act(async()=>{

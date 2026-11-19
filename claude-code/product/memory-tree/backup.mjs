@@ -1,5 +1,6 @@
 import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync,chmodSync,openSync,readSync,closeSync,unlinkSync,constants} from 'node:fs';
-import {join,resolve,relative,dirname,isAbsolute} from 'node:path';
+import {join,resolve,relative,dirname,isAbsolute,posix,win32} from 'node:path';
+import {portableBackup} from './portable-backup.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
@@ -22,7 +23,7 @@ function directories(){
  return file=>{const base=dirname(file);if(!created.has(base)){mkdirSync(base,{recursive:true});created.add(base);}};
 }
 function checkDatabase(path){const d=new Database(path,{readonly:true,fileMustExist:true});try{if(d.pragma('integrity_check',{simple:true})!=='ok')throw Error('backup_database');}finally{d.close();}}
-export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
+export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
  dataHome=resolve(dataHome);const home=join(dirname(dataHome),'.fish-rings-backups-'+hash(dataHome).slice(0,12));mkdirSync(home,{recursive:true});
  db.exec('CREATE TABLE IF NOT EXISTS full_backups(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
  const get=id=>{if(!/^[a-f0-9-]{36}$/.test(id??''))throw Error('backup_missing');const r=db.prepare('SELECT data FROM full_backups WHERE id=?').get(id);if(!r)throw Error('backup_missing');return JSON.parse(r.data);};
@@ -67,9 +68,10 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
   });
   return {backups,nextBefore:rows.length>30?rows[29].rowid:null};
  }
+ const portable=portableBackup({transfer,archiveHome:home,readBackup,sourceFile,hashFile:fileHash,db});
  return {
-  history,
-  state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',...history()};},
+  history,portable,
+  state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',...history(),...(transfer?{transfer:portable.locations()}:{})};},
   async create({baseId,baseManifestSha256}={}){if(!idle())throw Error('backup_busy');return tree.run(()=>{
    if(!idle())throw Error('backup_busy');
    if((baseId===undefined)!==(baseManifestSha256===undefined))throw Error('backup_base');
@@ -159,7 +161,10 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
    }
    // Only the explicit example-root pointer is relocated; receipts and evidence
    // keep their historical bytes. Never execute restored hooks or credentials.
-   for(const f of b.manifest.files.filter(f=>f.path.endsWith('/offline-example-pointer.json'))){const p=join(target,f.path),v=JSON.parse(readFileSync(p));if(typeof v.root==='string'){safe(b.manifest.sourceRoot,resolve(v.root));v.root=join(destination,relative(b.manifest.sourceRoot,v.root));writeFileSync(p,JSON.stringify(v));}}
+   for(const f of b.manifest.files.filter(f=>f.path.endsWith('/offline-example-pointer.json'))){const p=join(target,f.path),v=JSON.parse(readFileSync(p));if(typeof v.root==='string'){const pathStyle=/^[a-z]:[\\/]|^\\\\/i.test(b.manifest.sourceRoot)?win32:posix;
+    const sub=pathStyle.relative(b.manifest.sourceRoot,v.root);
+    if(!pathStyle.isAbsolute(v.root)||pathStyle.isAbsolute(sub)||sub.split(pathStyle.sep).some(part=>part==='..')||sub.split(pathStyle.sep).some(part=>part.includes(':')))throw Error('backup_path');
+    v.root=safe(destination,resolve(destination,...sub.split(pathStyle.sep)));writeFileSync(p,JSON.stringify(v));}}
    // A new bare repository may have no objects or refs yet. The manifest
    // stores files, so recreate Git's required empty directories before fsck.
    for(const f of b.manifest.files.filter(f=>f.path.endsWith('/memory.git/HEAD'))){
@@ -168,7 +173,19 @@ export function createBackup(tree,db,{dataHome,idle=()=>true}={}){
    }
    const owner=safe(target,resolve(target,b.manifest.owner));
    const git=spawnSync('git',['-c','core.longpaths=true','-c','core.hooksPath='+join(owner,'empty-hooks'),'--git-dir=memory.git','fsck','--full','--no-reflogs'],{cwd:owner,encoding:'utf8',windowsHide:true,maxBuffer:16*1024*1024});if(git.error||git.status!==0)throw Error('backup_git');
-   const restored=await MemoryTree.open(owner,{dataHome:target});let publication;try{publication=await restored.current();}finally{await restored.close();}
+   const restored=await MemoryTree.open(owner,{dataHome:target});let publication;try{
+    if(b.manifest.handoff){
+     const stops=b.manifest.handoff.stops;
+     await restored.inheritStops(stops);
+     const local=new Database(join(owner,'workbench.sqlite'),{fileMustExist:true});
+     try{
+      local.exec('CREATE TABLE IF NOT EXISTS carried_stops(source_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL)');
+      const add=local.prepare('INSERT OR IGNORE INTO carried_stops VALUES(?,?)');
+      local.transaction(()=>{for(const {source,operation} of stops)add.run(source,operation);})();
+     }finally{local.close();}
+    }
+    publication=await restored.current();
+   }finally{await restored.close();}
    // A restored copy does not inherit permission to dispatch queued network
    // work. Preserve the original backup and record this activation safeguard.
    const paused=[];for(const f of b.manifest.files.filter(f=>f.path.endsWith('.sqlite'))){const d=new Database(join(target,f.path));try{const has=t=>!!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);if(has('learning_settings')){d.exec("UPDATE learning_settings SET data=json_set(data,'$.enabled',json('false'))");paused.push('model schedule');}if(has('learning_watches')){d.exec("DELETE FROM learning_watches; UPDATE learning_jobs SET data=json_set(data,'$.status','cancelled') WHERE json_extract(data,'$.intake.kind')='future' AND json_extract(data,'$.status') IN ('queued','running') AND json_extract(data,'$.callId') IS NULL");paused.push('automatic learning intake');}if(has('language_watches')){d.exec('DELETE FROM language_watches');paused.push('local word discovery');}if(has('exploration_jobs')){d.exec("UPDATE exploration_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status') IN ('queued','running')");paused.push('web jobs');}if(has('bindings')){d.exec('CREATE TABLE IF NOT EXISTS archived_bindings(id TEXT PRIMARY KEY); INSERT OR IGNORE INTO archived_bindings SELECT id FROM bindings; UPDATE bindings SET enabled=0');paused.push('ordinary chat binding');}if(has('full_backups')){d.exec("UPDATE full_backups SET data=json_set(data,'$.externalOnly',json('true'),'$.availabilityNote','旧备份文件不在恢复副本中；仅保留原目录记录。')");paused.push('external backup catalog');}}finally{d.close();}}

@@ -9,6 +9,7 @@ sealed/
 samples/
 memory.git/
 local-exports/
+.fish-rings-transfer-*/
 *.sqlite*
 *.db
 *.db-*
