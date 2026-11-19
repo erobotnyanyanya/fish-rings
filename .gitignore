@@ -10,6 +10,7 @@ samples/
 memory.git/
 local-exports/
 .fish-rings-transfer-*/
+鱼的年轮备份-*/
 *.sqlite*
 *.db
 *.db-*

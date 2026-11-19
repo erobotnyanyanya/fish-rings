@@ -68,43 +68,64 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
   });
   return {backups,nextBefore:rows.length>30?rows[29].rowid:null};
  }
+ function capture(target,base,{temporary=false}={}){
+  const baseFiles=new Map(base?.manifest.files.map(f=>[f.path,f]));
+  const skipped=[],records=[],ensureDirectory=directories();
+  // Synchronous snapshot while the product coordinator is held: no JS writer
+  // can interleave. SQLite copies are logical snapshots, never raw WAL copies.
+  for(const file of files(dataHome)){
+   if(/(?:\.lock|\.tmp|-wal|-shm|-journal)$/.test(file)||/WORKBENCH-SESSION\.json$/.test(file)){skipped.push(file);continue;}
+   const source=join(dataHome,file),to=join(target,file),previous=baseFiles.get(file);
+   const sqlite=file.endsWith('.sqlite');
+   if(sqlite){
+    ensureDirectory(to);
+    const d=new Database(source,{readonly:true,fileMustExist:true});
+    try{d.prepare('VACUUM INTO ?').run(to);}finally{d.close();}
+    checkDatabase(to);
+   }
+   const snapshot=sqlite?to:source,bytes=lstatSync(snapshot).size;
+   if(previous&&previous.bytes===bytes&&fileHash(snapshot,bytes)===previous.sha256){
+    if(fileHash(sourceFile(base,previous),bytes)!==previous.sha256)throw Error('backup_corrupt');
+    records.push({path:file,bytes,sha256:previous.sha256,fromBase:true});
+    if(sqlite)unlinkSync(to);
+   }else{
+    if(!sqlite){
+      ensureDirectory(to);copyFileSync(source,to,constants.COPYFILE_EXCL);
+      // Windows also copies Git's read-only attribute. Electron must be able
+      // to remove our private scratch files after the dated copy is published.
+      if(temporary&&process.platform==='win32')chmodSync(to,0o600);
+     }
+    const stored=lstatSync(to).size;
+    records.push({path:file,bytes:stored,sha256:fileHash(to,stored)});
+   }
+  }
+  const manifest={format:base?'fish-rings-differential-backup-v1':'fish-rings-full-backup-v1',
+   ...(base?{base:{id:base.id,manifestSha256:base.manifestSha256}}:{}),createdAt:new Date().toISOString(),sourceRoot:dataHome,owner:relative(dataHome,tree.root).replaceAll('\\','/'),files:records,skipped,externalDshSessions:false};
+  return manifest;
+ }
+ async function dailySnapshot(consume,canStart){
+  const scratch=mkdtempSync(join(home,'.daily-'));
+  try{
+   const target=join(scratch,'data');mkdirSync(target);
+   const snapshot=await tree.run(()=>{
+    if(!canStart())throw Error('backup_busy');
+    const manifest=capture(target,null,{temporary:true});
+    return {manifest,stops:transfer.collect(),asOf:new Date().toISOString()};
+   });
+   return await consume(target,snapshot);
+  }finally{if(dirname(scratch)===home)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
+ }
  const portable=portableBackup({transfer,archiveHome:home,readBackup,sourceFile,hashFile:fileHash,db});
  return {
-  history,portable,
+  history,portable,dailySnapshot,
   state(){return {location:home,scope:'鱼的年轮插件全部数据；不含 DSH 宿主会话、模型配置或外部 Bot 原文件',...history(),...(transfer?{transfer:portable.locations()}:{})};},
   async create({baseId,baseManifestSha256}={}){if(!idle())throw Error('backup_busy');return tree.run(()=>{
    if(!idle())throw Error('backup_busy');
    if((baseId===undefined)!==(baseManifestSha256===undefined))throw Error('backup_base');
    const base=baseId===undefined?null:fullBase(baseId,baseManifestSha256);
-   const baseFiles=new Map(base?.manifest.files.map(f=>[f.path,f]));
    const id=randomUUID(),temp=join(home,id+'.incomplete'),target=join(temp,'data');mkdirSync(target,{recursive:true});
    try{
-   const skipped=[],records=[],ensureDirectory=directories();
-   // Synchronous snapshot while the product coordinator is held: no JS writer
-   // can interleave. SQLite copies are logical snapshots, never raw WAL copies.
-   for(const file of files(dataHome)){
-    if(/(?:\.lock|\.tmp|-wal|-shm|-journal)$/.test(file)||/WORKBENCH-SESSION\.json$/.test(file)){skipped.push(file);continue;}
-    const source=join(dataHome,file),to=join(target,file),previous=baseFiles.get(file);
-    const sqlite=file.endsWith('.sqlite');
-    if(sqlite){
-     ensureDirectory(to);
-     const d=new Database(source,{readonly:true,fileMustExist:true});
-     try{d.prepare('VACUUM INTO ?').run(to);}finally{d.close();}
-     checkDatabase(to);
-    }
-    const snapshot=sqlite?to:source,bytes=lstatSync(snapshot).size;
-    if(previous&&previous.bytes===bytes&&fileHash(snapshot,bytes)===previous.sha256){
-     if(fileHash(sourceFile(base,previous),bytes)!==previous.sha256)throw Error('backup_corrupt');
-     records.push({path:file,bytes,sha256:previous.sha256,fromBase:true});
-     if(sqlite)unlinkSync(to);
-    }else{
-     if(!sqlite){ensureDirectory(to);copyFileSync(source,to,constants.COPYFILE_EXCL);}
-     const stored=lstatSync(to).size;
-     records.push({path:file,bytes:stored,sha256:fileHash(to,stored)});
-    }
-   }
-   const manifest={format:base?'fish-rings-differential-backup-v1':'fish-rings-full-backup-v1',
-    ...(base?{base:{id:base.id,manifestSha256:base.manifestSha256}}:{}),createdAt:new Date().toISOString(),sourceRoot:dataHome,owner:relative(dataHome,tree.root).replaceAll('\\','/'),files:records,skipped,externalDshSessions:false};
+   const manifest=capture(target,base),records=manifest.files;
    const raw=JSON.stringify(manifest,null,2);writeFileSync(join(temp,'MANIFEST.json'),raw,{flag:'wx'});renameSync(temp,join(home,id));
    const b={id,createdAt:manifest.createdAt,files:records.length,bytes:records.reduce((n,f)=>n+f.bytes,0),manifestSha256:hash(raw)};
    if(base)Object.assign(b,{baseId:base.id,baseManifestSha256:base.manifestSha256,baseCreatedAt:base.createdAt,

@@ -18,7 +18,7 @@ function segments(path){
  if(parts.some(s=>!s||s==='.'||s==='..'||/[\\:<>"|?*\x00-\x1f]/.test(s)||/[. ]$/.test(s)||/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(s)))invalid();
  return parts;
 }
-function checkedFile(root,file){
+export function checkedFile(root,file){
  const parts=segments(file.path);
  let parent=root;
  for(const part of parts.slice(0,-1))parent=directory(join(parent,part));
@@ -53,6 +53,24 @@ function copyChecked(from,to,f,hashFile){
  if(lstatSync(to).size!==f.bytes||hashFile(to,f.bytes)!==f.sha256)throw Error('backup_corrupt');
 }
 
+export function openTransfer(folder,code){
+  directory(folder);
+  const file=join(folder,'MANIFEST.json'),stat=lstatSync(file);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)invalid();
+  const raw=readFileSync(file);
+  if(digest(raw)!==code)throw Error('transfer_code');
+  const manifest=JSON.parse(raw);
+  return {manifest,raw,brief:manifestDetails(manifest),data:directory(join(folder,'data'))};
+ }
+
+export function transferManifest(archive,archiveHash,stops,asOf,dailyFields={}){
+ const handoff={version:1,id:randomUUID(),archiveHash,asOf,stops,...dailyFields};
+ const manifest={format:'fish-rings-full-backup-v1',createdAt:archive.createdAt,sourceRoot:archive.sourceRoot,
+  owner:archive.owner,externalDshSessions:false,files:archive.files.map(({path,bytes,sha256})=>({path,bytes,sha256})),handoff};
+ const brief=manifestDetails(manifest),raw=JSON.stringify(manifest,null,2);
+ return {brief,raw,code:digest(raw)};
+}
+
 export function portableBackup({transfer,archiveHome,readBackup,sourceFile,hashFile,db}){
  function locations(){
   if(!transfer)throw Error('transfer_profile');
@@ -68,10 +86,7 @@ export function portableBackup({transfer,archiveHome,readBackup,sourceFile,hashF
   if(backup.manifestSha256!==manifestSha256)throw Error('backup_manifest');
   const stops=new Map();
   for(const row of [...backup.manifest.handoff?.stops??[],...transfer.collect()])stops.set(row.source,row);
-  const h={version:1,id:randomUUID(),archiveHash:manifestSha256,asOf:new Date().toISOString(),stops:[...stops.values()]};
-  const manifest={format:'fish-rings-full-backup-v1',createdAt:backup.createdAt,sourceRoot:backup.manifest.sourceRoot,
-   owner:backup.manifest.owner,externalDshSessions:false,files:backup.manifest.files.map(({path,bytes,sha256})=>({path,bytes,sha256})),handoff:h};
-  const brief=manifestDetails(manifest),raw=JSON.stringify(manifest,null,2),code=digest(raw);
+  const {brief,raw,code}=transferManifest(backup.manifest,manifestSha256,[...stops.values()],new Date().toISOString());
   const staging=mkdtempSync(join(outbox,'.preparing-'));
   try{
    for(const f of backup.manifest.files)copyChecked(sourceFile(backup,f),join(staging,'data',f.path),f,hashFile);
@@ -79,15 +94,6 @@ export function portableBackup({transfer,archiveHome,readBackup,sourceFile,hashF
    const folder=join(outbox,code);renameSync(staging,folder);
    return {...brief,code,folder};
   }finally{if(existsSync(staging))rmSync(staging,{recursive:true,force:true,maxRetries:3});}
- }
- function open(folder,code){
-  directory(folder);
-  const file=join(folder,'MANIFEST.json'),stat=lstatSync(file);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)invalid();
-  const raw=readFileSync(file);
-  if(digest(raw)!==code)throw Error('transfer_code');
-  const manifest=JSON.parse(raw);
-  return {manifest,raw,brief:manifestDetails(manifest),data:directory(join(folder,'data'))};
  }
  function checkPayload(packageData){
   for(const f of packageData.manifest.files){
@@ -99,13 +105,13 @@ export function portableBackup({transfer,archiveHome,readBackup,sourceFile,hashF
   if(!isDigest(code))throw Error('transfer_code');
   const folder=join(locations().inbox,code);
   if(!existsSync(folder))throw Error('transfer_missing');
-  const pack=open(folder,code);
+  const pack=openTransfer(folder,code);
   if(!importing){checkPayload(pack);return {...pack.brief,code};}
   const {asOf,stopped,...details}=pack.brief;
   const row={...details,manifestSha256:code,handoffAsOf:asOf,stopped};
   const dest=join(archiveHome,row.id);
   if(existsSync(dest)){
-   checkPayload(open(dest,code));
+   checkPayload(openTransfer(dest,code));
   }else{
    const staging=mkdtempSync(join(archiveHome,'.receiving-'));
    try{

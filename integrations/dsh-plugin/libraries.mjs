@@ -38,13 +38,21 @@ export function libraryRegister(home) {
   return dir;
  };
  const stops=()=>db.prepare('SELECT source_id AS source,operation_id AS operation FROM stopped_sources ORDER BY source_id').all();
+ db.exec('CREATE TABLE IF NOT EXISTS daily_backup_plans(library TEXT PRIMARY KEY,data TEXT NOT NULL)');
+ function dailyPlan(location){
+  return {
+   get:()=>{const row=db.prepare('SELECT data FROM daily_backup_plans WHERE library=?').get(location);return row?JSON.parse(row.data):null;},
+   put:plan=>db.prepare('INSERT OR REPLACE INTO daily_backup_plans VALUES(?,?)').run(location,JSON.stringify(plan)),
+   protectedFolders:()=>[transfer.root,...state().libraries.map(({id})=>id==='original'?home:join(parent,id))]
+  };
+ }
  const transfer={root:join(parent,'.fish-rings-transfer-'+tag),collect(){
   for(const {id} of state().libraries){
    if(id==='original'||existsSync(join(parent,id)))collectStops(pathFor(id));
   }
   return stops();
  }};
- return {active,state,pathFor,collectStops,stops,transfer,record(receipt){
+ return {active,state,pathFor,collectStops,stops,transfer,dailyPlan,record(receipt){
   const id=basename(receipt.destination);
   if(!receipt.verified||resolve(parent,id)!==resolve(receipt.destination)||!/^fish-rings-restored-[a-f0-9-]{36}$/.test(id))throw Error('library_missing');
   const r=JSON.parse(readFileSync(join(receipt.destination,'RESTORE-RECEIPT.json'),'utf8'));if(r.id!==receipt.id||!r.verified)throw Error('library_missing');

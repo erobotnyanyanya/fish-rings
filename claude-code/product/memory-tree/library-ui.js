@@ -31,6 +31,7 @@ async function refresh(){const s=await api('library/state',{selectedChannel:$('c
  $('channel').value=channel;
  $('jobs').replaceChildren();appendJobs(s.learning);
  $('proposals').replaceChildren();for(const p of s.proposals)$('proposals').append(button((labels[p.status]??p.status)+' · '+p.count+' 条',()=>proposal(p.id)));
+ showDailyBackup(s.dailyBackup);
  $('transferReceive').hidden=!s.backups.transfer;
  if(s.backups.transfer)$('transferInbox').textContent=s.backups.transfer.inbox;
  $('backups').replaceChildren();$('backupLocation').textContent='备份留在本机：'+s.backups.location;appendBackups(s.backups);
@@ -309,6 +310,24 @@ $('exchangePreview').onclick=()=>act(async()=>{
  if(p.conflicts.length){out.append(el('p','这些路径已存在：'+p.conflicts.join('、')));return;}
  out.append(button('确认导入并发布',async()=>{const v=await api('library/import-confirm',{file,previewHash:p.previewHash,confirm:true});out.replaceChildren(el('p','已导入第 '+v.generation+' 次发布。'));await catalog(true);}));
 });
+let dailyPolling=false,dailyEnabled=false,dailyEpoch=0;
+setInterval(async()=>{
+ if(document.hidden||busy||dailyPolling||!dailyEnabled||$('protect').classList.contains('hidden'))return;
+ dailyPolling=true;const epoch=dailyEpoch;
+ try{const p=await api('library/daily-state');if(!busy&&dailyEnabled&&dailyEpoch===epoch)showDailyBackup(p,false);}catch{}finally{dailyPolling=false;}
+},5000);
+function showDailyBackup(plan,fillInputs=true){
+ if(fillInputs)dailyEpoch++;dailyEnabled=!!plan?.enabled;$('dailyBackup').hidden=!plan;if(!plan)return;
+ if(fillInputs){$('dailyFolder').value=plan.folder;$('dailyHour').value=plan.hour;}
+ $('dailyNow').hidden=!plan.enabled;$('dailyPause').hidden=!plan.enabled;
+ $('dailyEnable').textContent=plan.enabled?'保存备份设置':'启用每日备份';
+ const issues={damaged:'今天的副本校验失败，请检查备份盘。',full:'备份盘空间不足。',unavailable:'请检查备份盘的连接和写入权限。'};
+ $('dailyState').textContent=plan.enabled?(plan.issue?(issues[plan.issue]+' 下次重试 '+new Date(plan.retryAt).toLocaleTimeString()):plan.busy?'正在备份。':'已启用，每天 '+plan.hour+' 时后在空闲时备份。'):'每日备份已关闭。';
+ $('dailyLast').textContent=plan.last?'上次完成于 '+new Date(plan.last.asOf).toLocaleString()+'，包含 '+plan.last.stopped+' 条停用决定。副本位置 '+plan.last.folder:'还没有完成的每日备份。';
+}
+$('dailyEnable').onclick=()=>act(async()=>showDailyBackup(await api('library/daily-configure',{enabled:true,folder:$('dailyFolder').value.trim(),hour:$('dailyHour').value===''?null:Number($('dailyHour').value),confirm:true})));
+$('dailyPause').onclick=()=>act(async()=>showDailyBackup(await api('library/daily-configure',{enabled:false,confirm:true})));
+$('dailyNow').onclick=()=>act(async()=>{try{await api('library/daily-run');}finally{await refresh();}});
 $('transferCode').oninput=()=>$('transferResult').replaceChildren();
 $('transferPreview').onclick=()=>act(async()=>{
  const code=$('transferCode').value.trim(),out=$('transferResult');

@@ -22,6 +22,7 @@ import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
+import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
@@ -50,6 +51,7 @@ Object.assign(messages,{transfer_missing:'接收目录里没有找到对应文�
 Object.assign(messages,{exchange_invalid:'这份交换文件格式、大小或校验不符，请重新导出。',exchange_conflict:'这些路径已有记忆，请核对冲突。',invalid_fact_window:'请核对开始与截止时间，截止须晚于开始。'});
 Object.assign(messages,{backup_unavailable:'这里只保留了旧备份的目录记录，文件不在当前副本中。请从原备份位置取回，或创建一份新备份。',knowledge_changed_targets:'这份候选涉及的内容或来源已改变，请重新整理；旧建议仍保留。',learning_applying:'结果正在保存，请稍后刷新。已保存的候选不会自动发布。',learning_finished:'这项任务已经完成，请在待核对区查看结果。',learning_retry:'这项任务已到重试上限或当前不能重试，请核对记录后新建任务。'});
 Object.assign(messages,{ordinary_stopped_history:'这段聊天曾用过已停用的原话。请新开聊天继续，旧对话仍可查阅。',backup_inspect_query:'请输入 1 到 120 字的标题或原话关键词，再查看备份。',library_stop_sync:'没有核实停用清单，尚未切换资料库。请检查资料库后重试。',library_missing:'这份资料库没有找到，请核对本机副本。',library_busy:'当前还有对话或整理正在进行，请等它结束后再切换。',library_stale:'正在使用的库已经改变，请重新打开鱼的年轮。'});
+Object.assign(messages,{backup_destination:'请选择插件资料库以外、已经存在的文件夹，并确认原来的备份盘已接好。',backup_confirmation:'请先核对这次操作再确认。',backup_hour:'请选择 0 至 23 时。',backup_plan_off:'请先启用当前库的每日备份。',daily_damaged:'今天的副本未通过校验，请保留现场并检查备份盘。',daily_full:'备份盘空间不足。腾出空间后可以立即重试。',daily_unavailable:'未能写完备份，请检查原备份盘的连接和写入权限。'});
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 // Keep a slow worker or a repeated timer tick from starting a second background task.
@@ -72,7 +74,7 @@ export function backgroundCycle(workers,idle,onError){
   drain:()=>active
  };
 }
-export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,stoppedSources=[],transfer}={}){
+export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
@@ -105,6 +107,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const intake=createLearningIntake(tree,db,{binding:channel=>agency.binding(channel),learning});
  const exploration=createExploration(tree,db,{agency,idle:()=>!activeChats.size&&!learning.busy()});
  const backups=createBackup(tree,db,{dataHome,transfer,idle:()=>!activeChats.size&&!background.busy()&&!learning.busy()&&!exploration.busy()});
+ const daily=dailyPlan?createDailyBackup({store:dailyPlan,backup:backups,idle:()=>!activeChats.size&&!ordinary?.busy()&&!learning.busy()&&!exploration.busy()}):null;
  // The current product milestone is offline-only. A saved route, a forged UI
  // request or resuming an old job must not reopen a paid transport.
  const cognitionLink={...configuredLink,state:()=>({...configuredLink.state(),offlineOnly:true}),async call(){throw Error('offline_only');}};
@@ -166,7 +169,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/channels':return registeredChannels(db,b);
    case '/api/library/state':{
     const group=registeredChannels(db,{selected:b.selectedChannel},100);
-    return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
+    return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),dailyBackup:daily?.state()??null,proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
    }
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
    case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([s]).units}))};}
@@ -201,6 +204,9 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
     return plan;
    }
    case '/api/library/backup':return backups.create(b);
+   case '/api/library/daily-state':return daily?.state()??null;
+   case '/api/library/daily-configure':if(!daily)throw Error('transfer_profile');return daily.configure(b);
+   case '/api/library/daily-run':if(!daily)throw Error('transfer_profile');return daily.run(true);
    case '/api/library/transfer-prepare':return backups.portable.prepare(b);
    case '/api/library/transfer-preview':return backups.portable.preview(b);
    case '/api/library/transfer-accept':return backups.portable.accept(b);
@@ -375,12 +381,12 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const background=backgroundCycle([
   ()=>work.tick(),()=>exampleWork?.tick(),()=>agency.tick(),()=>exampleAgency?.tick(),
-  ()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick()
+  ()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
- return {origin,root,close,server,panelToken:token,switchBusy:()=>!!activeChats.size||background.busy()||learning.busy()||exploration.busy(),
+ return {origin,root,close,server,panelToken:token,switchBusy:()=>!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
