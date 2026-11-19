@@ -205,6 +205,79 @@ test('负面反馈之后维持同一做法时暂缓；后台不占名额也不�
  assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM agency_preparations').get().n,1);
 });
 
+test('北京零点后回顾，无反馈先等；迟到的肯定只产生一张后续卡，重开和跨天均不重复',async t=>{
+ const x=fixture(t),channel='A',scope={channel},settings=(await x.agency.state(channel)).settings;
+ await x.agency.configure({...settings,expectedRevision:settings.revision,quietStart:0,quietEnd:0});
+ await x.interest();const first=await x.adopt();
+ x.advance((9*60+59)*60000);const done=await x.start(first);
+ const inspect=()=>x.agency.activityInspect({...scope,id:first.id}),list=async()=>(await x.agency.activityPage(scope)).items;
+ await x.agency.tick();assert.equal((await inspect()).dailyReviews,undefined);
+ x.advance(60000);await x.agency.tick();
+ const [held]=(await inspect()).dailyReviews;assert.equal(held.action,'hold');
+ assert.equal(held.evidence.some(q=>q.speaker==='你当时的反馈'),false);
+ assert.equal((await list()).length,1);
+ x.advance(86400000);await x.reopen();await x.agency.tick();
+ assert.deepEqual((await inspect()).dailyReviews,[held]);
+ const note='可以沿着这个问题继续。';
+ const fb={...scope,id:first.id,expectedRevision:done.job.revision,operationId:'late-positive',kind:'helpful',note};
+ await x.agency.activityFeedback(fb);await x.agency.activityFeedback(fb);await x.agency.tick();
+ const notes=(await inspect()).dailyReviews;assert.equal(notes.length,2);assert.deepEqual(notes[0],held);
+ assert.equal(notes[1].action,'continue');assert.ok(notes[1].evidence.some(q=>q.text===note));
+ const cards=await list();assert.equal(cards.length,2);assert.equal(cards[0].plan.question,done.job.result.nextQuestions[0]);
+ await x.reopen();x.advance(4*86400000);await x.agency.tick();await x.agency.tick();
+ assert.equal((await list()).length,2);assert.deepEqual((await inspect()).dailyReviews,notes);
+});
+
+test('失败只留下回顾，重试成功才安排另一回顾；暂停期间不读来源、不提前执行',async t=>{
+ const x=fixture(t);await x.interest();const first=await x.adopt(),fail=await x.start(first,{rehearsal:'fail_once'});
+ const p=(await x.agency.state('A')).settings;await x.agency.configure({...p,expectedRevision:p.revision,paused:true});
+ x.advance(86400000);await x.agency.tick();
+ const inspect=()=>x.agency.activityInspect({channel:'A',id:first.id});
+ assert.equal((await inspect()).dailyReviews,undefined);
+ const paused=(await x.agency.state('A')).settings;await x.agency.configure({...paused,expectedRevision:paused.revision,paused:false});
+ await x.agency.tick();assert.equal((await inspect()).dailyReviews[0].action,'hold');assert.equal((await inspect()).attempts.length,1);
+ const done=await x.start(fail.job);
+ assert.equal(done.job.status,'completed');
+ x.advance(86400000);await x.agency.tick();
+ assert.equal((await inspect()).dailyReviews.length,2);
+ assert.match((await inspect()).dailyReviews[0].evidence[1].text,/失败/);
+ assert.match((await inspect()).dailyReviews[1].evidence[1].text,/探索卡/);
+ assert.equal((await x.agency.activityPage({channel:'A'})).items.length,1);
+});
+
+test('伙伴共享原卡时，隔天的判断仅在原聊天可见，暂停来源后收起后续卡',async t=>{
+ let enabled=true;
+ const x=fixture(t,{diaryEnabled:c=>c!=='A'||enabled});
+ for(const channel of ['A','B'])await x.agency.registerChannel({channel,audience:{kind:'private',key:'owner'},identityKey:'synthetic'});
+ const p=await x.agency.createPartner({channel:'A',label:'伙伴',expectedRevision:0,confirm:true});
+ await x.agency.bindPartner({channel:'B',partnerId:p.id,expectedRevision:0,confirm:true});
+ await x.interest();const first=await x.adopt(),done=await x.start(first);
+ await x.agency.activityFeedback({channel:'A',id:first.id,expectedRevision:done.job.revision,operationId:'private-positive',kind:'helpful',note:'下一步先查依据。'});
+ enabled=false;x.advance(86400000);await x.agency.tick();
+ assert.equal((await x.agency.activityPage({channel:'A'})).items.length,1);
+ enabled=true;x.advance(61000);await x.agency.tick();
+ const [child]=(await x.agency.activityPage({channel:'A'})).items;assert.equal(child.previousId,first.id);
+ assert.equal((await x.agency.activityInspect({channel:'B',id:first.id})).dailyReviews,undefined);
+ await assert.rejects(x.agency.activityInspect({channel:'B',id:child.id}),/activity_missing/);
+ enabled=false;
+ assert.ok((await x.agency.activityInspect({channel:'A',id:child.id})).contentUnavailable);
+ assert.equal((await x.agency.activityInspect({channel:'A',id:first.id})).dailyReviews,undefined);
+ x.originals.get('S1').corrected=true;enabled=true;
+ assert.equal((await x.agency.activityChoose({channel:'A'})).selectedId,null);
+});
+
+test('从上一版升级只接回最近的活动回执，既有调整卡沿用原编号',async t=>{
+ const x=fixture(t);await x.interest();const first=await x.adopt();const done=await x.start(first);
+ await x.agency.activityFeedback({channel:'A',id:first.id,expectedRevision:done.job.revision,operationId:'earlier-adjust',kind:'adjust',note:'先整理逆光。'});
+ const [existing]=(await x.agency.activityPage({channel:'A'})).items;
+ // Remove only the new tables from this in-memory fixture to model a pre-upgrade library.
+ x.db.exec('DROP TABLE companion_review_queue; DROP TABLE companion_activity_reviews');
+ await x.reopen();x.advance(86400000);await x.agency.tick();
+ const jobs=(await x.agency.activityPage({channel:'A'})).items;assert.equal(jobs.length,2);assert.equal(jobs[0].id,existing.id);
+ const note=(await x.agency.activityInspect({channel:'A',id:existing.id})).followup[0];assert.equal(note.action,'adjust');
+ await x.reopen();await x.agency.tick();assert.deepEqual((await x.agency.activityInspect({channel:'A',id:existing.id})).followup,[note]);
+});
+
 test('all adopted interests receive proposals and recover them after restart beyond the five shown in chat',async t=>{
  const x=fixture(t);
  for(let n=1;n<=18;n++){

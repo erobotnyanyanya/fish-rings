@@ -301,7 +301,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
      if(ref.kind==='activity'){
       let item;try{item=await a.activityInspect({channel,id:ref.id});}catch(e){if(e.message==='activity_missing')return [];throw e;}
       if(!item.job)return [];
-      const basis=await evidence(item.job.sourceIds);return basis?activityDiary(ref.action,item.job,basis):[];
+      const basis=await evidence(item.job.sourceIds);return basis?activityDiary(ref.action,item.job,basis,item.dailyReviews):[];
      }
      let inspected;try{inspected=await a.inspect({channel,id:ref.id,type:'intent'});}catch(e){if(e.message==='agency_missing')return [];throw e;}
      if(!inspected.item)return [];

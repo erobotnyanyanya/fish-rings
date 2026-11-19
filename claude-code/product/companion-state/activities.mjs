@@ -1,5 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 
+import {decideActivityReview,openActivityReviews} from '../../../dist/plugin/claude-code/product/companion-state/activity-review.js';
+import {diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {compareActivities} from '../../../dist/plugin/claude-code/product/companion-state/activity-choice.js';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -27,7 +29,7 @@ export async function recordExploration({request, signal}) {
   };
 }
 
-export function createActivities({db, clock, sources, binding, interest, settings, diaryStep,
+export function createActivities({db, clock, sources, binding, interest, settings, diaryStep, diaryEnabled,
   gate, reserve, bump, revision, executor = recordExploration, timeoutMs = 10000, checkpoint = () => {}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS companion_activities(
     id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL,
@@ -52,8 +54,13 @@ export function createActivities({db, clock, sources, binding, interest, setting
     if (!row) fail('activity_missing');
     return JSON.parse(row.data);
   };
-  const log = (job, kind, extra = {}) => db.prepare('INSERT INTO companion_activity_log(job_id,data) VALUES(?,?)')
-    .run(job.id, JSON.stringify({kind, at: clock(), revision: job.revision, ...extra}));
+  const reviews = openActivityReviews(db);
+  const log = (job, kind, extra = {}) => {
+    const at=clock();
+    const inserted=db.prepare('INSERT INTO companion_activity_log(job_id,data) VALUES(?,?)')
+    .run(job.id, JSON.stringify({kind, at, revision: job.revision, ...extra}));
+    reviews.schedule(job,kind,at,Number(inserted.lastInsertRowid));
+  };
   const save = (job, kind, extra) => db.transaction(() => { put(job); log(job, kind, extra); bump(job.channel); })();
   const operation = input => {
     const id = text(input.operationId, 160), signature = digest(input);
@@ -73,11 +80,12 @@ export function createActivities({db, clock, sources, binding, interest, setting
 
   function scoped(input) {
     const job = get(input.id);
-    if ((job.diaryTurnId && job.originChannel !== (input.channel ?? 'local')) || job.channel !== binding(input.channel ?? 'local').stateChannel) fail('activity_missing');
+    if (((job.diaryTurnId || job.reviewOf) && job.originChannel !== (input.channel ?? 'local')) || job.channel !== binding(input.channel ?? 'local').stateChannel) fail('activity_missing');
     return job;
   }
   async function guard(job) {
     const version = revision(job.channel);
+    if (job.reviewOf && !reviewScope(job)) fail('activity_stale');
     if (digest(binding(job.originChannel)) !== job.bindingHash) fail('activity_stale');
     const current = await interest(job.channel, job.interestKey);
     if (!current?.affectsResponse || current.choice.revision !== job.choiceRevision) fail('activity_interest_paused');
@@ -119,7 +127,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
       let sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
       let replaced = null, latestDiary = null;
       if (previous && sameBinding && previous.choiceRevision === current.choice.revision) {
-        if (previous.status === 'suggested' && previous.originChannel === channel && (!bound.partnerId || previous.diaryTurnId) && previous.plan.planningMethod !== 'owner-feedback-v1') {
+        if (previous.status === 'suggested' && previous.originChannel === channel && (!bound.partnerId || previous.diaryTurnId || previous.reviewOf) && previous.plan.planningMethod !== 'owner-feedback-v1') {
           latestDiary = await recentDiary(channel,current);
           if (!latestDiary?.turnId || latestDiary.pending || latestDiary.turnId === previous.diaryTurnId || latestDiary.question === previous.plan.question) continue;
           replaced = previous;
@@ -130,13 +138,15 @@ export function createActivities({db, clock, sources, binding, interest, setting
       const observation = current.history.find(e => e.confidence !== 'low');
       const lastObservation = observation?.id;
       // Only carry private feedback forward while its diary can still be read here.
-      const canInherit = previous && sameBinding && (!previous.diaryTurnId || previous.originChannel === channel && await available(previous));
-      const feedback = canInherit && (!previous.diaryTurnId || previous.feedback?.kind === 'adjust') ? previous.feedback : null;
+      const canInherit = previous && sameBinding && (!(previous.diaryTurnId || previous.reviewOf) || previous.originChannel === channel && await available(previous));
+      const feedback = canInherit && (!(previous.diaryTurnId || previous.reviewOf) || previous.feedback?.kind === 'adjust') ? previous.feedback : null;
       const adjust = feedback?.kind === 'adjust';
       const fromDiary = adjust ? null : latestDiary ?? await recentDiary(channel, current);
       if (fromDiary?.pending) continue;
       const diaryTurnId = adjust ? previous.diaryTurnId : fromDiary?.turnId;
-      const sourceIds = adjust && previous.diaryTurnId ? previous.sourceIds : fromDiary ? [fromDiary.sourceId] : [];
+      const sourceIds = [...(fromDiary ? [fromDiary.sourceId] : []),
+        ...(feedback && (previous.diaryTurnId || previous.reviewOf) ? previous.sourceIds : [])];
+      if (new Set(sourceIds).size>8) continue;
       const anchor = digest({lastObservation:diaryTurnId ?? lastObservation, choiceRevision: current.choice.revision, stateChannel:bound.stateChannel,
         supersededBinding: previous && !sameBinding ? previous.id : null,
         adjustment: feedback?.kind === 'adjust' ? feedback.id : null});
@@ -151,7 +161,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
       const job = {id: randomUUID(), channel: bound.stateChannel, originChannel: channel,
         bindingHash: digest(bound), interestKey: candidate.key, interestTitle: current.title,
         choiceRevision: current.choice.revision, sourceIds: [...new Set([...sourceIds,...current.sourceIds])].slice(0, 8),
-        anchor, plan, ...(diaryTurnId ? {diaryTurnId} : {}), previousId: canInherit ? previous.id : null, priorFeedback: feedback,
+        anchor, plan, ...(canInherit && previous.reviewOf ? {reviewOf:previous.id} : {}), ...(diaryTurnId ? {diaryTurnId} : {}), previousId: canInherit ? previous.id : null, priorFeedback: feedback,
         status: 'suggested', revision: 0, createdAt: clock(), attempts: 0, result: null,
         feedback: null, error: null, automaticSend: false};
       try { await guard(job); } catch { continue; }
@@ -168,7 +178,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
 
   async function list(channel, {before = Number.MAX_SAFE_INTEGER, limit = 20} = {}) {
     if (!Number.isSafeInteger(before) || before < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) fail('activity_invalid');
-    const rows = db.prepare('SELECT rowid,data FROM companion_activities WHERE channel=? AND rowid<? AND (json_extract(data,\'$.diaryTurnId\') IS NULL OR json_extract(data,\'$.originChannel\')=?) ORDER BY rowid DESC LIMIT ?')
+    const rows = db.prepare('SELECT rowid,data FROM companion_activities WHERE channel=? AND rowid<? AND (COALESCE(json_extract(data,\'$.diaryTurnId\'),json_extract(data,\'$.reviewOf\')) IS NULL OR json_extract(data,\'$.originChannel\')=?) ORDER BY rowid DESC LIMIT ?')
       .all(binding(channel).stateChannel, before, channel, limit + 1), items = [];
     for (const row of rows.slice(0, limit)) {
       const job = JSON.parse(row.data);
@@ -183,7 +193,10 @@ export function createActivities({db, clock, sources, binding, interest, setting
     let checked;
     try { checked=await guard(job); } catch { return {id:job.id,status:job.status,contentUnavailable:true}; }
     const comparison = await lastChoice(input.channel ?? 'local', job.id);
-    return {job,...(comparison ? {comparison} : {}),...(checked.diary?{diary:checked.diary}:{}), attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
+    const dailyReviews = input.channel === job.originChannel || (!input.channel && job.originChannel === 'local')
+      ? await readReviews(job,checked) : [];
+    const followup=await previousReviews(job,input.channel??'local');
+    return {job,...(followup.length?{followup}:{}),...(dailyReviews.length ? {dailyReviews} : {}),...(comparison ? {comparison} : {}),...(checked.diary?{diary:checked.diary}:{}), attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
       history: db.prepare('SELECT data FROM companion_activity_log WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data))};
   }
   async function context(channel) {
@@ -197,9 +210,20 @@ export function createActivities({db, clock, sources, binding, interest, setting
       if (job?.status === 'suggested' && await lastChoice(channel,job.id)) picked = job;
     }
     const ordered = picked ? [picked,...visible.filter(j=>j.id!==picked.id)] : visible;
-    return ordered.slice(0, 3)
-      .map(j => ({id: j.id, title: j.plan.title, ...(j.id === picked?.id ? {preferred:true,question:j.plan.question} : {}), ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
-        result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false}));
+    const projected=[], seenTopics=new Set();
+    for (const j of ordered.slice(0,3)) {
+      let decision;
+      if (j.originChannel===channel && !seenTopics.has(j.interestKey)) {
+        const notes=j.status==='suggested' ? await previousReviews(j,channel)
+          : reviews.forJob(j.id).length ? await readReviews(j,await guard(j)) : [];
+        decision=notes.at(-1);
+      }
+      seenTopics.add(j.interestKey);
+      projected.push({id: j.id, title: j.plan.title, ...(j.id === picked?.id ? {preferred:true,question:j.plan.question} : {}), ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
+        result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false,
+        ...(decision ? {dailyDecision:{action:decision.action,reason:decision.reason},question:decision.question} : {})});
+    }
+    return projected;
   }
 
   async function start(input) {
@@ -361,7 +385,101 @@ export function createActivities({db, clock, sources, binding, interest, setting
     return {selectedId,tied,ordered};
   }
 
+  function reviewScope(job) {
+    if (!diaryEnabled(job.originChannel)) return false;
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='companion_evaluations'").get()) return true;
+    const foreign=db.prepare("SELECT 1 FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? AND json_extract(data,'$.channel')<>? LIMIT 1");
+    return !job.sourceIds.some(id=>foreign.get(id,job.originChannel));
+  }
+
+  async function previousReviews(job,channel) {
+    if (!job.previousId || job.originChannel!==channel || !reviews.forJob(job.previousId).length) return [];
+    const row=db.prepare('SELECT data FROM companion_activities WHERE id=?').get(job.previousId);
+    if (!row) return [];
+    const parent=JSON.parse(row.data);
+    if(parent.originChannel!==channel)return [];
+    let checked;try {checked=await guard(parent);} catch {return [];}
+    return readReviews(parent,checked,job.id);
+  }
+
+  async function readReviews(job,checked,forChild) {
+    const saved=reviews.forJob(job.id);
+    if (!saved.length || !reviewScope(job)) return [];
+    const head=await sources.head(), version=revision(job.channel), visible=[];
+    for (const row of saved) {
+      const data=JSON.parse(row.data);
+      if (forChild && data.childId!==forChild) continue;
+      let childDiary;
+      if (data.childId) {
+        const childRow=db.prepare('SELECT data FROM companion_activities WHERE id=?').get(data.childId);
+        if(!childRow)continue;
+        const child=JSON.parse(childRow.data);
+        if (child.originChannel!==job.originChannel || !reviewScope(child)) continue;
+        try { childDiary=(await guard(child)).diary; } catch { continue; }
+      }
+      if (data.feedbackId && data.feedbackId!==job.feedback?.id) continue;
+      const evidence=[{speaker:'上次的小问题',text:job.plan.question},{speaker:'当时的结果',text:data.outcome}];
+      if (data.feedbackId) evidence.push({speaker:'你当时的反馈',text:job.feedback.note});
+      evidence.push(...diaryEvidence(checked.originals));
+      for(const quote of childDiary?.evidence??[])if(!evidence.some(e=>e.speaker===quote.speaker&&e.text===quote.text)) evidence.push(quote);
+      visible.push({seq:row.seq,at:row.at,action:data.action,reason:data.reason,question:data.question,evidence});
+    }
+    return head===await sources.head() && version===revision(job.channel) && reviewScope(job) ? visible : [];
+  }
+
+  async function reviewDue() {
+    if (closed || settings().paused) return;
+    for (const ticket of reviews.due(clock())) {
+      const row=db.prepare('SELECT data FROM companion_activities WHERE id=?').get(ticket.job);
+      if (!row) { reviews.finish(ticket); continue; }
+      const job=JSON.parse(row.data), head=await sources.head(), version=revision(job.channel);
+      if (gate(job.channel,true)!=='eligible' || !reviewScope(job) || !await available(job)) {
+        reviews.retry(ticket,clock()+60000); continue;
+      }
+      // A newer card may already have been proposed by a diary entry or by immediate owner feedback.
+      const latest=JSON.parse(db.prepare('SELECT data FROM companion_activities WHERE channel=? AND topic=? ORDER BY rowid DESC LIMIT 1')
+        .get(job.channel,job.interestKey).data);
+      let existing=null;
+      if (latest.id!==job.id) {
+        const direct=db.prepare("SELECT data FROM companion_activities WHERE channel=? AND topic=? AND json_extract(data,'$.previousId')=? AND json_extract(data,'$.originChannel')=? ORDER BY rowid DESC LIMIT 1")
+          .get(job.channel,job.interestKey,job.id,job.originChannel);
+        if (!direct) { reviews.finish(ticket); continue; }
+        existing=JSON.parse(direct.data);
+      }
+      if (existing && (!reviewScope(existing) || !await available(existing))) {
+        reviews.retry(ticket,clock()+60000); continue;
+      }
+      const used=new Set(db.prepare("SELECT DISTINCT json_extract(data,'$.plan.question') AS question FROM companion_activities WHERE channel=? AND topic=? AND json_extract(data,'$.originChannel')=? AND json_extract(data,'$.plan.question') IN (SELECT value FROM json_each(?))")
+        .all(job.channel,job.interestKey,job.originChannel,JSON.stringify(job.result?.nextQuestions??[])).map(r=>r.question));
+      const decision=existing && !['suggested','running'].includes(existing.status)
+        ? {action:'hold',reason:'这个方向已有后续活动和自己的记录，这次不再安排一张卡。',question:null}
+        : decideActivityReview(job,used,existing?.plan.question);
+      if (head!==await sources.head() || version!==revision(job.channel) || !reviewScope(job) || settings().paused) continue;
+      const at=clock();
+      const childId=decision.action==='hold' ? null : existing?.id ?? randomUUID();
+      const outcome=job.status==='completed' ? job.result.completion : job.status==='cancelled'?'活动已取消。':job.status==='failed'?'本次整理失败。':'本次整理中断。';
+      // The child, the diary decision and acknowledging the exact receipt share one commit.
+      db.transaction(()=>{
+        if (!reviews.finish(ticket).changes) return;
+        if (childId && !existing) {
+          const anchor=digest(['next-day-review',job.id,ticket.seq]);
+          const child={id:childId,channel:job.channel,originChannel:job.originChannel,bindingHash:job.bindingHash,
+            interestKey:job.interestKey,interestTitle:job.interestTitle,choiceRevision:job.choiceRevision,
+            sourceIds:job.sourceIds,anchor,reviewOf:job.id,previousId:job.id,priorFeedback:job.feedback,diaryTurnId:job.diaryTurnId,
+            plan:{...job.plan,question:decision.question,why:decision.reason,planningMethod:decision.action==='adjust'?'owner-feedback-v1':'review-next-v1'},
+            status:'suggested',revision:0,createdAt:at,attempts:0,result:null,feedback:null,error:null,automaticSend:false};
+          db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(child.id,child.channel,child.interestKey,anchor,JSON.stringify(child));
+          log(child,'proposed',{planningMethod:child.plan.planningMethod});
+        }
+        const reason=existing && childId ? decision.reason+' 已沿用之前的活动卡。' : decision.reason;
+        reviews.save(ticket,at,{...decision,reason,childId,outcome,feedbackId:job.feedback?.id??null});
+        bump(job.channel);
+      })();
+    }
+  }
+
   async function tick() {
+    await reviewDue();
     if (closed || active || !settings().localActivities) return;
     const rows = db.prepare("SELECT rowid,channel,json_extract(data,'$.originChannel') AS origin FROM companion_activities WHERE rowid>? AND json_extract(data,'$.status')='suggested' ORDER BY rowid LIMIT 100").all(automaticCursor);
     const considered = new Set();

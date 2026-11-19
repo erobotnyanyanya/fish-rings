@@ -64,7 +64,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   if(!diaryEnabled(origin))return null;
   return {question:entry.next,sourceId:j.sourceId,evidence:turnDiary(j).find(line=>line.section==='next')?.evidence??[]};
  }
- const activities=createActivities({db,diaryStep,clock,sources:tree,binding,interest:interests.find,settings,gate:activityGate,bump,
+ const activities=createActivities({db,diaryStep,diaryEnabled,clock,sources:tree,binding,interest:interests.find,settings,gate:activityGate,bump,
   executor:activityExecutor,timeoutMs:activityTimeoutMs,checkpoint:activityCheckpoint,revision,
   reserve:j=>{if(j.attempts===1)db.prepare('INSERT INTO agency_preparations VALUES(?,?,?,?,?)').run(randomUUID(),j.id,j.channel,clock(),JSON.stringify({activityId:j.id,localOnly:true}));}});
  async function proposeActivities(c,key){await activities.propose(channel(c),key?[{key}]:await interests.active(resolve(c)));}
@@ -153,7 +153,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
- async function validate(view,{current=true,diary=false}={}){if(view.activities?.some(j=>j.diaryLinked)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
+ async function validate(view,{current=true,diary=false}={}){if(view.activities?.some(j=>j.diaryLinked||j.dailyDecision)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
  async function inspect(b){const table=b.type==='event'?'agency_events':b.type==='intent'?'agency_intents':fail('agency_invalid'),row=db.prepare('SELECT data FROM '+table+' WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const item=JSON.parse(row.data);if(!await usable(item))return {id:item.id,contentUnavailable:true};return {item,sources:await originals(item.sourceIds)};}
  async function prepare(id,c,selection){
   const row=db.prepare('SELECT data FROM agency_intents WHERE id=?').get(text(id,100));if(!row)fail('agency_missing');const j=JSON.parse(row.data);

@@ -84,7 +84,7 @@ function renderActivities(){
   row.append(el('p',activityWords[j.status]));
   if(j.contentUnavailable)row.append(el('p','旧记录保留，当前不再读取或执行其中的内容。'));
   else{
-   row.append(el('p',j.plan.question),el('small',j.interestTitle+' · '+(j.plan.planningMethod==='diary-next-v1'?'来自日记里的打算':j.plan.planningMethod==='owner-feedback-v1'?'按你的反馈调整':'本地探索卡')));
+   row.append(el('p',j.plan.question),el('small',j.interestTitle+' · '+(j.plan.planningMethod==='diary-next-v1'?'来自日记里的打算':j.plan.planningMethod==='owner-feedback-v1'?'按你的反馈调整':j.plan.planningMethod==='review-next-v1'?'隔天回顾后继续':'本地探索卡')));
    if(j.error)row.append(el('p',activityErrors[j.error]??'整理未完成，输入和回执已保留；请查看记录。'));
    if(j.result)row.append(el('p',j.result.completion));
    if(j.feedback)row.append(el('p','你的反馈：'+feedbackWords[j.feedback.kind]+' · '+j.feedback.note));
@@ -135,6 +135,13 @@ async function activityDetail(id){
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
   if(r.comparison)showComparison(d,r.comparison);
+  for(const review of [...(r.followup??[]),...(r.dailyReviews??[])]){
+   const part=el('details'),label={continue:'继续',adjust:'换个做法',hold:'先放一放'}[review.action];
+   part.append(el('summary',time(review.at)+' · 隔天为什么'+label),el('p',review.reason));
+   if(review.question)part.append(el('p','接下来的问题：'+review.question));
+   for(const item of review.evidence)part.append(el('p',item.speaker+'：'+item.text));
+   d.append(part);
+  }
   if(r.diary){
    const entry=el('details');entry.append(el('summary','核对日记里的打算和原话'),el('p',r.diary.question));
    for(const quote of r.diary.evidence)entry.append(el('p',quote.speaker+'：'+quote.text));

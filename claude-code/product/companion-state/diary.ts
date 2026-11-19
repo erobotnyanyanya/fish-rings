@@ -29,7 +29,9 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
     WHERE json_extract(data,'$.originChannel')=@channel
    UNION ALL SELECT 'activity',a.id,json_extract(l.data,'$.at'),json_extract(l.data,'$.kind'),l.seq
     FROM companion_activities a JOIN companion_activity_log l ON a.id=l.job_id
-    WHERE json_extract(a.data,'$.originChannel')=@channel AND json_extract(l.data,'$.kind') IN ('proposed','completed','feedback','failed','interrupted','restart_interrupted','cancelled')`;
+    WHERE json_extract(a.data,'$.originChannel')=@channel AND json_extract(l.data,'$.kind') IN ('proposed','completed','feedback','failed','interrupted','restart_interrupted','cancelled')
+   UNION ALL SELECT 'activity',r.job,r.at,'review:'||r.seq,r.seq FROM companion_activity_reviews r
+    JOIN companion_activities a ON a.id=r.job WHERE json_extract(a.data,'$.originChannel')=@channel`;
   const dateSQL="date(at / 1000, 'unixepoch', '+8 hours')";
   const days=day?[day]:db.prepare<{channel:string},{day:string}>('SELECT DISTINCT '+dateSQL+' AS day FROM ('+records+') ORDER BY '+(random?'random()':'day DESC')).all({channel}).map(r=>r.day);
   if (random&&exclude&&days.includes(exclude)) days.push(...days.splice(days.indexOf(exclude),1));
@@ -95,11 +97,19 @@ export function activityInterest(key:unknown, next:string|null, refs:string[], i
 }
 
 type Activity = {plan:{title:string;question:string};feedback?:{note:string;kind:string};priorFeedback?:{note:string};sourceIds:string[]};
-export function activityDiary(action:string, job:Activity, evidence:Evidence[]):DiaryLine[] {
+type DailyReview = {seq:number;action:'continue'|'adjust'|'hold';reason:string;question:string|null;evidence:Evidence[]};
+export function activityDiary(action:string, job:Activity, evidence:Evidence[], reviews:DailyReview[]=[]):DiaryLine[] {
+  if(action.startsWith('review:')){
+    const review=reviews.find(r=>'review:'+r.seq===action);
+    if(!review)return [];
+    const label={continue:'继续',adjust:'换个做法',hold:'先放一放'}[review.action];
+    return [{section:'reflection',origin:'隔天回顾',text:label+' · '+job.plan.title+'。'+review.reason+
+      (review.question?' 下一步：'+review.question:''),evidence:review.evidence}];
+  }
   const title=job.plan.title;
   if(action==='proposed')return [{section:'next',text:job.plan.question,origin:'本地行动计划',
     evidence:job.priorFeedback?.note?[{speaker:'上一次收到的反馈',text:job.priorFeedback.note},...evidence]:evidence}];
-  if(action==='completed')return [{section:'happened',text:'整理好了《'+title+'》的本地探索卡。',origin:'完成回执',
+  if(action==='completed')return [{section:'happened',text:'整理好了《'+title+'》的本地探索卡，记录的问题是：“'+job.plan.question+'”',origin:'完成回执',
     evidence:[{speaker:'当时想弄清楚',text:job.plan.question},...evidence]}];
   if(action==='feedback'&&job.feedback)return [{section:'reflection',text:job.feedback.note,origin:'你的反馈',evidence:[{speaker:'你',text:job.feedback.note}]}];
   if(['failed','interrupted','restart_interrupted','cancelled'].includes(action))
