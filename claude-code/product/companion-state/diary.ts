@@ -4,7 +4,8 @@ type Section = 'happened' | 'reflection' | 'next';
 type Evidence = {speaker:string; text:string};
 export type DiaryLine = {section:Section; text:string; origin:string; evidence:Evidence[]};
 export type DiaryRef = {kind:'turn'|'activity'|'intent'|'video'|'reading'|'reading-feedback'; id:string; at:number; action:string};
-type Request = {channel:string; day?:string; random?:boolean; exclude?:string; offset?:number; neighbor?:'earlier'|'later'; anchor?:string};
+type DiaryFilter = {query:string; section?:Section};
+type Request = {filter?:DiaryFilter; channel:string; day?:string; random?:boolean; exclude?:string; offset?:number; neighbor?:'earlier'|'later'; anchor?:string};
 const DAY=86_400_000, OFFSET=8*3_600_000;
 const dateKey=(time:number)=>new Date(time+OFFSET).toISOString().slice(0,10);
 
@@ -13,6 +14,30 @@ function midnight(day:string):number {
   const start=Date.parse(day+'T00:00:00+08:00');
   if (!Number.isFinite(start)||dateKey(start)!==day) throw Error('diary_invalid');
   return start;
+}
+
+function checkedFilter(filter:DiaryFilter):DiaryFilter {
+  if (!filter || typeof filter.query!=='string' || !filter.query.trim() || filter.query.length>100 ||
+      (filter.section!==undefined && !['happened','reflection','next'].includes(filter.section))) throw Error('diary_invalid');
+  return {query:filter.query.trim().normalize('NFKC').toLowerCase(),section:filter.section};
+}
+function lineMatches(line:DiaryLine, filter:DiaryFilter) {
+  if (filter.section && line.section!==filter.section) return false;
+  return [line.text,line.origin,...line.evidence.map(e=>e.text)].some(t=>t.normalize('NFKC').toLowerCase().includes(filter.query));
+}
+
+// Search an explicitly chosen calendar week and reuse the same source checks as an open diary.
+export async function findDiaryWeek(db:Database.Database, channel:string, ending:string, filter:DiaryFilter,
+  resolve:(ref:DiaryRef)=>Promise<DiaryLine[]>, includeVideos=false) {
+  const end=midnight(ending),first=midnight('0001-01-01'),days=[];
+  if(end<first)throw Error('diary_invalid');
+  const checked=checkedFilter(filter);
+  for(let i=0;i<7&&end-i*DAY>=first;i++){
+    const day=dateKey(end-i*DAY);
+    const page=await readDiary(db,{channel,day,filter:checked},resolve,includeVideos);
+    if(page.total)days.push({day,count:page.total,excerpt:page.entries[0].text.slice(0,200)});
+  }
+  return {days,total:days.reduce((n,d)=>n+d.count,0),start:dateKey(Math.max(first,end-6*DAY)),end:ending,previousEnd:end-7*DAY>=first?dateKey(end-7*DAY):null};
 }
 
 // Diary pages are views of the durable receipts. Reopening one never creates a new memory.
@@ -25,6 +50,8 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
    midnight(anchor);
  }else if(anchor!==undefined)throw Error('diary_invalid');
  if (day!==undefined) midnight(day);
+  if(request.filter!==undefined && day===undefined)throw Error('diary_invalid');
+  const filter=request.filter===undefined?null:checkedFilter(request.filter);
   if (exclude!==undefined) midnight(exclude);
   const records=`
    SELECT 'turn' AS kind,id,json_extract(data,'$.createdAt') AS at,'' AS action,rowid AS seq FROM companion_evaluations
@@ -39,8 +66,9 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
    UNION ALL SELECT 'reading',j.id,CAST(round((julianday(json_extract(p.value,'$.retrievedAt'))-2440587.5)*86400000) AS INTEGER),CAST(p.key AS TEXT),j.rowid
     FROM exploration_jobs j,json_each(j.data,'$.pages') p WHERE json_extract(j.data,'$.channel')=@channel AND json_extract(j.data,'$.status')='ready'
     AND json_extract(p.value,'$.sourceId') IS NOT NULL AND julianday(json_extract(p.value,'$.retrievedAt')) IS NOT NULL
-   UNION ALL SELECT 'reading-feedback',j.id,json_extract(j.data,'$.feedback.at'),'feedback',j.rowid FROM exploration_jobs j
-    WHERE json_extract(j.data,'$.channel')=@channel AND json_extract(j.data,'$.status')='ready' AND json_extract(j.data,'$.feedback.at') IS NOT NULL
+   UNION ALL SELECT 'reading-feedback',j.id,json_extract(f.value,'$.at'),'feedback:'||f.key,CAST(f.key AS INTEGER)
+    FROM exploration_jobs j,json_each(COALESCE(json_extract(j.data,'$.feedbackHistory'),json_array(json_extract(j.data,'$.feedback')))) f
+    WHERE json_extract(j.data,'$.channel')=@channel AND json_extract(j.data,'$.status')='ready' AND json_extract(f.value,'$.at') IS NOT NULL
     AND EXISTS (SELECT 1 FROM json_each(j.data,'$.pages') p WHERE json_extract(p.value,'$.sourceId') IS NOT NULL)`:'');
   const dateSQL="date(at / 1000, 'unixepoch', '+8 hours')";
   const adjacent=neighbor?db.prepare<{channel:string;anchor:string},{day:string}>('SELECT DISTINCT '+dateSQL+' AS day FROM ('+records+') WHERE '+dateSQL+(neighbor==='earlier'?' < @anchor ORDER BY day DESC':' > @anchor ORDER BY day')).all({channel,anchor:anchor!}).map(r=>r.day):null;
@@ -55,6 +83,7 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
       const lines=await resolve(ref);
       if(lines.length && ref.kind==='activity' && ref.action!=='proposed')plans.delete(ref.id);
       for(const line of lines){
+        if(filter && !lineMatches(line,filter))continue;
         entries.push({...line,at:ref.at});
         if(line.section==='next'){plans.delete(ref.id);plans.set(ref.id,line);}
       }

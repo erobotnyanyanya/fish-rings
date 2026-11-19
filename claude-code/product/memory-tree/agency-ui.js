@@ -25,18 +25,33 @@ function render(){
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
  renderContinuity();renderInterests();renderEvaluations();renderActivities();
 }
-let diaryOffset=null,diaryDay=null;
-function clearDiary(){diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
+let diaryOffset=null,diaryDay=null,diaryFilter=null,priorWeek=null,diarySearchRun=0;
+function resetDiarySearch(){diarySearchRun++;priorWeek=null;$('diaryMatches').replaceChildren();$('diarySearchBack').hidden=true;}
+async function findDiary(ending,more=false){
+ const run=++diarySearchRun,query=$('diaryQuery').value.trim(),section=$('diaryKind').value;
+ if(!query||!ending){resetDiarySearch();$('status').textContent='先填几个记得的字，再选日期。';return;}
+ const filter={query,...(section?{section}:{})};
+ const result=await api('agency/find-diary',{ending,filter});
+ if(run!==diarySearchRun)return;
+ const view=$('diaryMatches');if(!more)view.replaceChildren();
+ view.append(el('p',result.start+' 至 '+result.end+' · 找到 '+result.total+' 条'));
+ for(const m of result.days)view.append(action(m.day+' · '+m.count+' 条 · '+m.excerpt,()=>openDiary({day:m.day,filter})));
+ priorWeek=result.previousEnd;$('diarySearchBack').hidden=!priorWeek;
+}
+$('diarySearch').onclick=()=>act(()=>findDiary($('diarySearchEnd').value));
+$('diarySearchBack').onclick=()=>act(()=>findDiary(priorWeek,true));
+for(const id of ['diaryQuery','diaryKind','diarySearchEnd'])$(id).oninput=resetDiarySearch;
+function clearDiary(){resetDiarySearch();diaryFilter=null;$('diaryQuery').value='';$('diaryKind').value='';$('diarySearchEnd').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
 async function openDiary(options={}){
  const scope=[workspace,channel],page=await api('agency/diary',options);
  if(scope[0]!==workspace||scope[1]!==channel)return;
  if(options.neighbor&&!page.day){$('status').textContent=options.neighbor==='earlier'?'已经到最早一篇。':'已经到最近一篇。';return;}
- const view=$('diaryPage');diaryDay=page.day;diaryOffset=page.nextOffset;$('diaryMore').hidden=diaryOffset===null;
+ const view=$('diaryPage');diaryFilter=options.filter??null;diaryDay=page.day;diaryOffset=page.nextOffset;$('diaryMore').hidden=diaryOffset===null;
  if(!options.offset){
   view.replaceChildren();
   if(page.day)$('diaryDate').value=page.day;
   if(!page.total){view.append(el('p',page.day?'这一天还没有可读的日记。':'这段对话还没有可读的日记。'));return;}
-  view.append(el('h3',page.day+' · 一日回顾'));
+  view.append(el('h3',page.day+(diaryFilter?' · 含“'+diaryFilter.query+'”的条目':' · 一日回顾')));
   for(const paragraph of page.summary?.text.split('\n')??[])if(paragraph)view.append(el('p',paragraph));
  }
  const names={happened:'今天的经历',reflection:'回头看',next:'下次想做'};
@@ -49,7 +64,7 @@ $('diaryOpen').onclick=()=>act(()=>openDiary($('diaryDate').value?{day:$('diaryD
 $('diaryLatest').onclick=()=>act(()=>openDiary());
 for(const [id,neighbor] of [['diaryEarlier','earlier'],['diaryLater','later']])$(id).onclick=()=>act(()=>openDiary({neighbor,anchor:diaryDay||$('diaryDate').value||new Date(Date.now()+8*3600000).toISOString().slice(0,10)}));
 $('diaryRandom').onclick=()=>act(()=>openDiary({random:true,...(diaryDay?{exclude:diaryDay}:{})}));
-$('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset}));
+$('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset,...(diaryFilter?{filter:diaryFilter}:{})}));
 async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
  $('localActivities').checked=p.localActivities===true;
  $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;

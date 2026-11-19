@@ -6,7 +6,7 @@ import {recorderSearch,recorderWatch} from './video-visit.mjs';
 import {videoCues} from '../../../dist/plugin/claude-code/product/memory-tree/video-cues.js';
 import {selectHighlights} from '../../../dist/plugin/claude-code/product/memory-tree/video-highlights.js';
 import {recorderFilmId,recorderSamples} from './recorder-film.mjs';
-import {readDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
+import {readDiary,findDiaryWeek} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 
 function setup(t,overrides={}){
  const db=new Database(':memory:');db.exec('CREATE TABLE companion_evaluations(id,data); CREATE TABLE agency_intents(id,data); CREATE TABLE companion_activities(id,data); CREATE TABLE companion_activity_log(job_id,data,seq); CREATE TABLE companion_activity_reviews(seq,job,at)');
@@ -29,11 +29,33 @@ test('留存的网页按阅读日入日记，隔日反馈另记；前后翻阅�
  await ex.keep({id:j.id,index:0,confirm:true});
  const day=(await diary()).day;assert.equal(day,'2020-04-02');
  await ex.feedback({id:j.id,useful:false,note:'以后少看介绍，多看实拍。'});
+ // A prior installation stored only its last feedback; keep that dated entry on the first new response.
+ db.prepare("UPDATE exploration_jobs SET data=json_set(json_remove(data,'$.feedbackHistory'),'$.feedback.at',?) WHERE id=?")
+   .run(Date.parse('2023-04-08T20:00:00Z'),j.id);
  const original=await diary({day});assert.equal(original.total,1);assert.equal(original.entries[0].web.quote,'窗边有三枝新芽。');
+ const resolve=r=>ex.diaryReading('owner',r.id,r.action);
+ const week=(filter,channel='owner')=>findDiaryWeek(db,channel,'2020-04-04',filter,r=>ex.diaryReading(channel,r.id,r.action),true);
+ assert.deepEqual((await week({query:'窗边',section:'happened'})).days.map(m=>m.day),[day]);
+ assert.equal((await week({query:'窗边',section:'reflection'})).total,0);
+ assert.equal((await week({query:'窗边'},'another-person')).total,0);
+ assert.equal((await diary({day,filter:{query:'窗边',section:'happened'}})).entries[0].web.url,url);
+ assert.equal((await week({query:'未曾出现'})).previousEnd,'2020-03-28');
+ await assert.rejects(week({query:'   '}));
  const later=await diary({anchor:day,neighbor:'later'});assert.equal(later.entries[0].origin,'你的阅读反馈');
  assert.equal((await diary({anchor:later.day,neighbor:'earlier'})).day,day);
+ const change={id:j.id,useful:true,note:'再读之后，例子帮到了我。',operationId:'feedback-reconsidered'};
+ const update=await ex.feedback(change);
+ assert.deepEqual(await ex.feedback(change),update);
+ await assert.rejects(ex.feedback({...change,note:'同一回执换内容'}),/explore_conflict/);
+ assert.equal(later.day,'2023-04-09');
+ assert.deepEqual((await diary({day:later.day})).entries.map(line=>line.text),['以后少看介绍，多看实拍。']);
+ const changed=await diary({anchor:later.day,neighbor:'later'});
+ assert.deepEqual(changed.entries.map(line=>line.text),[change.note]);
+ const after=await findDiaryWeek(db,'owner',changed.day,{query:'再读之后',section:'reflection'},resolve,true);
+ assert.equal(after.days.length,1);
+ assert.equal((await diary({day:changed.day,filter:{query:'再读之后'}})).entries.length,1);
  assert.equal((await diary({},'other')).total,0);
- control.hidden=true;assert.equal((await diary()).total,0);
+ control.hidden=true;assert.equal((await diary()).total,0);assert.equal((await week({query:'窗边'})).total,0);
 });
 test('automatic interests search both directories, prefer unseen video, produce one sourced diary receipt per completed visit',async t=>{
  const {ex,control,queue,diary}=setup(t,{videoSearch:()=>{throw Error('unexpected network');}});

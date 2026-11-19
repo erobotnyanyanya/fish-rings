@@ -1,4 +1,4 @@
-import {readDiary,turnDiary,activityDiary,diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
+import {readDiary,findDiaryWeek,turnDiary,activityDiary,diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {appliedMeaning} from '../../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {pageShell} from './page-shell.mjs';
 import {createCompanionWork} from './companion-work.mjs';
@@ -324,6 +324,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
    case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
+   case '/api/agency/find-diary':
    case '/api/agency/diary':{
     const channel=b.channel??'local',workspace=b.workspace??'own';
     const a=await agencyFor({workspace}),flow=await postTurnFor({workspace}),t=await selectedTree({workspace});
@@ -338,7 +339,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      }
      return diaryEvidence(entries);
     }
-    const result=await readDiary(storage,{channel,day:b.day,random:b.random,exclude:b.exclude,offset:b.offset,neighbor:b.neighbor,anchor:b.anchor},async ref=>{
+    const lineFor=async ref=>{
      if(!allowed())return [];
      if(ref.kind==='reading'||ref.kind==='reading-feedback')return exploration.diaryReading(channel,ref.id,ref.action);
      if(ref.kind==='video')return exploration.diaryVisit(channel,ref.id);
@@ -352,7 +353,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      if(!inspected.item)return [];
      const basis=await evidence(inspected.item.sourceIds);if(!basis)return [];
      return [{section:'next',origin:inspected.item.origin==='owner'?'你记下的安排':inspected.item.origin==='rehearsal'?'演练中的提议':'伙伴当时的打算',text:inspected.item.title+'。'+inspected.item.note,evidence:basis}];
-    },workspace==='own');
+    };
+    const result=route==='/api/agency/find-diary'
+     ?await findDiaryWeek(storage,channel,b.ending,b.filter,lineFor,workspace==='own')
+     :await readDiary(storage,{channel,day:b.day,random:b.random,exclude:b.exclude,offset:b.offset,neighbor:b.neighbor,anchor:b.anchor,filter:b.filter},lineFor,workspace==='own');
     if(head!==await t.head()||binding.hash!==(await a.binding(channel)).hash||(!allowed()&&result.total))throw Error('agency_stale');
     return result;
    }

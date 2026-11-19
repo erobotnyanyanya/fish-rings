@@ -101,7 +101,10 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    const job=get(id);
    if(job.channel!==channel||job.visit||job.status!=='ready')return [];
    try{await guard(job);}catch{return [];}
-   const feedback=index==='feedback',pages=feedback?job.pages:[job.pages[Number(index)]];
+   const history=job.feedbackHistory??(job.feedback?[job.feedback]:[]);
+   const feedback=index==='feedback'?job.feedback:
+     /^feedback:\d+$/.test(index)?history[Number(index.slice(9))]:null;
+   const pages=feedback?job.pages:[job.pages[Number(index)]];
    const visible=[];
    for(const p of pages){
     if(!p?.sourceId||p.synthetic||p.medium==='video-catalog')continue;
@@ -112,8 +115,8 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    }
    if(!visible.length)return [];
    if(feedback){
-    if(!job.feedback||visible.length!==job.pages.length)return [];
-    return [{section:'reflection',origin:'你的阅读反馈',text:job.feedback.note||(job.feedback.useful?'这次阅读有帮助。':'这次阅读没帮上忙。'),
+    if(visible.length!==job.pages.length)return [];
+    return [{section:'reflection',origin:'你的阅读反馈',text:feedback.note||(feedback.useful?'这次阅读有帮助。':'这次阅读没帮上忙。'),
       evidence:[{speaker:'对应的阅读',text:visible.map(c=>c.title).join('、')}],web:visible[0]}];
    }
    const c=visible[0];
@@ -167,7 +170,22 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   async inspect(id){const j=get(id);await guard(j);return j;},
   async retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)throw Error('explore_retry');await guard(j);j.status='queued';save(j);return j;},
   async keep({id,index,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const j=get(id);await guard(j);if(j.status!=='ready'||!Number.isInteger(index)||!j.pages[index])throw Error('explore_invalid');const p=j.pages[index];if(p.synthetic)throw Error('catalog_synthetic');if(!p.sourceId){const o=await tree.appendOriginal(JSON.stringify({format:'public-web-observation-v1',url:p.url,title:p.title,text:p.text,truncated:p.truncated,retrievedAt:p.retrievedAt,...(p.scope==='public-timed-captions'?{medium:'captions'}:p.medium?{medium:p.medium}:{}),claim:p.medium==='video-catalog'?'导入目录的标题与简介；未访问视频或核实内容':'网页当时这样写；未证实内容真实'}),'explore:'+id+':'+index,true);p.sourceId=o.eventId;save(j);}return {sourceId:p.sourceId,published:false};},
-  async feedback({id,useful,note=''}){const j=get(id);await guard(j);if(j.status!=='ready'||typeof useful!=='boolean'||typeof note!=='string'||note.length>500)throw Error('explore_invalid');j.feedback={useful,note,at:Date.now()};save(j);return j.feedback;},
+  async feedback({id,useful,note='',operationId}){
+   if(typeof useful!=='boolean'||typeof note!=='string'||note.length>500||
+     (operationId!==undefined&&(typeof operationId!=='string'||!operationId||operationId.length>100)))throw Error('explore_invalid');
+   await guard(get(id));
+   const j=get(id);
+   if(j.status!=='ready')throw Error('explore_invalid');
+   const history=j.feedbackHistory??(j.feedback?[j.feedback]:[]);
+   const repeated=operationId&&history.find(f=>f.operationId===operationId);
+   if(repeated){
+    if(repeated.useful!==useful||repeated.note!==note)throw Error('explore_conflict');
+    return repeated;
+   }
+   if(!operationId&&j.feedback?.useful===useful&&j.feedback.note===note)return j.feedback;
+   j.feedback={useful,note,at:Date.now(),...(operationId?{operationId}:{})};
+   j.feedbackHistory=[...history,j.feedback];save(j);return j.feedback;
+  },
   cancel(id){const j=get(id);if(j.status==='running')throw Error('learning_busy');j.status='cancelled';save(j);return {id,status:j.status};},
   async close(){closed=true;controller?.abort();await running;}
  };
