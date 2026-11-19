@@ -8,7 +8,7 @@ export function embeddedPage(app,route){
  html=html.replace(/<link\b[^>]*href="\/([^"]+)"[^>]*>/g,(_,asset)=>'<style nonce="'+nonce+'">'+app.asset(asset).replace(/<\/style/gi,'<\\/style')+'</style>');
  html=html.replace(/<script\b[^>]*src="\/([^"]+)"[^>]*><\/script>/g,(_,asset)=>'<script nonce="'+nonce+'">'+safe(app.asset(asset))+'</script>');
  const boot='('+panelBootstrap.toString()+')('+JSON.stringify(nonce)+','+JSON.stringify(fragment)+');';
- const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-'+nonce+'\'; style-src \'nonce-'+nonce+'\'; connect-src \'none\'; img-src data:; base-uri \'none\'; form-action \'none\'">';
+ const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'nonce-'+nonce+'\'; style-src \'nonce-'+nonce+'\'; connect-src \'none\'; img-src data:; media-src blob:; base-uri \'none\'; form-action \'none\'">';
  html=html.replace('<head>','<head>'+csp+'<script nonce="'+nonce+'">'+safe(boot)+'</script>');
  return html.replace(/<body\b([^>]*)>/,'<body$1 data-fish-hosted="true">').replace('DSH 记忆插件 · 本地预览','DSH 内的记忆插件');
 }

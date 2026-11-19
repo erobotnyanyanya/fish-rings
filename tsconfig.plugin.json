@@ -23,6 +23,9 @@
     "claude-code/product/memory-tree/memory-lenses.ts",
     "claude-code/product/memory-tree/captions.ts",
     "claude-code/product/memory-tree/page-metadata.ts",
-    "integrations/dsh/owner-plan-history.ts"
+    "integrations/dsh/owner-plan-history.ts",
+    "integrations/dsh/onebot-identity.ts",
+    "claude-code/product/memory-tree/frame-observation.ts",
+    "claude-code/product/memory-tree/video-catalog.ts"
   ]
 }

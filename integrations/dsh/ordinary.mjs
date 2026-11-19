@@ -125,7 +125,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     previous.workspace===frame.workspace&&precedingHuman.get(frame)?.id===previous.messageId&&precedingHuman.get(frame)?.textHash===previous.textHash;
    if(privateTurn)previousPrivateTurn.set(session,{turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
    else previousPrivateTurn.delete(session);
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -144,7 +144,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    }
    const binding=get(agent.id);if(!binding)return next();
    const previous=frames.get(agent.id),continuing=previous?.turn===turn;
-   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,enabled:!!binding.enabled,turn,step,userIds:[],memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal};
+   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,...(channel?.speaker?{speaker:channel.speaker}:{}),enabled:!!binding.enabled,turn,step,userIds:[],memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal};
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.

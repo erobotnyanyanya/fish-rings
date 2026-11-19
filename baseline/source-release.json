@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-54-2026-11-20",
-  "previousCommit": "bfdd50e327b9537f4ec79d157df0b345127986c7",
+  "exportId": "FISH-RINGS-P0-55-2026-11-20",
+  "previousCommit": "4ebda7015eff565725a32a2c6e04912bc4efb4a2",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "beb5c8d5bb789f28d42e58b09d7b9d63a56926b7d22fc867e7ff910657c453ea",
+  "previousManifestSha256": "d5f49fb633f34be27e4e817127e7a52717980647e29fb804349e0b8f81258a91",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "4c2306f235ac4ec797facbd57a49552fa8335746024c3629158f7995f30ed991"
+      "sha256": "612924dd94527271eb957fda4cc43222ea3411087164656dc2fbe69f0ca080a5"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -276,6 +276,10 @@
       "sha256": "beb5c8d5bb789f28d42e58b09d7b9d63a56926b7d22fc867e7ff910657c453ea"
     },
     {
+      "path": "baseline/source-release-P0-54.json",
+      "sha256": "d5f49fb633f34be27e4e817127e7a52717980647e29fb804349e0b8f81258a91"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -337,7 +341,7 @@
     },
     {
       "path": "claude-code/product/companion-state/post-turn.mjs",
-      "sha256": "55ee3db7c5b08544b533e8a667378e72cd9021698975f62afaeba984c3547a59"
+      "sha256": "e4f8175fda8146d71b2f39722e329ebf6c657bd901f8f40f30668668c191f4de"
     },
     {
       "path": "claude-code/product/companion-state/topic-feedback.ts",
@@ -489,7 +493,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/exploration.mjs",
-      "sha256": "34332ca45415846b21184761a2b7d49d5ea77429981c06643db678404ad502cb"
+      "sha256": "2b5452de2bb4e673f9615eb04b7f1d4e92668d3781515c9c0d7d73b4b8360061"
     },
     {
       "path": "claude-code/product/memory-tree/fact-window.mjs",
@@ -498,6 +502,10 @@
     {
       "path": "claude-code/product/memory-tree/foundations.test.mjs",
       "sha256": "b677dcbff6c065e6914a129f3976e6725b0078262c607f19e1a32e3006381c66"
+    },
+    {
+      "path": "claude-code/product/memory-tree/frame-observation.ts",
+      "sha256": "ee08daa2498efc24afee50ec2b4fd6d2b218a627b51faf38478a10572ae6bf2b"
     },
     {
       "path": "claude-code/product/memory-tree/growth-removal.test.mjs",
@@ -553,11 +561,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "53768d911718efa30d5dc0530a93d3ea849ec94435c7a6ab31a1540ae3577185"
+      "sha256": "6702d713f3c5d07338751353f4bd75a3c8f8a1c04370583a688949bbbf0ca824"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "9c41eef238332cc5fb85b7ad57cd2d4eef90f24a65ff4495cc239fcc4241348c"
+      "sha256": "bbab2bb1900d24eb9597f13b0ea8ec2b6d639469bce56a1c29466dae503105cb"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -574,6 +582,10 @@
     {
       "path": "claude-code/product/memory-tree/maintenance.test.mjs",
       "sha256": "b753fd96dfd7de336084c8f14d6b22975996dd6a2c0577e42c9f588e417deec0"
+    },
+    {
+      "path": "claude-code/product/memory-tree/media-foundations.test.mjs",
+      "sha256": "14307dc93b0164465fdb949b4b8736ae7082dbac0706aa85afa8cf925cf4e3e2"
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.js",
@@ -617,7 +629,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/observed-original.mjs",
-      "sha256": "f4de0f97a971473b471928902fac61a8f8825c05868ba8cba0fa1c90d018450d"
+      "sha256": "b88c1582f4571184b376f8723b937359ed21769e0b35b587dabcc4e283ea979e"
     },
     {
       "path": "claude-code/product/memory-tree/offline-example.mjs",
@@ -626,6 +638,14 @@
     {
       "path": "claude-code/product/memory-tree/offline-gate.test.mjs",
       "sha256": "dbace91903fffb97d6db90f5a14dd7053ed909cdd27ed209661ee13ffe55852d"
+    },
+    {
+      "path": "claude-code/product/memory-tree/offline-speech.mjs",
+      "sha256": "861c9b0e8882f4dab495966f36cdad45058fed09a07d88b0d805dea8d2627c4b"
+    },
+    {
+      "path": "claude-code/product/memory-tree/offline-speech.ps1",
+      "sha256": "4eec32000da7de0f568ddb55be08820c631ecccc3bfb2086bf3a6726fe2235ab"
     },
     {
       "path": "claude-code/product/memory-tree/offline-ui.js",
@@ -729,7 +749,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "32a890c70d356a03f99bb5a2062dc228d7f35f57db40ed2126de25fb40871bd7"
+      "sha256": "26d05365d828e914e341c2d9cc2757954d85dd0636896f5198fce51f1defff28"
+    },
+    {
+      "path": "claude-code/product/memory-tree/speech-ui.js",
+      "sha256": "9d2ebcfc17e8a3f96c6d34b33ea5c474d9314d82c40e30f8f1eeb6a8f59a728a"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -741,7 +765,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/talk.html",
-      "sha256": "1f44b01f125da1d7cd9759c751297e76e737fb3cc364843977dc959cc113db7e"
+      "sha256": "886d7055ca4dc3a8316a8d7aea76440025f1a420af520a7d752bb2836cf6792a"
+    },
+    {
+      "path": "claude-code/product/memory-tree/video-catalog.ts",
+      "sha256": "0e4f47fb6ab98ac40f0bab41e8957ee28648f41fe1d87531cdeedc603e1630e8"
+    },
+    {
+      "path": "claude-code/product/memory-tree/video-ui.js",
+      "sha256": "34c1025ff227bfb61aa478857c4d0d4cf49898e992aed65bdecd9fce4007e098"
     },
     {
       "path": "claude-code/product/memory-tree/visual-dsh.test.mjs",
@@ -765,7 +797,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/web-observation.ts",
-      "sha256": "244445a0ee46dfab598d3919fee0ebf7e54e5ad509207303e041a05df3fbf61f"
+      "sha256": "b76c13c53b59f0fb725a24a5a5bfcbcc8278c9e3a30aec8f77061df45637072c"
     },
     {
       "path": "claude-code/product/memory-tree/word-choice.ts",
@@ -1165,7 +1197,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "de04adc5fd2b5ab2bd03aec4b71dbda8fb333750780136f723749ec051c6acf7"
+      "sha256": "9c0b29debb4bd119e5ede4e33a9243d1d5ddf44adc29d2dbf63d8984a7d5b1b5"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1393,7 +1425,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "69400dfd39a20dd4350502c7cc67d928667e3563d4808b11d297d831e80b38b5"
+      "sha256": "937ff4892fccdf6e90850d241258442d97da1ad26130bf0c1a4493dfc045c6a4"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1449,11 +1481,11 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "a3ee02615b55fedb7e5dc5cc200e45d70cba1fa92e05fa1ed1b09e9cfd19ea40"
+      "sha256": "bad6eb9cbab3f5b040fb445c98ed0347bba175a3ed3466944c4827dc71126f4b"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
-      "sha256": "0fee259412d1614dcb8cac9d04763542096d44ee1f4880d4b1e68050e16e0643"
+      "sha256": "c79fba67795ae8a9dc5185ee77098177a3ee07077493fe9d08c35ad4b6f06f0d"
     },
     {
       "path": "integrations/dsh/.npmrc",
@@ -1480,12 +1512,16 @@
       "sha256": "2dae75cfcf110438210d9e0ce27133a4c442fa2c926194c95b2e2bc97e9e1f15"
     },
     {
+      "path": "integrations/dsh/onebot-identity.ts",
+      "sha256": "4b69a1f1353202ca0512f13dbfe88e98b446629f10b2a450f2de4b0018486da1"
+    },
+    {
       "path": "integrations/dsh/onebot-lab.mjs",
-      "sha256": "430f3cc170c668b750882279641827bc8148e061b4b2cb277761c6359f4de6b1"
+      "sha256": "cc09b6c1a7dba8c4790ce815163c5e42e9eb8c5a64cf53ae75010ebbd7d2e43e"
     },
     {
       "path": "integrations/dsh/onebot-scenarios.mjs",
-      "sha256": "f26a24ca26da6df25326a5f2e90f8bb5fa912b84a634332a6878ddfb3ce8c5b9"
+      "sha256": "bd4c0f1419f60a3d6dcdd80ba6e04c28c096bcd61af0112ee2059471f0bcc14f"
     },
     {
       "path": "integrations/dsh/onebot.test.mjs",
@@ -1493,11 +1529,11 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "7f889a352b3725ecfc6074550a46b369fd5ace2fb1b98913053d4d39ea6bdb07"
+      "sha256": "52ecfb4b24ce2fba4a861ec36d3780f439b6548c49f72743f2733004847ad7c7"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "4eb8af063314735db0e2211cf31b147ce720bfc5e6092e3ebb839fe4262c7569"
+      "sha256": "08169438c992fc0c26a7717b5b6afdb631c49eb8dddba8e0e804cd1b2a2626b8"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
@@ -1581,7 +1617,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "ef1be78a06628ea24b21923b6e96bdbc1ceabab4c6a61e39bf016f2e0d442274"
+      "sha256": "76a65fa5a7c4d985e8e7ef4276cf286d7882ad4a2caca49ea2d3c7e1f8dfdf57"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1589,7 +1625,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "b607df0fe40c4a1746cc0be47c2df490a75507713af30fe5f04cb8deef5a9c05"
+      "sha256": "0b60a0d94cfb3190d3740e85aab301b97a526466cdad8dca425d99a2ede744dd"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1693,7 +1729,7 @@
     },
     {
       "path": "tsconfig.plugin.json",
-      "sha256": "4162f5450e0758b6e2532921962a74a51d693d883c3957edbc4ef5f7b3bba335"
+      "sha256": "481b16bcccbcb9cea7c062bac1ef37a25f18f707a3e7e721b0bd778fb971ca92"
     },
     {
       "path": "打开鱼的年轮.cmd",
@@ -1703,21 +1739,16 @@
   "verification": {
     "core": 136,
     "runner": 22,
-    "product": 217,
+    "product": 220,
     "dsh": 45,
-    "packageVersion": "0.43.0",
-    "packageFiles": 117,
-    "packageSha256": "df564ea3d5dd28101b17cb9db2738ce870d0959fb21a3c9b9624aadb3fc86441",
-    "recallSample": {
-      "expected": 6,
-      "recalled": 6,
-      "returned": 9,
-      "verified": 6,
-      "unanswerable": 1,
-      "abstained": 1
-    },
-    "browser": "ENGCORE 隔离 DSH，目录、双端原话、假设、切库清空与本地朗读接口。",
+    "packageVersion": "0.44.0",
+    "packageFiles": 124,
+    "packageSha256": "1840a83b057733d4f9c15f353850392faca14b8f28ed44245f1278a9cafb1645",
+    "browser": "ENGCORE 隔离 DSH，合成视频采样及位移、两平台目录、本机听写改字后进入本地演练聊天。",
+    "oneBot": "同名异人、改名、群私身份差异、冲突重投",
+    "speech": "Windows 本机离线识别合成 WAV",
     "speechHardware": "not_run",
+    "livePlatformSearch": "not_run",
     "provider": "not_run",
     "qq": "not_run"
   },

@@ -10,7 +10,7 @@ export async function observedOriginal(tree,binding,channel,evaluationId,job){
  if(source.corrected)return null;
  let turn;try{turn=JSON.parse(source.text);}catch{return null;}
  if(turn?.format!=='dsh-observed-turn-v1'||turn.channel!==channel||turn.turnKey!==job.turnKey||
-  !Array.isArray(turn.dialogue)||turn.assistantKind!==job.input?.assistantKind||
+  turn.participant!==job.input?.participant||!Array.isArray(turn.dialogue)||turn.assistantKind!==job.input?.assistantKind||
   JSON.stringify(turn.dialogue)!==JSON.stringify(job.input.dialogue))return null;
  return {source,turn};
 }

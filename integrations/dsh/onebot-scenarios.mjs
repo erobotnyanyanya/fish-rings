@@ -20,7 +20,7 @@ export async function runOneBotAcceptance(ctx,root){
     const chunk=p.documents[0].chunks[0],v=await app.invoke('/api/init/preview',{planId:p.id,selections:[{chunkId:chunk.id,title:'海边摄影计划',text:chunk.text,topic:'计划/摄影'}]});await app.invoke('/api/init/publish',{planId:p.id,previewHash:v.preview.hash,confirmed:true});
    }
   }
-  const start=()=>startOneBotLab(ctx,{dataHome:join(root,'bridge'),channels,log:(level,message)=>logs.push({level,message})});lab=await start();
+  const start=()=>startOneBotLab(ctx,{dataHome:join(root,'bridge'),channels,ownerUserIds:[7101],log:(level,message)=>logs.push({level,message})});lab=await start();
   for(const [i,key]of keys.entries()){
    await lab.event(event(key,100));assert.deepEqual(lab.failures,[],JSON.stringify(logs.slice(-8)));
    const r=lab.ordinary.inspect({id:lab.decisions.at(-1).receiptId});receipts.push(r);assert.equal(r.status,'recorded');assert.equal(r.checks.memoryBlocks,1);assert.equal(r.checks.currentDialogueOnce,true);assert.equal(r.parts.filter(x=>x.category==='identity').length,1);
@@ -37,7 +37,23 @@ export async function runOneBotAcceptance(ctx,root){
   const first={actions:lab.actions,decisions:lab.decisions,ledger:lab.ledger(),failures:lab.failures};assert.deepEqual(first.failures,[]);
   await lab.close();lab=await start();await lab.event(event(keys[1],102));assert.equal(lab.decisions.at(-1).status,'duplicate');assert.equal(sends().length,0,'restart must not resend unknown delivery');assert.equal(lab.ledger().outbox.filter(r=>r.status==='unknown').length,1);
   await lab.event(event(keys[2],103));assert.deepEqual(lab.failures,[]);assert.equal(sends().length,1,'new legal message still works after recovery');receipts.push(lab.ordinary.inspect({id:lab.decisions.at(-1).receiptId}));
-  const result={result:'passed',bridge:'dsh-onebot-qq@0.10.0',transport:'actual loopback WebSocket',host:'native DSH agent loop',personaAuthority:'DSH',memoryAuthority:'fish-rings',realModelCalls:0,realQQ:false,checks:['three audience namespaces','own memory positive / foreign negative','one persona and one memory block','stale memory removed','reconnect duplicate','unknown receipt no resend','restart duplicate','new message after recovery','unlisted audience denied','same ID changed payload denied'],receipts,first,second:{actions:lab.actions,decisions:lab.decisions,ledger:lab.ledger()},logs,limits:['text only','synthetic data','no live QQ delivery guarantee','uncertain deliveries require review; no automatic resend','no browser UI acceptance']};
+  const sendAs=async(room,msg,user,nick,extra={})=>{
+   const inbound=event(room,msg);inbound.user_id=user;inbound.sender={user_id:user,nickname:nick,role:'owner',...extra};
+   await lab.event(inbound);assert.deepEqual(lab.failures,[]);return lab.decisions.at(-1);
+  };
+  const who=async(...args)=>{const decision=await sendAs(...args);assert.equal(decision.status,'processed');const r=lab.ordinary.inspect({id:decision.receiptId});assert.ok(r.parts.some(p=>p.category==='memory'&&p.text.includes(r.speaker.participantId)));return r.speaker;};
+  const s1=await who(keys[1],110,8101,'主人'),s2=await who(keys[1],111,8102,'主人');
+  assert.notEqual(s1.speakerId,s2.speakerId);assert.equal(s2.relation,'group-member');
+  assert.deepEqual(s1,await who(keys[1],112,8101,'换名'));
+  const otherRoom=await who(keys[2],113,8101,'换名');assert.equal(otherRoom.speakerId,s1.speakerId);assert.notEqual(otherRoom.participantId,s1.participantId);
+  const owner=await who(keys[0],114,7101,'合成');assert.equal(owner.relation,'owner-private');
+  const ownerInGroup=await who(keys[1],115,7101,'合成');assert.equal(ownerInGroup.relation,'group-member');
+  const sentBefore=sends().length;
+  assert.equal((await sendAs(keys[1],116,8102,'主人',{user_id:7101})).status,'denied');
+  assert.equal((await sendAs(keys[1],111,8102,'主人')).status,'duplicate');
+  assert.equal((await sendAs(keys[1],111,8101,'主人')).status,'conflict');
+  assert.equal(sends().length,sentBefore);
+  const result={result:'passed',bridge:'dsh-onebot-qq@0.10.0',transport:'actual loopback WebSocket',host:'native DSH agent loop',personaAuthority:'DSH',memoryAuthority:'fish-rings',realModelCalls:0,realQQ:false,checks:['same name distinct speakers','renamed speaker stable','private owner and room member distinct','sender mismatch denied','three audience namespaces','own memory positive / foreign negative','one persona and one memory block','stale memory removed','reconnect duplicate','unknown receipt no resend','restart duplicate','new message after recovery','unlisted audience denied','same ID changed payload denied'],receipts,first,second:{actions:lab.actions,decisions:lab.decisions,ledger:lab.ledger()},logs,limits:['text only','synthetic data','no live QQ delivery guarantee','uncertain deliveries require review; no automatic resend','no browser UI acceptance']};
   writeFileSync(join(root,'ONEBOT-ACCEPTANCE.json'),JSON.stringify(result,null,2),{flag:'wx'});return result;
  }catch(e){writeFileSync(join(root,'ONEBOT-FAILURE.json'),JSON.stringify({error:e.message,stack:e.stack,logs,decisions:lab?.decisions,failures:lab?.failures,receipts},null,2),{flag:'wx'});throw e;}
  finally{await lab?.close();for(const app of channels.values())await app.close();}

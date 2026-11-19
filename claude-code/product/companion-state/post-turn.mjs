@@ -23,7 +23,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  async function execute(id,controller){let j=get(id);const signal=controller.signal;
   try{
    signal.throwIfAborted();await guard(j);
-   if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
+   if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,...(j.input.participant?{participant:j.input.participant}:{}),assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
    await guard(j);signal.throwIfAborted();
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
@@ -52,8 +52,9 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   const input=b.input;if(!input||!['recorder_ack','synthetic_reply'].includes(input.assistantKind)||!rehearsalModes.includes(input.rehearsal??'none')||!Array.isArray(input.dialogue)||input.dialogue.length<2||input.dialogue.length>12)throw Error('post_turn_invalid');
   let users=0,assistants=0;const dialogue=input.dialogue.map(m=>{if(!['user','assistant'].includes(m.role))throw Error('post_turn_invalid');return {ref:(m.role==='user'?'U'+users++:'A'+assistants++),role:m.role,text:str(m.text,8000)};});
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
+  if(input.participant!==undefined&&(typeof input.participant!=='string'||!/^qq:[1-9][0-9]{0,15}:(group|private):[1-9][0-9]{0,15}:user:[1-9][0-9]{0,15}$/.test(input.participant)))throw Error('post_turn_invalid');
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
-  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');

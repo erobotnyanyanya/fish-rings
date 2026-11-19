@@ -6,6 +6,7 @@ import {dirname,join} from 'node:path';
 import {mkdirSync,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import Database from 'better-sqlite3';
+import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
 import {attachOrdinary,RECORDER,MODEL} from './ordinary.mjs';
 const req=createRequire(import.meta.url),vendor=dirname(req.resolve('dsh-onebot-qq/package.json'));
 const load=file=>import(pathToFileURL(join(vendor,'lib',file+'.js')).href);
@@ -13,7 +14,7 @@ const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=10000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await pause(20);}throw Error('onebot_lab_timeout');}
 
-export async function startOneBotLab(ctx,{dataHome,channels,log=()=>{}}){
+export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],log=()=>{}}){
  if(JSON.parse(readFileSync(join(vendor,'package.json'))).version!=='0.10.0')throw Error('onebot_version_changed');
  if(!(channels instanceof Map)||!channels.size)throw Error('onebot_channels_required');
  for(const [key,app]of channels)if(!/^(private|group):[0-9]+$/.test(key)||!app.memoryMaterial||!app.validateMemory)throw Error('onebot_channel_invalid');
@@ -23,6 +24,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,log=()=>{}}){
  db.exec('CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,hash TEXT NOT NULL,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,status TEXT NOT NULL,data TEXT NOT NULL)');
  db.prepare("UPDATE inbox SET status='needs_review' WHERE status='processing'").run();
  db.prepare("UPDATE outbox SET status='unknown' WHERE status='sending'").run();
+ const owners=new Set(ownerUserIds),speakers=new Map();
  const token=randomBytes(24).toString('hex');
  const server=new ws.default.WebSocketServer({host:'127.0.0.1',port:0,verifyClient:info=>info.req.headers.authorization==='Bearer '+token});await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
  let peer,closed=false,dropReceipt=false,bridge,ordinary,off,denyProvider,tail=Promise.resolve();const actions=[],decisions=[],turns=new Map(),queries=new Map(),failures=[];
@@ -47,7 +49,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,log=()=>{}}){
  const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','recordOrdinaryTurn','waitOrdinaryEvaluation']){
   if([...channels.values()].every(app=>typeof app[method]==='function'))scoped[method]=(workspace,...args)=>appFor(workspace)[method]('own',...args);
  }
- ordinary=await attachOrdinary(ctx,scoped,{dataHome,channelBinding:session=>{const chat=bridge?.chatForSession(session);if(!chat)return; if(!channels.has(chat))throw Error('onebot_audience_denied');const [kind,key]=chat.split(':');return {workspace:'onebot:'+chat,audience:{kind,key},query:queries.get(chat)??''};}});
+ ordinary=await attachOrdinary(ctx,scoped,{dataHome,channelBinding:session=>{const chat=bridge?.chatForSession(session);if(!chat)return; if(!channels.has(chat))throw Error('onebot_audience_denied');const [kind,key]=chat.split(':');return {workspace:'onebot:'+chat,audience:{kind,key},speaker:speakers.get(chat),query:queries.get(chat)??''};}});
  const groupIds=[...channels.keys()].filter(x=>x.startsWith('group:')).map(x=>x.split(':')[1]);
  const dmIds=[...channels.keys()].filter(x=>x.startsWith('private:')).map(x=>x.split(':')[1]);
  bridge=new ChatBridge({ctx,connection,media:new MediaStore(join(dataHome,'media'),6),transcriber:new Transcriber({enabled:false,engine:'auto',command:'',args:[],model:'small',timeoutMs:1000}),
@@ -57,11 +59,11 @@ export async function startOneBotLab(ctx,{dataHome,channels,log=()=>{}}){
  off=ctx.on('session/event',(s,e)=>{if(e.type==='turn/start'){const chat=bridge.chatForSession(s.id);if(chat)turns.set(chat,s.id+':'+e.seq);}});
  denyProvider=ctx.on('llm/stream',async function*(opts,next){if(opts.provider!==RECORDER||opts.model!==MODEL)throw Error('onebot_lab_recorder_only');yield* next();});
  connection.onMessage=event=>{tail=tail.then(async()=>{
-  const chat=event.message_type==='group'?'group:'+event.group_id:event.message_type==='private'?'private:'+event.user_id:'';
-  if(event.self_id!==900000||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||!Array.isArray(event.message)||event.message.some(s=>s.type!=='text')){decisions.push({status:'denied'});return;}
+  const speaker=onebotIdentity(event,900000,owners),chat=speaker?.room;
+  if(!speaker||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||!Array.isArray(event.message)||event.message.some(s=>s.type!=='text')){decisions.push({status:'denied'});return;}
   const id='900000:'+chat+':'+event.message_id,digest=hash(event),old=db.prepare('SELECT * FROM inbox WHERE id=?').get(id);
   if(old){decisions.push({id,status:old.hash===digest?'duplicate':'conflict'});return;}
-  db.prepare('INSERT INTO inbox VALUES(?,?,?)').run(id,digest,'processing');queries.set(chat,event.message.map(s=>s.data.text).join('\n'));
+  db.prepare('INSERT INTO inbox VALUES(?,?,?)').run(id,digest,'processing');speakers.set(chat,speaker);queries.set(chat,event.message.map(s=>s.data.text).join('\n'));
   try{await bridge.handleInbound(event);const session=bridge.chats.get(chat)?.sessionId;if(!session)throw Error('onebot_session_missing');await ctx.agents.get(session)?.whenIdle();await bridge.outbound.chainTail(chat);
    const receipt=ordinary.state().recent.find(r=>r.session_id===session);if(!receipt||receipt.status!=='recorded')throw Error('onebot_turn_not_recorded');db.prepare('UPDATE inbox SET status=? WHERE id=?').run('processed',id);decisions.push({id,status:'processed',receiptId:receipt.id});}
   catch(e){db.prepare('UPDATE inbox SET status=? WHERE id=?').run('needs_review',id);failures.push({id,error:e.message});}
