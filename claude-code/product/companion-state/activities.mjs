@@ -1,5 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 
+import {compareActivities} from '../../../dist/plugin/claude-code/product/companion-state/activity-choice.js';
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fail = code => { throw Error(code); };
 const text = (value, max) => {
@@ -35,6 +37,12 @@ export function createActivities({db, clock, sources, binding, interest, setting
     seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS companion_activity_log(
     seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS companion_activity_choices(
+    signature TEXT PRIMARY KEY, origin TEXT NOT NULL, selected TEXT, basis TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS companion_current_activity_choice(origin TEXT PRIMARY KEY, signature TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS companion_choice_selected ON companion_activity_choices(origin,selected);
+    CREATE INDEX IF NOT EXISTS companion_activity_pending ON companion_activities(channel,json_extract(data,'$.originChannel'))
+      WHERE json_extract(data,'$.status')='suggested';
     CREATE TABLE IF NOT EXISTS companion_activity_operations(
     id TEXT PRIMARY KEY, signature TEXT NOT NULL, result TEXT NOT NULL);`);
   let closed = false, active = null, automaticCursor = 0;
@@ -107,16 +115,25 @@ export function createActivities({db, clock, sources, binding, interest, setting
       if (!current?.affectsResponse || !current.sourceIds.length) continue;
       const previousRow = db.prepare('SELECT data FROM companion_activities WHERE channel=? AND topic=? ORDER BY rowid DESC LIMIT 1')
         .get(bound.stateChannel, candidate.key);
-      const previous = previousRow ? JSON.parse(previousRow.data) : null;
-      const sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
-      if (previous && sameBinding && previous.choiceRevision === current.choice.revision && (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback)) continue;
+      let previous = previousRow ? JSON.parse(previousRow.data) : null;
+      let sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
+      let replaced = null, latestDiary = null;
+      if (previous && sameBinding && previous.choiceRevision === current.choice.revision) {
+        if (previous.status === 'suggested' && previous.originChannel === channel && (!bound.partnerId || previous.diaryTurnId) && previous.plan.planningMethod !== 'owner-feedback-v1') {
+          latestDiary = await recentDiary(channel,current);
+          if (!latestDiary?.turnId || latestDiary.pending || latestDiary.turnId === previous.diaryTurnId || latestDiary.question === previous.plan.question) continue;
+          replaced = previous;
+          previous = replaced.previousId ? get(replaced.previousId) : null;
+          sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
+        } else if (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback) continue;
+      }
       const observation = current.history.find(e => e.confidence !== 'low');
       const lastObservation = observation?.id;
       // Only carry private feedback forward while its diary can still be read here.
       const canInherit = previous && sameBinding && (!previous.diaryTurnId || previous.originChannel === channel && await available(previous));
       const feedback = canInherit && (!previous.diaryTurnId || previous.feedback?.kind === 'adjust') ? previous.feedback : null;
       const adjust = feedback?.kind === 'adjust';
-      const fromDiary = adjust ? null : await recentDiary(channel, current);
+      const fromDiary = adjust ? null : latestDiary ?? await recentDiary(channel, current);
       if (fromDiary?.pending) continue;
       const diaryTurnId = adjust ? previous.diaryTurnId : fromDiary?.turnId;
       const sourceIds = adjust && previous.diaryTurnId ? previous.sourceIds : fromDiary ? [fromDiary.sourceId] : [];
@@ -140,6 +157,10 @@ export function createActivities({db, clock, sources, binding, interest, setting
       try { await guard(job); } catch { continue; }
       db.transaction(() => {
         db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(job.id, job.channel, job.interestKey, anchor, JSON.stringify(job));
+        if (replaced) {
+          replaced.status='cancelled'; replaced.revision++; put(replaced);
+          log(replaced,'replanned_from_diary',{replacementId:job.id});
+        }
         log(job, 'proposed', {planningMethod: plan.planningMethod}); bump(job.channel);
       })();
     }
@@ -161,13 +182,23 @@ export function createActivities({db, clock, sources, binding, interest, setting
     const job = scoped(input);
     let checked;
     try { checked=await guard(job); } catch { return {id:job.id,status:job.status,contentUnavailable:true}; }
-    return {job,...(checked.diary?{diary:checked.diary}:{}), attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
+    const comparison = await lastChoice(input.channel ?? 'local', job.id);
+    return {job,...(comparison ? {comparison} : {}),...(checked.diary?{diary:checked.diary}:{}), attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
       history: db.prepare('SELECT data FROM companion_activity_log WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data))};
   }
   async function context(channel) {
     const page = await list(channel, {limit: 20});
-    return page.items.filter(j => !j.contentUnavailable && j.status !== 'cancelled').slice(0, 3)
-      .map(j => ({id: j.id, title: j.plan.title, ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
+    const pointer = db.prepare('SELECT selected FROM companion_activity_choices JOIN companion_current_activity_choice USING(signature) WHERE companion_current_activity_choice.origin=?').get(channel);
+    const visible = page.items.filter(j => !j.contentUnavailable && j.status !== 'cancelled');
+    let picked = null;
+    if (pointer) {
+      const row = db.prepare('SELECT data FROM companion_activities WHERE id=?').get(pointer.selected);
+      const job = row && JSON.parse(row.data);
+      if (job?.status === 'suggested' && await lastChoice(channel,job.id)) picked = job;
+    }
+    const ordered = picked ? [picked,...visible.filter(j=>j.id!==picked.id)] : visible;
+    return ordered.slice(0, 3)
+      .map(j => ({id: j.id, title: j.plan.title, ...(j.id === picked?.id ? {preferred:true,question:j.plan.question} : {}), ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
         result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false}));
   }
 
@@ -263,18 +294,90 @@ export function createActivities({db, clock, sources, binding, interest, setting
     db.transaction(() => { put(job); log(job, 'feedback', {feedback: job.feedback}); bump(job.channel); remember(op, result); })();
     return result;
   }
+  async function choiceEvidence(job, channel) {
+    if (job.originChannel !== channel || job.channel !== binding(channel).stateChannel) return null;
+    let checked;
+    try { checked = await guard(job); } catch { return null; }
+    let previous = job.previousId ? get(job.previousId) : null;
+    if (previous && (previous.originChannel !== channel || !await available(previous))) previous = null;
+    const feedback = previous?.feedback;
+    const usesAdjustment = job.plan.planningMethod === 'owner-feedback-v1';
+    if (usesAdjustment && (!feedback || feedback.id !== job.priorFeedback?.id)) return null;
+    const original = checked.originals[0];
+    return {
+      id: job.id, title: job.interestTitle, question: job.plan.question, usesAdjustment,
+      diaryQuestion: checked.diary?.question ?? null, diaryQuotes: checked.diary?.evidence ?? [],
+      source: original ? {id:original.eventId, excerpt:original.text.slice(0,400), truncated:original.text.length>400} : null,
+      earlierQuestion: previous?.plan.question ?? null, outcome: previous?.status ?? null,
+      completion: previous?.result?.completion ?? null, feedback: feedback ? {kind:feedback.kind,note:feedback.note} : null,
+    };
+  }
+
+  async function choose(channel) {
+    const stateChannel = binding(channel).stateChannel, version = revision(stateChannel), head = await sources.head();
+    const rows = db.prepare(`SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.originChannel')=?
+      AND json_extract(data,'$.status')='suggested' ORDER BY rowid`).all(stateChannel,channel);
+    const candidates = [];
+    for (const row of rows) {
+      const evidence = await choiceEvidence(JSON.parse(row.data), channel);
+      if (evidence) candidates.push(evidence);
+    }
+    if (version !== revision(stateChannel) || head !== await sources.head()) fail('activity_stale');
+    const comparison = compareActivities(candidates);
+    db.transaction(() => {
+      const pointer = db.prepare('SELECT signature FROM companion_current_activity_choice WHERE origin=?').get(channel);
+      if (!comparison.selectedId) {
+        if (pointer) { db.prepare('DELETE FROM companion_current_activity_choice WHERE origin=?').run(channel); bump(stateChannel); }
+        return;
+      }
+      // Save only references and fingerprints. Reopen every source before displaying an old comparison.
+      const {selectedId,tied,ordered} = comparison;
+      const basis = {selectedId,tied,entries:ordered.map(({level,why,...evidence}) =>
+        ({id:evidence.id,hash:digest(evidence),level,why}))};
+      const signature = digest(['activity-choice-v1',binding(channel),basis]);
+      db.prepare('INSERT OR IGNORE INTO companion_activity_choices VALUES(?,?,?,?)')
+        .run(signature,channel,comparison.selectedId,JSON.stringify(basis));
+      if (pointer?.signature !== signature) {
+        db.prepare('INSERT OR REPLACE INTO companion_current_activity_choice VALUES(?,?)').run(channel,signature);
+        bump(stateChannel);
+      }
+    })();
+    return comparison;
+  }
+
+  async function lastChoice(channel, id) {
+    const row = db.prepare('SELECT basis FROM companion_activity_choices WHERE origin=? AND selected=? ORDER BY signature=(SELECT signature FROM companion_current_activity_choice WHERE origin=companion_activity_choices.origin) DESC,rowid DESC LIMIT 1').get(channel,id);
+    if (!row) return null;
+    const stateChannel = binding(channel).stateChannel, version = revision(stateChannel), head = await sources.head();
+    const {selectedId,tied,entries} = JSON.parse(row.basis);
+    const ordered = [];
+    for (const entry of entries) {
+      const item = db.prepare('SELECT data FROM companion_activities WHERE id=?').get(entry.id);
+      const evidence = item && await choiceEvidence(JSON.parse(item.data),channel);
+      if (!evidence || digest(evidence) !== entry.hash) return null;
+      ordered.push({...evidence,level:entry.level,why:entry.why});
+    }
+    if (version !== revision(stateChannel) || head !== await sources.head()) return null;
+    return {selectedId,tied,ordered};
+  }
+
   async function tick() {
     if (closed || active || !settings().localActivities) return;
-    const rows = db.prepare("SELECT rowid,data FROM companion_activities WHERE rowid>? AND json_extract(data,'$.status')='suggested' ORDER BY rowid LIMIT 100").all(automaticCursor);
+    const rows = db.prepare("SELECT rowid,channel,json_extract(data,'$.originChannel') AS origin FROM companion_activities WHERE rowid>? AND json_extract(data,'$.status')='suggested' ORDER BY rowid LIMIT 100").all(automaticCursor);
+    const considered = new Set();
     for (const row of rows) {
       automaticCursor = row.rowid;
-      const job = JSON.parse(row.data);
-      if (gate(job.channel) !== 'eligible' || !await available(job)) continue;
-      await start({id: job.id, channel: job.originChannel, expectedRevision: job.revision, operationId: 'auto-activity-'+job.id}); automaticCursor=0; return;
+      if (gate(row.channel) !== 'eligible' || considered.has(row.origin)) continue;
+      considered.add(row.origin);
+      const {selectedId} = await choose(row.origin);
+      if (!selectedId) continue;
+      const job = get(selectedId);
+      await start({id:job.id,channel:row.origin,expectedRevision:job.revision,operationId:'auto-activity-'+job.id});
+      automaticCursor=0; return;
     }
     if(rows.length<100)automaticCursor=0;
   }
-  return {propose, list, inspect, context, start, cancel, feedback, tick,
+  return {propose, choose, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
     async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
   };

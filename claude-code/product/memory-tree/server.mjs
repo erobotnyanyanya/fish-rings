@@ -263,6 +263,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/explore-accept':return exploration.acceptSuggestion(b);
    case '/api/library/explore-feedback':return exploration.feedback(b);
    case '/api/library/explore-cancel':return exploration.cancel(b.id);
+   case '/api/activity/choose':return (await agencyFor(b)).activityChoose(b);
    case '/api/activity/page':return (await agencyFor(b)).activityPage(b);
    case '/api/activity/inspect':return (await agencyFor(b)).activityInspect(b);
    case '/api/activity/start':return (await agencyFor(b)).activityStart(b);

@@ -10,7 +10,7 @@ export function memoryContext(frame){
  const state=JSON.stringify(companion);
  const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,mood:a?.mood,style:a?.style,paused:a?.paused,
   goals:a?.goals?.slice(0,2).map(g=>({id:g.id,kind:g.kind,title:g.title,topicRevision:g.topicRevision})),
-  activities:a?.activities?.filter(j=>j.diaryLinked).slice(0,1).map(j=>({question:j.question,status:j.status,localOnly:true})),
+  activities:a?.activities?.filter(j=>j.preferred||j.diaryLinked).slice(0,1).map(j=>({question:j.question,status:j.status,...(j.preferred?{preferred:true}:{}),localOnly:true})),
   explorations:p?.explorations?.filter(r=>r.citation).slice(0,1),detailsOmitted:true};
  if(compact?.detailsOmitted&&JSON.stringify(compact).length>2000)delete compact.explorations;
  if(compact?.detailsOmitted&&JSON.stringify(compact).length>2000)delete compact.activities;

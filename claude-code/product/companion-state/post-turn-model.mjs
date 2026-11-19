@@ -4,9 +4,9 @@ import {moodDetails} from './affect.mjs';
 import {motives} from './motivation.mjs';
 import {interestUpdates} from './interests.mjs';
 
-export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later','diary_plan'];
+export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later','diary_plan','birdsong'];
 export function rehearsalReply(mode){
- const replies={diary_plan:'我想把顺光和逆光的区别整理进下一张摄影卡。',topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
+ const replies={birdsong:'我想从辨认鸟鸣开始，记下听到的节奏。',diary_plan:'我想把顺光和逆光的区别整理进下一张摄影卡。',topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
  if(!rehearsalModes.includes(mode))throw Error('post_turn_invalid');return mode==='none'?null:'【合成回应演练】'+replies[mode];
 }
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('evaluation_output_invalid');return x.trim();};
@@ -62,6 +62,8 @@ export async function localEvaluator({input,request},signal){
  if(input.assistantKind!=='recorder_ack'&&mode==='topic_later'){
   const quote='松塔试拍晚两小时聊。',targets=JSON.parse(request.messages[1].content).topicsThisTurn.filter(g=>g.title==='松塔试拍');
   if(targets.length===1&&input.dialogue.find(m=>m.ref==='U0')?.text===quote)output.topicResponse={target:targets[0].target,action:'later',minutes:120,sourceRef:'U0',quote};
+ }else if(input.assistantKind!=='recorder_ack'&&mode==='birdsong'){
+  output.interests=[{subject:'companion',key:'birdsong',title:'辨认鸟鸣',signal:'spark',confidence:'medium',note:'本轮演练里想试着辨认鸟鸣的节奏。',sourceRefs:['U0','A0']}];
  }else if(input.assistantKind!=='recorder_ack'&&mode!=='none'){
   const quiet=mode==='cooling',low=mode==='uncertain';output.affect={subject:'companion',kind:quiet?'settled':low?'mixed':'curiosity',strength:low?1:2,confidence:low?'low':'medium',note:quiet?'演练判断：想暂时放下这个方向。':low?'演练判断：感受还不清楚。':'演练判断：想继续了解摄影。',coping:quiet?'make_space':low?'clarify':'explore',sourceRefs:['U0','A0']};
   if(mode==='spark'||mode==='diary_plan')output.diary={reflection:'今天聊到光线时，我对摄影起了兴趣。',next:'下一次我想先比较顺光和逆光。',sourceRefs:['U0','A0']};

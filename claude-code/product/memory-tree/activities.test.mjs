@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {readDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {compareActivities} from '../../../dist/plugin/claude-code/product/companion-state/activity-choice.js';
 import {recordExploration} from '../companion-state/activities.mjs';
 
 function fixture(t, options = {}) {
@@ -144,6 +145,64 @@ test('explicit partner binding shares activities and feedback; detaching prevent
   await release(); await x.agency.activityWait(job.id);
   assert.equal((await x.agency.activityInspect({channel:'B',id:job.id})).contentUnavailable,true);
   assert.equal(x.db.prepare('SELECT json_extract(data,\'$.result\') AS result FROM companion_activities WHERE id=?').get(job.id).result,null);
+});
+
+test('选择活动时分别改变日记、上次结果和反馈，同样两个兴趣会得出不同顺序',()=>{
+ const fresh=id=>({id,diaryQuestion:null,earlierQuestion:null,outcome:null,feedback:null,usesAdjustment:false});
+ const a=fresh('a'),b=fresh('b'),pick=(...items)=>compareActivities(items);
+ assert.equal(pick().selectedId,null);assert.equal(pick(a,b).selectedId,'a');assert.equal(pick(a,b).tied,true);
+ assert.equal(pick(a,{...b,diaryQuestion:'试着记录节奏'}).selectedId,'b');
+ const finished={...a,outcome:'completed',earlierQuestion:'上次的问题'};
+ assert.equal(pick(finished,b).selectedId,'b');
+ assert.equal(pick({...finished,feedback:{kind:'helpful',note:'这个办法行'}},b).selectedId,'a');
+ const negative={...finished,feedback:{kind:'not_useful',note:'这样做没有用'}};
+ assert.equal(pick(negative).selectedId,null);
+ assert.equal(pick({...negative,diaryQuestion:finished.earlierQuestion}).selectedId,null);
+ assert.equal(pick({...negative,diaryQuestion:'换一个问题'},b).selectedId,'a');
+});
+
+test('真实反馈使第二个兴趣优先，预览不执行，重启能核对，后台只执行选中的一张',async t=>{
+ const x=fixture(t),channel='A';
+ x.originals.set('S2',{eventId:'S2',text:'合成原话：下次想观察鸟鸣的节奏。'});
+ await x.agency.acceptModel({channel,operationId:'bird-first',sourceIds:['S2'],simulated:true,
+  interestUpdates:[{key:'birdsong',title:'辨认鸟鸣',note:'想继续听',signal:'spark',confidence:'high'}]});
+ await x.agency.interestChoice({channel,key:'birdsong',action:'adopt',expectedRevision:0});
+ await x.interest();await x.agency.interestChoice({channel,key:'photography',action:'adopt',expectedRevision:0});
+ const first=await x.agency.activityChoose({channel});assert.ok(first.tied);
+ assert.equal(first.ordered[0].title,'辨认鸟鸣');
+ const photo=(await x.agency.activityPage({channel})).items.find(j=>j.interestKey==='photography');
+ const done=await x.start(photo);
+ const note='下次只比较侧光。';
+ await x.agency.activityFeedback({channel,id:photo.id,expectedRevision:done.job.revision,operationId:'choose-adjust',kind:'adjust',note});
+ const next=await x.agency.activityChoose({channel});assert.equal(next.ordered.length,2);
+ assert.equal(next.ordered[0].question,note);assert.equal(next.ordered[0].feedback.note,note);
+ assert.equal(next.ordered[0].completion,done.job.result.completion);
+ assert.equal(next.ordered[1].source.excerpt,x.originals.get('S2').text);
+ assert.equal((await x.agency.activityChoose({channel:'B'})).selectedId,null);
+ assert.deepEqual(await x.agency.activityChoose({channel}),next);
+ assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM agency_preparations').get().n,1);
+ await x.reopen();const detail=()=>x.agency.activityInspect({id:next.selectedId,channel});
+ assert.deepEqual((await detail()).comparison,next);
+ assert.equal((await x.agency.context(channel)).activities[0].preferred,true);
+ x.advance(31*60000);const settings=(await x.agency.state(channel)).settings;
+ await x.agency.configure({...settings,expectedRevision:settings.revision,localActivities:true});
+ await x.agency.tick();await x.agency.activityWait(next.selectedId);assert.equal((await detail()).job.status,'completed');
+ await x.agency.tick();assert.equal((await detail()).attempts.length,1);
+ assert.equal((await x.agency.activityInspect({id:first.selectedId,channel})).job.status,'suggested');
+ x.originals.get('S2').denied=true;
+ assert.equal((await detail()).comparison,undefined,'收回另一张卡的原话后，旧比较也应收起');
+ assert.equal((await detail()).job.result.question,note);
+});
+
+test('负面反馈之后维持同一做法时暂缓；后台不占名额也不重新执行',async t=>{
+ const x=fixture(t);await x.interest();const photo=await x.adopt(),done=await x.start(photo);
+ await x.agency.activityFeedback({channel:'A',id:photo.id,expectedRevision:done.job.revision,operationId:'unhelpful',kind:'not_useful',note:'这样没有帮到我。'});
+ await x.interest('A','another-observation');
+ const choice=await x.agency.activityChoose({channel:'A'});assert.equal(choice.ordered.length,1);
+ assert.equal(choice.selectedId,null);assert.equal(choice.ordered[0].feedback.note,'这样没有帮到我。');
+ x.advance(31*60000);const settings=(await x.agency.state('A')).settings;
+ await x.agency.configure({...settings,expectedRevision:settings.revision,localActivities:true});await x.agency.tick();
+ assert.equal(x.db.prepare('SELECT COUNT(*) AS n FROM agency_preparations').get().n,1);
 });
 
 test('all adopted interests receive proposals and recover them after restart beyond the five shown in chat',async t=>{

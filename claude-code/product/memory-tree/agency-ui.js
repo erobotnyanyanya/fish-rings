@@ -105,11 +105,36 @@ function renderActivities(){
  if(!state.activities.items.length)$('activities').append(el('p','采用一个兴趣后，这里会出现可做的小事。先到下方“慢慢形成的兴趣”看看。'));
  $('moreActivities').hidden=!state.activities.next;
 }
+function showComparison(parent, choice){
+ const first=choice.ordered[0];
+ if(!first){parent.append(el('p','这段聊天里还没有可以挑的小行动。'));return;}
+ parent.append(el('h3',choice.selectedId?'为什么先选「'+first.title+'」':'这些兴趣先放一放'));
+ if(choice.selectedId)parent.append(el('p',first.question),el('p',first.why));
+ if(choice.tied)parent.append(el('p','前面的想法同样值得试，先选等得更久的那一件。'));
+ for(const item of choice.ordered){
+  const part=el('details');part.append(el('summary',(item.id===choice.selectedId?'本次选择 · ':'也考虑过 · ')+item.title));
+  part.append(el('p',item.why));
+  if(item.diaryQuestion)part.append(el('p','日记里的打算：'+item.diaryQuestion));
+  for(const quote of item.diaryQuotes)part.append(el('p',quote.speaker+'：'+quote.text));
+  if(item.source&&!item.diaryQuotes.length)part.append(el('p','兴趣的原话：'+item.source.excerpt+(item.source.truncated?'…':'')));
+  if(item.outcome)part.append(el('p','上次的小问题：'+item.earlierQuestion),el('p',item.completion??activityWords[item.outcome]));
+  if(item.feedback)part.append(el('p','你上次的反馈：'+item.feedback.note));
+  parent.append(part);
+ }
+}
+$('chooseActivity').onclick=()=>act(async()=>{
+ const choice=await api('activity/choose');
+ const d=$('detail');d.replaceChildren();d.classList.remove('hidden');showComparison(d,choice);
+ if(choice.selectedId)d.append(action('打开选中的活动卡',()=>activityDetail(choice.selectedId)));
+ d.append(action('收起',()=>{d.classList.add('hidden');$('chooseActivity').focus();}));
+ d.tabIndex=-1;d.focus();
+});
 async function activityDetail(id){
  const r=await api('activity/inspect',{id}),d=$('detail');d.replaceChildren(el('h2','这件事的计划、成果与反馈'));d.classList.remove('hidden');
  if(r.contentUnavailable)d.append(el('p','兴趣、来源或归属已变化，旧正文不再展示。'));
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
+  if(r.comparison)showComparison(d,r.comparison);
   if(r.diary){
    const entry=el('details');entry.append(el('summary','核对日记里的打算和原话'),el('p',r.diary.question));
    for(const quote of r.diary.evidence)entry.append(el('p',quote.speaker+'：'+quote.text));
