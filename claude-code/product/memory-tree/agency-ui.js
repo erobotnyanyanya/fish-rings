@@ -6,7 +6,7 @@ const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动
 const origins={owner:'你手动设置',model:'模型判断',rehearsal:'本地演练'};
 const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace,channel})}),v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成，请刷新后重试。');return v;}
-async function act(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
+async function act(fn){if(busy)return;busy=true;$('channel').disabled=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;$('channel').disabled=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
 function action(label,fn){const b=el('button',label);b.onclick=()=>act(fn);return b;}
 async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 async function change(j,kind,minutes){await api('agency/change',{id:j.id,action:kind,minutes});await refresh();$('status').textContent='安排已更新，旧记录仍保留。';}
@@ -40,7 +40,7 @@ async function openDiary(options={}){
  }
  const names={happened:'今天的经历',reflection:'回头看',next:'下次想做'};
  for(const line of page.entries){const entry=el('details');entry.append(el('summary',names[line.section]+' · '+line.text),el('small',time(line.at)+' · '+line.origin));
-  for(const e of line.evidence)entry.append(el('p',e.speaker+'：'+e.text));view.append(entry);}
+  for(const e of line.evidence)entry.append(el('p',e.speaker+'：'+e.text));if(line.video)entry.append(renderVideoEvidence(line.video));view.append(entry);}
 }
 $('diaryOpen').onclick=()=>act(()=>openDiary($('diaryDate').value?{day:$('diaryDate').value}:{}));
 $('diaryLatest').onclick=()=>act(()=>openDiary());
@@ -52,7 +52,7 @@ async function refresh(reset=false){if(reset)clearDiary();state=await api('agenc
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}
  }}
 for(const [id,type,key,next] of [['moreHistory','event','history','historyNext'],['moreIntents','intent','intents','intentsNext']])$(id).onclick=()=>act(async()=>{const page=await api('agency/page',{type,before:state[next]});state[key].push(...page.items);state[next]=page.nextBefore;render();$('status').textContent='已载入更早记录。';});
-$('refresh').onclick=()=>act(()=>refresh(true));
+$('refresh').onclick=()=>act(async()=>{await refresh(true);if(params.get('diary')==='latest')await openDiary();});
 $('channel').onchange=()=>act(async()=>{channel=$('channel').value;$('detail').classList.add('hidden');await refresh(true);});
 for(const w of ['own','example'])$(w).onclick=()=>act(async()=>{workspace=w;window.FishWorkspace?.set(w);channel='local';$('detail').classList.add('hidden');await refresh(true);});
 $('pause').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,paused:!p.paused});await refresh(true);$('status').textContent=state.settings.paused?'主动安排已暂停，旧安排保留。':'已恢复主动安排。';});
@@ -205,4 +205,4 @@ async function activityDetail(id){
 }
 $('moreActivities').onclick=()=>act(async()=>{const p=await api('activity/page',{before:state.activities.next});state.activities.items.push(...p.items);state.activities.next=p.next;renderActivities();});
 setInterval(()=>{if(!busy&&!document.hidden&&state?.activities.items.some(j=>j.status==='running'))void act(()=>refresh());},1500);
-act(()=>refresh(true));
+act(async()=>{await refresh(true);if(params.get('diary')==='latest')await openDiary();});

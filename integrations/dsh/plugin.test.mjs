@@ -46,12 +46,12 @@ test('client script registers a lazy DSH factory without Node globals, then uses
  assert.equal(registrations.length,1);assert.equal(registrations[0].id,'dsh-fish-rings');assert.equal(required.length,0);
  const hookValues=['<html></html>','','/talk'];
  const face=registrations[0].factory(name=>{required.push(name);assert.equal(name,'react');return {
-  createElement:(tag,props)=>({tag,props}),useRef:current=>({current}),useEffect(){},useState:()=>[hookValues.shift(),()=>{}]
+  createElement:(tag,props,...children)=>({tag,props,children}),useRef:current=>({current}),useEffect(){},useState:()=>[hookValues.shift(),()=>{}]
  };});
  assert.deepEqual(required,['react']);assert.equal(typeof face.apply,'function');
  face.apply({effect:fn=>effects.push(fn()),slots:{inject:(_name,fn)=>fn(),register:(definition,component)=>{slots.push(definition);components.push(component);return()=>cleaned.push(definition.name);}}});
  assert.deepEqual(slots.map(s=>[s.name,s.key??s.id]),[['main','fish-rings'],['sidebar.panellist','fish-rings']]);
- const frame=components[0]();assert.equal(frame.tag,'iframe');
+ const panel=components[0](),frame=panel.children.at(-1);assert.equal(frame.tag,'iframe');
  assert.deepEqual(frame.props.sandbox.split(' ').sort(),['allow-forms','allow-scripts']);
  for(const dispose of effects.reverse())dispose();assert.deepEqual(cleaned,['sidebar.panellist','main']);
 });

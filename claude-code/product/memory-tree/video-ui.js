@@ -1,5 +1,14 @@
 (()=>{
  const choices=$('videoChoices');
+ let pending=null;
+ $('visitStart').onclick=()=>act(async()=>{
+  const channel=$('channel').value,mode=$('visitMode').value,platform=$('visitSite').value;
+  if(!channel)throw Error('请先选择已采纳兴趣的聊天。');
+  const signature=JSON.stringify([channel,mode,platform]);
+  if(pending?.signature!==signature)pending={signature,operationId:crypto.randomUUID()};
+  const job=await api('library/video-visit',{channel,platform,mode,operationId:pending.operationId});
+  pending=null;$('visitStatus').textContent='已安排。到「探索所得」可查看选片和观看进度。';await refresh();await exploreDetail(job.id);
+ });
  let generation=0,clipGeneration=0,stopDecode;
  const clear=()=>{generation++;choices.replaceChildren();};
  for(const id of ['channel','interest','videoPlatform','videoFeed'])$(id).addEventListener('change',clear);

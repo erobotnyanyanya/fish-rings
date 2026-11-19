@@ -2,9 +2,10 @@ import {randomUUID,createHash} from 'node:crypto';
 import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree/video-catalog.js';
 import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
+import {searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=>true}={}){
+export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,idle=()=>true}={}){
  db.exec('CREATE TABLE IF NOT EXISTS exploration_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL)');
  db.exec("UPDATE exploration_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running'");
  const save=j=>db.prepare('INSERT INTO exploration_jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.operationId,JSON.stringify(j));
@@ -41,7 +42,46 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
   const label=entry.synthetic?'合成演练目录':'导入的视频目录';
   return {url:entry.url,title:entry.title,text:label+' · '+entry.author+'\n'+entry.description,scope:'recorded-video-catalog',medium:'video-catalog',retrievedAt:new Date().toISOString(),truncated:false,matched:entry.matched,synthetic:entry.synthetic,links:[]};
  }
+ const modes=['recorder','public'],platforms=['bilibili','youtube','both'];
+ async function queueVisit({channel,key,platform='both',mode='recorder',operationId}){
+  if(!modes.includes(mode)||!platforms.includes(platform)||typeof channel!=='string'||!channel||typeof operationId!=='string'||!operationId||operationId.length>90)throw Error('catalog_invalid');
+  const operation='visit:'+operationId,signature=hash({channel,key:key||null,platform,mode});
+  const existing=db.prepare('SELECT data FROM exploration_jobs WHERE operation=?').get(operation);
+  if(existing){const j=JSON.parse(existing.data);if(j.signature!==signature)throw Error('explore_conflict');await guard(j);return {id:j.id,status:j.status};}
+  if(!key){
+   let before=null,adopted=[];
+   do{const page=await agency.interestPage({channel,before,limit:50});adopted.push(...page.items.filter(i=>!i.contentUnavailable&&i.choice.status==='adopted'&&i.stage!=='resting'));before=page.next;}while(before);
+   const latest=db.prepare("SELECT json_extract(data,'$.key') AS k,MAX(rowid) AS seq FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.visit.mode')=? GROUP BY k").all(channel,mode);
+   const recent=new Map(latest.map(r=>[r.k,r.seq]));adopted.sort((a,b)=>(recent.get(a.key)??0)-(recent.get(b.key)??0)||(b.observedDays??0)-(a.observedDays??0)||a.key.localeCompare(b.key));key=adopted[0]?.key;
+  }
+  if(!key)throw Error('explore_interest_changed');
+  const {item}=await agency.interestInspect({channel,key});if(!item||item.contentUnavailable||item.choice.status!=='adopted')throw Error('explore_interest_changed');
+  const j={id:randomUUID(),operationId:operation,signature,channel,key,title:item.title,sourceIds:item.sourceIds,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],urls:[],createdAt:Date.now(),visit:{mode,platform}};
+  await guard(j);save(j);return {id:j.id,status:j.status};
+ }
+ async function runVisit(j,signal){
+  const visit=j.visit,offline=visit.mode==='recorder';
+  const check=async()=>{signal.throwIfAborted();await guard(j);if((await agency.context?.(j.channel))?.paused)throw Error('explore_interest_changed');};
+  await check();
+  if(!visit.picked){
+   const sites=visit.platform==='both'?['bilibili','youtube']:[visit.platform];
+   const results=await Promise.allSettled(sites.map(site=>(offline?recorderSearch:videoSearch)(site,j.title,signal)));
+   await check();visit.unavailable=sites.filter((_,i)=>results[i].status==='rejected');
+   const candidates=results.flatMap((r,i)=>r.status==='fulfilled'?r.value.map(e=>({...e,platform:sites[i]})):[]);
+   const previous=db.prepare("SELECT json_extract(data,'$.visit.picked.url') AS url FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.visit.mode')=? AND json_extract(data,'$.status')='ready'").all(j.channel,visit.mode);
+   const seen=new Set(previous.map(r=>r.url));
+   candidates.sort((a,b)=>Number(seen.has(a.url))-Number(seen.has(b.url))||b.matched.length-a.matched.length||a.id.localeCompare(b.id));
+   if(!candidates.length){save(j);if(results.every(r=>r.status==='rejected'&&r.reason?.message==='visit_tools'))throw Error('visit_tools');throw Error(visit.unavailable.length===sites.length?'visit_search':'visit_no_match');}
+   visit.picked=candidates[0];visit.candidates=candidates.length;
+   visit.reason='我的兴趣是“'+j.title+'”，这条的标题或简介提到了“'+visit.picked.matched.join('、')+'”。本次有 '+candidates.length+' 条相关结果'+(seen.has(visit.picked.url)?'，这是重看。':'，优先看还没记过的。');
+   save(j);
+  }
+  const frames=await (offline?recorderWatch:videoWatch)(visit.picked,signal);await check();
+  if(!frames?.length)throw Error('visit_no_evidence');
+  visit.frames=frames;visit.watchedAt=Date.now();
+ }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
+  if(j.visit){await runVisit(j,controller.signal);j.status='ready';j.error=null;save(j);return;}
   await guard(j);for(const url of j.urls){if(j.pages.some(p=>p.requestedURL===url))continue;const page=j.recording ? recordedPage(j.recording) : await reader(url,{signal:controller.signal,...(j.followup?{allowedOrigins:[publicURL(url).origin]}:{})});await guard(j);j.pages.push({...page,requestedURL:url});save(j);}
   if(j.discover){
    if(!j.discovered){const words=[...new Intl.Segmenter('zh-CN',{granularity:'word'}).segment(j.title)].filter(s=>s.isWordLike&&s.segment.length>1).map(s=>s.segment.toLowerCase()),links=j.pages.flatMap(p=>p.links??[]),ranked=links.map(l=>({...l,score:words.filter(w=>(l.title+' '+l.url).toLowerCase().includes(w)).length})).filter(l=>l.score>0&&!j.pages.some(p=>p.url===l.url)&&j.urls.some(u=>new URL(u).hostname===new URL(l.url).hostname)).sort((a,b)=>b.score-a.score||a.url.localeCompare(b.url));j.discovered=[...new Map(ranked.map(l=>[l.url,l])).values()].slice(0,2);save(j);}
@@ -51,12 +91,22 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
  const planner=createReadingPlanner(db,{inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
- return {enqueue,catalog,selectVideo,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
+ return {enqueue,catalog,selectVideo,queueVisit,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
+  async diaryVisit(channel,id){
+   const job=get(id),visit=job.visit;
+   if(job.channel!==channel||job.status!=='ready'||!visit?.frames?.length)return [];
+   try{await guard(job);}catch{return [];}
+   const picked=visit.picked,synthetic=visit.mode==='recorder',cue=visit.frames.find(f=>f.caption)?.caption;
+   const text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
+   return [{section:'happened',origin:synthetic?'合成观影演练':'公开视频采样',text,
+    evidence:[{speaker:'为什么挑它',text:visit.reason},{speaker:'来源',text:(picked.platform==='youtube'?'YouTube':'B站')+' · '+picked.author}],
+    video:{platform:picked.platform,id:picked.id,synthetic,frames:visit.frames}}];
+  },
   async context(channel,query=''){
    const items=[];
    const rows=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.status')='ready' ORDER BY rowid DESC LIMIT 8").all(channel);
    for(const row of rows){
-    const j=JSON.parse(row.data);if(j.feedback?.useful===false)continue;
+    const j=JSON.parse(row.data);if(j.visit||j.feedback?.useful===false)continue;
     try{await guard(j);}catch{continue;}
     const summary={interest:j.title,readPages:j.pages.length,status:'已阅读，内容尚未核实',feedback:j.feedback?.useful===true?'主人觉得有收获':'尚待反馈'};
     for(const p of j.pages){
@@ -80,7 +130,7 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,idle=()=
     if(!visible||hash(visible)!==hash(item.citation))throw Error('source_unavailable');
    }
   },
-  state(){return {jobs:db.prepare('SELECT data FROM exploration_jobs ORDER BY rowid DESC LIMIT 50').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,title:j.title,status:j.status,attempts:j.attempts,error:j.error,pages:j.pages.length};}),scope:'公开网页文字和带时间的 WebVTT 字幕；可指定字幕链接'};},
+  state(){return {jobs:db.prepare('SELECT data FROM exploration_jobs ORDER BY rowid DESC LIMIT 50').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,title:j.title,status:j.status,attempts:j.attempts,error:j.error,pages:j.pages.length,...(j.visit?{videoVisit:true}:{} )};}),scope:'公开网页文字和带时间的 WebVTT 字幕；可指定字幕链接'};},
   async inspect(id){const j=get(id);await guard(j);return j;},
   async retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)throw Error('explore_retry');await guard(j);j.status='queued';save(j);return j;},
   async keep({id,index,confirm}){if(confirm!==true)throw Error('knowledge_confirmation');const j=get(id);await guard(j);if(j.status!=='ready'||!Number.isInteger(index)||!j.pages[index])throw Error('explore_invalid');const p=j.pages[index];if(p.synthetic)throw Error('catalog_synthetic');if(!p.sourceId){const o=await tree.appendOriginal(JSON.stringify({format:'public-web-observation-v1',url:p.url,title:p.title,text:p.text,truncated:p.truncated,retrievedAt:p.retrievedAt,...(p.scope==='public-timed-captions'?{medium:'captions'}:p.medium?{medium:p.medium}:{}),claim:p.medium==='video-catalog'?'导入目录的标题与简介；未访问视频或核实内容':'网页当时这样写；未证实内容真实'}),'explore:'+id+':'+index,true);p.sourceId=o.eventId;save(j);}return {sourceId:p.sourceId,published:false};},

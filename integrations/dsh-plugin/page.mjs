@@ -4,6 +4,7 @@ export function embeddedPage(app,route){
  if(typeof route!=='string'||route.length>250)throw Error('unknown_route');
  const [path,fragment='']=route.split('#');let html=app.page(path);
  const nonce=html.match(/const token='([a-f0-9]+)'/)?.[1];if(!nonce)throw Error('page_token_missing');
+ html=html.replace(/<script\b[^>]*src="\/microphone-host\.js"[^>]*><\/script>/g,'');
  const safe=s=>s.replace(/<\/script/gi,'<\\/script');
  html=html.replace(/<link\b[^>]*href="\/([^"]+)"[^>]*>/g,(_,asset)=>'<style nonce="'+nonce+'">'+app.asset(asset).replace(/<\/style/gi,'<\\/style')+'</style>');
  html=html.replace(/<script\b[^>]*src="\/([^"]+)"[^>]*><\/script>/g,(_,asset)=>'<script nonce="'+nonce+'">'+safe(app.asset(asset))+'</script>');
@@ -13,6 +14,13 @@ export function embeddedPage(app,route){
  return html.replace(/<body\b([^>]*)>/,'<body$1 data-fish-hosted="true">').replace('DSH 记忆插件 · 本地预览','DSH 内的记忆插件');
 }
 function panelBootstrap(nonce,fragment){
+ window.fishVideoSource=url=>parent.postMessage({type:'fish-rings-video-source',nonce,url},'*');
+ window.fishMicrophoneBridge=emit=>{
+  let id=null;
+  const send=action=>{if(id)parent.postMessage({type:'fish-rings-mic',nonce,id,action},'*');};
+  addEventListener('message',e=>{const m=e.data;if(e.source===parent&&m?.nonce===nonce&&m.type==='fish-rings-mic-result'&&id&&m.id===id)emit(m.state,m.value);});
+  return {start(){id=crypto.randomUUID();send('start');},stop(){send('stop');},cancel(){send('cancel');id=null;}};
+ };
  window.fishOpenSession=sessionId=>parent.postMessage({type:'fish-rings-open-session',nonce,sessionId},'*');
  const pending=new Map();let next=0;window.FISH_ROUTE_HASH=fragment?'#'+fragment:'';window.fishNavigate=path=>parent.postMessage({type:'fish-rings-navigate',nonce,path},'*');
  window.fetch=(path,options={})=>new Promise((resolve,reject)=>{

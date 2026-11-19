@@ -3,7 +3,7 @@ import type Database from 'better-sqlite3';
 type Section = 'happened' | 'reflection' | 'next';
 type Evidence = {speaker:string; text:string};
 export type DiaryLine = {section:Section; text:string; origin:string; evidence:Evidence[]};
-export type DiaryRef = {kind:'turn'|'activity'|'intent'; id:string; at:number; action:string};
+export type DiaryRef = {kind:'turn'|'activity'|'intent'|'video'; id:string; at:number; action:string};
 type Request = {channel:string; day?:string; random?:boolean; exclude?:string; offset?:number};
 const DAY=86_400_000, OFFSET=8*3_600_000;
 const dateKey=(time:number)=>new Date(time+OFFSET).toISOString().slice(0,10);
@@ -16,7 +16,7 @@ function midnight(day:string):number {
 }
 
 // Diary pages are views of the durable receipts. Reopening one never creates a new memory.
-export async function readDiary(db:Database.Database, request:Request, resolve:(ref:DiaryRef)=>Promise<DiaryLine[]>) {
+export async function readDiary(db:Database.Database, request:Request, resolve:(ref:DiaryRef)=>Promise<DiaryLine[]>,includeVideos=false) {
   const {channel,day,random=false,exclude,offset=0}=request;
   if (typeof channel!=='string'||!channel||channel.length>200||typeof random!=='boolean'||
       !Number.isSafeInteger(offset)||offset<0||(random&&day!==undefined)) throw Error('diary_invalid');
@@ -31,7 +31,7 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
     FROM companion_activities a JOIN companion_activity_log l ON a.id=l.job_id
     WHERE json_extract(a.data,'$.originChannel')=@channel AND json_extract(l.data,'$.kind') IN ('proposed','completed','feedback','failed','interrupted','restart_interrupted','cancelled')
    UNION ALL SELECT 'activity',r.job,r.at,'review:'||r.seq,r.seq FROM companion_activity_reviews r
-    JOIN companion_activities a ON a.id=r.job WHERE json_extract(a.data,'$.originChannel')=@channel`;
+    JOIN companion_activities a ON a.id=r.job WHERE json_extract(a.data,'$.originChannel')=@channel`+(includeVideos?` UNION ALL SELECT 'video',id,json_extract(data,'$.visit.watchedAt'),'watched',rowid FROM exploration_jobs WHERE json_extract(data,'$.channel')=@channel AND json_extract(data,'$.status')='ready' AND json_extract(data,'$.visit.watchedAt') IS NOT NULL`:'');
   const dateSQL="date(at / 1000, 'unixepoch', '+8 hours')";
   const days=day?[day]:db.prepare<{channel:string},{day:string}>('SELECT DISTINCT '+dateSQL+' AS day FROM ('+records+') ORDER BY '+(random?'random()':'day DESC')).all({channel}).map(r=>r.day);
   if (random&&exclude&&days.includes(exclude)) days.push(...days.splice(days.indexOf(exclude),1));
@@ -53,7 +53,7 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
     const reflection=entries.findLast(e=>e.section==='reflection'),next=[...plans.values()].at(-1);
     const chats=entries.filter(e=>e.origin==='聊天原话');
     const conversations=chats.length;
-    const outcomes=entries.filter(e=>e.origin==='完成回执'||e.origin==='行动记录');
+    const outcomes=entries.filter(e=>e.origin==='完成回执'||e.origin==='行动记录'||e.origin==='公开视频采样'||e.origin==='合成观影演练');
     const text:string[]=[];
     if(conversations){
       const excerpt=chats[0].evidence[0]?.text??'';

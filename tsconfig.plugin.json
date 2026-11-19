@@ -26,6 +26,7 @@
     "integrations/dsh/owner-plan-history.ts",
     "integrations/dsh/onebot-identity.ts",
     "claude-code/product/memory-tree/frame-observation.ts",
-    "claude-code/product/memory-tree/video-catalog.ts"
+    "claude-code/product/memory-tree/video-catalog.ts",
+    "claude-code/product/memory-tree/video-cues.ts"
   ]
 }
