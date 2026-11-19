@@ -18,20 +18,37 @@ export function memoryContext(frame){
 }
 
 export function registerMemoryTools(ctx,{getBinding,frames,app,save,isClosed}){
- const handles=[];
+ const handles=[],pending=new WeakMap();
  async function run(kind,args,exec){
-  exec.signal.throwIfAborted();const agent=exec.agent,f=agent&&frames.get(agent.id),b=agent&&getBinding(agent.id);
-  if(isClosed()||!f?.snapshotId||!b?.enabled||b.workspace!==f.workspace)throw Error('ordinary_missing');
+  const frame=exec.agent&&frames.get(exec.agent.id);
+  if(!frame)throw Error('ordinary_missing');
+  const next=(pending.get(frame)??Promise.resolve()).then(()=>apply(kind,args,exec,frame));
+  pending.set(frame,next.catch(()=>{}));
+  return next;
+ }
+ async function apply(kind,args,exec,f){
+  const agent=exec.agent;
+  function ensureCurrent(){
+   exec.signal.throwIfAborted();
+   const b=getBinding(agent.id);
+   if(isClosed()||frames.get(agent.id)!==f||!f.snapshotId||!b?.enabled||b.workspace!==f.workspace)throw Error('ordinary_missing');
+  }
+  ensureCurrent();
   await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);
   await app.validateReadings?.(f);
   if((f.memoryCalls??0)>=6)throw Error('ordinary_memory_budget');
   f.memoryCalls=(f.memoryCalls??0)+1;save(f,'tool-started',{memoryAction:kind});
   if(kind==='search'){
    if(typeof args.query!=='string'||!args.query.trim()||args.query.length>200)throw Error('ordinary_invalid');
-   const m=await app.memoryMaterial(f.workspace,args.query,agent.id,f.reading);
+   if(args.originalsOnly!==undefined&&typeof args.originalsOnly!=='boolean')throw Error('ordinary_invalid');
+   if(args.originalsOnly&&!f.reading)throw Error('ordinary_invalid');
+   const reading=args.originalsOnly?'verify':f.reading;
+   const m=await app.memoryMaterial(f.workspace,args.query,agent.id,reading);
    if(m.status!=='ready'||m.snapshotId!==f.snapshotId||m.controlHead!==f.controlHead||m.languageRevision!==f.languageRevision)throw Error('request_stale');
    await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);
-   exec.signal.throwIfAborted();f.window=m.window;f.searchQuery=args.query;f.memories=m.memories;f.retrieval=m.retrieval;f.language=m.language??[];f.languageRevision=m.languageRevision;f.expansions=[];
+   ensureCurrent();
+   if(reading==='verify'&&f.reading!=='verify'){f.reading='verify';f.readingRequestedBy='model';}
+   f.window=m.window;f.searchQuery=args.query;f.memories=m.memories;f.retrieval=m.retrieval;f.language=m.language??[];f.languageRevision=m.languageRevision;f.expansions=[];
   }else{
    const m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===args.ref);if(!m)throw Error('source_unavailable');
    const source=args.source??-1,offset=args.offset??0;
@@ -40,14 +57,14 @@ export function registerMemoryTools(ctx,{getBinding,frames,app,save,isClosed}){
     const r=await app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:agent.id,validUntil:f.window?.validUntil});
     if((f.readCharacters??0)+r.text.length>4000)throw Error('ordinary_memory_budget');
     exec.signal.throwIfAborted();await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);
-    f.expansions??=[];f.expansions.push({key,ref:args.ref,...r,...(source===-1&&m.reading==='partner-guess'?{reading:'partner-guess'}:{})});f.readCharacters=(f.readCharacters??0)+r.text.length;
+    ensureCurrent();f.expansions??=[];f.expansions.push({key,ref:args.ref,...r,...(source===-1&&m.reading==='partner-guess'?{reading:'partner-guess'}:{})});f.readCharacters=(f.readCharacters??0)+r.text.length;
    }
   }
   exec.signal.throwIfAborted();save(f,'tool-loaded',{memoryAction:kind});
   return '已装入本轮记忆区；请从更新后的上下文读取。原话没有发布为新记忆。';
  }
  for(const [kind,name,description,parameters]of [
-  ['search','fish_memory_search','在当前聊天获准的记忆中另找相关经历；新结果替换本轮目录，不读其他群或私聊。',{query:{type:'string',required:true}}],
+  ['search','fish_memory_search','按话题找本次聊天可用的经历。需要原文时选 originalsOnly=true，本轮后续读取会沿用。',{query:{type:'string',required:true},originalsOnly:{type:'boolean'}}],
   ['read','fish_memory_read','按本轮 M1 等引用展开记忆正文或原话，每次最多 1000 字符。source=-1 为记忆正文，0 起为原话序号；offset 从 0 起，按 nextOffset 继续。',{ref:{type:'string',required:true},source:{type:'integer'},offset:{type:'integer'}}]
  ])handles.push(ctx.tools.register(defineTool({name,description,parameters,output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},execute:(args,exec)=>run(kind,args,exec)}),{when:({agent})=>!!getBinding(agent.id)?.enabled&&!!app.readMemory}));
  return ()=>{for(const h of handles.reverse())h();};

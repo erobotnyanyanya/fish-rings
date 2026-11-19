@@ -117,7 +117,7 @@ try{
    const {verifyRestoredChat}=await import('./verify-restored-chat.mjs');
    stopCarryover=await verifyRestoredChat({invoke,send,restart:async()=>{await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome});await plugin;}});
   }
-  if(releaseStage>=45){const {verifyRecallReading}=await import('./verify-recall-reading.mjs');recallReading=await verifyRecallReading({invoke,send});}
+  if(releaseStage>=45){const {verifyRecallReading}=await import('./verify-recall-reading.mjs');recallReading=await verifyRecallReading({invoke,send,modelChoice:releaseStage>=46});}
   if(releaseStage>=44){const {verifyCrossChatPlans}=await import('./verify-cross-chat-plans.mjs');crossChatPlans=await verifyCrossChatPlans({invoke,send});}
   if(releaseStage>=43){const {verifyConversationChange}=await import('./verify-conversation-change.mjs');conversationChange=await verifyConversationChange({invoke,send});}
   if(releaseStage>=42){const {verifyExperience}=await import('./verify-experience.mjs');experience=await verifyExperience({invoke,send});}

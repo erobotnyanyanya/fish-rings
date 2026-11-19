@@ -8,9 +8,9 @@ export type Quote = {text:string; speaker:'owner'|'document'};
 type QuoteReader = (id:string)=>Promise<Quote|null>;
 
 export function readingRequest(line:string):{mode:Reading; query:string} {
- const command = /^\s*(?:\/核对(?:原话)?|请?(?:帮我)?核对(?:一下)?原话|核实原话)\s*[：:，,]?\s*/u;
- const important = /这件事(?:对我)?很重要|(?:我|我们)(?:打算|需要|要)(?:据此|根据(?:这|它)).{0,6}(?:决定|决策)|(?:先|请|要)核对(?:一下)?(?:当时的)?原话|你当时的依据是什么/u;
- return {mode:command.test(line)||important.test(line)?'verify':'everyday',query:line.replace(command,'').trim().slice(0,200)};
+ // Only an explicit user shortcut selects a reading before the model sees the turn.
+ const command = /^\s*(?:\/核对(?:原话)?|(?:请)?(?:帮我)?核对(?:一下)?原话|核实原话)(?:\s*[：:，,]\s*|\s+|\s*[。！!]?\s*$)/u;
+ return {mode:command.test(line)?'verify':'everyday',query:line.replace(command,'').trim().slice(0,200)};
 }
 
 function interpretation(m:Memory):boolean {
@@ -60,7 +60,9 @@ export function quotePage(quote:Quote|null,source:number,offset:number){
  return {source,offset,text,nextOffset:offset+text.length<quote.text.length?offset+text.length:null,kind:quote.speaker==='owner'?'owner-quote':'document-quote'};
 }
 
-export function readingNote(mode:Reading,hasGuess:boolean):string {
- if(mode==='verify')return '这一轮要核对重要事情。只引用核到的原话。区分本人说过的话和保存的资料。原话没有说明的原因仍不确定，可以问本人。';
- return hasGuess?'标作 partner-guess 的内容是你后来形成的猜测。可以说“我后来猜……”，对方的感受以对方说的为准。':'';
+export function readingNote(mode:Reading|undefined,hasGuess:boolean):string {
+ if(!mode)return '';
+ const evidence=mode==='verify'?'已切到原文。区分本人说过的话和文档记载，原文未说明的原因仍是未知。'
+  :hasGuess?'partner-guess 是你后来形成的猜测，提到时表明这是你的理解。':'';
+ return evidence+'根据前后文判断怎样回应。可以直接接话、保留不确定性，或在对理解对方确有帮助时自然追问。想查看依据时可用 fish_memory_search，传 originalsOnly=true 和话题。';
 }

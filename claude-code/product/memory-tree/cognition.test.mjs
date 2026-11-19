@@ -27,6 +27,30 @@ test('known evidence and absent evidence are paired; a question creates no perma
  const x=await fixture(t),a=await begin(x,'还记得我们周日去哪吗？'),yes=await x.flow.wait(a.id);assert.equal(yes.status,'completed');assert.ok(yes.result.reply.includes('周日'));assert.equal(yes.result.candidate,null);
  const b=await begin(x,'我的小学老师是谁？'),no=await x.flow.wait(b.id);assert.equal(no.status,'completed');assert.equal(no.memories.length,0);assert.match(no.result.reply,/没有找到/);assert.equal(no.result.candidate,null);proof(x,'paired',{yes,no});
 });
+test('同一句含糊的话可以直接接话、翻原文或澄清，回答沿用模型的选择',async t=>{
+ const input='昨天我提早回去了，这件事很重要。';
+ const choices=[
+  {queries:[],reply:'好，你接着说。'},
+  {queries:['看海'],reply:'我找到了那天的记录。'},
+  {queries:[],reply:'你希望我听你说，还是一起拿个主意？'},
+ ];
+ let choice=choices[0];
+ const x=await fixture(t,{model:async({stage,memories})=>{
+  if(stage==='respond')assert.equal(memories.length>0,choice.queries.length>0);
+  const out=stage==='understand'?{summary:'听对方继续说明',intent:'sharing',queries:choice.queries,uncertainties:[]}:
+   {reply:choice.reply,basisRefs:memories.map(m=>m.ref),uncertainties:[],candidate:null};
+  return {ok:true,simulated:true,text:JSON.stringify(out)};
+ }});
+ const before=await x.tree.current();
+ for(choice of choices){
+  x.session=x.flow.create();
+  const done=await x.flow.wait((await begin(x,input)).id);
+  assert.equal(done.status,'completed');assert.equal(done.result.reply,choice.reply);assert.equal(done.result.candidate,null);
+  assert.equal(done.attempts.length,2);assert.deepEqual(done.retrieval.queries.map(q=>q.query),choice.queries);
+ }
+ assert.deepEqual(await x.tree.current(),before);
+});
+
 test('control during a model call hides old response and inputs; next legal call still completes',async t=>{
  let release,entered;const gate=new Promise(r=>entered=r),model=async(a,s)=>{if(a.stage==='respond'){entered();await new Promise(r=>release=r);}return demoModel(a,s);};
  const x=await fixture(t,{model}),j=await begin(x);await gate;const m=await x.tree.requestMaterial('看海');await x.tree.restrict(m.memories[0].sourceIds[0]);release();const old=await x.flow.wait(j.id);assert.equal(old.status,'failed');assert.equal(old.contentUnavailable,true);assert.ok(!JSON.stringify(old).includes('周日'));await assert.rejects(x.flow.retry(j.id),/request_stale/);

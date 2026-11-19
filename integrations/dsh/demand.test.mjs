@@ -21,6 +21,21 @@ test('重要事项中另搜一次仍核对原话，资料摘录保留文档身�
  try{await defs.get('fish_memory_search').execute({query:'切回普通回忆'},{agent,signal:new AbortController().signal});assert.equal(f.memories[0].reading,'document-quote');}finally{off();}
 });
 
+test('只有明确要求核对才启用快捷入口，普通表达交给模型',async()=>{
+ const {readingRequest}=await import('../../dist/plugin/claude-code/product/memory-tree/recall-reading.js');
+ for(const line of ['这件事很重要','要据此决定是否回家','不要核对原话','核对原话太费劲了','她说“核对原话”。','你觉得那天我怎么了？'])assert.equal(readingRequest(line).mode,'everyday',line);
+ for(const [line,query] of [['核对原话',''],['请核对原话：昨天','昨天'],['/核对 拍照','拍照']])assert.deepEqual(readingRequest(line),{mode:'verify',query});
+});
+test('同时请求核对和换词搜索时，本轮后续工具仍然只读原文',async()=>{
+ const defs=new Map(),agent={id:'owner'},f={sessionId:agent.id,workspace:'own',reading:'everyday',snapshotId:'s',controlHead:'h',memories:[],expansions:[{text:'旧猜测'}]};
+ const modes=[],app={validateMemory:async()=>true,memoryMaterial:async(_w,_q,_id,reading)=>{modes.push(reading);return {status:'ready',snapshotId:'s',controlHead:'h',memories:[]};}};
+ const off=registerMemoryTools({tools:{register(t){defs.set(t.name,t);return ()=>defs.delete(t.name);}}},{frames:new Map([[agent.id,f]]),getBinding:()=>({workspace:'own',enabled:true}),app,save:()=>{},isClosed:()=>false});
+ try{
+  const search=args=>defs.get('fish_memory_search').execute(args,{agent,signal:new AbortController().signal});
+  await Promise.all([search({query:'第一次',originalsOnly:true}),search({query:'换个词',originalsOnly:false})]);
+  assert.deepEqual(modes,['verify','verify']);assert.deepEqual(f.expansions,[]);assert.equal(f.readingRequestedBy,'model');
+ }finally{off();}
+});
 test('a second query cannot switch a running turn to a different vocabulary revision',async()=>{
  const defs=new Map(),ctx={tools:{register(d){defs.set(d.name,d);return ()=>defs.delete(d.name);}}},agent={id:'isolation'};
  const frame={workspace:'own',snapshotId:'s',controlHead:'h',languageRevision:'first',memories:[],memoryCalls:0};

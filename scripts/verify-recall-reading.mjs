@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function verifyRecallReading({invoke,send}){
+export async function verifyRecallReading({invoke,send,modelChoice=false}){
  const root=await invoke('/api/library/catalog',{});
  if(!root.snapshotId){
   const plan=await invoke('/api/init/prepare',{baseSnapshotId:null,identity:{name:'小鱼',role:'合成验收',relationship:'伙伴',principles:'保留原话',voice:'简短'},files:[]});
@@ -36,11 +36,22 @@ export async function verifyRecallReading({invoke,send}){
  assert.equal(checked.expansions[0]?.text,original);assert.equal(checked.expansions[0]?.kind,'owner-quote');
  const body=await invoke('/api/ordinary/source',{id:checked.id,ref:find(checked).ref,source:-1,offset:0});assert.equal(body.text,original);
  await invoke('/api/ordinary/memory-probe',{sessionId:reader,enabled:false});
- const important=await send(reader,name+'这件事很重要');assert.equal(important.reading,'verify');assert.ok(!block(important).includes(guess));assert.equal(find(important)?.text,original);
+ const sameLine=name+'这件事很重要';
+ if(modelChoice){
+  const withoutTool=await send(reader,sameLine);assert.equal(withoutTool.reading,'everyday');assert.equal(find(withoutTool)?.reading,'partner-guess');assert.equal(withoutTool.memoryCalls,0);
+  await invoke('/api/ordinary/memory-probe',{sessionId:reader,enabled:true,verifyTopic:name});
+  const selected=await send(reader,sameLine);assert.equal(selected.readingRequestedBy,'model');assert.equal(selected.reading,'verify');
+  assert.equal(selected.memoryCalls,1);assert.equal(selected.checks.memoryBlocks,1);assert.equal(find(selected)?.text,original);
+  assert.ok(!block(selected).includes(guess));assert.ok(!block(selected).includes(candidate.title));
+  await invoke('/api/ordinary/memory-probe',{sessionId:reader,enabled:false});
+  assert.equal(checked.readingRequestedBy,'user');
+ }else{
+  const important=await send(reader,sameLine);assert.equal(important.reading,'verify');assert.equal(find(important)?.text,original);
+ }
  const normalAgain=await send(reader,name);assert.equal(find(normalAgain)?.reading,'partner-guess');
  await invoke('/api/ordinary/enable',{sessionId:origin,enabled:false});
  assert.equal((await invoke('/api/ordinary/inspect',{id:checked.id})).contentUnavailable,true);
  const missing=await send(reader,'核对原话：'+name);
  assert.ok(!find(missing));assert.ok(!block(missing).includes(guess));assert.equal((await invoke('/api/library/catalog',{})).snapshotId,version);
- return {labelledGuess:true,originalSpeaker:true,sourceOnlyTools:true,naturalAndExplicit:true,normalAgain:true,pausedSourceHidden:true,publicationUnchanged:true};
+ return {labelledGuess:true,originalSpeaker:true,sourceOnlyTools:true,...(modelChoice?{sameWordsDifferentChoice:true,modelToolSelected:true,explicitUserCheck:true}:{naturalAndExplicit:true}),normalAgain:true,pausedSourceHidden:true,publicationUnchanged:true};
 }
