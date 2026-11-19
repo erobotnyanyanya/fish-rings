@@ -26,6 +26,8 @@ function checkDatabase(path){const d=new Database(path,{readonly:true,fileMustEx
 export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
  dataHome=resolve(dataHome);const home=join(dirname(dataHome),'.fish-rings-backups-'+hash(dataHome).slice(0,12));mkdirSync(home,{recursive:true});
  db.exec('CREATE TABLE IF NOT EXISTS full_backups(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
+ db.exec('CREATE TABLE IF NOT EXISTS backup_retention(backup_id TEXT PRIMARY KEY,manifest_hash TEXT NOT NULL,readable INTEGER NOT NULL,restricted INTEGER NOT NULL,total INTEGER NOT NULL,checked_at TEXT NOT NULL)');
+ const retained=db.prepare('SELECT * FROM backup_retention WHERE backup_id=?');
  const get=id=>{if(!/^[a-f0-9-]{36}$/.test(id??''))throw Error('backup_missing');const r=db.prepare('SELECT data FROM full_backups WHERE id=?').get(id);if(!r)throw Error('backup_missing');return JSON.parse(r.data);};
  function readManifest(id){
   const b=get(id),root=join(home,id);
@@ -63,7 +65,9 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
   const backups=rows.slice(0,30).map(row=>{
    const b=JSON.parse(row.data);
    const baseAvailable=!b.baseId||existsSync(join(home,b.baseId,'MANIFEST.json'));
-   return {...b,available:!b.externalOnly&&baseAvailable&&existsSync(join(home,b.id,'MANIFEST.json')),
+   const check=retained.get(b.id);
+   const lastCheck=check&&check.manifest_hash===b.manifestSha256?{readable:check.readable,restricted:check.restricted,total:check.total,at:check.checked_at}:null;
+   return {...b,lastCheck,available:!b.externalOnly&&baseAvailable&&existsSync(join(home,b.id,'MANIFEST.json')),
     ...(!baseAvailable?{availabilityNote:'恢复需要这份差量备份及其完整底本，当前缺少底本。'}:{})};
   });
   return {backups,nextBefore:rows.length>30?rows[29].rowid:null};
@@ -115,6 +119,29 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
    return await consume(target,snapshot);
   }finally{if(dirname(scratch)===home)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
  }
+ async function withArchiveReader(b,inspect){
+   // Opening a tree writes a trace. Open a disposable copy of just the
+   // archival reader's inputs, never the backup and never a registered library.
+   const tempRoot=resolve(tmpdir()),scratch=mkdtempSync(join(tempRoot,'fish-rings-archive-'));
+   const owner=join(scratch,'owner'),prefix=b.manifest.owner+'/';let reader;
+   try{
+    const ensure=directories();
+    for(const f of b.manifest.files){
+     if(!f.path.startsWith(prefix))continue;
+     const name=f.path.slice(prefix.length);
+     if(!['prototype.json','archive.sqlite','publication.sqlite'].includes(name)&&!name.startsWith('memory.git/'))continue;
+     const dest=safe(owner,resolve(owner,name));ensure(dest);copyFileSync(sourceFile(b,f),dest,constants.COPYFILE_EXCL);
+     // Windows copies Git's read-only file attribute as well as its bytes.
+     // The desktop runtime must be able to delete its own temporary copy.
+     if(process.platform==='win32')chmodSync(dest,0o600);
+     if(fileHash(dest,f.bytes)!==f.sha256)throw Error('backup_corrupt');
+    }
+    for(const dir of ['objects','refs/heads','refs/tags'])mkdirSync(join(owner,'memory.git',dir),{recursive:true});
+    reader=await MemoryTree.open(owner,{dataHome:scratch});return await inspect(reader);
+   }finally{
+    try{await reader?.close();}finally{if(dirname(scratch)===tempRoot)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
+   }
+ }
  const portable=portableBackup({transfer,archiveHome:home,readBackup,sourceFile,hashFile:fileHash,db});
  return {
   history,portable,dailySnapshot,
@@ -140,24 +167,8 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
   async inspectArchive({id,manifestSha256,query,offset=0,confirm}){
    if(confirm!==true||typeof query!=='string'||!query.trim()||query.length>120||!Number.isSafeInteger(offset)||offset<0)throw Error('backup_inspect_query');
    const b=readBackup(id);if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');
-   // Opening a tree writes a trace. Open a disposable copy of just the
-   // archival reader's inputs, never the backup and never a registered library.
-   const tempRoot=resolve(tmpdir()),scratch=mkdtempSync(join(tempRoot,'fish-rings-archive-'));
-   const owner=join(scratch,'owner'),prefix=b.manifest.owner+'/';let reader;
-   try{
-    const ensure=directories();
-    for(const f of b.manifest.files){
-     if(!f.path.startsWith(prefix))continue;
-     const name=f.path.slice(prefix.length);
-     if(!['prototype.json','archive.sqlite','publication.sqlite'].includes(name)&&!name.startsWith('memory.git/'))continue;
-     const dest=safe(owner,resolve(owner,name));ensure(dest);copyFileSync(sourceFile(b,f),dest,constants.COPYFILE_EXCL);
-     // Windows copies Git's read-only file attribute as well as its bytes.
-     // The desktop runtime must be able to delete its own temporary copy.
-     if(process.platform==='win32')chmodSync(dest,0o600);
-     if(fileHash(dest,f.bytes)!==f.sha256)throw Error('backup_corrupt');
-    }
-    for(const dir of ['objects','refs/heads','refs/tags'])mkdirSync(join(owner,'memory.git',dir),{recursive:true});
-    reader=await MemoryTree.open(owner,{dataHome:scratch});const view=await reader.beginView();
+   return withArchiveReader(b,async reader=>{
+    const view=await reader.beginView();
     if(view.status==='empty')return {items:[],nextOffset:null};
     const page=await reader.browse(view.viewId,{query:query.trim(),includeOriginals:true,limit:5,offset});
     const items=[];
@@ -166,9 +177,24 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
      if(entry.status==='ready')items.push({title:entry.title,body:entry.body,originals:entry.originals.map(o=>o.text)});
     }
     return {items,nextOffset:page.nextOffset};
-   }finally{
-    try{await reader?.close();}finally{if(dirname(scratch)===tempRoot)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
-   }
+   });
+  },
+  async retainedOriginals({id,manifestSha256},sourceIds){
+   const b=readBackup(id);
+   if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');
+   return withArchiveReader(b,async reader=>{
+    const counts=await reader.archiveAvailability(sourceIds);
+    return {id,createdAt:b.createdAt,selected:sourceIds.length,...counts};
+   });
+  },
+  async checkStopped(input,collect){
+   const selection=()=>[...new Set([...collect(),...(transfer?.collect()??[]).map(s=>s.source)])].sort();
+   const sources=selection(),signature=hash(JSON.stringify(sources));
+   if(!sources.length){readBackup(input.id);return {selected:0,readable:0,restricted:0};}
+   const result=await this.retainedOriginals(input,sources);
+   if(hash(JSON.stringify(selection()))!==signature)throw Error('knowledge_stale');
+   db.prepare('INSERT OR REPLACE INTO backup_retention VALUES(?,?,?,?,?,?)').run(input.id,input.manifestSha256,result.readable,result.restricted,result.selected,new Date().toISOString());
+   return result;
   },
   async restore({id,manifestSha256,confirm}){
    if(confirm!==true)throw Error('backup_confirmation');const b=readBackup(id);if(b.manifestSha256!==manifestSha256)throw Error('backup_manifest');

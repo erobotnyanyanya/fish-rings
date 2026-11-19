@@ -9,7 +9,7 @@ import Database from 'better-sqlite3';
 import {factWindow,factStatus} from './fact-window.mjs';
 import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
-import {indexedCandidates} from './recall-index.mjs';
+import {indexedCandidates,recallDelta,stopIndexSources} from './recall-index.mjs';
 
 // Limit each Git request by both item count and estimated response bytes.
 function* chunks(items,estimate){
@@ -159,6 +159,17 @@ export class MemoryTree {
  async head(){const r=await this.archive.call('inspectStatus',INSPECT,{scopeId:'owner-test',purpose:'diagnostic'});if(r.status!=='status')fail('diagnostic_unavailable');return r.store.heads.controlHead;}
  async pin(){const r=await this.archive.call('pinRead',READ,{scopeId:'owner-test',purpose:'history',query:{stream:'archive',order:'logSeq-asc'}});if(r.status!=='pinned')fail('read_unavailable');return r;}
  async sources(ids,handle,projection=null){const result=[];for(const id of ids){const r=projection?projection.get(id):await this.archive.call('readById',READ,{readHandle:handle,eventId:id});if(!r||!projection&&r.status!=='record')fail('source_unavailable');result.push(r);}return result;}
+ async archiveAvailability(ids){
+  const {readHandle}=await this.pin();
+  let readable=0,restricted=0;
+  for(const eventId of ids){
+   const result=await this.archive.call('readById',READ,{readHandle,eventId});
+   if(result.status==='record'&&result.kind==='original')readable++;
+   else if(result.status==='restricted'&&result.code==='restricted_by_control')restricted++;
+   else if(!((result.status==='rejected'&&result.code==='not_authorized')||result.status==='not_found'))fail('backup_read_unverified');
+  }
+  return {readable,restricted};
+ }
  async sourceProjection(handle){
   const head=await this.head(),records=new Map();let cursor=null;
   do{const r=await this.archive.call('readPage',READ,{readHandle:handle,cursor,pageSize:'128'});if(r.status!=='page')fail('read_unavailable');for(const item of r.items)records.set(item.eventId,item);cursor=r.done?null:r.nextCursor;}while(cursor!==null);
@@ -182,7 +193,7 @@ export class MemoryTree {
   if((this.latest()?.snapshot_id??null)!==baseSnapshotId)fail('base_changed');if(!Array.isArray(nodes)||(!nodes.length&&!extra.removalId))fail('empty_candidate');
   const names=new Set();for(const n of nodes){if(!/^[a-z0-9-]+\/[a-z0-9-]+\.md$/.test(n.path)||names.has(n.path))fail('invalid_memory_path');names.add(n.path);if(typeof n.title!=='string'||typeof n.text!=='string'||!n.title.trim()||!n.text.trim()||!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(x=>typeof x!=='string'))fail('invalid_node');}
   const latest=this.latest(),profile=extra.profile??(latest?this.manifest(latest).profile:null);
-  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic),...(n.validity?{validity:factWindow(n.validity)}:{})})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{}),...(extra.experienceChange?{experienceChange:extra.experienceChange}:{}),...(extra.editedPaths?{editedPaths:extra.editedPaths}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
+  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic),...(n.validity?{validity:factWindow(n.validity)}:{})})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{}),...(extra.experienceChange?{experienceChange:extra.experienceChange}:{}),...(extra.leafRevision?{leafRevision:extra.leafRevision}:{}),...(extra.editedPaths?{editedPaths:extra.editedPaths}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
  }
  // Editing one leaf retains every other leaf. The base check prevents a stale tab
  // from overwriting a newer publication; review still checks all sources.
@@ -192,6 +203,8 @@ export class MemoryTree {
   const previous=nodes.find(n=>n.path===node.path);
   if(current&&this.manifest(current).profile&&node.path==='identity/companion.md')fail('identity_edit_via_init');
   if(previous)await this.sources(previous.sourceIds,(await this.pin()).readHandle);
+  if(previous?.provenance?.readingRoot&&(previous.text!==node.text||JSON.stringify(previous.sourceIds)!==JSON.stringify(node.sourceIds)))fail('reading_edit_via_experience');
+  if(previous?.provenance?.classification==='interpretation'&&JSON.stringify(previous.sourceIds)!==JSON.stringify(node.sourceIds))fail('reading_edit_via_experience');
   if(previous?.experienceBase&&previous.sourceIds.every(id=>node.sourceIds.includes(id)))node={...node,experienceBase:previous.experienceBase,experienceSource:previous.experienceSource};
   if(previous?.validity&&!Object.hasOwn(node,'validity'))node={...node,validity:previous.validity};
   if(previous?.provenance&&JSON.stringify(previous.sourceIds)===JSON.stringify(node.sourceIds))node={...node,provenance:{...previous.provenance,transformation:previous.text===node.text?previous.provenance.transformation:'人工编辑，尚未核实事实'}};
@@ -244,7 +257,7 @@ export class MemoryTree {
     if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}
     const validity=factStatus(n.validity,now);if(validity.next!==null)validUntil=Math.min(validUntil??Infinity,validity.next);
     if(!validity.current)continue;
-    if(n.experienceBase)r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
+    if(n.experienceBase&&!n.provenance?.readingRoot)r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
     readable.push({path:n.path,...r});}
    const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
@@ -277,7 +290,7 @@ export class MemoryTree {
    const n=await this.readEntry(viewId,path);
    if(n.status!=='ready'||n.identityProfile||n.provenance?.kind==='role_card'||!factStatus(n.validity,this.clock()).current)fail('source_unavailable');
    const entry=manifest.nodes.find(m=>m.path===path);
-   if(entry?.experienceBase)n.originals=n.originals.filter(o=>o.eventId===entry.experienceSource);
+   if(entry?.experienceBase&&!entry.provenance?.readingRoot)n.originals=n.originals.filter(o=>o.eventId===entry.experienceSource);
    const body=source===-1?n.body:n.originals[source]?.text;if(typeof body!=='string'||offset>body.length)fail('invalid_input');
    const text=body.slice(offset,offset+1000),nextOffset=offset+text.length<body.length?offset+text.length:null;
    if(await this.head()!==controlHead)fail('request_stale');
@@ -316,7 +329,8 @@ export class MemoryTree {
  review(candidateId){return this.run(async()=>{
   const c=this.candidate(candidateId);if((this.latest()?.snapshot_id??null)!==c.baseSnapshotId)fail('base_changed');await this.checkCandidateSources(c);
   const nodes=c.nodes.map(n=>{const markdown='# '+n.title+'\n\n'+n.text+'\n\n主题：'+normalizeTopic(n.topic)+'\n\n原件引用：'+n.sourceIds.join('、');return {...n,markdown,sha256:hash(markdown)};});
-  const manifest={format:1,builder:'memory-tree-v0',namespace:'owner-test',candidateId,nodes:nodes.map(({markdown,...n})=>n),...(c.profile?{profile:c.profile}:{}),...(c.initialization?{initialization:c.initialization}:{}),...(c.experienceChange?{experienceChange:c.experienceChange}:{})},manifestText=JSON.stringify(manifest);
+  const base=this.latest(),delta=base?recallDelta(base.snapshot_id,this.manifest(base,{allFiles:false}).nodes,nodes):null;
+  const manifest={...(delta?{recallDelta:delta}:{}),format:1,builder:'memory-tree-v0',namespace:'owner-test',candidateId,nodes:nodes.map(({markdown,...n})=>n),...(c.profile?{profile:c.profile}:{}),...(c.initialization?{initialization:c.initialization}:{}),...(c.experienceChange?{experienceChange:c.experienceChange}:{}),...(c.leafRevision?{leafRevision:c.leafRevision}:{})},manifestText=JSON.stringify(manifest);
   const tree=this.treeObject([...nodes.map(n=>['MEMORY/'+n.path,n.markdown]),['manifest.json',manifestText]]);const current=this.latest();const commit=this.git(['commit-tree',tree,...(current?['-p',current.commit_sha]:[]),'-m','Synthetic reviewed candidate '+candidateId]);this.git(['update-ref','refs/heads/candidates',commit]);
   this.fault?.('afterCandidateCommit');
   const review={candidateId,baseSnapshotId:c.baseSnapshotId,commit,manifestText,manifestSha:hash(manifestText),controlHead:await this.head(),reviewMode:'explicit synthetic structural review; no factual NLP judgment'};
@@ -368,12 +382,13 @@ export class MemoryTree {
  }
  correct(originalId,replacementId){return this.run(async()=>{const r=await this.archive.call('acceptControl',CONTROL,{operationId:randomUUID(),kind:'correct',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],replacementRefs:[replacementId]});if(r.status!=='accepted')fail('correction_'+r.status);return r;});}
  stopSource(originalId,operationId){return this.archive.call('acceptControl',CONTROL,{operationId,kind:'restrict_use',targets:[{type:'record',id:originalId}],purposes:['history'],basisRefs:[],applicability:{type:'unbounded'}});}
- restrict(originalId,operationId=randomUUID()){return this.run(async()=>{const r=await this.stopSource(originalId,operationId);if(!['accepted','duplicate'].includes(r.status))fail('restriction_'+r.status);return r;});}
+ restrict(originalId,operationId=randomUUID()){return this.run(async()=>{const r=await this.stopSource(originalId,operationId);if(!['accepted','duplicate'].includes(r.status))fail('restriction_'+r.status);stopIndexSources(this.db,[originalId]);this.recallCache=null;return r;});}
  async inheritStops(stops){
   if(!stops.length)return;
   return this.run(async()=>{
    const status=await this.archive.call('inspectStatus',INSPECT,{scopeId:'owner-test',purpose:'diagnostic'});
    if(status.status!=='status'||status.scope?.underGap!==false||status.scope.blocked!==null)fail('library_stop_sync');
+   const confirmed=[];
    for(const {source,operation} of stops){
     const result=await this.stopSource(source,operation);
     // Sources created after this snapshot can be absent. Keep their IDs in
@@ -383,7 +398,9 @@ export class MemoryTree {
     const {readHandle}=await this.pin();
     const read=await this.archive.call('readById',READ,{readHandle,eventId:source});
     if(read.status!=='restricted'||read.code!=='restricted_by_control')fail('library_stop_sync');
+    confirmed.push(source);
    }
+   stopIndexSources(this.db,confirmed);this.recallCache=null;
   });
  }
  release(viewId){return this.run(()=>this.views.delete(viewId));}

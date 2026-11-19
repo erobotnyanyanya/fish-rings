@@ -31,10 +31,28 @@ test('removal preview distinguishes a leaf, its shared original, old versions an
  const p=await k.removalPreview({paths:[leaf.path],mode:'memory'});
  assert.deepEqual(p.paths,[leaf.path]);assert.deepEqual(p.impact.shared,[{path:sibling.path,title:sibling.title}]);assert.equal(p.impact.evidenceLinks,1);
  const stale=await k.removalPreview({paths:[sibling.path],mode:'source'});
+ const ids=await k.removalSources({planId:stale.id,previewHash:stale.previewHash});
+ const check=await backups.retainedOriginals(backup,ids);assert.equal(check.readable,1);assert.equal(check.selected,1);
+ const late=await tree.appendOriginal('备份之后才保存的钟声');
+ assert.equal((await backups.retainedOriginals(backup,[late.eventId])).readable,0);
+ await assert.rejects(backups.retainedOriginals({...backup,manifestSha256:'bad'},ids),/backup_manifest/);
+ await assert.rejects(k.removalSources({planId:p.id,previewHash:'changed'}),/knowledge_stale/);
  await apply(k,p);await assert.rejects(apply(k,stale),/knowledge_stale/);
  const hit=await tree.requestMaterial('浅蓝伞',{brief:true});assert.deepEqual(hit.memories.map(n=>n.path),[sibling.path]);
  assert.equal((await tree.read(old.viewId,leaf.path)).status,'ready');assert.ok((await exchange.history({generation:start.generation})).entries.some(n=>n.path===leaf.path));
  const q=await k.removalPreview({paths:[sibling.path],mode:'source'});await apply(k,q);await apply(k,q);
+ assert.equal(tree.db.prepare('SELECT 1 FROM recall_documents WHERE path=?').get(sibling.path),undefined);
+ assert.equal(tree.db.prepare('SELECT 1 FROM recall_terms WHERE path=?').get(sibling.path),undefined);
+ // Rebuilding the disposable index, cannot put stopped text back.
+ tree.db.exec('DELETE FROM recall_version');
+ await tree.requestMaterial('浅蓝伞',{brief:true});
+ assert.equal(tree.db.prepare('SELECT 1 FROM recall_documents WHERE path=?').get(sibling.path),undefined);
+ const oldManifest=readFileSync(join(backups.state().location,backup.id,'MANIFEST.json'));
+ const delta=await backups.create({baseId:backup.id,baseManifestSha256:backup.manifestSha256});
+ assert.equal((await backups.checkStopped(backup,k.stoppedByRemoval)).readable,1);
+ const afterStop=await backups.checkStopped(delta,k.stoppedByRemoval);assert.equal(afterStop.readable,0);assert.equal(afterStop.restricted,1);
+ assert.equal(createBackup(tree,db,{dataHome}).history().backups.find(b=>b.id===backup.id).lastCheck.readable,1);
+ assert.deepEqual(readFileSync(join(backups.state().location,backup.id,'MANIFEST.json')),oldManifest);
  assert.equal((await tree.requestMaterial('浅蓝伞',{brief:true})).memories.length,0);
  await assert.rejects(tree.validateRequest(hit.snapshotId,hit.controlHead),/stale/);await assert.rejects(tree.original(first.eventId),/source_unavailable/);
  assert.equal((await tree.read(old.viewId,leaf.path)).status,'restricted');

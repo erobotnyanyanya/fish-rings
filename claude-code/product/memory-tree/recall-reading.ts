@@ -13,9 +13,9 @@ export function readingRequest(line:string):{mode:Reading; query:string} {
  return {mode:command.test(line)?'verify':'everyday',query:line.replace(command,'').trim().slice(0,200)};
 }
 
-function interpretation(m:Memory):boolean {
+export function interpretation(m:Pick<Memory,'text'|'origin'>):boolean {
  const p=m.origin;
- return p?.kind==='manual_interpretation' || (p?.kind==='model_interpretation' && p.classification==='interpretation')
+ return (p?.kind==='portable_import' && p.classification==='interpretation') || p?.kind==='manual_interpretation' || (p?.kind==='model_interpretation' && p.classification==='interpretation')
   || (p?.kind==='model_candidate' && p.transformation==='inference')
   || /^(?:一种可能的理解|待核对的理解)[:：]/u.test(m.text);
 }

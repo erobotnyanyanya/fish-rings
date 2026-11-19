@@ -4,7 +4,7 @@ import {createCompanionState} from '../companion-state/index.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
-import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
+import Database from 'better-sqlite3';import {MemoryTree,RUNS} from './index.mjs';import {createKnowledge} from './knowledge.mjs';import {createBackup} from './backup.mjs';import {createMaintenance} from './maintenance.mjs';import {createLearningJobs} from './learning-jobs.mjs';import {createContinuity} from '../companion-state/continuity.mjs';import {readableHistory} from './visual-memory.mjs';import {visibleLinks} from './visual-links.mjs';import {publicIPv4,publicURL,readPublicPage} from './public-reader.mjs';import {createExploration} from './exploration.mjs';import {indexedCandidates,recallDelta} from './recall-index.mjs';import {startWorkbench,backgroundCycle} from './server.mjs';import {embeddedPage} from '../../../integrations/dsh-plugin/page.mjs';
 test('daily backups survive a missing drive and a lost receipt and keep separate restorable days',async()=>{
  const {verifyDailyBackup}=await import('../../../scripts/verify-daily-backup.mjs');
  const {fileURLToPath}=await import('node:url');
@@ -303,6 +303,21 @@ test('large derived recall index is bounded, rebuilds on publication change, and
  const db=new Database(':memory:'),nodes=Array.from({length:5000},(_,i)=>({path:'memory/'+i+'.md',title:'记录 '+i,topic:'工作',text:'普通内容 '+i}));nodes[4999].text='海边摄影安排';assert.ok(indexedCandidates(db,'a',{nodes},'去海滩拍照').includes(nodes[4999].path));assert.equal(indexedCandidates(db,'a',{nodes},'普通内容').length,128);nodes[4999].text='山区行程';assert.ok(!indexedCandidates(db,'b',{nodes},'去海滩拍照').includes(nodes[4999].path));db.close();
 });
 
+test('增量索引只沿同一父版本使用，跳过版本仍能找回完整结果',()=>{
+ const db=new Database(':memory:');
+ try{
+  const a={path:'notes/one.md',text:'星轨',title:'一',topic:'天文',sha256:'a'};
+  const b={...a,path:'notes/two.md',text:'暮色',sha256:'b'},c={...b,text:'浅滩',sha256:'c'};
+  const before=[a,b],after=[c];indexedCandidates(db,'first',{nodes:before},'星轨');
+  const delta=recallDelta('first',before,after);assert.deepEqual(delta,{base:'first',updated:[0],removed:[a.path]});
+  assert.deepEqual(indexedCandidates(db,'second',{nodes:after,recallDelta:delta},'星轨'),[]);
+  assert.deepEqual(indexedCandidates(db,'second',{nodes:after},'浅滩'),[b.path]);
+  const skip={...a,text:'错过的更新',sha256:'d'};
+  const last={nodes:[skip],recallDelta:{base:'missed',updated:[],removed:[]}};
+  assert.deepEqual(indexedCandidates(db,'fourth',last,'错过的更新'),[a.path]);
+  assert.deepEqual(indexedCandidates(db,'fourth',last,'浅滩'),[]);
+ }finally{db.close();}
+});
 test('small publication changes update only affected index rows and remove old terms without losing untouched memories',()=>{
  const db=new Database(':memory:'),nodes=Array.from({length:5000},(_,i)=>({path:'memory/'+i+'.md',title:'记录 '+i,topic:'工作',text:'保留内容 '+i}));
  nodes[4998].text='天文观测 木星';nodes[4999].text='待移除暗号';indexedCandidates(db,'v1',{nodes},'木星');

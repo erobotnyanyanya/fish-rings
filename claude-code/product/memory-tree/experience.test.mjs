@@ -57,3 +57,32 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  const bad=await tree.draftEntry(leaf('plans/new.md',d),v6.snapshotId);
  await assert.rejects(tree.review(bad.candidateId),/source_unavailable/);
 });
+
+test('反复重新理解同一段经历时，原话保留，猜测独立修订，重开后逐版核对',async t=>{
+ mkdirSync(RUNS,{recursive:true});const root=mkdtempSync(join(RUNS,'readings-'));
+ let tree=await MemoryTree.create(root);t.after(()=>tree.close());
+ const original='昨晚只睡了三个小时。',more='第二天我补了个觉。',source=(await tree.appendOriginal(original)).eventId;
+ const path='days/tuesday.md';
+ let draft=await tree.draft([{path,title:'周二的原话',text:original,topic:'经历',sourceIds:[source]}],null);
+ const fact=await tree.publish((await tree.review(draft.candidateId)).reviewId,0);
+ async function preview(version,parent,reading,evidence,id){
+  return previewExperience(tree,{baseSnapshotId:version.snapshotId,kind:'reinterpret',paths:[parent],outputs:[{reading,title:'那天的状态',quote:evidence,sourceId:id,start:0,ref:'S1-0@0'}]});
+ }
+ const commit=p=>confirmExperience(tree,{candidateId:p.candidateId,confirm:true});
+ const p=await preview(fact,path,'我当时以为她只是想休息。',original,source),readingPath=p.after[0].path;
+ const first=await commit(p);assert.notEqual(readingPath,path);
+ await assert.rejects(preview(first,path,'另起一张卡',original,source),/experience_reading_exists/);
+ const detail=(v,key)=>experienceDetail(tree,{snapshotId:v.snapshotId,path:key});
+ assert.equal((await detail(first,path)).current.body,original);
+ const secondSource=(await tree.appendOriginal(more)).eventId;
+ const next=await preview(first,readingPath,'后来我猜她那天只是有点累。',more,secondSource);
+ const second=await commit(next);assert.deepEqual(await commit(next),second);assert.equal(next.after[0].path,readingPath);
+ await tree.close();tree=await MemoryTree.open(root);
+ const history=await detail(second,readingPath);
+ assert.equal(history.before[0].body,p.after[0].reading);assert.equal(history.before[0].quotes[0].quote,original);
+ assert.equal(history.current.reading,'guess');assert.equal(history.current.body,next.after[0].reading);assert.equal(history.current.quotes[0].quote,more);
+ assert.equal((await detail(second,path)).current.body,original);
+ assert.equal(tree.manifest(tree.latest()).nodes.length,2);
+ await tree.restrict(secondSource);await assert.rejects(detail(second,readingPath),/experience_missing/);
+ assert.equal((await detail(first,readingPath)).current.body,p.after[0].reading);
+});

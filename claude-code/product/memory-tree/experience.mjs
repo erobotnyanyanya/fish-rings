@@ -1,11 +1,12 @@
 import {createHash} from 'node:crypto';
+import {interpretation} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {organizationPages} from './organization-model.mjs';
 
 const fail=code=>{throw Error(code);};
 const unique=items=>[...new Set(items)];
 const pathPattern=/^[a-z0-9-]+\/[a-z0-9-]+\.md$/;
 const versionPattern=/^[a-f0-9]{64}$/;
-const kinds=new Set(['reschedule','correct','split','merge']);
+const kinds=new Set(['reschedule','correct','split','merge','reinterpret']);
 const cap=8;
 
 function readVersion(tree,snapshotId){
@@ -43,7 +44,7 @@ async function readSide(tree,record,path,handle){
  tree.verifiedFiles(record.row,[node]);
  const previous=ownEvidence(tree,record,node,originals);
  const quotes=previous?[previous.proof]:originals.flatMap(s=>organizationPages(s).flatMap(p=>p.units.map(u=>({sourceId:s.eventId,ref:u.ref,speaker:u.speaker,quote:u.text}))));
- return {node,previous,originals,display:{snapshotId:record.row.snapshot_id,path,title:node.title,body:node.text,quotes,hasStep:!!previous}};
+ return {node,previous,originals,display:{snapshotId:record.row.snapshot_id,path,title:node.title,body:node.text,reading:interpretation({text:node.text,origin:node.provenance})?'guess':null,quotes,hasStep:!!previous}};
 }
 
 export async function experienceSources(tree,{cursor=null}){
@@ -64,6 +65,7 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
   if((tree.latest()?.snapshot_id??null)!==baseSnapshotId)fail('base_changed');
   const handle=(await tree.pin()).readHandle,parents=[];
   for(const path of paths){const side=await readSide(tree,record,path,handle);if(!side)fail('experience_missing');parents.push(side);}
+  if(kind!=='reinterpret'&&parents.some(p=>p.node.provenance?.readingRoot))fail('reading_edit_via_experience');
   let origin;
   if(heard){
    const [source]=await readOriginals(tree,[heard.sourceId],handle);
@@ -78,15 +80,25 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
    if(!o||typeof o.title!=='string'||!o.title.trim()||o.title.length>120||typeof o.sourceId!=='string'||o.sourceId.length>160)fail('experience_shape');
    const [original]=await readOriginals(tree,[o.sourceId],handle);
    if(original.corrected)fail('source_corrected_needs_revision');
-   verified.push({title:o.title.trim(),...proof(original,o)});
+   const selected=proof(original,o);
+   if(kind==='reinterpret'){
+    if(typeof o.reading!=='string'||!o.reading.trim()||o.reading.length>1500)fail('experience_reading');
+    verified.push({title:o.title.trim(),...selected,reading:o.reading.trim()});
+   }else verified.push({title:o.title.trim(),...selected});
   }
   if(unique(verified.map(o=>JSON.stringify([o.sourceId,o.ref,o.start,o.quote]))).length!==verified.length)fail('experience_evidence');
   const seed=createHash('sha256').update(JSON.stringify([baseSnapshotId,kind,paths,verified])).digest('hex').slice(0,24);
-  const preserved=record.manifest.nodes.filter(n=>!paths.includes(n.path)).map(({sha256,...n})=>n);
-  const outputsInfo=verified.map((o,i)=>({...o,path:(heard||['split','merge'].includes(kind))?'experiences/'+seed+'-'+(i+1)+'.md':paths[0]}));
+  // Keep the factual leaf when a separate stream of interpretations is first opened.
+  const firstReading=kind==='reinterpret'&&!parents[0].node.provenance?.readingRoot;
+  const readingRoot=kind==='reinterpret'?(parents[0].node.provenance?.readingRoot??paths[0]):null;
+  const readingPath=firstReading?'readings/'+createHash('sha256').update(paths[0]).digest('hex')+'.md':null;
+  if(firstReading&&record.manifest.nodes.some(n=>n.path===readingPath))fail('experience_reading_exists');
+  if(kind==='reinterpret'&&!firstReading&&verified[0].reading===parents[0].node.text&&verified[0].sourceId===parents[0].node.experienceSource&&verified[0].quote===parents[0].previous?.proof.quote)fail('experience_unchanged');
+  const preserved=record.manifest.nodes.filter(n=>firstReading||!paths.includes(n.path)).map(({sha256,...n})=>n);
+  const outputsInfo=verified.map((o,i)=>({...o,path:(heard||['split','merge'].includes(kind))?'experiences/'+seed+'-'+(i+1)+'.md':readingPath??paths[0]}));
   const inherited=heard?[origin.sourceId]:parents.flatMap(p=>p.node.sourceIds);
-  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.quote,topic:parents[0]?.node.topic??'计划与约定',
-   sourceIds:unique([...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId??'first-publication',experienceSource:o.sourceId}));
+  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.reading??o.quote,...(readingRoot?{provenance:{kind:'manual_interpretation',readingRoot,transformation:'推测，需与当时的原话分别核对'}}:{}),topic:parents[0]?.node.topic??'计划与约定',
+   sourceIds:unique(readingRoot?[o.sourceId,...inherited]:[...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId??'first-publication',experienceSource:o.sourceId}));
   const change={kind,base:baseSnapshotId,inputs:paths,outputs:outputsInfo,...(origin?{heardOrigin:origin}:{})};
   const draft=tree.saveDraft([...preserved,...nodes],baseSnapshotId,{experienceChange:change,editedPaths:nodes.map(n=>n.path)});
   return {...draft,kind,before:origin?[{title:'当时的计划',quotes:[origin]}]:parents.map(p=>p.display),after:outputsInfo};

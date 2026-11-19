@@ -18,10 +18,27 @@ async function add(tree,nodes){
  return tree.publish(r.reviewId,p?.generation??0,{action:'entry',taskId:d.candidateId});
 }
 const path='notes/open-day.md',text='天文台周五开放。',note=id=>({path,title:'天文台',text,topic:'活动/开放日',sourceIds:[id],provenance:{originalTimestamp:'2024-05-03'}});
+test('改名和移动沿用同一条目，恢复单条旧内容产生新版本，保留其他记忆和当前限制',async t=>{
+ const x=await blank(t),{tree,tools}=x;
+ const s=await tree.appendOriginal(text),n=note(s.eventId),other={...n,path:'notes/other.md',title:'另一件事'};
+ const v1=await add(tree,[n,other]);
+ const move=await tools.previewLeaf({action:'move',path,expectedSnapshot:v1.snapshotId,title:'天文台开放日',topic:'兴趣/观星'});
+ const moved=await tools.confirmLeaf({...move,confirm:true});assert.deepEqual(await tools.confirmLeaf({...move,confirm:true}),moved);
+ const state=await tools.history({generation:moved.generation});assert.equal(state.entries.find(e=>e.path===path).topic,'兴趣/观星');
+ const restore=await tools.previewLeaf({action:'restore',path,expectedSnapshot:moved.snapshotId,fromSnapshot:v1.snapshotId});
+ assert.equal(restore.before.title,'天文台开放日');assert.equal(restore.after.title,n.title);
+ const restored=await tools.confirmLeaf({...restore,confirm:true});
+ assert.equal(restored.generation,3);assert.deepEqual((await tools.history({generation:restored.generation})).entries.sort((a,b)=>a.path.localeCompare(b.path)),(await tools.history({generation:1})).entries.sort((a,b)=>a.path.localeCompare(b.path)));
+ await assert.rejects(tools.previewLeaf({action:'restore',path,fromSnapshot:v1.snapshotId,expectedSnapshot:v1.snapshotId}),/stale/);
+ const pending=await tools.previewLeaf({action:'restore',path,fromSnapshot:moved.snapshotId,expectedSnapshot:restored.snapshotId});
+ await tree.restrict(s.eventId);await assert.rejects(tools.confirmLeaf({...pending,confirm:true}),/stale|unavailable/);
+ await assert.rejects(tools.previewLeaf({action:'restore',path,fromSnapshot:v1.snapshotId,expectedSnapshot:restored.snapshotId}),/unavailable/);
+});
+
 test('exchange remaps shared sources, previews conflicts, retains dates and rejects changed or restricted material',async t=>{
  const a=await blank(t),b=await blank(t),src=await a.tree.appendOriginal(text),n=note(src.eventId);
- await add(a.tree,[n,{...n,path:'notes/second.md',title:'第二条',validity:{state:'historical'}}]);
- const out=await a.tools.exportFile({paths:[path,'notes/second.md']}),file=JSON.parse(readFileSync(out.location));assert.equal(file.sources.length,1);
+ await add(a.tree,[n,{...n,path:'notes/second.md',title:'第二条',validity:{state:'historical'},provenance:{kind:'manual_interpretation'}}]);
+ const out=await a.tools.exportFile({paths:[path,'notes/second.md']}),file=JSON.parse(readFileSync(out.location));assert.equal(file.sources.length,1);assert.equal(file.entries[1].reading,'guess');assert.equal(file.entries[0].reading,undefined);
  const conflict=await a.tools.preview({file});assert.equal(conflict.conflicts.length,2);
  await assert.rejects(a.tools.apply({file,previewHash:conflict.previewHash,confirm:true}),/exchange_conflict/);
  const p=await b.tools.preview({file});assert.deepEqual(p.conflicts,[]);assert.equal(b.tree.latest(),null);

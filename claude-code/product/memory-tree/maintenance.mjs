@@ -1,5 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {browseEntries,normalizeTopic} from './retrieval.mjs';
+import {relatedEntries} from './recall.mjs';
+import {interpretation,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {organizationRequest,reviewOrganization,duplicateCandidates} from './organization-model.mjs';
 
 const json=JSON.stringify;
@@ -143,7 +145,8 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   j.status='publishing';save(j);const p=await tree.publish(j.reviewId,j.generation,{action:'organization',taskId:j.id});
   j.status='published';save(j);return {status:'published',publication:p,repeated:false};
  }
- async function doctor({query='',expectedSourceId=''}={}){
+ async function doctor({query='',expectedSourceId='',expectedQuote=''}={}){
+  if(typeof query!=='string'||typeof expectedQuote!=='string'||expectedQuote.length>600||(expectedQuote.trim()&&(!expectedSourceId||!query.trim())))fail('maintenance_invalid');
   if(typeof query!=='string'||query.length>200||typeof expectedSourceId!=='string')fail('maintenance_invalid');
   const s=await snapshot(),issues=[];let integrity='ok';
   try{await tree.run(()=>{if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');tree.git(['fsck','--no-reflogs']);});}catch{integrity='failed';issues.push({kind:'storage',message:'发布索引或记忆版本校验未通过，保留现场后检查。'});}
@@ -153,16 +156,32 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   if(query.trim()){
    const expected=s.originals.find(o=>o.eventId===expectedSourceId);if(expectedSourceId&&!expected)fail('source_unavailable');
    const matches=browseEntries(ready,{query,includeOriginals:true,limit:50});
+   const related=relatedEntries(ready,query,{includeOriginals:true,limit:50});
+   const byPath=new Map(ready.map(n=>[n.path,n]));
+   const relatedRank=expected&&!expected.corrected?related.items.findIndex(m=>byPath.get(m.path).originals.some(o=>o.eventId===expectedSourceId)):-1;
+   let quoteCheck=null;
+   if(expectedQuote.trim()){
+    const document=savedDocument(expected.text);
+    const offset=document&&!expected.corrected?document.text.indexOf(expectedQuote):-1;
+    const summaries=ready.filter(n=>n.originals.some(o=>o.eventId===expectedSourceId)&&n.body.includes(expectedQuote));
+    quoteCheck={status:expected.corrected?'corrected':!document?'unattributed':offset>=0?'in_original':summaries.length?'only_in_reading':'absent',offset,
+     inGuess:summaries.some(n=>interpretation({text:n.body,origin:n.provenance})),quote:expectedQuote};
+   }
    const raw=s.originals.filter(o=>!o.corrected&&o.text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
    const found=expected&&matches.items.some(m=>ready.find(n=>n.path===m.path)?.originals.some(o=>o.eventId===expectedSourceId));
    replay={query,expectedSourceId:expected?.eventId??null,status:expected?(expected.corrected?'source_corrected':found?'found':raw.some(o=>o.eventId===expectedSourceId)?'source_present_not_in_results':'not_recalled'):'unscored',
     matched:matches.items.map(n=>({path:n.path,title:n.title})),rawMatches:raw.map(o=>({eventId:o.eventId,text:o.text})),expectedText:expected?.text??null,
+    related:{rank:relatedRank>=0?relatedRank+1:null,limit:50,matched:related.items.length},quoteCheck,
     basis:'期望来源由使用者独立选择；不由待测摘要生成标准答案。未命中不等于没有保存。'};
   }
   const report={id:randomUUID(),createdAt:new Date().toISOString(),snapshotId:s.snapshotId,controlHead:s.controlHead,integrity,coverage:s.complete?'complete-visible-window':'partial',
    readableMemories:ready.length,readableOriginals:s.originals.length,pending:s.pending.length,issues,replay,
    untested:['语义失真、错误归人和时间冲突的模型深检查','真实多用户权限与灾难备份恢复','模糊语义召回与回答忠实度']};
-  db.prepare('INSERT INTO maintenance_checks VALUES(?,?)').run(report.id,json(report));return report;
+  if(((await tree.current())?.snapshotId??null)!==s.snapshotId||await tree.head()!==s.controlHead)fail('maintenance_stale');
+  // The diagnostic history needs counts, never an extra copy of quotes or the query.
+  const summary={id:report.id,createdAt:report.createdAt,snapshotId:s.snapshotId,controlHead:s.controlHead,integrity,coverage:report.coverage,issues:issues.length,
+   replay:replay?{status:replay.status,relatedRank:replay.related.rank,quoteStatus:replay.quoteCheck?.status??null}:null};
+  db.prepare('INSERT INTO maintenance_checks VALUES(?,?)').run(report.id,json(summary));return report;
  }
  async function files(rebuild=false){const s=await snapshot(),nodes=s.entries.filter(n=>n.status==='ready').map(n=>({path:n.path,title:n.title,topic:n.topic,sourceCount:n.originals.length}));
   const signature=hash({snapshotId:s.snapshotId,controlHead:s.controlHead,nodes});const old=db.prepare('SELECT data FROM maintenance_catalog WHERE slot=1').get();let cache=old?JSON.parse(old.data):null;

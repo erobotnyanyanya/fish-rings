@@ -337,6 +337,12 @@ export function createKnowledge(tree,db){
    await guard(b);plan.previewHash=hash(plan);put('removal_plans',plan);return plan;
   }finally{if(view.viewId)await tree.release(view.viewId);}
  }
+ async function removalSources({planId,previewHash}){
+  const plan=get('removal_plans',planId);
+  if(plan.status!=='preview'||plan.previewHash!==previewHash)throw Error('knowledge_stale');
+  await guard(plan);await sourceCheck(plan.sourceIds);
+  return plan.sourceIds;
+ }
  async function remove({id,previewHash,confirm}){
   const p=get('removal_plans',id);if(confirm!==true||p.previewHash!==previewHash)throw Error('knowledge_confirmation');if(p.status==='done')return p;
   if(p.candidateId){const receipt=await tree.run(()=>tree.db.prepare("SELECT snapshot_id FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(p.candidateId));if(receipt){p.status='done';put('removal_plans',p);return p;}}
@@ -347,7 +353,11 @@ export function createKnowledge(tree,db){
   p.status='done';put('removal_plans',p);return p;
  }
  function languageRevision(channel){return hash([scope(channel),db.prepare('SELECT id,data FROM language_meanings WHERE scope=? ORDER BY id').all(scope(channel))]);}
- return {request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,wordPage,languageContext,languageRevision,retire,removalPreview,remove,
+ function stoppedByRemoval(){
+  const rows=db.prepare("SELECT DISTINCT item.value AS source FROM removal_plans p,json_each(p.data,'$.done') item WHERE json_extract(p.data,'$.mode')='source' ORDER BY source").all();
+  return rows.map(r=>r.source);
+ }
+ return {stoppedByRemoval,request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,wordPage,languageContext,languageRevision,retire,removalPreview,removalSources,remove,
   async inspect(id){const p=get('knowledge_proposals',id);await sourceCheck(p.sourceIds);return {...p,stale:hash(await base())!==hash({snapshotId:p.snapshotId,controlHead:p.controlHead})};},
   async catalog(){const result=[];for(const r of db.prepare('SELECT data FROM knowledge_proposals ORDER BY rowid DESC LIMIT 30').all()){const p=JSON.parse(r.data);result.push({id:p.id,status:p.status,count:p.paths.length});}return result;}
  };

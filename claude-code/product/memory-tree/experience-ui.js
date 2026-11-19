@@ -1,5 +1,5 @@
 (()=>{
- const kinds={reschedule:'改期',correct:'纠正',split:'拆分',merge:'合并',origin:'最初记下的内容'};
+ const kinds={reschedule:'改期',correct:'纠正',split:'拆分',merge:'合并',reinterpret:'重新理解',origin:'最初记下的内容'};
  const speakers={user:'对话中用户的原话',assistant:'对话中伙伴的原话',source:'保存的原话'};
  const sources=[],chosen=new Map();
  let base=null,nextMemory=null,nextSource=null,loaded=false,trail=[];
@@ -7,6 +7,7 @@
  const clearPreview=()=>{editRevision++;$('expPreviewResult').replaceChildren();};
  function quoteBox(side){
   const box=el('div');box.className='source';box.append(el('strong',side.title));
+  if(side.reading==='guess')box.append(el('p','当时的猜测：'+side.body));
   for(const q of side.quotes){
    box.append(el('small',speakers[q.speaker]??'原话'),el('blockquote',q.quote));
    if(!side.snapshotId)continue;
@@ -58,6 +59,8 @@
   const box=el('fieldset'),index=$('expOutputs').children.length+1;box.append(el('legend','变化后的记忆 '+index));
   function field(label,control){const wrapper=el('label',label);wrapper.append(control);box.append(wrapper);return control;}
   const title=field('短标题',el('input'));title.maxLength=120;
+  const reading=$('expKind').value==='reinterpret'?field('现在怎样理解这件事（猜测）',el('textarea')):null;
+  if(reading)reading.maxLength=1500;
   const source=field('依据哪段原话',el('select'));source.append(el('option','请选择一段原话'));source.options[0].value='';
   sources.forEach((u,i)=>addOption(source,u,i));const raw=el('blockquote');box.append(raw);
   const quote=field('逐字引用（可缩短）',el('textarea'));quote.maxLength=1500;
@@ -65,7 +68,8 @@
   box.oninput=clearPreview;box.readResult=()=>{
    const u=source.value===''?null:sources[Number(source.value)],start=u?.text.indexOf(quote.value)??-1;
    if(!title.value.trim()||!quote.value.trim()||start<0)throw Error('请为每条结果填写短标题，并从所选原话逐字摘录。');
-   return {title:title.value,sourceId:u.sourceId,ref:u.ref,start,quote:quote.value};
+   if(reading&&!reading.value.trim())throw Error('请写下这次不同的理解。');
+   return {...(reading?{reading:reading.value}:{}),title:title.value,sourceId:u.sourceId,ref:u.ref,start,quote:quote.value};
   };
   $('expOutputs').append(box);
  }
@@ -87,7 +91,7 @@
   clearPreview();const edit=editRevision;const res=await api('library/experience-preview',{baseSnapshotId:base,paths:[...chosen.keys()],kind:$('expKind').value,outputs:[...$('expOutputs').children].map(b=>b.readResult())});
   if(edit!==editRevision)return;
   const out=$('expPreviewResult');out.append(el('h3','核对这次'+kinds[res.kind]),el('h4','原先的记录'));res.before.forEach(s=>out.append(quoteBox(s)));
-  out.append(el('h4','将用于聊天的记录'));res.after.forEach(s=>out.append(quoteBox({title:s.title,quotes:[s]})));
+  out.append(el('h4','将用于聊天的记录'));res.after.forEach(s=>out.append(quoteBox({title:s.title,reading:s.reading?'guess':null,body:s.reading,quotes:[s]})));
   out.append(button('确认保存这次变化',async()=>{
    const receipt=await api('library/experience-confirm',{candidateId:res.candidateId,confirm:true});
    chosen.clear();resetOutputs();await catalogPage(true);out.replaceChildren(el('p','已保存为第 '+receipt.generation+' 次发布。'));

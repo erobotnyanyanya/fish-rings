@@ -15,6 +15,18 @@ import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/
 
 import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
 
+import {verifyMemoryRevisions} from '../../scripts/verify-memory-revisions.mjs';
+
+test('日常聊天只收到当前猜测，回查读到原话，旧来源暂停后不再提供综合猜测',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});
+  await verifyMemoryRevisions({invoke:(path,b)=>plugin.app.invoke(path,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const receipt=latest(plugin.ordinary);assert.equal(receipt.status,'recorded');return receipt;
+  }});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyActivitySchedule} from '../../scripts/verify-activity-schedule.mjs';
 
 test('普通聊天的日记和成果反馈会调整七天日程，同一张卡能重开核对',async()=>{

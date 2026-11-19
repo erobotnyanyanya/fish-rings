@@ -42,7 +42,9 @@ test('concurrent publication and corrected source stop old candidates; edited no
 test('doctor separates unorganized source, recalled result and literal miss using independently chosen original',async t=>{
  const x=await fixture(t),{s,j}=await candidate(x,'当时说的是蓝色纸船。');const before=await x.manager.doctor({query:'蓝色纸船',expectedSourceId:s.eventId});assert.equal(before.replay.status,'source_present_not_in_results');
  const p=await x.manager.preview({id:j.id,nodes:[{...j.nodes[0],text:'这是一段人工整理的理解。'}]});await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true});
- const after=await x.manager.doctor({query:'蓝色纸船',expectedSourceId:s.eventId}),miss=await x.manager.doctor({query:'完全不同的模糊问法',expectedSourceId:s.eventId});assert.equal(after.replay.status,'found');assert.equal(miss.replay.status,'not_recalled');assert.equal(miss.replay.expectedText,'当时说的是蓝色纸船。');assert.ok(miss.untested.length);proof(x,'doctor',{before,after,miss});
+ const after=await x.manager.doctor({query:'蓝色纸船',expectedSourceId:s.eventId}),miss=await x.manager.doctor({query:'完全不同的模糊问法',expectedSourceId:s.eventId});assert.equal(after.replay.status,'found');assert.equal(miss.replay.status,'not_recalled');assert.equal(miss.replay.expectedText,'当时说的是蓝色纸船。');assert.ok(miss.untested.length);const exact=await x.manager.doctor({query:'蓝色纸船',expectedSourceId:s.eventId,expectedQuote:'蓝色纸船'});assert.equal(exact.replay.related.rank,1);assert.equal(exact.replay.quoteCheck.status,'in_original');
+ const guess=await x.manager.doctor({query:'蓝色纸船',expectedSourceId:s.eventId,expectedQuote:'人工整理的理解'});assert.equal(guess.replay.quoteCheck.status,'only_in_reading');
+ assert.ok(!x.db.prepare('SELECT data FROM maintenance_checks WHERE id=?').get(guess.id).data.includes('蓝色纸船'));proof(x,'doctor',{before,after,miss});
 });
 test('recompile only rebuilds catalog; restriction invalidates cache and removes titles; settings persist without model schedule',async t=>{
  const x=await fixture(t),before=await x.tree.current(),catalog=await x.manager.files(true);assert.equal(catalog.cache,'current');assert.deepEqual(await x.tree.current(),before);
