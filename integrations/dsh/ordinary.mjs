@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
+import {changeKind} from '../../claude-code/product/memory-tree/conversation-change.mjs';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
@@ -45,7 +46,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   db.prepare(`INSERT OR IGNORE INTO stopped_chat_sessions
    SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,
     json_each(r.data,'$.memories') m, json_each(m.value,'$.sourceIds') s
-   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`).run(JSON.stringify(ids));
+   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
+   UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.changeSources') s
+   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`).run(JSON.stringify(ids),JSON.stringify(ids));
  }
  stopUsingSources(stoppedSources.map(r=>r.source));
  const checkSession=id=>{if(db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id))throw Error('ordinary_stopped_history');};
@@ -55,6 +58,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const options=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
  const deliveries=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
+ async function awaitCapture(row){
+  if(!row)return null;
+  let turn=JSON.parse(row.data);
+  if(turn.status==='pending'){await deliver(turn);turn=JSON.parse(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=?').get(turn.id).data);}
+  if(turn.jobId)await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId);
+  return turn;
+ }
  function deliver(t){if(deliveries.has(t.id))return deliveries.get(t.id);const p=(async()=>{try{if(!get(t.sessionId)?.enabled){t.status='skipped';t.error='memory_paused';}else{const result=await app.recordOrdinaryTurn(t.workspace,t.request);t.jobId=result.id;t.status='accepted';t.error=null;}saveTurn(t);}catch(e){t.status=['post_turn_invalid','evaluation_conflict','continuity_stale'].includes(e.message)?'failed':'pending';t.error=e.message;saveTurn(t);}})().finally(()=>deliveries.delete(t.id));deliveries.set(t.id,p);return p;}
  const frames=new Map(),queries=new Map(),handles=new Map(),turnInputs=new Map();let closed=false;
  function save(frame,status,extra={}){const record={...frame,...extra,status,recordedAt:new Date().toISOString()};db.prepare('INSERT INTO receipts(id,session_id,status,data) VALUES(?,?,?,?)').run(frame.id,frame.sessionId,status,JSON.stringify(record));return record;}
@@ -188,7 +198,37 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       yield {type:'block-end',index:0,block:{type:'tool-call',id,name:'fish_memory_read',arguments:args}};
       yield {type:'finish',reason:{kind:'tool-calls'}};return;
      }
-     const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。');
+     let question='';
+     const current=humans.at(-1),line=current&&text(current);
+     const personal=frame.enabled&&['own','example'].includes(frame.workspace)&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&app.conversationChange;
+     if(personal&&changeKind(line)){
+      const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
+      await awaitCapture(last);
+      const proposal=await app.conversationChange(frame.workspace,'propose',{channel:agent.id,line});
+      if(proposal){
+       const {hint,labels,cited}=proposal;
+       const count=hint.options.length,kind=hint.kind==='reschedule'?'改期':'纠正';
+       const ask=!count?'你指的是哪个计划？请补一句原来的安排。':count===1&&!hint.overflow?'找到了一个可能的原计划，要把这次'+kind+'记在它下面吗？':'你指的是哪个计划？请选原话相符的那一项，也可以都不选。';
+       question='\n'+ask+(count?' 在「鱼的年轮 → 普通对话接入」点这轮的「核对计划变化」，可以对照两次原话，再决定是否保存。':'');
+       if(count>1)question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+'\n也可以直接回复“第一个”或“第二个”。';
+       save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1?cited:[]});
+      }
+     }
+     if(personal&&/^(?:选)?第?([一二三四五六七八九十]|1[012]|[1-9])(?:个|项|条)?[。！!]?$/u.test(line.trim())){
+      const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
+      const turn=await awaitCapture(last),id=turn?.id.split(':').at(-1),prior=id&&inspect({id});
+      if(prior?.changeHint&&prior.changeHint.options.length>1){
+       const word=line.trim().match(/[一二三四五六七八九十]|\d+/u)?.[0];
+       const index=/^\d/.test(word)?Number(word)-1:'一二三四五六七八九十'.indexOf(word);
+       try{
+        if(index<0||index>=prior.changeHint.options.length)question='\n没有这个选项。可以打开上一轮的「核对计划变化」重新选择。';
+        else{const draft=await planChange({id,choice:index});question='\n已选第 '+(index+1)+' 项。请到「普通对话接入」打开本轮的「核对计划变化」，核对两段原话后再保存。';
+         save(frame,'recorded',{...receipt,changeSelection:{id,choice:index,candidateId:draft.candidateId}});
+        }
+       }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
+      }
+     }
+     const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'+question);
      yield {type:'block-start',index:0,blockType:'text'};
      yield {type:'text-delta',index:0,text:reply};
      yield {type:'block-end',index:0,block:{type:'text',text:reply}};
@@ -199,7 +239,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   disposers.push(ctx.llm.registerAdapter([RECORDER],new Recorder()));
   const optionsForProbe=id=>options(id).memoryProbe===true;
   function setMemoryProbe({sessionId,enabled}){if(typeof enabled!=='boolean'||!get(sessionId))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...options(sessionId),memoryProbe:enabled}));return state();}
-  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare(localBindings+' ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:options(b.id).rehearsal,memoryProbe:options(b.id).memoryProbe===true})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>({...r,time:JSON.parse(data).recordedAt})),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
+  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare(localBindings+' ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:options(b.id).rehearsal,memoryProbe:options(b.id).memoryProbe===true})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>({...r,time:JSON.parse(data).recordedAt,planChange:!!(JSON.parse(data).changeHint||JSON.parse(data).changeSelection)})),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
   async function start({workspace='example'}={}){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
@@ -247,9 +287,18 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   function setRehearsal({sessionId,rehearsal}){if(!get(sessionId)||!rehearsalModes.includes(rehearsal))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...options(sessionId),rehearsal}));return state();}
   async function waitEvaluations({sessionId}={}){await Promise.all([...deliveries.values()]);const rows=db.prepare('SELECT data FROM ordinary_completed_turns WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 50').all(sessionId??null,sessionId??null);const result=[];for(const row of rows){const t=JSON.parse(row.data);if(t.jobId)result.push(await app.waitOrdinaryEvaluation(t.workspace,t.jobId));}return result;}
   function inspect({id}){const row=db.prepare('SELECT data FROM receipts WHERE id=? ORDER BY seq DESC LIMIT 1').get(id);if(!row)throw Error('ordinary_missing');return JSON.parse(row.data);}
+  async function planChange({id,choice,candidateId,confirm}){
+   let f=inspect({id}),selectedCandidate;checkSession(f.sessionId);
+   if(f.changeSelection){const prior=inspect({id:f.changeSelection.id});if(!get(f.sessionId)?.enabled||f.sessionId!==prior.sessionId)throw Error('ordinary_change_stale');if(choice===undefined&&confirm!==true){choice=f.changeSelection.choice;selectedCandidate=f.changeSelection.candidateId;}id=prior.id;f=prior;}
+   if(f.status!=='recorded'||!f.changeHint||!get(f.sessionId)?.enabled)throw Error('ordinary_change_stale');
+   const row=db.prepare("SELECT data FROM ordinary_completed_turns WHERE session_id=? AND substr(id,-length(?))=? LIMIT 1").get(f.sessionId,id,id);
+   const turn=await awaitCapture(row);
+   if(!turn?.jobId)throw Error('ordinary_change_pending');
+   return app.conversationChange(f.workspace,'review',{channel:f.sessionId,receipt:id,hint:f.changeHint,jobId:turn.jobId,choice,selectedCandidate,candidateId,confirm});
+  }
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,close};
+  return {stopUsingSources,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

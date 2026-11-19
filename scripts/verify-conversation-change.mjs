@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+
+export async function verifyConversationChange({invoke,send}){
+ const start=async()=>(await invoke('/api/ordinary/start',{workspace:'own'})).sessionId;
+ const chat=await start(),elsewhere=await start();
+ const before='我们约好周六去东堤拍晚霞。',similar='我们约好周六去西堤拍晚霞。',later='还是上次那件事，改到周日。';
+ const correct='我记错了，其实是周一。';
+ const open=(id,more={})=>invoke('/api/ordinary/plan-change',{id,...more});
+ await send(elsewhere,'我们约好周六去北堤拍晚霞。');
+ await send(chat,before);
+ const updated=await send(chat,later);
+ const view=await open(updated.id);
+ const select=view.options.find(x=>x.quote.quote===before);assert.ok(select,'must recover the plan heard in chat');
+ assert.ok(!view.options.some(x=>x.quote.quote.includes('北堤')));assert.equal(view.now.quote,later);assert.equal(view.kind,'reschedule');
+ const selected=await open(updated.id,{choice:select.choice});
+ assert.equal(selected.before.quote,before);assert.equal(selected.after.quote,later);
+ await assert.rejects(open(updated.id,{confirm:true,candidateId:'f'.repeat(64)}));
+ const first=await open(updated.id,{confirm:true,candidateId:selected.candidateId});
+ assert.deepEqual(await open(updated.id,{confirm:true,candidateId:selected.candidateId}),first);
+ await send(chat,similar);
+ const c=await send(chat,correct),pending=await open(c.id);assert.equal(pending.kind,'correct');
+ const old=pending.options.find(x=>x.quote.quote===later),other=pending.options.find(x=>x.quote.quote===similar);
+ assert.ok(old&&other);assert.notEqual(old.choice,other.choice);
+ const reply=await send(chat,'第'+(old.choice+1)+'个');const fromChat=await open(reply.id);assert.equal(fromChat.before.quote,later);assert.equal(fromChat.after.quote,correct);
+ const wrong=await open(c.id,{choice:other.choice});await assert.rejects(open(reply.id));
+ const right=await open(c.id,{choice:old.choice});
+ assert.equal(wrong.before.quote,similar);assert.equal(right.before.quote,later);assert.equal(right.after.quote,correct);
+ await assert.rejects(open(c.id,{confirm:true,candidateId:wrong.candidateId}));
+ assert.equal((await invoke('/api/library/catalog',{})).snapshotId,first.snapshotId);
+ const done=await open(c.id,{confirm:true,candidateId:right.candidateId});
+ assert.equal(done.generation,first.generation+1);
+ const memory=(await invoke('/api/library/catalog',{query:'东堤'})).items.find(n=>n.path.startsWith('experiences/'));
+ assert.ok(memory);
+ const history=await invoke('/api/library/experience-detail',{snapshotId:done.snapshotId,path:memory.path});
+ assert.equal(history.kind,'correct');assert.equal(history.before[0].quotes[0].quote,later);
+ const origin=await invoke('/api/library/experience-detail',{snapshotId:first.snapshotId,path:memory.path});
+ assert.equal(origin.before[0].quotes[0].quote,before);assert.equal(origin.after[0].quotes[0].quote,later);
+ const no=await send(chat,'要不要改到周四？');assert.ok(!no.changeHint);
+ return {heardPlan:true,reschedule:true,correction:true,ambiguousChoices:true,chatSelection:true,otherChatExcluded:true,twoQuotes:true,originHistory:true,staleChoiceBlocked:true,previewBeforeSave:true,noAutomaticPublish:true};
+}

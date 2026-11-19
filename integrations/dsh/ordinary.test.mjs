@@ -13,6 +13,42 @@ import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 
+import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
+
+test('日常聊天直接提出改期和纠正，核对双边原话，歧义留给本人，跨聊天隔离',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const invoke=(route,b)=>plugin.app.invoke(route,b);
+  await verifyConversationChange({invoke,send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);
+   const rec=latest(plugin.ordinary);
+   assert.equal(rec.status,'recorded',rec.error);
+   if(rec.changeHint?.options.length){
+    const [job]=await plugin.ordinary.waitEvaluations({sessionId:id});
+    assert.match(job.input.dialogue.at(-1).text,/核对计划变化/);
+   }
+   return rec;
+  }});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+test('没有原计划时追问，暂停后不能使用已有预览，疑问句和转述保持原样',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,{sessionId}=await o.start({workspace:'own'}),agent=ctx.agents.get(sessionId);
+  const ask='还是上次那件事，改到周日。';await send(agent,ask);
+  const no=latest(o);assert.deepEqual((await o.planChange({id:no.id})).options,[]);
+  assert.match((await o.waitEvaluations({sessionId}))[0].input.dialogue.at(-1).text,/请补一句/);
+  await send(agent,'我们计划周六去东山测绘。');await send(agent,'不是周六，是周三。');
+  const rec=latest(o),p=await o.planChange({id:rec.id,choice:0});assert.equal(p.kind,'correct');
+  await o.setEnabled({sessionId,enabled:false});
+  await assert.rejects(o.planChange({id:rec.id,confirm:true,candidateId:p.candidateId}),/stale/);
+  await o.setEnabled({sessionId,enabled:true});
+  for(const line of ['如果改到周一就方便了。','不要改到周日。','他说：“改到周日”。']){
+   await send(agent,line);assert.equal(latest(o).changeHint,undefined);
+  }
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
 const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'text',text:message}],source:{kind:'user'}}),'next-turn',true);await agent.whenIdle();};
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});

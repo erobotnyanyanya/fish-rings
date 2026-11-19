@@ -22,6 +22,7 @@ import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
+import {createConversationChanges} from './conversation-change.mjs';
 import {experienceSources,previewExperience,confirmExperience,experienceDetail,experienceOriginal} from './experience.mjs';
 import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
@@ -154,10 +155,10 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source'})[route];
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange'})[route];
    if(!method)throw Error('invalid_input');
    if(method==='inspect'){
-    const r=ordinary.inspect(b);try{if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
+    const r=ordinary.inspect(b);try{if(r.changeHint&&r.changeHint.head!==await (await selectedTree({workspace:r.workspace})).head())throw Error('request_stale');if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
    }return ordinary[method](b);
   }
   switch(route){
@@ -400,6 +401,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   companionContext,
   validateCompanion,
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},
+  async conversationChange(workspace,method,request){
+   const t=await selectedTree({workspace}),a=await agencyFor({workspace});
+   const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel));
+   return service[method](request);
+  },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
   async recordOrdinaryTurn(workspace,b){return (await postTurnFor({workspace})).submit(b);},
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},

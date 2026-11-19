@@ -27,11 +27,11 @@ function proof(original,out){
 function ownEvidence(tree,record,node,originals){
  if(!node.experienceBase)return null;
  // Publications form a linear sequence even when the experiences inside them branch.
- const row=tree.db.prepare('SELECT p.* FROM publications p JOIN publications b ON p.generation=b.generation+1 WHERE b.snapshot_id=? AND p.generation<=?').get(node.experienceBase,record.row.generation);
+ const row=node.experienceBase==='first-publication'?tree.db.prepare('SELECT * FROM publications WHERE generation=1').get():tree.db.prepare('SELECT p.* FROM publications p JOIN publications b ON p.generation=b.generation+1 WHERE b.snapshot_id=? AND p.generation<=?').get(node.experienceBase,record.row.generation);
  if(!row)fail('published_manifest_corrupt');
  const manifest=tree.manifest(row,{allFiles:false}),step=manifest.experienceChange;
  const out=step?.outputs.find(x=>x.path===node.path),source=out&&originals.find(s=>s.eventId===out.sourceId);
- if(!out||step.base!==node.experienceBase||!source)fail('published_manifest_corrupt');
+ if(!out||(step.base??'first-publication')!==node.experienceBase||!source)fail('published_manifest_corrupt');
  return {row,manifest,step,proof:proof(source,out)};
 }
 async function readSide(tree,record,path,handle){
@@ -51,16 +51,27 @@ export async function experienceSources(tree,{cursor=null}){
  return {next:page.next,items:page.items.filter(s=>!s.corrected).flatMap(s=>organizationPages(s).flatMap(p=>p.units))};
 }
 
-export function previewExperience(tree,{baseSnapshotId,kind,paths,outputs}){
+export function previewExperience(tree,request){return previewChange(tree,request,null);}
+
+// Only the ordinary conversation service supplies an attested, previously unpublished parent.
+export function previewHeardPlan(tree,request,parent){return previewChange(tree,request,parent);}
+function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
  return tree.run(async()=>{
-  if(!versionPattern.test(baseSnapshotId)||!kinds.has(kind)||!Array.isArray(paths)||!Array.isArray(outputs)||
-   paths.length<1||paths.length>cap||outputs.length<1||outputs.length>cap||paths.some(p=>typeof p!=='string'||!pathPattern.test(p))||
-   unique(paths).length!==paths.length||(kind==='merge'?paths.length<2:paths.length!==1)||(kind==='split'?outputs.length<2:outputs.length!==1))fail('experience_shape');
-  const record=readVersion(tree,baseSnapshotId);
-  if(tree.latest()?.snapshot_id!==baseSnapshotId)fail('base_changed');
+  if(!(versionPattern.test(baseSnapshotId)||(heard&&baseSnapshotId===null))||!kinds.has(kind)||!Array.isArray(paths)||!Array.isArray(outputs)||
+   (heard?(paths.length!==0||!['correct','reschedule'].includes(kind)):paths.length<1)||paths.length>cap||outputs.length<1||outputs.length>cap||paths.some(p=>typeof p!=='string'||!pathPattern.test(p))||
+   unique(paths).length!==paths.length||(!heard&&(kind==='merge'?paths.length<2:paths.length!==1))||(kind==='split'?outputs.length<2:outputs.length!==1))fail('experience_shape');
+  const record=baseSnapshotId?readVersion(tree,baseSnapshotId):{manifest:{nodes:[]}};
+  if((tree.latest()?.snapshot_id??null)!==baseSnapshotId)fail('base_changed');
   const handle=(await tree.pin()).readHandle,parents=[];
   for(const path of paths){const side=await readSide(tree,record,path,handle);if(!side)fail('experience_missing');parents.push(side);}
-  const validity=parents[0].node.validity;
+  let origin;
+  if(heard){
+   const [source]=await readOriginals(tree,[heard.sourceId],handle);
+   if(source.corrected)fail('source_corrected_needs_revision');
+   origin=proof(source,heard);
+   if(origin.speaker!=='user'||record.manifest.nodes.some(n=>n.sourceIds.includes(origin.sourceId)))fail('base_changed');
+  }
+  const validity=parents[0]?.node.validity;
   if(parents.some(s=>JSON.stringify(s.node.validity??null)!==JSON.stringify(validity??null)))fail('experience_window');
   const verified=[];
   for(const o of outputs){
@@ -72,13 +83,13 @@ export function previewExperience(tree,{baseSnapshotId,kind,paths,outputs}){
   if(unique(verified.map(o=>JSON.stringify([o.sourceId,o.ref,o.start,o.quote]))).length!==verified.length)fail('experience_evidence');
   const seed=createHash('sha256').update(JSON.stringify([baseSnapshotId,kind,paths,verified])).digest('hex').slice(0,24);
   const preserved=record.manifest.nodes.filter(n=>!paths.includes(n.path)).map(({sha256,...n})=>n);
-  const outputsInfo=verified.map((o,i)=>({...o,path:['split','merge'].includes(kind)?'experiences/'+seed+'-'+(i+1)+'.md':paths[0]}));
-  const inherited=parents.flatMap(p=>p.node.sourceIds);
-  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.quote,topic:parents[0].node.topic,
-   sourceIds:unique([...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId,experienceSource:o.sourceId}));
-  const change={kind,base:baseSnapshotId,inputs:paths,outputs:outputsInfo};
+  const outputsInfo=verified.map((o,i)=>({...o,path:(heard||['split','merge'].includes(kind))?'experiences/'+seed+'-'+(i+1)+'.md':paths[0]}));
+  const inherited=heard?[origin.sourceId]:parents.flatMap(p=>p.node.sourceIds);
+  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.quote,topic:parents[0]?.node.topic??'计划与约定',
+   sourceIds:unique([...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId??'first-publication',experienceSource:o.sourceId}));
+  const change={kind,base:baseSnapshotId,inputs:paths,outputs:outputsInfo,...(origin?{heardOrigin:origin}:{})};
   const draft=tree.saveDraft([...preserved,...nodes],baseSnapshotId,{experienceChange:change,editedPaths:nodes.map(n=>n.path)});
-  return {...draft,kind,before:parents.map(p=>p.display),after:outputsInfo};
+  return {...draft,kind,before:origin?[{title:'当时的计划',quotes:[origin]}]:parents.map(p=>p.display),after:outputsInfo};
  });
 }
 
@@ -94,7 +105,7 @@ export async function confirmExperience(tree,{candidateId,confirm}){
  const done=await receipt();if(done)return done;
  const generation=await tree.run(()=>{
   const c=tree.candidate(candidateId);if(!c.experienceChange)fail('experience_confirm');
-  return readVersion(tree,c.baseSnapshotId).row.generation;
+  return c.baseSnapshotId?readVersion(tree,c.baseSnapshotId).row.generation:0;
  });
  try{
   const check=await tree.review(candidateId);
@@ -123,8 +134,13 @@ export function experienceDetail(tree,{snapshotId,path}){
   const record=readVersion(tree,snapshotId),handle=(await tree.pin()).readHandle,side=await readSide(tree,record,path,handle);
   if(!side)fail('experience_missing');
   if(!side.previous)return {kind:'origin',current:side.display,before:[],after:[]};
-  const {row,manifest,step}=side.previous,base=readVersion(tree,step.base);
+  const {row,manifest,step}=side.previous,base=step.base?readVersion(tree,step.base):null;
   const before=[],after=[];
+  if(step.heardOrigin){
+   const original=side.originals.find(s=>s.eventId===step.heardOrigin.sourceId);
+   if(!original)fail('published_manifest_corrupt');
+   before.push({title:'当时的计划',quotes:[proof(original,step.heardOrigin)],hasStep:false});
+  }
   for(const p of step.inputs){const s=await readSide(tree,base,p,handle);if(s)before.push(s.display);}
   for(const o of step.outputs){const s=await readSide(tree,{row,manifest},o.path,handle);if(s)after.push(s.display);}
   return {kind:step.kind,generation:row.generation,publishedAt:JSON.parse(row.publication_info).at,current:side.display,before,after};

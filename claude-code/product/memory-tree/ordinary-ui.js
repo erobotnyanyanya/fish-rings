@@ -1,12 +1,42 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const words={ordinary_stopped_history:'这段聊天曾用过已停用的原话，请新开聊天继续。',ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
+const words={ordinary_change_stale:'原话、记忆版本或会话设置已经变化。请重新核对当前计划。',ordinary_change_pending:'这轮原话正在保存，请稍后再打开。',ordinary_stopped_history:'这段聊天曾用过已停用的原话，请新开聊天继续。',ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e;};
 async function api(method,body={}){const r=await fetch('/api/ordinary/'+method,{method:'POST',headers:{'Content-Type':'application/json','x-memfs-token':token},body:JSON.stringify(body)}),v=await r.json();if(!r.ok)throw Error(v.error||'连接中断，请刷新后重试。');return v;}
 function status(s){$('status').textContent=s;}
 async function action(button,fn){button.disabled=true;status('正在处理…');try{await fn();}catch(e){status(words[e.message]??e.message);}finally{button.disabled=false;}}
 function openSession(id){if(window.fishOpenSession){window.fishOpenSession(id);status('正在打开 DSH 普通聊天。');}else status('请在 DSH 左侧会话列表打开：'+id+'。这个网页预览没有 DSH 聊天外壳。');}
-async function inspect(id){const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
+let planView=0;
+function closePlan(){planView++;$('planReview').replaceChildren();$('planReview').hidden=true;}
+async function openPlan(id){
+ closePlan();const seq=planView,box=$('planReview');
+ const details=await api('plan-change',{id});if(planView!==seq)return;
+ box.hidden=false;
+ if(details.published){box.append(node('p','这次计划变化已经保存。可以在经历沿革里核对原话。'));return;}
+ if(details.candidateId){box.append(node('h2','核对你在聊天中选的计划'));showDraft(details,box);box.scrollIntoView({block:'nearest'});return;}
+ box.append(node('h2',details.kind==='correct'?'核对计划纠正':'核对计划改期'),node('h3','这次说的原话'),node('blockquote',details.now.quote,'source'));
+ const options=node('div'),preview=node('div');box.append(options,preview);
+ options.append(node('h3',details.options.length?'你指的是哪个计划？':'还缺原来的安排'));
+ if(details.overflow)options.append(node('p','这里只列出近期找到的安排。没有你指的那项，可以先留着。'));
+ let choiceEpoch=0;
+ for(const item of details.options){
+  const row=node('details',undefined,'input-part'),pick=node('button','用这条原话预览变化');
+  row.append(node('summary',item.title),node('blockquote',item.quote.quote,'source'),pick);options.append(row);
+  pick.onclick=()=>action(pick,async()=>{
+   const epoch=++choiceEpoch;preview.replaceChildren();
+   const draft=await api('plan-change',{id,choice:item.choice});if(seq!==planView||epoch!==choiceEpoch)return;
+   showDraft(draft,preview);
+  });
+ }
+ function showDraft(draft,preview){
+   const save=node('button','确认并保存这次变化');
+   preview.append(node('h3','保存前核对'),node('small','原来的话'),node('blockquote',draft.before.quote,'source'),node('small','这次的话'),node('blockquote',draft.after.quote,'source'),save);
+   save.onclick=()=>action(save,async()=>{await api('plan-change',{id,candidateId:draft.candidateId,confirm:true});if(seq===planView){closePlan();status('已保存这次变化。两段原话都留在经历沿革里。');}});
+ }
+ const later=node('button','先留着');later.onclick=()=>{closePlan();status('已收起。可以从这轮记录再打开。');};box.append(later);
+ box.scrollIntoView({block:'nearest'});
+}
+async function inspect(id){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
  if(r.retrieval)$('recall').append(node('p','查找了 '+r.retrieval.candidatesChecked+' 条候选（上限 '+r.retrieval.candidateLimit+'），匹配 '+r.retrieval.matched+' 条。带入的摘录共 '+r.retrieval.injectedCharacters+' 个字符单位。','muted'));
  if(r.contextBudget)$('recall').append(node('p','这轮记忆区使用 '+r.contextBudget.characters+' 字符；先给短摘录，展开原话后才增加正文。这个数字不包含 DSH 人设与对话历史。','muted'));
@@ -25,7 +55,7 @@ async function refresh(){const s=await api('state');$('start').disabled=!s.avail
  if(!s.sessions.length)$('sessions').append(node('p','还没有测试会话。先用隔离示例库试一次。','muted'));
  for(const [i,b]of s.sessions.entries()){const row=node('div',undefined,'input-part');row.append(node('h3',(b.workspace==='example'?'示例记忆':'我的记忆')+' · 会话 '+(s.sessions.length-i)),node('small',b.id));const actions=node('div',undefined,'inline-actions'),open=node('button','去 DSH 聊天'),toggle=node('button',b.enabled?'暂停记忆与评估':'恢复记忆与评估');open.onclick=()=>openSession(b.id);toggle.onclick=()=>action(toggle,async()=>{await api('enable',{sessionId:b.id,enabled:!b.enabled});await refresh();status(b.enabled?'已暂停。旧证据保留，后续输入不加记忆，也不新建评估。':'已恢复，下次发送时读取当前可用记忆。');});const companion=node('a','心情与主动安排');companion.href='/agency#workspace='+b.workspace+'&channel='+encodeURIComponent(b.id);const probe=node('button',b.memoryProbe?'关闭原话展开演练':'演练按需读取原话');probe.onclick=()=>action(probe,async()=>{await api('memory-probe',{sessionId:b.id,enabled:!b.memoryProbe});await refresh();status('已设置。下一轮相关话题会由记录器演练一次真实工具读取，仍不调用模型。');});actions.append(open,toggle,companion,probe);row.append(actions);const label=node('label','下一轮怎样演练评估'),select=node('select');select.id='rehearsal-'+i;label.htmlFor=select.id;for(const [value,title]of Object.entries({none:'普通记录器 · 评估后不改变状态',spark:'合成演练 · 兴趣萌芽',progress:'合成演练 · 继续探索',cooling:'合成演练 · 暂时放一放',uncertain:'合成演练 · 感受不确定'})){const opt=node('option',title);opt.value=value;select.append(opt);}select.value=b.rehearsal??'none';const choose=node('button','应用到后续轮次');choose.onclick=()=>action(choose,async()=>{await api('rehearsal',{sessionId:b.id,rehearsal:select.value});await refresh();status('演练方式已保存。请回到同一段 DSH 聊天发一句话，再查看心情页的评估记录。');});row.append(label,select,choose,node('p','演练回应与评估结论均为预先写好的合成内容；不会根据你输入的关键词偷偷判断心情。','muted'));const capture=(s.captures??[]).find(t=>t.sessionId===b.id);if(capture?.error)row.append(node('p',capture.status==='skipped'?'本轮评估已跳过：记忆与评估处于暂停状态。':'最近一轮尚未登记为评估。原对话已保存；内容过长时请缩短下一轮输入，其他情况可重新打开插件后刷新。','notice'));if(!b.live)row.append(node('p','会话当前未打开；在 DSH 打开后继续。','muted'));$('sessions').append(row);}
  $('history').replaceChildren();if(!s.recent.length)$('history').append(node('p','发出第一句话后，回来点“刷新记录”。','muted'));
- for(const r of s.recent){const btn=node('button',new Date(r.time).toLocaleTimeString()+' · '+({recorded:'查看输入',blocked:'检查停止原因',prepared:'准备中',interrupted:'已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]);btn.onclick=()=>action(btn,async()=>{await inspect(r.id);status('已打开这轮记录。');});$('history').append(btn);}
+ for(const r of s.recent){const btn=node('button',new Date(r.time).toLocaleTimeString()+' · '+({recorded:'查看输入',blocked:'检查停止原因',prepared:'准备中',interrupted:'已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]);btn.onclick=()=>action(btn,async()=>{await inspect(r.id);status('已打开这轮记录。');});$('history').append(btn);if(r.planChange){const review=node('button','核对计划变化');review.onclick=()=>action(review,()=>openPlan(r.id));$('history').append(review);}}
  return s;
 }
 $('start').onclick=()=>action($('start'),async()=>{const r=await api('start',{workspace:$('workspace').value});await refresh();openSession(r.sessionId);});

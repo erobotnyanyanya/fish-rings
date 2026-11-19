@@ -31,7 +31,7 @@
   if(trail.length>1)out.append(button('回到上一步',async()=>{trail.pop();await trace(trail.at(-1),true);}));
   if(frame.kind==='origin'){out.append(quoteBox(frame.current));return;}
   out.append(el('small','第 '+frame.generation+' 次发布 · '+new Date(frame.publishedAt).toLocaleString()),el('h4','变化之前'));
-  for(const side of frame.before){out.append(quoteBox(side),button('追溯「'+side.title+'」',()=>trace({snapshotId:side.snapshotId,path:side.path})));}
+  for(const side of frame.before){out.append(quoteBox(side));if(side.snapshotId)out.append(button('追溯「'+side.title+'」',()=>trace({snapshotId:side.snapshotId,path:side.path})));}
   out.append(el('h4','变化之后'));for(const side of frame.after)out.append(quoteBox(side));
  }
  async function startTrace(ref){trail=[];$('expTrace').replaceChildren();await trace(ref);}
