@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {interpretation,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
+import {catalogSection,compareSources,exposureComparison} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
 import {organizationRequest,reviewOrganization,duplicateCandidates} from './organization-model.mjs';
 
 const json=JSON.stringify;
@@ -13,7 +14,7 @@ const COMMANDS={
  '/mood':{label:'心情与主动安排',url:'/agency'},'/initiative':{label:'主动安排',url:'/agency'},
  '/palace':{label:'关联地图',url:'/#map'},'/memfs':{label:'记忆目录',tab:'files'},
  '/doctor':{label:'检查记忆',tab:'doctor'},'/sleep':{label:'整理经历',tab:'organize'},
- '/dream':{label:'整理经历（本地摘录，模型尚未接通）',tab:'organize',mode:'excerpt'},
+ '/dream':{label:'用两条记忆试想一种可能',tab:'imagine'},
  '/reflect':{label:'记录有出处的理解（人工）',tab:'organize',mode:'interpretation'},
  '/sleeptime':{label:'整理提醒',tab:'settings'},'/mods':{label:'功能状态',tab:'settings'},
  '/recompile':{label:'重建记忆目录',tab:'files'},'/compact':{label:'收起旧对话',tab:'context'},
@@ -73,7 +74,9 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    {name:'整理与体检',status:'本地可用',detail:'摘录 / 人工理解；语义深检查尚未接模型'},
    {name:'DSH 记忆插件',status:'本地集成已验证',detail:'原生侧栏与宿主通信；ENGCORE 桌面组合待核'},
    {name:'后台整理与反思准备',status:'本地可用',detail:'指定原话、持久队列、失败恢复、人工核对；后台模型反思未接入'},
-   {name:'心情与主动安排',status:'状态与本地草稿可用',detail:'按对话保存心情与依据；活泼主动、约定/兴趣/探索提议、安静时段与预算。真实模型判断、联网探索、语音、QQ 待接入'}]};}
+   {name:'语音',status:'本机按需朗读',detail:'在对话与理解中试听本轮回答，需要设备提供本地语音。'},
+   {name:'试想与对照',status:'本地可用',detail:'选两条记忆，核对共同来源，或改变一个条件作假设。'},
+   {name:'心情与主动安排',status:'状态与本地草稿可用',detail:'按对话保存心情与依据；活泼主动、约定/兴趣/探索提议、安静时段与预算。按当轮来源回看依据，真实渠道需分别验证'}]};}
  function importedFishSources(ids){
   const selected=new Set(ids);
   return tree.run(()=>{
@@ -145,6 +148,43 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   j.status='publishing';save(j);const p=await tree.publish(j.reviewId,j.generation,{action:'organization',taskId:j.id});
   j.status='published';save(j);return {status:'published',publication:p,repeated:false};
  }
+ async function withCatalog(b,fn){
+  const controlHead=await tree.head(),view=await tree.beginView();
+  if(!view.viewId)fail('source_unavailable');
+  try{
+   if(view.snapshotId!==b.snapshotId||controlHead!==b.controlHead)fail('maintenance_stale');
+   const read=async path=>{
+    const entry=await tree.read(view.viewId,path);
+    if(entry.status!=='ready')fail('source_unavailable');
+    return {...entry,path};
+   };
+   const result=await fn(read);
+   await tree.validateRequest(view.snapshotId,controlHead);return result;
+  }finally{await tree.release(view.viewId);}
+ }
+ function sourcePage(b){
+  const source=b.source??-1,offset=b.offset??0;
+  if(typeof b.path!=='string'||!Number.isSafeInteger(source)||source< -1||!Number.isSafeInteger(offset)||offset<0)fail('maintenance_invalid');
+  return withCatalog(b,async read=>{
+   const entry=await read(b.path),body=source===-1?entry.body:entry.originals[source]?.text;
+   if(typeof body!=='string'||offset>body.length)fail('maintenance_invalid');
+   const text=body.slice(offset,offset+1000);
+   return {text,nextOffset:offset+text.length<body.length?offset+text.length:null};
+  });
+ }
+ function compare(b){
+  if(typeof b.left!=='string'||typeof b.right!=='string'||b.left===b.right)fail('maintenance_invalid');
+  const condition=b.condition===undefined?null:bounded(b.condition,300).trim();
+  return withCatalog(b,async read=>{
+   const left=await read(b.left),right=await read(b.right);
+   const evidence=compareSources(left,right);
+   if(condition===null)return evidence;
+   return {kind:'hypothetical',condition,evidence,questions:[
+    '如果'+condition+'，与「'+left.title+'」相比，需要改变什么？',
+    '「'+right.title+'」里有什么做法可以借用，又有哪些条件不同？'
+   ]};
+  });
+ }
  async function doctor({query='',expectedSourceId='',expectedQuote=''}={}){
   if(typeof query!=='string'||typeof expectedQuote!=='string'||expectedQuote.length>600||(expectedQuote.trim()&&(!expectedSourceId||!query.trim())))fail('maintenance_invalid');
   if(typeof query!=='string'||query.length>200||typeof expectedSourceId!=='string')fail('maintenance_invalid');
@@ -158,6 +198,16 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    const matches=browseEntries(ready,{query,includeOriginals:true,limit:50});
    const related=relatedEntries(ready,query,{includeOriginals:true,limit:50});
    const byPath=new Map(ready.map(n=>[n.path,n]));
+   const hitSources=new Map(related.items.map(hit=>[hit.path,byPath.get(hit.path).originals.map(o=>o.eventId)]));
+   const times=new Map();
+   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='companion_evaluations' AND type='table'").get()){
+    const date=db.prepare("SELECT json_extract(data,'$.createdAt') AS at FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? AND json_extract(data,'$.status') IN ('completed','no_change') ORDER BY rowid LIMIT 1");
+    for(const id of new Set([...hitSources.values()].flat())){
+     const at=date.get(id)?.at;
+     if(typeof at==='number')times.set(id,at);
+    }
+   }
+   const exposure=exposureComparison(related.items,hitSources,times,tree.clock());
    const relatedRank=expected&&!expected.corrected?related.items.findIndex(m=>byPath.get(m.path).originals.some(o=>o.eventId===expectedSourceId)):-1;
    let quoteCheck=null;
    if(expectedQuote.trim()){
@@ -171,7 +221,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    const found=expected&&matches.items.some(m=>ready.find(n=>n.path===m.path)?.originals.some(o=>o.eventId===expectedSourceId));
    replay={query,expectedSourceId:expected?.eventId??null,status:expected?(expected.corrected?'source_corrected':found?'found':raw.some(o=>o.eventId===expectedSourceId)?'source_present_not_in_results':'not_recalled'):'unscored',
     matched:matches.items.map(n=>({path:n.path,title:n.title})),rawMatches:raw.map(o=>({eventId:o.eventId,text:o.text})),expectedText:expected?.text??null,
-    related:{rank:relatedRank>=0?relatedRank+1:null,limit:50,matched:related.items.length},quoteCheck,
+    related:{rank:relatedRank>=0?relatedRank+1:null,limit:50,matched:related.items.length},exposure,quoteCheck,
     basis:'期望来源由使用者独立选择；不由待测摘要生成标准答案。未命中不等于没有保存。'};
   }
   const report={id:randomUUID(),createdAt:new Date().toISOString(),snapshotId:s.snapshotId,controlHead:s.controlHead,integrity,coverage:s.complete?'complete-visible-window':'partial',
@@ -183,13 +233,13 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    replay:replay?{status:replay.status,relatedRank:replay.related.rank,quoteStatus:replay.quoteCheck?.status??null}:null};
   db.prepare('INSERT INTO maintenance_checks VALUES(?,?)').run(report.id,json(summary));return report;
  }
- async function files(rebuild=false){const s=await snapshot(),nodes=s.entries.filter(n=>n.status==='ready').map(n=>({path:n.path,title:n.title,topic:n.topic,sourceCount:n.originals.length}));
+ async function files(rebuild=false){const s=await snapshot(),nodes=s.entries.filter(n=>n.status==='ready').map(n=>({path:n.path,title:n.title,topic:n.topic,section:catalogSection(n),sourceCount:n.originals.length}));
   const signature=hash({snapshotId:s.snapshotId,controlHead:s.controlHead,nodes});const old=db.prepare('SELECT data FROM maintenance_catalog WHERE slot=1').get();let cache=old?JSON.parse(old.data):null;
   if(rebuild){cache={signature,createdAt:new Date().toISOString(),count:nodes.length};db.prepare('INSERT INTO maintenance_catalog VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(cache));}
-  const safe=s=>s.replace(/[\r\n\[\]<>]/g,' ');return {nodes,snapshotId:s.snapshotId,generation:s.generation,recompiled:rebuild,cache:cache?.signature===signature?'current':'needs_rebuild',rebuiltAt:cache?.signature===signature?cache.createdAt:null,
+  const safe=s=>s.replace(/[\r\n\[\]<>]/g,' ');return {nodes,snapshotId:s.snapshotId,controlHead:s.controlHead,generation:s.generation,recompiled:rebuild,cache:cache?.signature===signature?'current':'needs_rebuild',rebuiltAt:cache?.signature===signature?cache.createdAt:null,
    markdown:'# MEMORY\n\n'+nodes.map(n=>'- ['+safe(n.title)+']('+n.path+') — '+safe(n.topic)).join('\n')+'\n',
    note:'目录由当前可读版本生成；重建只刷新目录校验记录，不改原话、身份或发布内容。'};
  }
  function configure(b){if(typeof b.remind!=='boolean'||!Number.isInteger(b.threshold)||b.threshold<1||b.threshold>1000)fail('maintenance_invalid');const v={remind:b.remind,threshold:b.threshold,automaticModel:false};db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;}
- return Object.fromEntries(Object.entries({state,importedFishSources,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,configure}).map(([k,fn])=>[k,serial(fn)]));
+ return Object.fromEntries(Object.entries({state,importedFishSources,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,sourcePage,compare,configure}).map(([k,fn])=>[k,serial(fn)]));
 }

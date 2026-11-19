@@ -38,7 +38,9 @@ exports.apply=function(ctx){
   },[html]);
   if(error)return h('section',{style:{padding:32}},h('h2',null,'鱼的年轮暂时没有打开'),h('p',null,error),h('button',{onClick:()=>setPath(p=>p==='/'?'/memory':'/')},'重新打开'));
   if(!html)return h('p',{role:'status',style:{padding:32}},'正在打开记忆树…');
-  return h('iframe',{ref:frame,title:'鱼的年轮记忆管理',srcDoc:html,sandbox:'allow-scripts',style:{width:'100%',height:'100%',minHeight:600,border:0,display:'block'}});
+  // The page handles form submissions in JavaScript. CSP form-action 'none'
+  // still blocks native navigation, and connect-src 'none' keeps data on host RPC.
+  return h('iframe',{ref:frame,title:'鱼的年轮记忆管理',srcDoc:html,sandbox:'allow-scripts allow-forms',style:{width:'100%',height:'100%',minHeight:600,border:0,display:'block'}});
  }
  ctx.effect(()=>ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'fish-rings'},Panel)));
  ctx.effect(()=>ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'fish-rings',order:25,label:'鱼的年轮'},Icon)));

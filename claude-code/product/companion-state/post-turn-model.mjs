@@ -4,9 +4,9 @@ import {moodDetails} from './affect.mjs';
 import {motives} from './motivation.mjs';
 import {interestUpdates} from './interests.mjs';
 
-export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later','diary_plan','birdsong'];
+export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later','diary_plan','birdsong','support'];
 export function rehearsalReply(mode){
- const replies={birdsong:'我想从辨认鸟鸣开始，记下听到的节奏。',diary_plan:'我想把顺光和逆光的区别整理进下一张摄影卡。',topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
+ const replies={support:'我听着。你可以接着说。',birdsong:'我想从辨认鸟鸣开始，记下听到的节奏。',diary_plan:'我想把顺光和逆光的区别整理进下一张摄影卡。',topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
  if(!rehearsalModes.includes(mode))throw Error('post_turn_invalid');return mode==='none'?null:'【合成回应演练】'+replies[mode];
 }
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('evaluation_output_invalid');return x.trim();};
@@ -24,6 +24,13 @@ export function parseEvaluation(raw,input){
  if(!Array.isArray(x.interests)||x.interests.length>3)throw Error('evaluation_output_invalid');
  for(const a of x.interests){if(a.subject!=='companion')throw Error('evaluation_output_invalid');refs(a.sourceRefs);}
  r.interestUpdates=interestUpdates(x.interests);
+ if(x.support!=null){
+  const s=x.support;
+  const source=input.dialogue.find(m=>m.ref===s.sourceRef&&m.role==='user');
+  if(input.assistantKind==='recorder_ack'||!['listen','advise','celebrate','repair','give_space'].includes(s.kind)||
+   typeof s.quote!=='string'||!s.quote.trim()||s.quote.length>250||!source?.text.includes(s.quote))throw Error('evaluation_invalid_support');
+  r.support={kind:s.kind,sourceRef:s.sourceRef,quote:s.quote};
+ }
  if(x.diary!=null){
   if(input.assistantKind==='recorder_ack')throw Error('evaluation_ack_not_experience');
   const {reflection,next,sourceRefs}=x.diary;
@@ -51,7 +58,8 @@ export function evaluationRequest(input,previous){
  const types='基本字段为 summary、uncertainties、affect、initiative、interests。strength 必须是 JSON 整数 1、2 或 3，不能加引号。kind 不是 mixed 时，components 只能是 [kind]；有两种以上感觉时 kind 必须是 mixed，components 列出各个具体 kind。没有变化可返回 null／空数组；不复制字段说明。';
  const topics='可另附 topicResponse，用于处理用户对本轮某个已有安排的明确回应。只在 topicsThisTurn 有唯一匹配且用户确实在回应它时填写。continue 表示愿意继续、later 表示推迟明确的时长、change 表示想把这件事搁下。时间不清楚不要编数字，指代不明或只是提到相似词就省略。格式 {target:"G1",action:"later",minutes:120,sourceRef:"U0",quote:"用户逐字证据"}。不从助手发言推断，不为同一安排再建 initiative。';
  const diary='值得回顾时可附 diary:{reflection:"我今天对这件事的理解",next:"下一次想怎样尝试，或填 null",sourceRefs:["U0"]}。核对以往活动真正完成的内容和反馈，把猜测、感想和未做的事分清。若 next 适合作为本地探索卡的题目，可以附 interestKey。只选本轮同一条用户原话支持、把握足够且仍想继续的兴趣；现实出行、含糊的打算或已暂缓的兴趣只留日记。不能依据回执编日记。';
- const messages=[{role:'system',content:rule+'\n'+diary+'\n'+types+(choices.length?'\n'+topics:'')+'\n输出外形：'+JSON.stringify(outputShape)+'\n非空字段说明（不是要返回的字段）：'+JSON.stringify(schemaNotes)},{role:'user',content:JSON.stringify(data)}];
+ const support='如果本人明确表达这次想被倾听、听建议、分享好事、澄清误解或暂缓，可另附 support={kind:"listen|advise|celebrate|repair|give_space",sourceRef:"U0",quote:"用户逐字原话"}。不明确就省略，不能把本轮意愿当成性格或长期规则。';
+ const messages=[{role:'system',content:rule+'\n'+support+'\n'+diary+'\n'+types+(choices.length?'\n'+topics:'')+'\n输出外形：'+JSON.stringify(outputShape)+'\n非空字段说明（不是要返回的字段）：'+JSON.stringify(schemaNotes)},{role:'user',content:JSON.stringify(data)}];
  if(JSON.stringify(messages).length>48000)throw Error('evaluation_input_limit');return {messages,tools:[],mode:'offline',purpose:'post-turn-evaluation',format:'post-turn-evaluation-v1'};
 }
 // These are deliberately selected fixtures, never lexical mood classification.
@@ -62,6 +70,10 @@ export async function localEvaluator({input,request},signal){
  if(input.assistantKind!=='recorder_ack'&&mode==='topic_later'){
   const quote='松塔试拍晚两小时聊。',targets=JSON.parse(request.messages[1].content).topicsThisTurn.filter(g=>g.title==='松塔试拍');
   if(targets.length===1&&input.dialogue.find(m=>m.ref==='U0')?.text===quote)output.topicResponse={target:targets[0].target,action:'later',minutes:120,sourceRef:'U0',quote};
+ }else if(input.assistantKind!=='recorder_ack'&&mode==='support'){
+  const examples={'先听我说完。':'listen','我想听听你的建议。':'advise','我想和你分享好消息。':'celebrate','请澄清刚才的误会。':'repair','这件事先别谈了。':'give_space'};
+  const user=input.dialogue.find(m=>m.ref==='U0');
+  if(user&&Object.hasOwn(examples,user.text))output.support={kind:examples[user.text],sourceRef:user.ref,quote:user.text};
  }else if(input.assistantKind!=='recorder_ack'&&mode==='birdsong'){
   output.interests=[{subject:'companion',key:'birdsong',title:'辨认鸟鸣',signal:'spark',confidence:'medium',note:'本轮演练里想试着辨认鸟鸣的节奏。',sourceRefs:['U0','A0']}];
  }else if(input.assistantKind!=='recorder_ack'&&mode!=='none'){

@@ -40,14 +40,19 @@ test('a second DSH profile receives a self-contained older backup with newer sto
 });
 
 test('client script registers a lazy DSH factory without Node globals, then uses shared React and owned slots',()=>{
- const registrations=[],required=[],slots=[],cleaned=[],effects=[];
+ const registrations=[],required=[],slots=[],components=[],cleaned=[],effects=[];
  const context=vm.createContext({window:{__ModuleLoader__:{load:r=>registrations.push(r)}}});
  new vm.Script(readFileSync(new URL('../dsh-plugin/client.cjs',import.meta.url),'utf8')).runInContext(context);
  assert.equal(registrations.length,1);assert.equal(registrations[0].id,'dsh-fish-rings');assert.equal(required.length,0);
- const face=registrations[0].factory(name=>{required.push(name);assert.equal(name,'react');return {createElement(){}};});
+ const hookValues=['<html></html>','','/talk'];
+ const face=registrations[0].factory(name=>{required.push(name);assert.equal(name,'react');return {
+  createElement:(tag,props)=>({tag,props}),useRef:current=>({current}),useEffect(){},useState:()=>[hookValues.shift(),()=>{}]
+ };});
  assert.deepEqual(required,['react']);assert.equal(typeof face.apply,'function');
- face.apply({effect:fn=>effects.push(fn()),slots:{inject:(_name,fn)=>fn(),register:definition=>{slots.push(definition);return()=>cleaned.push(definition.name);}}});
+ face.apply({effect:fn=>effects.push(fn()),slots:{inject:(_name,fn)=>fn(),register:(definition,component)=>{slots.push(definition);components.push(component);return()=>cleaned.push(definition.name);}}});
  assert.deepEqual(slots.map(s=>[s.name,s.key??s.id]),[['main','fish-rings'],['sidebar.panellist','fish-rings']]);
+ const frame=components[0]();assert.equal(frame.tag,'iframe');
+ assert.deepEqual(frame.props.sandbox.split(' ').sort(),['allow-forms','allow-scripts']);
  for(const dispose of effects.reverse())dispose();assert.deepEqual(cleaned,['sidebar.panellist','main']);
 });
 
@@ -68,7 +73,8 @@ test('native plugin uses real DSH RPC, owner-only panel, no listener, durable da
   plugin=await activate(ctx,{dataHome});assert.equal(plugin.app.origin,null);assert.equal(plugin.bridge.origin,null);
   await hostPing();
   const page=await rpc('page',{path:'/'});assert.equal(page.status,200);assert.equal(page.body.result.ok,true);
-  const html=page.body.result.value.html;assert.ok(html.includes('记忆树'));assert.ok(!/<script[^>]+src=/.test(html));assert.ok(!/<link[^>]+href=/.test(html));
+  const html=page.body.result.value.html;assert.ok(html.includes('记忆树'));
+  assert.ok(html.includes("form-action 'none'"));assert.ok(html.includes("connect-src 'none'"));assert.ok(!/<script[^>]+src=/.test(html));assert.ok(!/<link[^>]+href=/.test(html));
   const scripts=[...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];for(const [i,s]of scripts.entries())new vm.Script(s[1],{filename:'panel-script-'+i+'.js'});
   const deny=await rpc('page',{path:'/'},{...ctx.connection.browserPeer,principal:{kind:'guest'}});assert.equal(deny.status,403);
   const invoke=(path,body={})=>rpc('invoke',{path:'/api/'+path,body});

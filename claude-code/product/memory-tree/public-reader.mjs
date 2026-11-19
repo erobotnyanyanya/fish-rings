@@ -1,3 +1,5 @@
+import {publicMetadata} from '../../../dist/plugin/claude-code/product/memory-tree/page-metadata.js';
+import {captionExcerpt} from '../../../dist/plugin/claude-code/product/memory-tree/captions.js';
 import {lookup} from 'node:dns/promises';
 import {request} from 'node:https';
 import {isIP} from 'node:net';
@@ -10,17 +12,24 @@ export async function readPublicPage(value,{signal,dns=lookup,maxBytes=1024*1024
   if(allowedOrigins&&!allowedOrigins.includes(url.origin))throw Error('explore_site_changed');
   combined.throwIfAborted();const addresses=await dns(url.hostname,{family:4,all:true});if(!addresses.length||addresses.some(a=>!publicIPv4(a.address)))throw Error('explore_public_only');
   const response=await new Promise((resolve,reject)=>{
-   const req=request(url,{method:'GET',signal:combined,headers:{'User-Agent':'FishRings/0.12 (public-page research)','Accept':'text/html,text/plain,application/json'},lookup:(_host,options,cb)=>cb(null,options.all?addresses:addresses[0].address,4)},res=>{
+   const req=request(url,{method:'GET',signal:combined,headers:{'User-Agent':'FishRings/0.12 (public-page research)','Accept':'text/html,text/plain,text/vtt,application/json'},lookup:(_host,options,cb)=>cb(null,options.all?addresses:addresses[0].address,4)},res=>{
     if([301,302,303,307,308].includes(res.statusCode)){res.resume();resolve({redirect:res.headers.location});return;}
     if(res.statusCode!==200){res.resume();reject(Error('explore_http_'+res.statusCode));return;}
-    const type=res.headers['content-type']??'';if(!/^(text\/html|text\/plain|application\/json)(;|$)/i.test(type)){res.resume();reject(Error('explore_unsupported_media'));return;}
+    const type=res.headers['content-type']??'';if(!/^(text\/html|text\/plain|text\/vtt|application\/json)(;|$)/i.test(type)){res.resume();reject(Error('explore_unsupported_media'));return;}
     let size=0;const chunks=[];res.on('data',b=>{size+=b.length;if(size>maxBytes){req.destroy(Error('explore_too_large'));return;}chunks.push(b);});res.on('error',reject);res.on('end',()=>resolve({raw:Buffer.concat(chunks).toString('utf8'),type}));
    });req.on('error',reject);req.end();
   });
   if(response.redirect){url=publicURL(new URL(response.redirect,url).href);continue;}
+  const mediaType=response.type.split(';')[0].trim().toLowerCase();
+  if(mediaType==='text/vtt'||(mediaType==='text/plain'&&/^\uFEFF?WEBVTT(?:\s|$)/.test(response.raw))){
+   return {...captionExcerpt(response.raw),url:url.href,title:'字幕 · '+url.hostname,links:[],contentType:mediaType,
+    bytes:Buffer.byteLength(response.raw),retrievedAt:new Date().toISOString()};
+  }
   const html=response.raw,title=html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g,'').trim().slice(0,200)??url.hostname;
   const text=response.type.startsWith('text/html')?html.replace(/<(script|style|nav|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/\s+/g,' ').trim():html;
   const links=[];if(response.type.startsWith('text/html'))for(const m of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){try{const link=publicURL(new URL(m[1].replaceAll('&amp;','&'),url).href),label=m[2].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,200);if(label&&link.hostname===url.hostname&&link.href!==url.href&&!links.some(l=>l.url===link.href))links.push({url:link.href,title:label});}catch{}if(links.length>=100)break;}
+  const item=mediaType==='text/html'?publicMetadata(html):null;
+  if(item)return {...item,url:url.href,truncated:true,links,contentType:mediaType,bytes:Buffer.byteLength(html),retrievedAt:new Date().toISOString(),scope:'public-page-metadata'};
   return {url:url.href,title,text:text.slice(0,24000),truncated:text.length>24000,links,contentType:response.type,bytes:Buffer.byteLength(html),retrievedAt:new Date().toISOString(),scope:'public-page-text; not a video transcript or logged-in content'};
  }
  throw Error('explore_redirect_limit');

@@ -1,11 +1,12 @@
 const $=id=>document.getElementById(id);
+let catalog=null;
 let workspace=window.FishWorkspace?.initial??'own',state,job=null,compact=null,busy=false,sourceLimit=50;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;if(['button','input','select','textarea'].includes(tag))n.disabled=busy;return n;};
 async function api(route,data={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...data,workspace})});const b=await r.json();if(!r.ok)throw Error(b.error??'操作没有完成，请刷新后重试。');return b;}
 function availability(){document.querySelectorAll('button,input,select,textarea').forEach(b=>b.disabled=busy);document.querySelectorAll('#sources input').forEach(b=>{const s=state?.originals.find(o=>o.eventId===b.value);b.disabled=busy||s?.corrected||s?.organizable===false;});$('prepare').disabled=busy||!state?.originals.length;$('review').disabled=busy||!job?.nodes?.length||['published','publishing'].includes(job.status);$('publish').disabled=busy||!['previewed','publishing'].includes(job?.status);if(job?.status==='publishing')document.querySelectorAll('#candidates input,#candidates textarea,#candidates button').forEach(e=>e.disabled=true);$('compactApply').disabled=busy||!compact;$('compactPreview').disabled=busy||!$('compactSession').value;}
 async function action(fn){if(busy)return;busy=true;availability();$('status').textContent='正在处理…';try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;availability();}}
 function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);location.hash=tab;}
-async function openTab(tab){activate(tab);if(tab==='files')await files(false);if(tab==='context')await sessions();}
+async function openTab(tab){activate(tab);if(tab==='files'||tab==='imagine'){clearComparison();await files(false);}if(tab==='context')await sessions();}
 function renderSources(){const list=$('sources');list.replaceChildren();for(const s of state.originals.slice(0,sourceLimit)){const label=node('label',undefined,'source-option');const c=document.createElement('input');c.type='checkbox';c.value=s.eventId;c.disabled=s.corrected||s.organizable===false;const text=node('span');text.append(node('small',s.organizable===false?'初始身份：请到身份页修改':s.corrected?'已更正，不能当作新依据':s.organized?'已整理，可再次核对':'待整理'),node('span',s.displayText??s.text,'source-text'));label.append(c,text);list.append(label);}
  $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';
  $('probeSource').replaceChildren(new Option('只检查，不打召回分数',''));for(const s of state.originals)$('probeSource').append(new Option(s.text.slice(0,60),s.eventId));}
@@ -35,22 +36,78 @@ function renderJob(){
  if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。来源与结构已检查，意思仍需你核对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，建议移除后重新预览。`:'');}
 }
 async function refresh(){state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
-async function files(rebuild){const r=await api('manage/files',{rebuild});$('fileStatus').textContent=r.recompiled?'目录已重建。原话、已发布记忆及版本均未改动。':r.cache==='current'?'目录校验记录与当前版本一致。':'显示当前可读目录；可点击“重建目录”记录校验结果。';$('directoryText').textContent=r.markdown;$('fileRows').replaceChildren();for(const n of r.nodes){const row=node('div',undefined,'file-row');row.append(node('strong',n.title),node('small',`${n.path} · ${n.topic} · ${n.sourceCount} 段原话`));$('fileRows').append(row);}if(!r.nodes.length)$('fileRows').append(node('p','还没有已发布记忆。先从初始身份或整理经历开始。'));}
+async function files(rebuild){const r=await api('manage/files',{rebuild});$('fileStatus').textContent=r.recompiled?'目录已重建。原话、已发布记忆及版本均未改动。':r.cache==='current'?'目录校验记录与当前版本一致。':'显示当前可读目录；可点击“重建目录”记录校验结果。';catalog=r;$('directoryText').textContent=r.markdown;$('fileRows').replaceChildren();const groups=new Map();
+ for(const n of r.nodes){
+  if(!groups.has(n.section))groups.set(n.section,[]);
+  groups.get(n.section).push(n);
+ }
+ for(const [section,rows] of groups){
+  const box=node('details');box.append(node('summary',section+' · '+rows.length+' 条'));
+  for(const n of rows){
+   const item=node('details');item.append(node('summary',n.title+' · '+n.topic));
+   item.ontoggle=()=>{if(item.open && item.childElementCount===1)action(async()=>{
+    const result=await api('manage/source',{snapshotId:r.snapshotId,controlHead:r.controlHead,path:n.path,source:-1});
+    item.append(node('p',result.text,'prose'));addPages(item,r,n.path,-1,result.nextOffset);
+    for(let i=0;i<n.sourceCount;i++)addPages(item,r,n.path,i,0,'查看原话 '+(i+1));
+   });};box.append(item);
+  }
+  $('fileRows').append(box);
+ }
+ for(const key of ['compareLeft','compareRight']){
+  const select=$(key);select.replaceChildren(...r.nodes.map(n=>new Option(n.section+' · '+n.title,n.path)));
+ }
+ if(r.nodes.length>1)$('compareRight').selectedIndex=1;
+ if(!r.nodes.length)$('fileRows').append(node('p','还没有已发布记忆。先从初始身份或整理经历开始。'));}
+function clearComparison(){
+ catalog=null;$('compareResult').replaceChildren();$('dreamCondition').value='';
+ for(const id of ['compareLeft','compareRight','fileRows'])$(id).replaceChildren();
+}
+function addPages(out,r,path,source,offset,label='继续读'){
+ if(offset===null||offset===undefined)return;
+ const button=node('button',label);out.append(button);
+ button.onclick=()=>action(async()=>{
+  const result=await api('manage/source',{snapshotId:r.snapshotId,controlHead:r.controlHead,path,source,offset});
+  button.replaceWith(node('p',result.text,'prose'));addPages(out,r,path,source,result.nextOffset);
+ });
+}
+async function comparison(dream){
+ const out=$('compareResult');out.replaceChildren();
+ if(!catalog||!$('compareLeft').value||$('compareLeft').value===$('compareRight').value)throw Error('请选两条不同的记忆。');
+ const condition=$('dreamCondition').value.trim();
+ if(dream&&!condition)throw Error('先写下你想改变的条件。');
+ const result=await api('manage/compare',{left:$('compareLeft').value,right:$('compareRight').value,
+  snapshotId:catalog.snapshotId,controlHead:catalog.controlHead,...(dream?{condition}:{})});
+ const evidence=dream?result.evidence:result;
+ out.append(node('p',evidence.explanation));
+ for(const entry of [evidence.left,evidence.right]){
+  const details=node('details');details.open=true;details.append(node('summary',entry.title));
+  entry.sources.forEach((s,i)=>{
+   details.append(node('small',evidence.shared.includes(s.id)?'两边共同引用':'本条引用'),node('blockquote',s.quote,'prose'));
+   details.append(node('small',s.located?'已定位到保存的段落':'未定位到具体引文，显示原件开头'));
+   if(s.nextOffset!==null)addPages(details,catalog,entry.path,i,s.nextOffset);
+   else if(s.located)addPages(details,catalog,entry.path,i,0,'查看完整原件');
+  });out.append(details);
+ }
+ if(dream){out.append(node('h3','假设 · '+result.condition));for(const question of result.questions)out.append(node('p',question));}
+}
+$('compareSources').onclick=()=>action(()=>comparison(false));
+$('tryDream').onclick=()=>action(()=>comparison(true));
+for(const id of ['compareLeft','compareRight','dreamCondition'])$(id).oninput=()=>$('compareResult').replaceChildren();
 async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 DSH 输入检查试一轮',''));compact=null;$('compactResult').replaceChildren();}
 async function command(value){const r=await api('manage/command',{command:value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=r.label+'。请在页面核对后操作。';}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>action(async()=>{await openTab(b.dataset.tab);$('status').textContent='';});
-for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{workspace=w;window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
+for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
 const selected=()=>[...document.querySelectorAll('#sources input:checked')].map(x=>x.value);
 $('selectPending').onclick=()=>{let count=0;document.querySelectorAll('#sources input').forEach(c=>{const s=state.originals.find(s=>s.eventId===c.value);c.checked=!s.organized&&!s.corrected&&count++<20;});};
 $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};$('refresh').onclick=()=>action(async()=>{await refresh();$('status').textContent='原话列表已刷新。';});
 $('prepare').onclick=()=>action(async()=>{if(!selected().length)throw Error('请至少勾选一段原话，每次最多 20 段。');job=await api('manage/prepare',{sourceIds:selected(),mode:$('mode').value});renderJob();renderJobs();$('status').textContent='候选已准备好，还没有发布。';});
 $('review').onclick=()=>action(async()=>{job=await api('manage/preview',{id:job.id,nodes:job.nodes});renderJob();$('status').textContent='请核对候选内容与原话，再决定发布。';});
 $('publish').onclick=()=>action(async()=>{const r=await api('manage/publish',{id:job.id,previewHash:job.previewHash,confirm:true});job={...job,status:'published',publication:r.publication};renderJob();await refresh();$('status').textContent=`已发布为第 ${r.publication.generation} 版。原话和旧版本仍保留。`;});
-$('doctorRun').onclick=()=>action(async()=>{const r=await api('manage/doctor',{query:$('probeQuery').value,expectedSourceId:$('probeSource').value,expectedQuote:$('probeQuote').value});const out=$('doctorResult');out.replaceChildren();out.append(node('h3',r.issues.length?'有项目需要处理':'本次基础检查未发现问题'),node('p',`检查了 ${r.readableMemories} 条可读记忆、${r.readableOriginals} 条原话；${r.pending} 条待整理。${r.coverage==='partial'?'本次仅覆盖部分档案。':''}`));for(const issue of r.issues)out.append(node('p',issue.message+(issue.path?' '+issue.path:''),'notice'));if(r.replay){const labels={found:'找到了期望原话',source_present_not_in_results:'原话仍在，记忆检索没有找到它',not_recalled:'这次问法没有找回期望原话；不代表它没有保存',source_corrected:'期望原话已更正，请换用当前来源',unscored:'已查询，未指定标准来源，不打通过分数'};out.append(node('h3',labels[r.replay.status]));if(r.replay.expectedSourceId){const rank=r.replay.related.rank;out.append(node('p',rank?'近义检索排在第 '+rank+' 位。':'近义检索前 50 条未找到当前有效的期望来源。'));}const c=r.replay.quoteCheck;if(c){const notes={in_original:'保存的原文中有这句话。',only_in_reading:'这句话只出现在整理稿里。',absent:'这份来源和引用它的整理稿中均未找到这句话。',unattributed:'这是一份结构化记录，请打开原对话核实说话人。',corrected:'这份来源已经更正。'};out.append(node('p',notes[c.status]));}if(r.replay.expectedText)out.append(node('p',r.replay.expectedText,'prose'));for(const m of r.replay.matched)out.append(node('p','记忆命中：'+m.title));for(const m of r.replay.rawMatches)out.append(node('p','原话命中：'+m.text,'source'));}out.append(node('small','尚未检查：'+r.untested.join('；')));$('status').textContent='检查完成。结果不等于模型语义能力已经验收。';});
+$('doctorRun').onclick=()=>action(async()=>{const r=await api('manage/doctor',{query:$('probeQuery').value,expectedSourceId:$('probeSource').value,expectedQuote:$('probeQuote').value});const out=$('doctorResult');out.replaceChildren();out.append(node('h3',r.issues.length?'有项目需要处理':'本次基础检查未发现问题'),node('p',`检查了 ${r.readableMemories} 条可读记忆、${r.readableOriginals} 条原话；${r.pending} 条待整理。${r.coverage==='partial'?'本次仅覆盖部分档案。':''}`));for(const issue of r.issues)out.append(node('p',issue.message+(issue.path?' '+issue.path:''),'notice'));if(r.replay){const labels={found:'找到了期望原话',source_present_not_in_results:'原话仍在，记忆检索没有找到它',not_recalled:'这次问法没有找回期望原话；不代表它没有保存',source_corrected:'期望原话已更正，请换用当前来源',unscored:'已查询，未指定标准来源，不打通过分数'};out.append(node('h3',labels[r.replay.status]));if(r.replay.expectedSourceId){const rank=r.replay.related.rank;out.append(node('p',rank?'近义检索排在第 '+rank+' 位。':'近义检索前 50 条未找到当前有效的期望来源。'));}const dated=r.replay.exposure.filter(item=>item.turns);if(dated.length){const d=node('details');d.append(node('summary','比较有聊天日期的来源'));for(const item of dated){const title=r.replay.matched.find(n=>n.path===item.path)?.title??item.path;d.append(node('p',title+' · '+item.turns+' 次原始接触，原排名 '+item.baselineRank+'，试排 '+(r.replay.exposure.indexOf(item)+1)));}out.append(d);}const c=r.replay.quoteCheck;if(c){const notes={in_original:'保存的原文中有这句话。',only_in_reading:'这句话只出现在整理稿里。',absent:'这份来源和引用它的整理稿中均未找到这句话。',unattributed:'这是一份结构化记录，请打开原对话核实说话人。',corrected:'这份来源已经更正。'};out.append(node('p',notes[c.status]));}if(r.replay.expectedText)out.append(node('p',r.replay.expectedText,'prose'));for(const m of r.replay.matched)out.append(node('p','记忆命中：'+m.title));for(const m of r.replay.rawMatches)out.append(node('p','原话命中：'+m.text,'source'));}out.append(node('small','尚未检查：'+r.untested.join('；')));$('status').textContent='检查完成。结果不等于模型语义能力已经验收。';});
 $('recompile').onclick=()=>action(async()=>{await files(true);$('status').textContent='目录重建完成。';});
 $('saveSettings').onclick=()=>action(async()=>{await api('manage/settings',{remind:$('remind').checked,threshold:Number($('threshold').value)});$('status').textContent='提醒设置已保存；不会启动自动模型任务。';});
 $('compactPreview').onclick=()=>action(async()=>{compact=await api('manage/compact-preview',{sessionId:$('compactSession').value,keep:Number($('keep').value)});$('compactResult').replaceChildren(node('p',`共保存 ${compact.archivedMessages} 条对话；下次收起前 ${compact.omitted} 条，保留下面 ${compact.kept.length} 条。`));for(const m of compact.kept)$('compactResult').append(node('p',(m.role==='user'?'你：':'模拟助手：')+m.content,'prose'));$('status').textContent='这只是预览，尚未改变输入窗口。';});
 $('compactApply').onclick=()=>action(async()=>{const r=await api('manage/compact-apply',{...compact,confirm:true});compact=null;$('status').textContent=`已收起前 ${r.omitted} 条旧对话。完整历史未删除，去 DSH 再试一轮即可核对。`;});
 for(const id of ['keep','compactSession'])$(id).onchange=()=>{compact=null;$('compactResult').replaceChildren();availability();};
 $('commandForm').onsubmit=e=>{e.preventDefault();action(()=>command($('command').value));};
-action(async()=>{const tab=(globalThis.FISH_ROUTE_HASH??location.hash).slice(1),params=new URLSearchParams(tab);if(params.get('workspace')==='example'){workspace='example';$('own').setAttribute('aria-pressed','false');$('example').setAttribute('aria-pressed','true');$('exampleNotice').classList.remove('hidden');}await refresh();if(params.get('job')){job=await api('manage/inspect',{id:params.get('job')});renderJob();}await openTab(['organize','doctor','files','context','settings'].includes(tab)?tab:'organize');$('status').textContent='';});
+action(async()=>{const tab=(globalThis.FISH_ROUTE_HASH??location.hash).slice(1),params=new URLSearchParams(tab);if(params.get('workspace')==='example'){workspace='example';$('own').setAttribute('aria-pressed','false');$('example').setAttribute('aria-pressed','true');$('exampleNotice').classList.remove('hidden');}await refresh();if(params.get('job')){job=await api('manage/inspect',{id:params.get('job')});renderJob();}await openTab(['organize','doctor','files','imagine','context','settings'].includes(tab)?tab:'organize');$('status').textContent='';});

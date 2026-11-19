@@ -232,6 +232,23 @@ test('paused, system-triggered and failed turns do not create ordinary emotional
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
 
+test('普通聊天把上轮的倾听意愿带到下一轮，其他会话和后续无关轮次各自独立',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary;
+  const a=await o.start({workspace:'example'}),b=await o.start({workspace:'example'});
+  const agent=ctx.agents.get(a.sessionId);
+  o.setRehearsal({sessionId:a.sessionId,rehearsal:'support'});
+  await send(agent,'先听我说完。');await o.waitEvaluations({sessionId:a.sessionId});
+  await send(ctx.agents.get(b.sessionId),'换个话题');assert.equal(latest(o).companionState.support,null);
+  await send(agent,'接着上次说');const next=latest(o);
+  assert.equal(next.companionState.support.kind,'listen');
+  assert.match(JSON.stringify(next.parts),/lastTurnRequest/);
+  await o.waitEvaluations({sessionId:a.sessionId});
+  await send(agent,'聊点别的');assert.equal(latest(o).companionState.support,null);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 test('ordinary adapter receives mixed mood once, then label-only and off without keeping past causes in its live input',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
  try{

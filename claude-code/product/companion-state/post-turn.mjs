@@ -39,7 +39,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
    if(parsed.diary?.interestKey)j.pendingDiaryInterest=parsed.diary.interestKey;
    save(j);signal.throwIfAborted();
    j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,...(parsed.topicResponse?{topicResponse:parsed.topicResponse}:{}),simulated:true},{signal,deferActivities:!!parsed.diary?.interestKey});
-   j.result=parsed;delete j.pendingDiaryInterest;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
+   j.result=parsed;delete j.pendingDiaryInterest;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||parsed.support||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
    // The durable interest observation and diary must both exist before deriving a plan.
    // A restart between these steps is repaired by the existing activity sweep.
    if(parsed.diary?.interestKey){
@@ -64,6 +64,15 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status))throw Error('evaluation_retry_invalid');await guard(j);j.status='queued';save(j);launch(j);return {id,status:j.status};}
  function cancel(id){const j=get(id);if(['completed','no_change','cancelled'].includes(j.status))return {id,status:j.status};running.get(id)?.controller.abort();j.status='cancelled';save(j);return {id,status:j.status};}
+ async function supportFor(channel,id){
+  const row=id?db.prepare("SELECT data FROM companion_evaluations WHERE id=? AND json_extract(data,'$.channel')=?").get(id,channel)
+   :db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(channel);
+  if(!row)return null;
+  const job=JSON.parse(row.data),s=job.result?.support;
+  if(!s||job.status!=='completed'||!job.sourceId||(!id&&(job.createdAt>clock()||clock()-job.createdAt>=86400000)))return null;
+  try{await guard(job);}catch{return null;}
+  return {kind:s.kind,id:job.id,sourceId:job.sourceId};
+ }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,inspect,diaryTurn,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ return {submit,inspect,diaryTurn,supportFor,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

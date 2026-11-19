@@ -115,7 +115,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
  const agency=createAgency(tree,db,{diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
- async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);return {...preferences,support,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const configuredLink=linkFactory(db,root);
  db.exec('CREATE TABLE IF NOT EXISTS recall_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const recallSettings=()=>JSON.parse(db.prepare('SELECT data FROM recall_settings WHERE slot=1').get()?.data??'{"maxCandidates":128,"maxMemories":4,"maxCharacters":1200}');
@@ -175,7 +175,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   for(const id of new Set(relevant.flatMap(m=>m.sourceIds)))if(!await read(id))throw Error('source_unavailable');
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
- async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
+ async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/workbench').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
@@ -369,6 +369,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/manage/preview':return (await maintenanceFor(b)).preview(b);
    case '/api/manage/publish':return (await maintenanceFor(b)).publish(b);
    case '/api/manage/doctor':return (await maintenanceFor(b)).doctor(b);
+   case '/api/manage/source':return (await maintenanceFor(b)).sourcePage(b);
+   case '/api/manage/compare':return (await maintenanceFor(b)).compare(b);
    case '/api/manage/files':return (await maintenanceFor(b)).files(b.rebuild===true);
    case '/api/manage/settings':return (await maintenanceFor(b)).configure(b);
    case '/api/manage/command':return resolveCommand(b.command);

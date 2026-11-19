@@ -11,11 +11,37 @@ async function refresh(){const epoch=viewEpoch,next=await api('state');if(epoch!
  $('sessions').replaceChildren(...state.sessions.map(s=>{const o=el('option',s.label+' · '+s.seq+' 轮');o.value=s.id;return o;}));$('sessions').value=selected;linkState();
  $('jobs').replaceChildren(...state.jobs.filter(j=>j.sessionId===selected).map(j=>{const b=el('button',(j.mode==='demo'?'本地演练':'DSH 模型')+' · '+labels[j.status]+' · '+new Date(j.createdAt).toLocaleTimeString(),'history-item');b.onclick=()=>safely(()=>inspect(j.id));return b;}));
 }
-function clearResult(){$('send').disabled=false;$('cancel').disabled=true;$('retry').classList.add('hidden');current=null;previewHash=null;$('previewBody').replaceChildren();$('publish').disabled=true;$('candidate').classList.add('hidden');$('memories').replaceChildren();$('inputs').replaceChildren();$('ledger').replaceChildren();$('dialogue').replaceChildren();$('understanding').textContent='准备理解这轮对话…';}
-function render(j){current=j;const busy=active.has(j.status);$('send').disabled=busy;$('cancel').disabled=!busy;$('retry').classList.toggle('hidden',!['failed','cancelled','interrupted'].includes(j.status)||j.contentUnavailable);status(labels[j.status]+(j.error?'；'+(j.error==='request_stale'?'来源已变化，请重新开始一轮。':'记录已保留，请检查连接或输入后明确重试。'):''));
+let speaking=null,voiceRequest=0;
+function stopReading(){
+ voiceRequest++;
+ if(speaking){speaking=null;globalThis.speechSynthesis?.cancel();}
+}
+window.addEventListener('pagehide',stopReading);
+function voiceControl(j){
+ const button=el('button','朗读本轮回答');
+ button.onclick=()=>safely(async()=>{
+  if(speaking){stopReading();button.textContent='朗读本轮回答';return;}
+  const service=globalThis.speechSynthesis;
+  const voices=service?.getVoices().filter(v=>v.localService)??[];
+  const voice=voices.find(v=>/^zh(?:-|_)/i.test(v.lang))??voices[0];
+  if(!voice||!globalThis.SpeechSynthesisUtterance){status('这台设备暂无可用的本机语音。');return;}
+  const ticket=++voiceRequest;
+  const fresh=await api('inspect',{id:j.id});
+  if(ticket!==voiceRequest||jobId!==j.id||!button.isConnected)return;
+  if(fresh.contentUnavailable||fresh.status!=='completed'||!fresh.result?.reply){status('这轮回答已不可用。');return;}
+  const line=new SpeechSynthesisUtterance(fresh.result.reply);line.voice=voice;line.lang=voice.lang;
+  speaking=line;button.textContent='停止朗读';
+  const end=()=>{if(speaking===line){speaking=null;button.textContent='朗读本轮回答';}};
+  line.onend=end;line.onerror=()=>{if(speaking===line){end();status('设备未能播放这段语音。');}};
+  service.speak(line);
+ });return button;
+}
+function clearResult(){stopReading();$('send').disabled=false;$('cancel').disabled=true;$('retry').classList.add('hidden');current=null;previewHash=null;$('previewBody').replaceChildren();$('publish').disabled=true;$('candidate').classList.add('hidden');$('memories').replaceChildren();$('inputs').replaceChildren();$('ledger').replaceChildren();$('dialogue').replaceChildren();$('understanding').textContent='准备理解这轮对话…';}
+function render(j){stopReading();current=j;const busy=active.has(j.status);$('send').disabled=busy;$('cancel').disabled=!busy;$('retry').classList.toggle('hidden',!['failed','cancelled','interrupted'].includes(j.status)||j.contentUnavailable);status(labels[j.status]+(j.error?'；'+(j.error==='request_stale'?'来源已变化，请重新开始一轮。':'记录已保留，请检查连接或输入后明确重试。'):''));
  $('ledger').replaceChildren(...j.attempts.map(a=>el('p',(a.stage==='understand'?'理解':'回应')+' · '+a.status+' · '+(a.simulated?'本地演练，无模型费用':a.route.provider+' / '+a.route.model)+'\n用量：'+(a.usage?JSON.stringify(a.usage):'未知（不是零）'))),el('small',j.cost));
  if(j.contentUnavailable){$('dialogue').replaceChildren(el('p',j.notice));$('understanding').textContent='来源状态已变化，旧内容已收起。';$('memories').replaceChildren();$('inputs').replaceChildren();$('candidate').classList.add('hidden');return;}
  $('dialogue').replaceChildren();for(const m of [...j.history,{role:'user',content:j.input},...(j.result?[{role:'assistant',content:j.result.reply}]:[])]){const row=el('div',undefined,'round');row.append(el('div',m.role==='user'?'你':j.mode==='demo'?'本地演练结果':'伙伴回应','role'),el('p',m.content,'prose'));$('dialogue').append(row);}
+ if(j.status==='completed'&&j.result?.reply)$('dialogue').append(voiceControl(j));
  $('understanding').textContent=j.understanding?j.understanding.summary+'\n检索词：'+(j.understanding.queries.join('、')||'无')+'\n'+j.understanding.uncertainties.join('\n'):'正在准备…';
  const replyRefs=new Set(j.result?.basisRefs??[]),candidateRefs=new Set(j.result?.candidate?.sourceRefs??[]),memories=j.memories??[];
  $('memories').replaceChildren();
