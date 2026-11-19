@@ -28,6 +28,7 @@
     "claude-code/product/memory-tree/frame-observation.ts",
     "claude-code/product/memory-tree/video-catalog.ts",
     "claude-code/product/memory-tree/video-cues.ts",
-    "claude-code/product/memory-tree/video-highlights.ts"
+    "claude-code/product/memory-tree/video-highlights.ts",
+    "claude-code/product/memory-tree/video-subjects.ts"
   ]
 }

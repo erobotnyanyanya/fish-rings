@@ -31,6 +31,23 @@ test('automatic interests search both directories, prefer unseen video, produce 
  const next=await queue('second');await ex.tick();assert.notEqual((await ex.inspect(next.id)).visit.picked.url,a.visit.picked.url);assert.equal((await diary()).total,2);
  control.hidden=true;assert.equal((await diary()).total,0);
 });
+test('street visit keeps the same subtitle separate from two distinct visual actions and links uncertain footage',async t=>{
+ const {ex,queue,diary,control}=setup(t,{videoSearch:()=>assert.fail('network'),videoWatch:()=>assert.fail('external video')});
+ const job=await queue('street','subjects');await ex.tick();
+ assert.equal((await queue('street','subjects')).id,job.id);
+ const page=await diary(),entry=page.entries[0],frames=entry.video.frames;
+ assert.equal(page.total,1);assert.equal(entry.video.filmId,'street-subjects-v1');
+ assert.deepEqual(frames.map(f=>[f.time,f.subject.kind,f.subject.action]),[[5,'人','向右移动'],[10,'公交车','向左移动'],[19.5,undefined,undefined]]);
+ assert.equal(frames[0].caption.text,frames[1].caption.text);assert.match(frames[0].caption.text,/小林正在骑自行车/);
+ for(const f of frames.slice(0,2)){
+  assert.doesNotMatch(f.subject.text,/小林|骑车|自行车/);
+  assert.deepEqual(f.subject.anchors.map(a=>a.time),[f.time-1,f.time-.5,f.time]);
+  assert.equal(f.subject.start,f.time-1);
+ }
+ assert.equal(frames[2].subject.status,'uncertain');assert.match(frames[2].caption.text,/递给/);
+ assert.match(entry.text,/我想回看.*画面中.*当时的字幕是/);
+ assert.equal((await diary('another-channel')).total,0);control.hidden=true;assert.equal((await diary()).total,0);
+});
 test('one unavailable platform, failed decoding and retry cannot produce invented or duplicate diary memories',async t=>{
  let reads=0;const {ex,queue,diary,control}=setup(t,{videoSearch:async(s,q)=>{if(s==='bilibili')throw Error('visit_search');return recorderSearch(s,q);},videoWatch:async()=>{if(++reads===1)throw Error('visit_media');return recorderWatch();}});
  const j=await queue('live','public');await ex.tick();const failed=await ex.inspect(j.id);

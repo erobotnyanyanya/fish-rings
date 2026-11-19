@@ -18,7 +18,7 @@ function encode(output,args){
 }
 try{
  const highlights=await sampleVideoFile(film,undefined,videoCues(recorderSubtitles),'海边摄影');
- assert.deepEqual(highlights,recorderWatch());
+ assert.deepEqual(highlights.map(({subject,...pixelEvidence})=>pixelEvidence),recorderWatch());
  assert.deepEqual(highlights.map(f=>f.time),[2,27,58,69]);
 
  // A film may have sound before its first picture. Time links use the player's

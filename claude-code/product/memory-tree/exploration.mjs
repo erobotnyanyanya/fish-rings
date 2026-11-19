@@ -3,7 +3,7 @@ import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree
 import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
 import {recorderFilmId} from './recorder-film.mjs';
-import {searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
+import {streetRecorderSearch,streetRecorderWatch,streetFilmId,searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,idle=()=>true}={}){
@@ -43,7 +43,7 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   const label=entry.synthetic?'合成演练目录':'导入的视频目录';
   return {url:entry.url,title:entry.title,text:label+' · '+entry.author+'\n'+entry.description,scope:'recorded-video-catalog',medium:'video-catalog',retrievedAt:new Date().toISOString(),truncated:false,matched:entry.matched,synthetic:entry.synthetic,links:[]};
  }
- const modes=['recorder','public'],platforms=['bilibili','youtube','both'];
+ const modes=['recorder','subjects','public'],platforms=['bilibili','youtube','both'];
  async function queueVisit({channel,key,platform='both',mode='recorder',operationId}){
   if(!modes.includes(mode)||!platforms.includes(platform)||typeof channel!=='string'||!channel||typeof operationId!=='string'||!operationId||operationId.length>90)throw Error('catalog_invalid');
   const operation='visit:'+operationId,signature=hash({channel,key:key||null,platform,mode});
@@ -61,12 +61,14 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   await guard(j);save(j);return {id:j.id,status:j.status};
  }
  async function runVisit(j,signal){
-  const visit=j.visit,offline=visit.mode==='recorder';
+  const visit=j.visit,offline=visit.mode!=='public';
+  const search=visit.mode==='subjects'?streetRecorderSearch:offline?recorderSearch:videoSearch;
+  const watch=visit.mode==='subjects'?streetRecorderWatch:offline?recorderWatch:videoWatch;
   const check=async()=>{signal.throwIfAborted();await guard(j);if((await agency.context?.(j.channel))?.paused)throw Error('explore_interest_changed');};
   await check();
   if(!visit.picked){
    const sites=visit.platform==='both'?['bilibili','youtube']:[visit.platform];
-   const results=await Promise.allSettled(sites.map(site=>(offline?recorderSearch:videoSearch)(site,j.title,signal)));
+   const results=await Promise.allSettled(sites.map(site=>search(site,j.title,signal)));
    await check();visit.unavailable=sites.filter((_,i)=>results[i].status==='rejected');
    const candidates=results.flatMap((r,i)=>r.status==='fulfilled'?r.value.map(e=>({...e,platform:sites[i]})):[]);
    const previous=db.prepare("SELECT json_extract(data,'$.visit.picked.url') AS url FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.visit.mode')=? AND json_extract(data,'$.status')='ready'").all(j.channel,visit.mode);
@@ -77,11 +79,11 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    visit.reason='我的兴趣是“'+j.title+'”，这条的标题或简介提到了“'+visit.picked.matched.join('、')+'”。本次有 '+candidates.length+' 条相关结果'+(seen.has(visit.picked.url)?'，这是重看。':'，优先看还没记过的。');
    save(j);
   }
-  const frames=await (offline?recorderWatch:videoWatch)(visit.picked,signal,j.title);await check();
+  const frames=await watch(visit.picked,signal,j.title);await check();
   if(!frames?.length)throw Error('visit_no_evidence');
   visit.frames=frames;visit.watchedAt=Date.now();
   visit.wholeTimeline=true;
-  if(offline)visit.filmId=recorderFilmId;
+  if(offline)visit.filmId=visit.mode==='subjects'?streetFilmId:recorderFilmId;
  }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
   if(j.visit){await runVisit(j,controller.signal);j.status='ready';j.error=null;save(j);return;}
@@ -99,12 +101,12 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    const job=get(id),visit=job.visit;
    if(job.channel!==channel||job.status!=='ready'||!visit?.frames?.length)return [];
    try{await guard(job);}catch{return [];}
-   const picked=visit.picked,synthetic=visit.mode==='recorder',cue=visit.frames.find(f=>f.caption)?.caption;
+   const picked=visit.picked,synthetic=visit.mode!=='public',cue=visit.frames.find(f=>f.caption)?.caption;
    let text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
    if(visit.wholeTimeline){
-    const rank=f=>(f.matches?.length?75:0)+(f.change??0);
+    const rank=f=>(f.subject?.status==='observed'?100:0)+(f.matches?.length?75:0)+(f.change??0);
     const focus=visit.frames.reduce((best,f)=>rank(f)>rank(best)?f:best);
-    text='从头到尾抽看了《'+picked.title+'》，留下 '+visit.frames.length+' 段。我想回看 '+focus.time+' 秒：'+focus.text+'。'+(focus.caption?'当时的字幕是“'+focus.caption.text+'”。':'')+focus.interestNote;
+    text='从头到尾抽看了《'+picked.title+'》，留下 '+visit.frames.length+' 段。我想回看 '+focus.time+' 秒：'+(focus.subject?.status==='observed'?focus.subject.text:focus.text+'。')+(focus.caption?'当时的字幕是“'+focus.caption.text+'”。':'')+focus.interestNote;
    }
    return [{section:'happened',origin:synthetic?'合成观影演练':'公开视频采样',text,
     evidence:[{speaker:'为什么挑它',text:visit.reason},{speaker:'来源',text:(picked.platform==='youtube'?'YouTube':'B站')+' · '+picked.author}],

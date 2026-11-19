@@ -1,8 +1,9 @@
 import {observeFrames} from './frame-observation.js';
+import type {VisualSubject} from './video-subjects.js';
 import type {VideoCue} from './video-cues.js';
 
 type Sample = {time:number; rgb:string};
-type Candidate = {index:number; change:number; caption?:VideoCue; matches:string[]; score:number};
+type Candidate = {index:number; change:number; caption?:VideoCue; matches:string[]; score:number; subject?:VisualSubject};
 export const sampleRate = 2;
 const windowSeconds = 1 / sampleRate;
 
@@ -51,13 +52,15 @@ function describe(samples:Sample[], candidate:Candidate, interest:string) {
   if (caption && matches.length) interestNote = '我在留意“' + interest + '”。这句字幕提到了“' + matches[0] + '”，我想回看它出现时的画面。';
   else if (current.largeChange || current.displacement && Math.abs(current.displacement.dx) >= 12) interestNote = '这次画面变化让我想回看前后两刻；它和“' + interest + '”的关系还不确定。';
   else interestNote = '这段留作前后对照，还没有足够线索把它和“' + interest + '”联系起来。';
-  return {...samples[index], text, interestNote, matches, change:candidate.change,
+  const subject=candidate.subject;
+  if(subject?.kind && captionMatches(interest,[subject.kind]).length)interestNote='我在留意“'+interest+'”。这段连续画面里能辨认出'+subject.kind+'，可以回到动作开始时再看一遍。';
+  return {...samples[index], text, interestNote, matches, change:candidate.change, ...(subject?{subject}:{}),
     ...(index ? {comparedTo:samples[index-1].time} : {}), ...(caption ? {caption} : {})};
 }
 
 // Reserve a representative of each third before ranking additional events.
 // A repeated subtitle in the same interval does not earn another highlight.
-export function selectHighlights(samples:Sample[], cues:VideoCue[], interest:string) {
+export function selectHighlights(samples:Sample[], cues:VideoCue[], interest:string, subjects?:ReadonlyMap<number,VisualSubject>) {
   if (!samples.length || samples.length > 900 * sampleRate) throw Error('visit_no_evidence');
   const words = interestWords(interest);
   const ordered = [...cues].sort((a,b) => a.time-b.time);
@@ -78,7 +81,9 @@ export function selectHighlights(samples:Sample[], cues:VideoCue[], interest:str
       const hits = cueMatches.get(cue)!;
       if (!caption || hits.length > matches.length) {caption = cue; matches = hits;}
     }
-    return {index, change, caption, matches, score: Math.min(change,60) + (matches.length ? 75 : caption ? 8 : 0)};
+    const subject=subjects?.get(sample.time);
+    const motionScore=subject?.status==='observed'?(subject.action==='动作未定'?20:95):0;
+    return {index, change, caption, matches, subject,score: motionScore + Math.min(change,60) + (matches.length ? 75 : caption ? 8 : 0)};
   });
   const span = samples.at(-1)!.time + windowSeconds, selected:Candidate[] = [];
   const time = (c:Candidate) => samples[c.index].time;
@@ -96,7 +101,7 @@ export function selectHighlights(samples:Sample[], cues:VideoCue[], interest:str
   }
   for (const c of [...candidates].sort((a,b) => b.score-a.score || time(a)-time(b))) {
     if (selected.length >= 5) break;
-    if ((c.change >= 15 || c.matches.length) && distinct(c)) selected.push(c);
+    if ((c.change >= 15 || c.matches.length || c.subject?.status==='observed') && distinct(c)) selected.push(c);
   }
   return selected.sort((a,b) => time(a)-time(b)).map(c => describe(samples,c,interest));
 }

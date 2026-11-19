@@ -14,6 +14,10 @@
 
 在线选片需要 DSH 主机能运行 `yt-dlp` 和 `ffmpeg`。也可以用 `FISH_RINGS_YTDLP`、`FISH_RINGS_FFMPEG` 指定两个程序的完整路径，再启动 DSH。每次从不超过 15 分钟的公开视频中挑一条，最多下载 24 MiB。从头到尾每半秒取一张小图，在前、中、后段优先挑画面变化或字幕谈到她的兴趣的时刻，一篇日记最多保留五处。点时间可以核对原片，演练时可以在日记里播放同一条 72 秒的合成短片。临时视频用后清理，日记留有缩略图、出处和可用的字幕。麦克风取自打开网页的设备；听写使用 DSH 主机上的 Windows 离线语音组件。
 
+想试“谁在做什么”，在同一页选「本地记录器演练（主体与动作）」，选已采纳“摄影”等兴趣的聊天。日记会分别显示连续画面和字幕原话。点「回看动作开头」和「核对合成原片」，可对照主体在两端的位置。演练内置的是一条 20 秒原创短片的本机识别记录。
+
+让她识别新视频，需要在运行 DSH 的 Windows 主机上准备 Python 3.11 或更新版本，从仓库运行一次 `powershell -File scripts/setup-video-vision.ps1`。安装程序会下载 CPU 识别组件和约 28 MB 的 [SSD-MobileNetV1 模型](https://github.com/onnx/models/tree/main/validated/vision/object_detection_segmentation/ssd-mobilenetv1)，核对文件后供本机使用。也可以用 `FISH_RINGS_VISION_PYTHON` 和 `FISH_RINGS_VISION_MODEL` 指向已有安装。视频帧在本机处理。当前已核对的类别是人和公交车，动作描述限于它们在画面中的位置变化。
+
 ## 能做什么
 
 - **查记忆**：搜索、主题分组图、目录树和列表。点分类框的标题，集中看一个主题；点节点，查看内容和当时保存的原话。

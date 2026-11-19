@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-57-2026-11-20",
-  "previousCommit": "b9835d9a549469d8a579593245f230b848b976db",
+  "exportId": "FISH-RINGS-P0-58-2026-11-20",
+  "previousCommit": "4dc4550a607fac012d3c3ade6c4a00544b0116fb",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "e35622ea71ba960df1874129481d4616f344b73a1c4947c9ba1770e70aaaf918",
+  "previousManifestSha256": "2f3879d04fd189cb617b8f4f0820ecc6d3b5727a386de34a3757640a5ab4fcd9",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "f0293db7b14b33f19064dfabebf5b6557788b8797954fd9cdb6546bc82ffaa22"
+      "sha256": "1f149761ecbc09cae3b111af14a8767f07f23bbdb34e38710b31fe0c57a7fa57"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -288,6 +288,10 @@
       "sha256": "e35622ea71ba960df1874129481d4616f344b73a1c4947c9ba1770e70aaaf918"
     },
     {
+      "path": "baseline/source-release-P0-57.json",
+      "sha256": "2f3879d04fd189cb617b8f4f0820ecc6d3b5727a386de34a3757640a5ab4fcd9"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -501,7 +505,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/exploration.mjs",
-      "sha256": "763a1476724142b7a758e3ba3a1f88eddcdba719c518c81533769bb675e1169a"
+      "sha256": "53a2ebb75132552e22a6d13039d98b63d8b7ebee33a75a29a642270a8d8e13d7"
     },
     {
       "path": "claude-code/product/memory-tree/fact-window.mjs",
@@ -569,11 +573,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "ee4a5aa525963920f5bcaa7007f4c204112a69a30d5ac0861449ef70c3fef2f8"
+      "sha256": "511fb470756829fa45679c1f086c9579df57dbe52aa4439511b9e68dfdc5039a"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "a16c6e044f7c517229431e8adf22b3dc0cbeb69929889da582e70c907f3446ab"
+      "sha256": "110527d0cc6bee958a48ebc8b5d437ddeb8cebf5c68b3165a1eda7766d518014"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -761,11 +765,19 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "8ba2d206f88fe919b6ca1e4bc08611e5d85dc918dcec103d1ea3caf790ed498d"
+      "sha256": "fcae9d96889f4b040bc1fa0df2ff057eb24d31ef5231156e41e5a98cd854a874"
     },
     {
       "path": "claude-code/product/memory-tree/speech-ui.js",
       "sha256": "bbd6a67fd61411e38a1bad6355b9028f6af38182d9dcded3aabffbf31c25c566"
+    },
+    {
+      "path": "claude-code/product/memory-tree/street-observations.json.gz",
+      "sha256": "23678ad2f4d5a691367e21e16226b707c269adadf1381f656157d7f4337dae94"
+    },
+    {
+      "path": "claude-code/product/memory-tree/street-subjects-v1.webm",
+      "sha256": "c8974e8d7a77124da782ff88f515cf6c8de218921ee82c9495224dc6f9ba9d32"
     },
     {
       "path": "claude-code/product/memory-tree/studio-light-v1.webm",
@@ -793,11 +805,19 @@
     },
     {
       "path": "claude-code/product/memory-tree/video-evidence.js",
-      "sha256": "516324cb945e92d17136f4edc79982228555542c6771ed048a34470f755fd880"
+      "sha256": "2abc67f4ea4a2e7463b23515d3e73cf977d0a01c2bb7f00205de5f35d77830cf"
     },
     {
       "path": "claude-code/product/memory-tree/video-highlights.ts",
-      "sha256": "5f9ecfaa418fab9b258bbc4117275d9a438bd89b074575693ba004a0f4a18cda"
+      "sha256": "aaee2f2bbfd7eb5bf7b26ebba7053e50f2007964ef61aaa365799b193cb202ba"
+    },
+    {
+      "path": "claude-code/product/memory-tree/video-subjects.test.mjs",
+      "sha256": "86afb374bc34e48e06397839da87e0ae764dcce4e0a4060246ac974e8fe47390"
+    },
+    {
+      "path": "claude-code/product/memory-tree/video-subjects.ts",
+      "sha256": "2d57eed27525190a845467d7d1c3a9593cd1aa07b2d55568a51cd5c6dfd57e42"
     },
     {
       "path": "claude-code/product/memory-tree/video-ui.js",
@@ -805,11 +825,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/video-visit.mjs",
-      "sha256": "bcb3dba9786de700d75a82491562e1bc3e527d9ef80a698c24e9f9bf2b212fe6"
+      "sha256": "c56e49d9d0fc0a25473642fcd6899691a4d5f442642ed2401644c6e899f7e34a"
     },
     {
       "path": "claude-code/product/memory-tree/video-visit.test.mjs",
-      "sha256": "b093d7f26b8b3a47ba260b3cf035f23282001af6b226a50f439260e843d14eca"
+      "sha256": "af87763b15e3a119aca1bd82218f0cd74c4965451dd2e34f38f30dab50a4c2d4"
+    },
+    {
+      "path": "claude-code/product/memory-tree/visual-detector.py",
+      "sha256": "19523f245f798e8d48c4f0a9daed6de2bd9cc38c1c371d8e55b9594d32bf2d3d"
     },
     {
       "path": "claude-code/product/memory-tree/visual-dsh.test.mjs",
@@ -1233,7 +1257,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "8d5e284bd35be6a074207c0c5e86eb9d9a953347554ed050adbad7792229c1e2"
+      "sha256": "5795fecbd27ba37300430f7205eceef55c4db28fbbd733225daaccb42c2a7363"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1461,7 +1485,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "73e27bdaf46e8e88442ce019fb3dd54ecab053d473fd9355b4e98d28e85a1948"
+      "sha256": "59ba11980ebd9d603c5ea5f1f7bee8be465d9fea5285b72721f53bacb8b9caca"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1517,7 +1541,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "770926ba1b1353d4a5daf5d3fd3a3279447e5b3dd716e9fc85506c5c8c100774"
+      "sha256": "ebd3bdc5f303ed6f5db0da9c27723310d9fcd7637cc82684c4bc4c8b9194f940"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1653,7 +1677,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "04c2b64fbc3ce79c46658bcc6140985a3199fe9e39d49d3d7f9e833dff5f3a10"
+      "sha256": "446e9336d03dbe47b27eafb6991371a571392853bf047efd34a0884f85d8c0fd"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1661,7 +1685,11 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "a2aa8ef7e6a4f6c776df4476daf0e8d698264b8ecdc99fad260bf2d4fd25b735"
+      "sha256": "13a548bfbe7a6032ad422b8a71c7a1af80e77b1c02886ab279f1b8555ad0153d"
+    },
+    {
+      "path": "scripts/setup-video-vision.ps1",
+      "sha256": "c0531a2bf8d41a806a91af7c8f1b5e6e89857f061fdeb1b60d2ef058b09b4e15"
     },
     {
       "path": "scripts/tasks.mjs",
@@ -1761,7 +1789,11 @@
     },
     {
       "path": "scripts/verify-video-highlights.mjs",
-      "sha256": "fae6dc94646412ef15ac2ef8daebb11a4469c269a49ed54d0129e3aa5e713130"
+      "sha256": "b31d9ce0bd7726f0bff569d7df9a15d3383d3fc7530a2c9f6b5aab629dbb8e21"
+    },
+    {
+      "path": "scripts/verify-video-subjects.mjs",
+      "sha256": "6d530a0465fc467e3426538cfb12d8ab940e8a91263e8a6b06e1688ce88ccdf3"
     },
     {
       "path": "scripts/verify-word-book.mjs",
@@ -1769,7 +1801,7 @@
     },
     {
       "path": "tsconfig.plugin.json",
-      "sha256": "b2777c9a260a01fe097afd7ed22dd365e0ecd7dab892da71cce1c13b4f2d3290"
+      "sha256": "a1f0dbb810074113e4669d3aabe7701220eec90c42bdf7d9dfc2e6c3412b012f"
     },
     {
       "path": "打开鱼的年轮.cmd",
@@ -1777,26 +1809,35 @@
     }
   ],
   "verification": {
+    "product": 227,
+    "dsh": 45,
     "core": 136,
     "runner": 22,
-    "product": 224,
-    "dsh": 45,
-    "packageVersion": "0.46.0",
-    "packageFiles": 130,
-    "packageSha256": "0b76f9105569603d475528ef267631f70030dc64aa3d8935d60c364b85ae7b86",
-    "browser": "本机最终安装包与 ENGCORE 全新隔离 DSH：日记、四处原片定位与原字幕。两端浏览器的八个模拟平台时间链接通过",
+    "packageVersion": "0.47.0",
+    "packageFiles": 135,
+    "packageSha256": "e74808809b5d6b5196757c5f9719fe5029d6aa7ee89e423656f4a3cf6d86bac2",
+    "browser": "ENGCORE 独立 DSH 安装包实际打开日记，核对三处原片时间、两处动作开始时间、两对主体位置与原片字幕。",
     "video": {
-      "samplingIntervalSeconds": 0.5,
-      "recorderSeconds": 72,
-      "recorderSeeks": [
-        2,
-        27,
-        58,
-        69
+      "syntheticFilmSeconds": 20,
+      "pickedTimes": [
+        5,
+        10,
+        19.5
       ],
-      "delayedVideoChange": 63,
-      "fifteenMinuteFilmChange": 888,
-      "syntheticPlatformLinks": 8,
+      "actionStarts": [
+        4,
+        9
+      ],
+      "localCpuDetector": true,
+      "installedCpuOnEngcore": true,
+      "reversedFilm": true,
+      "replacedSubtitles": true,
+      "occluded": "uncertain",
+      "football": "uncertain",
+      "supportedKinds": [
+        "人",
+        "公交车"
+      ],
       "livePlatforms": "not_run"
     },
     "provider": "not_run",

@@ -1,5 +1,10 @@
 import {spawn} from 'node:child_process';
 import {mkdtemp,rm,stat,readdir,readFile} from 'node:fs/promises';
+import {existsSync,readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {subjectAt,subjectSampleIndices} from '../../../dist/plugin/claude-code/product/memory-tree/video-subjects.js';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {videoCues} from '../../../dist/plugin/claude-code/product/memory-tree/video-cues.js';
@@ -8,12 +13,13 @@ import {selectHighlights,sampleRate} from '../../../dist/plugin/claude-code/prod
 import {recorderSamples,recorderSubtitles} from './recorder-film.mjs';
 
 const timeout=90000, maxVideo=24*1024*1024;
-function command(program,args,{signal,limit=1024*1024,cwd,partialSearch=false}={}){
+function command(program,args,{signal,limit=1024*1024,cwd,partialSearch=false,input}={}){
  const stop=AbortSignal.any([AbortSignal.timeout(timeout),...(signal?[signal]:[])]);
  return new Promise((resolve,reject)=>{
-  const child=spawn(program,args,{signal:stop,windowsHide:true,cwd,stdio:['ignore','pipe','pipe']});
+  const child=spawn(program,args,{signal:stop,windowsHide:true,cwd,stdio:[input?'pipe':'ignore','pipe','pipe']});
   const stdout=[],stderr=[];let a=0,b=0,overflow=false,spawnError;
   child.on('error',err=>{spawnError=err;});
+  if(input){child.stdin.on('error',()=>{});child.stdin.end(input);}
   function receive(chunk,chunks,length){if(length>limit){overflow=true;child.kill();}else chunks.push(chunk);}
   child.stdout.on('data',chunk=>receive(chunk,stdout,a+=chunk.length));child.stderr.on('data',chunk=>receive(chunk,stderr,b+=chunk.length));
   child.on('close',code=>{
@@ -40,7 +46,7 @@ export async function searchPublicVideos(platform,query,signal){
  return videoCatalog(platform,response,query).items;
 }
 
-export async function sampleVideoFile(path,signal,cues=[],interest='') {
+async function timelineSamples(path,signal) {
  const pixelsPerFrame=32*18*3, maximum=900*sampleRate;
  // round=up associates a frame with the first playback slot at or after its PTS.
  // One extra slot distinguishes an overlength file from a complete 15-minute film.
@@ -53,7 +59,97 @@ export async function sampleVideoFile(path,signal,cues=[],interest='') {
  const times=Array.from(err.matchAll(/\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:\s*([\d.e+-]+)/g),match=>Number(match[1]));
  if(times.length!==count||times.some((time,i)=>!Number.isFinite(time)||time<0||time>=900||(i>0&&time<=times[i-1])))throw Error('visit_no_evidence');
  const samples=times.map((time,i)=>({time,rgb:out.subarray(i*pixelsPerFrame,(i+1)*pixelsPerFrame).toString('base64')}));
- return selectHighlights(samples,cues,interest);
+ return samples;
+}
+
+function detectorConfig(){
+ const root=process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'FishRings','vision');
+ const python=process.env.FISH_RINGS_VISION_PYTHON||(root&&join(root,'py','Scripts','python.exe'));
+ const model=process.env.FISH_RINGS_VISION_MODEL||(root&&join(root,'ssd.onnx'));
+ return python&&model&&existsSync(python)&&existsSync(model)?{python,model}:null;
+}
+
+async function detectWindows(path,signal,samples,indices,config){
+ const selector=indices.map(index=>'eq(n,'+index+')').join('+');
+ const filter="fps="+sampleRate+":round=up:eof_action=pass,select='"+selector+"',scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,format=rgb24,showinfo=checksum=0";
+ const stride=320*180*3;
+ const args=['-hide_banner','-nostdin','-xerror','-loglevel','info','-copyts','-start_at_zero','-protocol_whitelist','file,pipe','-format_whitelist','mov,matroska,webm','-threads','1','-i',path,'-map','0:v:0','-an','-sn','-dn','-vf',filter,'-fps_mode','passthrough','-f','rawvideo','pipe:1'];
+ const {out,err}=await command(ffmpeg(),args,{signal,limit:Math.max(1024*1024,stride*indices.length)});
+ const times=Array.from(err.matchAll(/\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:\s*([\d.e+-]+)/g),m=>Number(m[1]));
+ if(out.length!==stride*indices.length||times.length!==indices.length||times.some((time,i)=>time!==samples[indices[i]].time))throw Error('visit_no_evidence');
+ const script=fileURLToPath(new URL('./visual-detector.py',import.meta.url));
+ const result=await command(config.python,['-I',script,config.model],{signal,input:out,limit:1024*1024});
+ const rows=JSON.parse(result.out.toString('utf8'));
+ if(!Array.isArray(rows)||rows.length!==times.length)throw Error('visit_no_evidence');
+ return times.map((time,i)=>{
+  const thumb=Buffer.alloc(32*18*3);
+  for(let y=0;y<18;y++)for(let x=0;x<32;x++){
+   const offset=i*stride+((y*10+5)*320+x*10+5)*3;
+   out.copy(thumb,(y*32+x)*3,offset,offset+3);
+  }
+  return {time,backdrop:thumb.toString('base64'),detections:rows[i]};
+ });
+}
+
+export async function visualTimeline(path,signal,cues,interest,{requireDetector=false}={}){
+ const samples=await timelineSamples(path,signal), config=detectorConfig();
+ if(!config){
+  if(requireDetector)throw Error('vision_not_installed');
+  return {samples,state:'not_installed'};
+ }
+ try{
+  const candidates=selectHighlights(samples,cues,interest);
+  const indices=subjectSampleIndices(samples,candidates);
+  return {samples,state:'measured',sights:await detectWindows(path,signal,samples,indices,config)};
+ }catch(error){
+  signal?.throwIfAborted();
+  if(requireDetector)throw error;
+  return {samples,state:'failed'};
+ }
+}
+
+export function visitHighlights(timeline,cues,interest){
+ const sights=new Map((timeline.sights??[]).map(s=>[s.time,{...s,backdrop:Buffer.from(s.backdrop,'base64')}]));
+ const subjects=new Map([...sights.keys()].map(time=>[time,subjectAt(sights,time)]));
+ return selectHighlights(timeline.samples,cues,interest,subjects).map(frame=>{
+  if(frame.subject)return frame;
+  const text=timeline.state==='not_installed'?'这台主机尚未配置本机主体识别。':timeline.state==='failed'?'这次主体识别未完成。':'这一刻没有连续的主体识别记录。';
+  return {...frame,subject:{status:'unavailable',start:frame.time,end:frame.time,text}};
+ });
+}
+
+export async function sampleVideoFile(path,signal,cues=[],interest=''){
+ return visitHighlights(await visualTimeline(path,signal,cues,interest),cues,interest);
+}
+
+export const streetFilmId='street-subjects-v1';
+export const streetSubtitles=`WEBVTT
+
+00:00:01.000 --> 00:00:05.500
+小林正在骑自行车，注意摄影构图。
+
+00:00:07.000 --> 00:00:11.000
+小林正在骑自行车，注意摄影构图。
+
+00:00:17.000 --> 00:00:20.000
+他把球递给了朋友。
+`;
+let streetTimeline;
+export function streetRecorderWatch(item,signal,interest){
+ signal?.throwIfAborted();
+ if(!streetTimeline){
+  const tape=JSON.parse(gunzipSync(readFileSync(new URL('./street-observations.json.gz',import.meta.url))).toString('utf8'));
+  const film=readFileSync(new URL('./street-subjects-v1.webm',import.meta.url));
+  if(createHash('sha256').update(film).digest('hex')!==tape.filmSha256)throw Error('visit_no_evidence');
+  streetTimeline=tape.timeline;
+ }
+ return visitHighlights(streetTimeline,videoCues(streetSubtitles),interest);
+}
+export function streetRecorderSearch(platform,query){
+ const title='街头摄影：观察行人与公交车的运动',author='本地合成片场';
+ const response=platform==='bilibili'?{data:{result:[{bvid:'BV1xx411c7sA',title,author}]}}:
+  {items:[{id:{videoId:'StreetRec01'},snippet:{title,channelTitle:author}}]};
+ return videoCatalog(platform,response,query).items;
 }
 
 async function publicCaptions(dir,url,signal) {
@@ -87,3 +183,4 @@ export function recorderWatch(item,signal,interest=item?.matched?.join(' ')??'�
  signal?.throwIfAborted();
  return selectHighlights(recorderSamples(),videoCues(recorderSubtitles),interest);
 }
+
