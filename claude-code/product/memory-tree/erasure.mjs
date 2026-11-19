@@ -126,7 +126,7 @@ function projectArchive(source,dest,pub,oldPub,sources,evidence){
 }
 async function build(home,stage,sources,id,checkpoint){
  const owner=join(home,'owner'),freshRoot=join(stage,'owner');
- const old=await MemoryTree.open(owner,{dataHome:home});
+ const old=await MemoryTree.open(owner,{dataHome:home,waitForPreviousWriter:true});
  try{
   // A final committed control anchors the original log high-water even if the
   // erased source was the most recent event. Reuse the same key after a crash.

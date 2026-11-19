@@ -180,9 +180,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  }
  async function validateReadings(f){
   const relevant=f.memories?.filter(m=>m.reading);
-  if(!relevant?.length)return;
+  const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
+  if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
-  for(const id of new Set(relevant.flatMap(m=>m.sourceIds)))if(!await read(id))throw Error('source_unavailable');
+  for(const id of sources)if(!await read(id))throw Error('source_unavailable');
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
@@ -590,6 +591,22 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    }
    if((material.status==='ready'&&material.controlHead!==head)||(revision!==null&&revision!==knowledge.languageRevision(channel))||JSON.stringify(options)!==JSON.stringify(recallSettings()))throw Error('request_stale');
    return {...material,language,languageRevision:revision,window:{validUntil:material.validUntil,budgetKey:JSON.stringify(options)}};},
+  async followMemory(workspace,request){
+   if(!['own','example'].includes(workspace)||!request.channel)throw Error('source_unavailable');
+   const tree=await selectedTree({workspace}),read=await readingSources(workspace,request.channel);
+   const neighbors=await tree.chatNeighbors(request),cache=new Map(),result=[];
+   for(const hop of neighbors){
+    for(const id of hop.sourceIds)if(!cache.has(id))cache.set(id,await read(id));
+    if(!hop.sourceIds.every(id=>cache.get(id)))continue;
+    if(!hop.sides.every(s=>s.quote&&cache.get(s.sourceId).text.includes(s.quote)))continue;
+    const sides=hop.sides.map(s=>({speaker:cache.get(s.sourceId).speaker,text:s.quote.slice(0,180)}));
+    result.push({...hop,sides});
+    if(result.length===3)break;
+   }
+   const deadlines=[request.validUntil,...result.map(hop=>hop.validUntil)].filter(n=>n!=null);
+   await tree.validateRequest(request.snapshotId,request.controlHead,deadlines.length?Math.min(...deadlines):null);
+   return result;
+  },
   async readMemory(workspace,request){
    const t=await selectedTree({workspace});
    if(request.reading!=='verify')return t.readMaterial(request);

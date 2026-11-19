@@ -104,6 +104,17 @@ test('普通聊天可以单独延后一个话题、恢复，也能只为本轮�
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
 
+import {verifyChatTrail} from '../../scripts/verify-recall-reading.mjs';
+test('普通聊天可沿两个出处核对，停用末端后旧会话不能再带出原话',async()=>{
+ const ctx=await testHost();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome:data()});
+  await verifyChatTrail({invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);assert.equal(r.status,'recorded',r.error);return r;
+  }});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyRecallReading} from '../../scripts/verify-recall-reading.mjs';
 
 test('普通聊天让模型决定是否核对，相同的说法能直接回应或通过工具回看原话',async()=>{

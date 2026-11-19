@@ -56,9 +56,12 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   const affected=`SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,
     json_each(r.data,'$.memories') m, json_each(m.value,'$.sourceIds') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
+   UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,
+    json_each(r.data,'$.trail') hop, json_each(hop.value,'$.sourceIds') s
+   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
    UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.changeSources') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`;
-  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list);})();
+  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list,list);})();
  }
  stopUsingSources(stoppedSources.map(r=>r.source));
  const checkSession=id=>{if(db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id))throw Error('ordinary_stopped_history');};
@@ -166,7 +169,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     if(human.length){
      const followUp=localReading&&reading.mode==='verify'&&!reading.query;
-     if(!followUp)queries.set(agent.id,localReading?reading.query:input.slice(0,200));
+     if(!followUp)queries.set(agent.id,localReading?reading.query.replace(/^沿出处查[：:]\s*/u,''):input.slice(0,200));
     }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
@@ -174,6 +177,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id,frame.reading,frame.wordChoice);signal.throwIfAborted();
      if(continuing&&previous.snapshotId){await app.validateMemory(binding.workspace,previous.snapshotId,previous.controlHead,agent.id,previous.languageRevision,previous.window);if(material.snapshotId!==previous.snapshotId||material.controlHead!==previous.controlHead||material.languageRevision!==previous.languageRevision)throw Error('request_stale');}
      frame.window=material.window;
+     if(continuing&&previous.trailLookups?.length){
+      frame.trail=previous.trail;frame.trailLookups=previous.trailLookups;
+      const deadlines=[frame.window?.validUntil,previous.window?.validUntil].filter(n=>n!=null);
+      frame.window={...frame.window,validUntil:deadlines.length?Math.min(...deadlines):null};
+     }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
      if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,input);
@@ -218,9 +226,12 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      else precedingHuman.delete(frame);
      frame.recorded=true;frame.identity=wire.messages.filter(m=>m.role==='system').map(text).join('\n');
      const probe=sessionOptions(agent.id);
-     if(probe.memoryProbe&&frame.enabled&&!frame.memoryCalls&&(frame.memories.length||probe.verifyTopic)){
-      const name=probe.verifyTopic?'fish_memory_search':'fish_memory_read';
-      const id='read-'+randomUUID(),args=JSON.stringify(probe.verifyTopic?{query:probe.verifyTopic,originalsOnly:true}:{ref:frame.memories[0].ref??'M1',source:0,offset:0});
+     const followRequest=frame.reading&&/^沿出处查[：:]\s*\S/u.test(text(humans.at(-1)??{}));
+     const followRef=followRequest&&frame.enabled&&app.followMemory&&frame.memories.length
+      ?(!frame.memoryCalls?(frame.memories[0].ref??'M1'):frame.memoryCalls===1?frame.trail?.[0]?.ref:null):null;
+     if(followRef||probe.memoryProbe&&frame.enabled&&!frame.memoryCalls&&(frame.memories.length||probe.verifyTopic)){
+      const name=followRef?'fish_memory_follow':probe.verifyTopic?'fish_memory_search':'fish_memory_read';
+      const id='read-'+randomUUID(),args=JSON.stringify(followRef?{ref:followRef}:probe.verifyTopic?{query:probe.verifyTopic,originalsOnly:true}:{ref:frame.memories[0].ref??'M1',source:0,offset:0});
       yield {type:'block-start',index:0,blockType:'tool-call'};
       yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args};
       yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}};
@@ -256,6 +267,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
       }
      }
+     if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
      const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'+question);
      yield {type:'block-start',index:0,blockType:'text'};
      yield {type:'text-delta',index:0,text:reply};

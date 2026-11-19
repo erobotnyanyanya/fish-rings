@@ -1,5 +1,40 @@
 import assert from 'node:assert/strict';
 
+export async function verifyChatTrail({invoke,send}){
+ const call=(path,b={})=>invoke('/api/'+path,b);
+ let base=(await call('library/catalog')).snapshotId;
+ if(!base){
+  const p=await call('init/prepare',{baseSnapshotId:null,identity:{name:'合成鱼',role:'验收',relationship:'伙伴',principles:'核对出处',voice:'简短'},files:[]});
+  const v=await call('init/preview',{planId:p.id,selections:[]});
+  await call('init/publish',{planId:p.id,confirmed:true,previewHash:v.preview.hash});
+  base=(await call('library/catalog')).snapshotId;
+ }
+ const words=['合成原件上写着周六上山看雾。','另一份合成记录提到登山要带蓝色快装板。','这条合成记录也提相机，但描述不同活动。'];
+ const ids=[];
+ for(const [i,text] of words.entries())ids.push((await call('original',{text,operationId:'chat-trail-doc-'+i})).eventId);
+ const nodes=[['a','赤槭信标',[ids[0]]],['b','山间笔记',ids.slice(0,2)],['c','行李清单',[ids[1]]],['d','近义相机',[ids[2]]]];
+ for(const [id,title,sourceIds] of nodes){
+  const d=await call('draft',{baseSnapshotId:base,path:'trail/'+id+'.md',title,text:title,topic:'合成/测试',sourceIds});
+  await call('check',{candidateId:d.candidateId});base=(await call('publish',{candidateId:d.candidateId})).snapshotId;
+ }
+ const session=(await call('ordinary/start',{workspace:'own'})).sessionId;
+ const normal=await send(session,'赤槭信标');assert.equal(normal.memoryCalls,0);
+ const rec=await send(session,'沿出处查：赤槭信标');
+ assert.equal(rec.memoryCalls,2);assert.equal(rec.checks.memoryBlocks,1);
+ assert.deepEqual(rec.trail.map(h=>[h.from,h.ref,h.path]),[['M1','T1','trail/b.md'],['T1','T2','trail/c.md']]);
+ assert.deepEqual(rec.trail.map(h=>h.sides.map(s=>s.text)),[[words[0],words[0]],[words[1],words[1]]]);
+ const block=rec.parts.find(p=>p.category==='memory').text;assert.ok(block.includes(words[1]));assert.ok(!block.includes(words[2]));
+ assert.ok(rec.wire.messages.filter(m=>m.role==='tool').every(m=>!JSON.stringify(m).includes(words[1])));
+ const next=await send(session,'紫藤泡沫棉');assert.equal(next.memoryCalls,0);assert.ok(!JSON.stringify(next.wire).includes(words[1]));
+ const stop=await call('library/removal-preview',{paths:['trail/c.md'],mode:'source'});
+ await call('library/remove',{id:stop.id,previewHash:stop.previewHash,confirm:true});
+ assert.ok((await call('ordinary/inspect',{id:rec.id})).contentUnavailable);
+ await assert.rejects(call('ordinary/open',{sessionId:session}));
+ const other=(await call('ordinary/start',{workspace:'own'})).sessionId;
+ const after=await send(other,'沿出处查：赤槭信标');assert.equal(after.trail?.length??0,0);assert.ok(!JSON.stringify(after.wire).includes(words[1]));
+ return {twoSteps:true,quotesFromBothSides:true,unrelatedAbsent:true,nextTurnClean:true,stoppedSourceBlocked:true};
+}
+
 export async function verifyRecallReading({invoke,send,modelChoice=false}){
  const root=await invoke('/api/library/catalog',{});
  if(!root.snapshotId){

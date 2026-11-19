@@ -53,6 +53,13 @@ async function inspect(id){closePlan();const r=await api('inspect',{id});$('rece
   }
   $('recall').append(section);
  }
+ for(const hop of r.trail??[]){
+  const section=node('details',undefined,'input-part');
+  const step=hop.visited.length-1;
+  section.append(node('summary','第 '+step+' 步 · '+(hop.kind==='shared_source'?'共用一份原件':'已核对的关联')+'（'+hop.from+' → '+hop.ref+'）'));
+  hop.sides.forEach((s,i)=>section.append(node('small',(i?'找到的记忆':'出发的记忆')+' · '+(s.speaker==='owner'?'你当时说过':'资料里写着')),node('blockquote',s.text,'source')));
+  $('recall').append(section);
+ }
  for(const p of r.parts??[]){const section=node('details',undefined,'input-part');section.append(node('summary',({'identity':'DSH 人设与系统指令',memory:'鱼的年轮 · 实际记忆区','other-context':'DSH 或其他插件的上下文',conversation:p.role==='assistant'?'之前的助手回应或记录器回执':'当前对话与历史'})[p.category]??p.category),node('pre',p.text||'（空）'));$('parts').append(section);}
  $('rawBox').classList.toggle('hidden',!!r.contentUnavailable);$('raw').textContent=r.contentUnavailable?'':JSON.stringify(r,null,2);if(r.contentUnavailable)$('note').textContent=r.note;
 }

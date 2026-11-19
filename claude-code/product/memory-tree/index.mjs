@@ -9,6 +9,7 @@ import Database from 'better-sqlite3';
 import {factWindow,factStatus} from './fact-window.mjs';
 import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
+import {explainEdge} from './visual-links.mjs';
 import {indexedCandidates,recallDelta,stopIndexSources} from './recall-index.mjs';
 
 // Limit each Git request by both item count and estimated response bytes.
@@ -63,7 +64,7 @@ class Archive {
 export class MemoryTree {
  static async create(root,options){return this.start(root,true,options);}
  static async open(root,options){return this.start(root,false,options);}
- static async start(root,create,{dataHome=RUNS}={}){
+ static async start(root,create,{dataHome=RUNS,waitForPreviousWriter=false}={}){
   if(typeof dataHome!=='string'||!isAbsolute(dataHome))fail('invalid_data_home');
   dataHome=resolve(dataHome);root=resolve(root);if(!inside(dataHome,root)||root===dataHome)fail('synthetic_run_directory_required');
   const marker=join(root,'prototype.json');
@@ -74,7 +75,16 @@ export class MemoryTree {
   for(const d of ['candidates','reviews','empty-hooks'])mkdirSync(join(root,d),{recursive:true});
   const tree=new MemoryTree(root);tree.archive=new Archive(root);
   try{
-   const result=await tree.archive.call(create?'create':'open',{},create?{databasePath:join(root,'archive.sqlite'),storeId:'tree-prototype',streamId:'tree-originals',schemaVersion:1,fixtureAuthority:{capabilities:FIXTURE.capabilities,sourceBindings:FIXTURE.sourceBindings,behaviorPolicies:FIXTURE.behaviorPolicies}}:{databasePath:join(root,'archive.sqlite')});
+   const input=create?{databasePath:join(root,'archive.sqlite'),storeId:'tree-prototype',streamId:'tree-originals',schemaVersion:1,fixtureAuthority:{capabilities:FIXTURE.capabilities,sourceBindings:FIXTURE.sourceBindings,behaviorPolicies:FIXTURE.behaviorPolicies}}:{databasePath:join(root,'archive.sqlite')};
+   const command=create?'create':'open';
+   let result=await tree.archive.call(command,{},input);
+   if(!create&&waitForPreviousWriter){
+    const deadline=performance.now()+5000;
+    while(result.status==='error'&&result.code==='second_writer_rejected'&&result.knownCommitState==='known_not_committed'&&performance.now()<deadline){
+     await new Promise(resolve=>setTimeout(resolve,150));
+     result=await tree.archive.call(command,{},input);
+    }
+   }
    if(result.status!==(create?'created':'opened'))fail('archive_'+result.status);
    tree.db=new Database(join(root,'publication.sqlite'),{fileMustExist:!create});tree.db.pragma('journal_mode=DELETE');tree.db.pragma('synchronous=EXTRA');
    if(create){tree.db.exec('CREATE TABLE publications(generation INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE NOT NULL, commit_sha TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_sha TEXT NOT NULL)');tree.git(['init','--bare',tree.repo]);persistNew(marker,JSON.stringify({format:1,syntheticOnly:true,coreSeal:coreSeal.label}));}
@@ -279,6 +289,49 @@ export class MemoryTree {
    return result;
   }finally{this.views.delete(viewId);}
  });}
+ // Read only direct publication references and shared originals. Use the same
+ // visibility, time and revision checks as ordinary recall before examining a pair.
+ chatNeighbors({snapshotId,controlHead,path,visited=[],validUntil=null}){
+  return this.run(async()=>{
+   const p=this.latest(),now=this.clock();
+   if(!p||p.snapshot_id!==snapshotId||await this.head()!==controlHead||(validUntil!=null&&now>=validUntil))fail('request_stale');
+   const manifest=this.manifest(p,{allFiles:false}),start=manifest.nodes.find(n=>n.path===path);
+   const eligible=n=>n&&n.path!=='identity/companion.md'&&n.provenance?.kind!=='role_card'&&factStatus(n.validity,now).current;
+   if(!eligible(start))fail('source_unavailable');
+   const reviews=(n,target)=>n.provenance?.references?.some(r=>r.kind==='reviewed_relation'&&r.path===target);
+   const sourceIds=new Set(start.sourceIds);
+   const neighbors=[];
+   for(const n of manifest.nodes){
+    if(n.path===path||visited.includes(n.path)||!eligible(n))continue;
+    const reviewed=reviews(start,n.path)||reviews(n,path);
+    if(reviewed||n.sourceIds.some(id=>sourceIds.has(id)))neighbors.push({node:n,reviewed});
+   }
+   const candidates=neighbors.sort((a,b)=>Number(b.reviewed)-Number(a.reviewed)||a.node.path.localeCompare(b.node.path)).slice(0,32);
+   const id=randomUUID(),pinned=await this.pin(),files=this.verifiedFiles(p,[start,...candidates.map(c=>c.node)]);
+   this.views.set(id,{p,manifest,handle:pinned.readHandle});
+   const entry=async n=>{
+    const r=await this.readEntry(id,n.path,files);
+    if(r.status!=='ready')return null;
+    if(n.experienceBase&&!n.provenance?.readingRoot)r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
+    return {...r,path:n.path};
+   };
+   try{
+    const left=await entry(start);if(!left)fail('source_unavailable');
+    const result=[];
+    for(const {node,reviewed} of candidates){
+     const right=await entry(node);if(!right)continue;
+     const from=left.path,to=right.path;
+     let proof=reviewed?explainEdge({kind:'reviewed_relation',from,to},left,right):null;
+     if(!proof?.verified&&left.originals.some(a=>right.originals.some(b=>b.eventId===a.eventId)))proof=explainEdge({kind:'shared_source',from,to},left,right);
+     if(!proof?.verified)continue;
+     const deadlines=[start,node].map(n=>factStatus(n.validity,now).next).filter(n=>n!=null);
+     result.push({path:to,kind:proof.kind,sides:proof.sides.map(s=>({sourceId:s.sourceId,quote:s.quote})),
+      sourceIds:[...new Set([...left.originals,...right.originals].map(o=>o.eventId))],validUntil:deadlines.length?Math.min(...deadlines):null});
+    }
+    if(await this.head()!==controlHead)fail('request_stale');return result;
+   }finally{this.views.delete(id);}
+  });
+ }
  validateRequest(snapshotId,controlHead,validUntil=null){return this.run(async()=>{
   if(this.latest()?.snapshot_id!==snapshotId||await this.head()!==controlHead||(validUntil!=null&&this.clock()>=validUntil))fail('request_stale');
   return true;

@@ -1,11 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {MemoryTree} from './index.mjs';
 import {join} from 'node:path';
 import {createOfflineExample} from './offline-example.mjs';
 import {createMaintenance} from './maintenance.mjs';
 import {createCompanionWork} from './companion-work.mjs';
+
+test('恢复先等在用的写入者离开，再重新打开同一份库',async()=>{
+ const home=mkdtempSync(join(tmpdir(),'fish-rings-recovery-handoff-')),root=join(home,'own');
+ const owner=await MemoryTree.create(root,{dataHome:home});
+ let next;
+ try{
+  const original=await owner.appendOriginal('合成原话：写入方离开后仍然能核对。');
+  const trace=join(root,'archive-trace.jsonl');
+  const opening=MemoryTree.open(root,{dataHome:home,waitForPreviousWriter:true});
+  opening.catch(()=>{});
+  try{
+   const deadline=performance.now()+10000;
+   while(!readFileSync(trace,'utf8').includes('second_writer_rejected')){
+    if(performance.now()>=deadline)throw Error('未观察到写入者保护');
+    await new Promise(resolve=>setTimeout(resolve,25));
+   }
+   assert.equal((await owner.original(original.eventId)).text,'合成原话：写入方离开后仍然能核对。');
+  }finally{await owner.close();next=await opening;}
+  assert.equal((await next.original(original.eventId)).text,'合成原话：写入方离开后仍然能核对。');
+ }finally{await next?.close();await owner.close();}
+});
 
 test('bounded recall keeps long records discoverable and pages exact originals under current controls',async t=>{
  const x=await createOfflineExample();t.after(()=>x.close());
