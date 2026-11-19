@@ -80,6 +80,7 @@ export class MemoryTree {
    if(create){tree.db.exec('CREATE TABLE publications(generation INTEGER PRIMARY KEY, snapshot_id TEXT UNIQUE NOT NULL, commit_sha TEXT NOT NULL, manifest_json TEXT NOT NULL, manifest_sha TEXT NOT NULL)');tree.git(['init','--bare',tree.repo]);persistNew(marker,JSON.stringify({format:1,syntheticOnly:true,coreSeal:coreSeal.label}));}
    else if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');
    if(!tree.db.pragma('table_info(publications)').some(c=>c.name==='publication_info'))tree.db.exec('ALTER TABLE publications ADD COLUMN publication_info TEXT');
+   tree.db.exec('CREATE TABLE IF NOT EXISTS erased_operations(source TEXT PRIMARY KEY,operation_hash TEXT NOT NULL UNIQUE)');
    const p=tree.latest();if(p)tree.manifest(p); // Existing corrupt publication is never EMPTY.
    return tree;
   }catch(e){await tree.archive.close();tree.db?.close();throw e;}
@@ -176,6 +177,7 @@ export class MemoryTree {
   if(await this.head()!==head)fail('request_stale');return records;
  }
  appendOriginal(text,key=randomUUID(),manualImport=false){return this.run(async()=>{
+  if(this.db.prepare('SELECT 1 FROM erased_operations WHERE operation_hash=?').get(hash(key)))fail('source_erased');
   const record={schemaVersion:1,kind:'original',writer:manualImport?'local-import':'synthetic-owner',speaker:manualImport?'source-not-attributed':'synthetic-owner',subjects:null,formation:{mode:'statement',basisRefs:[],unknownDimensions:['subjects']},payload:{encoding:'utf-8',bytesBase64:Buffer.from(text,'utf8').toString('base64')},displayTime:{text:manualImport?'Manual local import; any original timestamps remain in payload.':'synthetic demonstration; not a real conversation'}};
   const r=await this.archive.call('appendOriginal',ARCHIVE,{record,localOperationId:key});if(!['saved','duplicate'].includes(r.status))fail('save_'+r.status);return r;
  });}
@@ -390,6 +392,7 @@ export class MemoryTree {
    if(status.status!=='status'||status.scope?.underGap!==false||status.scope.blocked!==null)fail('library_stop_sync');
    const confirmed=[];
    for(const {source,operation} of stops){
+    if(this.db.prepare('SELECT 1 FROM erased_operations WHERE source=?').get(source))continue;
     const result=await this.stopSource(source,operation);
     // Sources created after this snapshot can be absent. Keep their IDs in
     // the register for the next switch. Reuse each original operation ID.

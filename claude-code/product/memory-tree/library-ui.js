@@ -53,6 +53,7 @@ function appendBackups(page){
    row.append(el('p',label+' · 仅有历史记录'),el('p',b.availabilityNote??'此处没有这份备份文件，请从原备份位置取回。'));list.append(row);
   }else{
    const row=el('div');row.className='file-row';
+   if(b.beforePermanentDeletion)row.append(el('p',b.available?'永久删除前的备份 · 可恢复，仍可能含有已删原话。':'永久删除前的备份 · 请先找回备份文件。'));
    const status=el('p',b.lastCheck?new Date(b.lastCheck.at).toLocaleString()+' 核对时，'+retentionText(b.lastCheck,b.lastCheck.total):'尚未核对这份备份中可读回的已停用原话。');
    row.append(button(label,()=>restore(b.id)),status,button('核对已停用的原话',async()=>{
     const check=await api('library/backup-retention',{id:b.id,manifestSha256:b.manifestSha256});
@@ -387,13 +388,23 @@ function backupEvidence(plan){
  const open=button('查看哪些旧备份能读回原话',async()=>{await page();open.remove();});
  section.append(open,rows);return section;
 }
+if(!window.fishNavigate)$('removalMode').querySelector('option[value="permanent"]').remove();
+$('removalMode').onchange=()=>act(async()=>{
+ const available=$('removalMode').value==='permanent';
+ $('stoppedPlanLabel').hidden=!available;
+ if(!available)return;
+ const picker=$('stoppedPlan');picker.replaceChildren(new Option('使用这次勾选的记忆或原话',''));
+ for(const plan of await api('library/stopped-plans',{}))picker.append(new Option('此前停用的 '+plan.count+' 段 · '+plan.id.slice(0,8),plan.id));
+});
 $('removalPreview').onclick=()=>act(async()=>{
- const p=await api('library/removal-preview',{paths:[...selectedPaths],mode:$('removalMode').value}),out=$('removalDetail'),source=p.mode==='source';
+ const mode=$('removalMode').value,stoppedPlan=mode==='permanent'&&$('stoppedPlan').value;
+ const selection=stoppedPlan?{stoppedPlan}:{...(selectedPaths.size?{paths:[...selectedPaths]}:{}),...(mode==='permanent'&&selectedSources.size?{sourceIds:[...selectedSources]}:{})};
+ const p=await api('library/removal-preview',{...selection,mode}),out=$('removalDetail'),permanent=p.mode==='permanent',source=p.mode!=='memory';
  out.replaceChildren(el('p',p.note),el('h3','当前库会怎样变化'),el('p','本次影响 '+p.paths.length+' 条可见记忆、'+p.sourceIds.length+' 段原话，相关的 '+p.impact.evidenceLinks+' 条有依据的连线会从当前图中消失。'));
  for(const title of p.titles)out.append(el('p',title));
  const refs=p.impact.references;
  if(refs)out.append(el('h3','还有哪些地方引用了原话'),el('p','预览时有 '+refs.meanings+' 个在用词义、'+refs.proposals+' 份待处理的分类或关联建议、'+refs.jobs+' 个有来源的后台任务引用了这些原话。'),
-  el('p',source?'停用后，这些记录不能再使用这份依据。已经发出的请求和历史记录仍然保留。':'这次只移出树上的条目，原话仍可作为词义、建议和整理任务的依据。'));
+  el('p',permanent?'依赖原话的聊天回执、日记条目和后台任务会一并清理。':source?'停用后，这些记录不能再使用这份依据。已经发出的请求和历史记录仍然保留。':'这次只移出树上的条目，原话仍可作为词义、建议和整理任务的依据。'));
  if(p.impact.shared.length){
   const siblings=el('details');siblings.append(el('summary',p.impact.shared.length+' 条其他记忆共用这些原话 · '+(source?'一并停止使用':'继续保留')));
   for(const n of p.impact.shared)siblings.append(el('p',n.title));out.append(siblings);
@@ -402,6 +413,16 @@ $('removalPreview').onclick=()=>act(async()=>{
   el('p',source?'新搜索、聊天检索和历史回看都按当前限制过滤。依赖这些原话的词义、整理建议也不能继续采用。':'新搜索和聊天不再找回所选条目。旧版本、保存的原话及有独立依据的词义仍可查，日后也可能从原话重新整理。'),
   el('h3','已经保存的副本'),
   el('p','这次操作不会擦除已经导出的文件、早先的备份、DSH 聊天记录或 Bot 原库。旧备份可单独核对；恢复副本接入聊天前，会自动沿用后来停用的原话。'),
-  backupEvidence(p),button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
+  backupEvidence(p));
+ if(permanent){
+  const location=await api('library/locations',{}),confirm=button('永久删除当前库中的这几段原话',async()=>{
+   confirm.disabled=true;
+   try{await api('library/permanent-delete',{id:p.id,previewHash:p.previewHash,library:location.active,confirm:true,keepBackups:true});selectedPaths.clear();selectedSources.clear();window.fishNavigate('/library#locations-erased');}
+   catch(error){confirm.disabled=false;throw error;}
+  });
+  out.append(el('p','删除中途关闭插件，下次打开会先完成清理。用过原话的宿主聊天可以留作历史，请新开聊天继续。'),confirm);
+  return;
+ }
+ out.append(button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
 });
-act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();});
+act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();if(window.FISH_ROUTE_HASH==='#locations-erased')$('removalDetail').textContent='当前库的原话和相关记录已删除。旧备份仍可恢复。';});

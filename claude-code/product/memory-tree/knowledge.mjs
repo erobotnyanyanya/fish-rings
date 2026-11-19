@@ -308,9 +308,19 @@ export function createKnowledge(tree,db){
   }
   return result;
  }
- async function removalPreview({paths,topic,sourceIds,mode='memory'}){
-  if(!['memory','source'].includes(mode)||(!paths&&!sourceIds&&!topic))throw Error('knowledge_invalid');
-  if(paths)ids(paths);if(sourceIds)ids(sourceIds);if(topic)topic=normalizeTopic(topic);
+ function stoppedPlans(){
+   return db.prepare("SELECT id,json_array_length(data,'$.done') AS count FROM removal_plans WHERE json_extract(data,'$.mode')='source' AND json_extract(data,'$.status')='done' ORDER BY rowid DESC").all();
+ }
+ async function removalPreview({paths,topic,sourceIds,mode='memory',stoppedPlan}){
+  if(stoppedPlan){
+   const old=get('removal_plans',stoppedPlan);
+   if(mode!=='permanent'||old.mode!=='source'||old.status!=='done'||paths||topic||sourceIds)throw Error('knowledge_invalid');
+   sourceIds=old.done;
+   const counts=await tree.archiveAvailability(sourceIds);
+   if(counts.restricted!==sourceIds.length)throw Error('source_unavailable');
+  }
+  if(!['memory','source','permanent'].includes(mode)||(!paths&&!sourceIds&&!topic))throw Error('knowledge_invalid');
+  if(paths)ids(paths);if(sourceIds&&!stoppedPlan)ids(sourceIds);if(topic)topic=normalizeTopic(topic);
   const b=await base(),{view,entries}=await tree.openEntries();
   try{
    const visible=entries.filter(n=>n.status==='ready');
@@ -318,33 +328,43 @@ export function createKnowledge(tree,db){
    const mentions=(n,set)=>n.originals.some(o=>set.has(o.eventId));
    const touched=new Set(sourceIds??[]);
    const selected=visible.filter(n=>named(n)||mentions(n,touched));
-   if(!selected.length||paths?.some(path=>!selected.some(n=>n.path===path)))throw Error('source_unavailable');
+   if((!selected.length&&!(mode==='permanent'&&sourceIds?.length))||paths?.some(path=>!selected.some(n=>n.path===path)))throw Error('source_unavailable');
    for(const n of selected.filter(named))for(const o of n.originals)touched.add(o.eventId);
-   if(sourceIds?.some(id=>!selected.some(n=>n.originals.some(o=>o.eventId===id))))throw Error('source_unavailable');
+   if(mode==='permanent'){if(!stoppedPlan)for(const id of sourceIds??[])await tree.original(id);}
+   else if(sourceIds?.some(id=>!selected.some(n=>n.originals.some(o=>o.eventId===id))))throw Error('source_unavailable');
    const identity=n=>n.identityProfile||n.path==='identity/companion.md'||n.provenance?.kind==='role_card';
    if(selected.some(identity))throw Error('removal_identity');
-   if(mode==='source'){
-    const manifest=tree.views.get(view.viewId).manifest;
-    if(touched.has(manifest.profile?.sourceEventId)||manifest.nodes.some(n=>identity(n)&&n.sourceIds.some(id=>touched.has(id))))throw Error('removal_identity');
+   if(mode!=='memory'){
+    const manifest=tree.views.get(view.viewId)?.manifest;
+    if(touched.has(manifest?.profile?.sourceEventId)||manifest?.nodes.some(n=>identity(n)&&n.sourceIds.some(id=>touched.has(id))))throw Error('removal_identity');
    }
-   const affected=mode==='source'?visible.filter(n=>mentions(n,touched)):selected;
+   if(mode==='permanent'){
+    for(const {manifest_json} of tree.db.prepare('SELECT manifest_json FROM publications').iterate()){
+     const historical=JSON.parse(manifest_json);
+     if(touched.has(historical.profile?.sourceEventId)||historical.nodes.some(n=>identity(n)&&n.sourceIds.some(id=>touched.has(id))))throw Error('removal_identity');
+    }
+   }
+   const affected=mode!=='memory'?visible.filter(n=>mentions(n,touched)):selected;
    const affectedPaths=new Set(affected.map(n=>n.path)),selectedPaths=new Set(selected.map(n=>n.path));
    const siblings=visible.filter(n=>!selectedPaths.has(n.path)&&mentions(n,touched));
    const confirmedLinks=evidencedLinks(visible).filter(edge=>affectedPaths.has(edge.from)||affectedPaths.has(edge.to)).length;
    const impact={selected:selected.length,shared:siblings.map(n=>({path:n.path,title:n.title})),evidenceLinks:confirmedLinks,references:await referenceCounts(touched)};
-   const plan={id:randomUUID(),...b,mode,paths:[...affectedPaths],titles:affected.map(n=>n.title),sourceIds:[...touched],impact,status:'preview',done:[],
-    note:mode==='memory'?'移出后，这些条目退出当前记忆。引用同一原话的其他记忆仍可使用。':'停用后，这些原话和引用它们的记忆退出本库的日常使用。'};
+   const plan={id:randomUUID(),...b,mode,paths:[...affectedPaths],titles:affected.map(n=>n.title),sourceIds:[...touched],impact,...(stoppedPlan?{stoppedPlan}:{}),status:'preview',done:[],
+    note:mode==='permanent'?'永久删除当前库中所选原话、历史里的引用及相关回执。用过原话的聊天需另开一段。旧备份可恢复。':mode==='memory'?'移出后，这些条目退出当前记忆。引用同一原话的其他记忆仍可使用。':'停用后，这些原话和引用它们的记忆退出本库的日常使用。'};
    await guard(b);plan.previewHash=hash(plan);put('removal_plans',plan);return plan;
   }finally{if(view.viewId)await tree.release(view.viewId);}
  }
- async function removalSources({planId,previewHash}){
+ async function removalSources({planId,previewHash},requiredMode){
   const plan=get('removal_plans',planId);
-  if(plan.status!=='preview'||plan.previewHash!==previewHash)throw Error('knowledge_stale');
-  await guard(plan);await sourceCheck(plan.sourceIds);
+  if((requiredMode&&plan.mode!==requiredMode)||plan.status!=='preview'||plan.previewHash!==previewHash)throw Error('knowledge_stale');
+  await guard(plan);
+  if(plan.stoppedPlan){if((await tree.archiveAvailability(plan.sourceIds)).restricted!==plan.sourceIds.length)throw Error('source_unavailable');}
+  else if(plan.mode==='permanent'){for(const id of plan.sourceIds)await tree.original(id);}
+  else await sourceCheck(plan.sourceIds);
   return plan.sourceIds;
  }
  async function remove({id,previewHash,confirm}){
-  const p=get('removal_plans',id);if(confirm!==true||p.previewHash!==previewHash)throw Error('knowledge_confirmation');if(p.status==='done')return p;
+  const p=get('removal_plans',id);if(p.mode==='permanent')throw Error('erasure_host_required');if(confirm!==true||p.previewHash!==previewHash)throw Error('knowledge_confirmation');if(p.status==='done')return p;
   if(p.candidateId){const receipt=await tree.run(()=>tree.db.prepare("SELECT snapshot_id FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(p.candidateId));if(receipt){p.status='done';put('removal_plans',p);return p;}}
   if(p.status==='preview')await guard(p);else if((await tree.current())?.snapshotId!==p.snapshotId)throw Error('knowledge_stale');
   p.status='applying';put('removal_plans',p);
@@ -355,9 +375,10 @@ export function createKnowledge(tree,db){
  function languageRevision(channel){return hash([scope(channel),db.prepare('SELECT id,data FROM language_meanings WHERE scope=? ORDER BY id').all(scope(channel))]);}
  function stoppedByRemoval(){
   const rows=db.prepare("SELECT DISTINCT item.value AS source FROM removal_plans p,json_each(p.data,'$.done') item WHERE json_extract(p.data,'$.mode')='source' ORDER BY source").all();
-  return rows.map(r=>r.source);
+  const carried=db.prepare("SELECT 1 FROM sqlite_master WHERE name='carried_stops'").get()?db.prepare('SELECT source_id AS source FROM carried_stops').all():[];
+  return [...new Set([...rows,...carried].map(r=>r.source))];
  }
- return {stoppedByRemoval,request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,wordPage,languageContext,languageRevision,retire,removalPreview,removalSources,remove,
+ return {stoppedPlans,stoppedByRemoval,request,stage,apply,rebase,conflict,learn,correctWord,wordHistory,language,wordPage,languageContext,languageRevision,retire,removalPreview,removalSources,remove,
   async inspect(id){const p=get('knowledge_proposals',id);await sourceCheck(p.sourceIds);return {...p,stale:hash(await base())!==hash({snapshotId:p.snapshotId,controlHead:p.controlHead})};},
   async catalog(){const result=[];for(const r of db.prepare('SELECT data FROM knowledge_proposals ORDER BY rowid DESC LIMIT 30').all()){const p=JSON.parse(r.data);result.push({id:p.id,status:p.status,count:p.paths.length});}return result;}
  };

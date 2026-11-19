@@ -6,6 +6,7 @@ const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('pos
 import {copyChoices,currentChoices} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
 export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
  if(!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>60000)throw Error('post_turn_invalid');
+ db.exec('CREATE TABLE IF NOT EXISTS erased_turn_jobs(id TEXT PRIMARY KEY)');
  db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS companion_evaluation_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS companion_evaluation_channel ON companion_evaluations(json_extract(data,'$.channel'));
@@ -17,7 +18,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  const attempts=id=>db.prepare('SELECT data FROM companion_evaluation_attempts WHERE job_id=? ORDER BY rowid').all(id).map(r=>JSON.parse(r.data));
  let tail=Promise.resolve(),closed=false;const running=new Map();
  db.exec("UPDATE companion_evaluation_attempts SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='evaluating'; UPDATE companion_evaluations SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status') IN ('queued','evaluating','received','applying');");
- async function guard(j,diary=false){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous)await agency.validate(j.previous,{current:false,diary});}
+ async function guard(j,diary=false){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous){const previous=diary&&j.diaryRecheckedHead?{...j.previous,controlHead:j.diaryRecheckedHead}:j.previous;await agency.validate(previous,{current:false,diary});}}
  async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
  async function execute(id,controller){let j=get(id);const signal=controller.signal;
   try{
@@ -55,6 +56,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
+  if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
   const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};save(j);launch(j);return {id,status:'queued'};
  }

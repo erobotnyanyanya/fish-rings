@@ -19,6 +19,7 @@
     "claude-code/product/memory-tree/web-observation.ts",
     "claude-code/product/memory-tree/plan-language.ts",
     "claude-code/product/memory-tree/recall-reading.ts",
+    "claude-code/product/memory-tree/erasure-rows.ts",
     "integrations/dsh/owner-plan-history.ts"
   ]
 }
