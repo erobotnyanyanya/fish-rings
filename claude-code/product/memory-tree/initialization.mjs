@@ -10,12 +10,16 @@ function document(file,index){
  if(typeof file.bytesBase64!=='string'||file.bytesBase64.length>88000)throw Error('init_file');
  const bytes=Buffer.from(file.bytesBase64,'base64');if(!bytes.length||bytes.length>65536||bytes.toString('base64')!==file.bytesBase64)throw Error('init_file');
  let content;try{content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}catch{throw Error('init_encoding');}if(content.includes('\0')||!content.trim())throw Error('init_encoding');
+ const range=file.range;
+ if(range!==undefined&&(!range||![range.startByte,range.endByte,range.fileBytes].every(Number.isSafeInteger)||
+  range.startByte<0||range.endByte-range.startByte!==bytes.length||range.fileBytes<range.endByte))throw Error('init_file');
+ const sourceRange=range?{range:{startByte:range.startByte,endByte:range.endByte,fileBytes:range.fileBytes}}:{};
  const id='document-'+index,lines=content.match(/[^\n]*\n|[^\n]+$/g)??[],chunks=[];let start=0,offset=0,block='';
  const flush=()=>{if(block.trim()){const from=content.slice(0,start).split('\n').length,to=content.slice(0,start+block.length-1).split('\n').length;chunks.push({id:id+':'+start+':'+(start+block.length),start,end:start+block.length,startLine:from,endLine:to,text:block});}block='';};
  for(const line of lines){if(!line.trim()){flush();offset+=line.length;continue;}if(block&&(block.length+line.length>1400||/^#{1,6}\s/.test(line))){flush();}if(!block)start=offset;
   for(let at=0;at<line.length;at+=1400){const part=line.slice(at,at+1400);if(block.length+part.length>1400){flush();start=offset+at;}block+=part;}offset+=line.length;}
- flush();if(chunks.length>160)throw Error('init_file');
- return {id,name,kind:file.kind,bytesBase64:file.bytesBase64,sha256:hash(bytes),bytes:bytes.length,content,chunks};
+ flush();if(chunks.length>(range?4096:160))throw Error('init_file');
+ return {id,name,kind:file.kind,...sourceRange,bytesBase64:file.bytesBase64,sha256:hash(bytes),bytes:bytes.length,content,chunks};
 }
 export function createInitializer(tree,db){
  db.exec('CREATE TABLE IF NOT EXISTS initialization_plans(id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS initialization_current(slot INTEGER PRIMARY KEY CHECK(slot=1), plan_id TEXT NOT NULL)');
@@ -38,7 +42,7 @@ export function createInitializer(tree,db){
  async function preview(b){const p=get(b.planId);if(p.id!==currentId()||p.receipt)throw Error('init_stale');if(p.lockedPreview)throw Error('init_locked');await available(p);
   if(!Array.isArray(b.selections)||b.selections.length>40)throw Error('init_invalid');const used=new Set(),items=[];
   for(const selected of b.selections){const doc=p.documents.find(d=>d.chunks.some(c=>c.id===selected.chunkId)),chunk=doc?.chunks.find(c=>c.id===selected.chunkId);if(!doc||!chunk||used.has(chunk.id))throw Error('init_invalid');used.add(chunk.id);
-   items.push({chunkId:chunk.id,documentId:doc.id,title:text(selected.title,150),text:text(selected.text,8000),topic:normalizeTopic(selected.topic),source:{name:doc.name,kind:doc.kind,sha256:doc.sha256,startLine:chunk.startLine,endLine:chunk.endLine,start:chunk.start,end:chunk.end},transformation:selected.text===chunk.text?'原文摘录':'人工编辑，尚未核实事实'});
+   items.push({chunkId:chunk.id,documentId:doc.id,title:text(selected.title,150),text:text(selected.text,8000),topic:normalizeTopic(selected.topic),source:{name:doc.name,kind:doc.kind,sha256:doc.sha256,...(doc.range?{range:doc.range}:{}),startLine:chunk.startLine,endLine:chunk.endLine,start:chunk.start,end:chunk.end},transformation:selected.text===chunk.text?'原文摘录':'人工编辑，尚未核实事实'});
   }
   const artifact={identity:p.identity,items,baseSnapshotId:p.baseSnapshotId,profileId:p.profileId,selectedDocumentCount:new Set(items.map(i=>i.documentId)).size,ignoredDocumentCount:p.documents.length-new Set(items.map(i=>i.documentId)).size};p.preview={...artifact,hash:hash(JSON.stringify(artifact)),mode:'manual-selection-no-model'};put(p);return display(p);
  }

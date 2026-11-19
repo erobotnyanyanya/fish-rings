@@ -85,6 +85,31 @@ export function evidencedLinks(entries,options){
  return visible;
 }
 
+// Follow two individually evidenced links in the same readable snapshot, including
+// memories outside the current graph page. The endpoints acquire no new relation.
+export function citationTrail(entries,paths,offset=0){
+ if(!Array.isArray(paths)||![2,3].includes(paths.length)||new Set(paths).size!==paths.length||
+  paths.some(p=>typeof p!=='string'||!p)||!Number.isSafeInteger(offset)||offset<0)throw Error('invalid_input');
+ const ready=entries.filter(e=>e.status==='ready'),byPath=new Map(ready.map(e=>[e.path,e]));
+ if(paths.some(p=>!byPath.has(p)))throw Error('source_unavailable');
+ const edges=evidencedLinks(ready),steps=[];
+ for(let i=1;i<paths.length;i++){
+  const a=paths[i-1],b=paths[i];
+  const edge=edges.find(e=>(e.from===a&&e.to===b)||(e.from===b&&e.to===a));
+  if(!edge)throw Error('source_unavailable');
+  const proof=explainEdge(edge,byPath.get(edge.from),byPath.get(edge.to));
+  if(proof.sides[0].path!==a)proof.sides.reverse();
+  steps.push(proof);
+ }
+ const pivot=paths.at(-1),choices=[];
+ if(paths.length===2)for(const edge of edges){
+  const to=edge.from===pivot?edge.to:edge.to===pivot?edge.from:null;
+  if(to&&!paths.includes(to))choices.push({path:to,title:byPath.get(to).title});
+ }
+ choices.sort((a,b)=>a.path.localeCompare(b.path));
+ return {steps,choices:choices.slice(offset,offset+12),nextOffset:offset+12<choices.length?offset+12:null};
+}
+
 export function explainEdge(edge,left,right) {
  if(left.status!=='ready'||right.status!=='ready')throw Error('source_unavailable');
  const sides=[left,right],paths=[edge.from,edge.to];

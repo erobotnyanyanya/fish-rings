@@ -8,6 +8,41 @@ import {selectHighlights} from '../../../dist/plugin/claude-code/product/memory-
 import {recorderFilmId,recorderSamples} from './recorder-film.mjs';
 import {readDiary,findDiaryWeek} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 
+import {publicCatalog,publicMetadata} from '../../../dist/plugin/claude-code/product/memory-tree/page-metadata.js';
+import {publicURL} from './public-reader.mjs';
+test('公开社区和商品目录只产生候选；挑中后才读取，日记能追溯理由和原页',async t=>{
+ const index='https://example.org/list',post='https://news.example.com/photo',listing='https://shop.example.com/lens';
+ const ld=value=>'<script type="application/ld+json">'+JSON.stringify(value)+'</script>';
+ const catalog=publicCatalog(ld({'@type':'ItemList',name:'合成摄影目录',itemListElement:[
+  {'@type':'ListItem',item:{'@type':'Product',name:'海边摄影镜头',url:listing}},
+  {'@type':'Product',name:'摄影配件',url:'https://shop.example.com/other'},
+  {'@type':'DiscussionForumPosting',headline:'海边摄影手记',url:post}]}),'text/html',index,publicURL);
+ assert.deepEqual(catalog.links.map(x=>x.kind),['product','product','post']);
+ assert.equal(publicCatalog(ld({'@type':'Product',name:'主商品'})+ld({'@type':'ItemList',itemListElement:[]}),'text/html',index,publicURL),null);
+ const feed=publicCatalog(JSON.stringify({version:'https://jsonfeed.org/version/1.1',title:'外拍',items:[
+  {url:post,content_text:'摄影小记'},{url:post,title:'重复的网址'},{url:'https://127.0.0.1/x',title:'无效'}]}),'application/feed+json',index,publicURL);
+ assert.deepEqual(feed.links,[{url:post,title:'摄影小记',kind:'post'}]);
+ const reads=[];
+ const {ex}=setup(t,{reader:async(url,options)=>{
+  reads.push(url);
+  if(url===index)return {...catalog,url,retrievedAt:'2026-01-08T00:00:00Z'};
+  assert.deepEqual(options.allowedOrigins,[new URL(url).origin]);
+  return {...publicMetadata(ld({'@type':'Product',name:'示例镜头',description:'镜身有两道刻线。'})),url,links:[],retrievedAt:'2026-01-09T00:00:00Z'};
+ }});
+ const j=await ex.enqueue({channel:'owner',key:'photo',urls:[index],operationId:'catalog',discover:true});await ex.tick();
+ const picks=await ex.suggest('owner');assert.deepEqual(reads,[index]);assert.equal(picks.length,3);
+ const pick=picks.find(c=>c.entryKind==='product');assert.ok(pick.external);
+ const permission={channel:'owner',origin:'https://shop.example.com',ids:picks.map(p=>p.id),operationId:'one-reading',confirm:true};
+ await assert.rejects(ex.chooseSuggestion({...permission,origin:'https://other.example.com'}),/explore_plan_changed/);
+ const [next,again]=await Promise.all([ex.chooseSuggestion(permission),ex.chooseSuggestion(permission)]);assert.equal(again.id,next.id);await ex.tick();
+ assert.deepEqual(reads,[index,listing]);assert.equal((await ex.chooseSuggestion(permission)).id,next.id);await assert.rejects(ex.chooseSuggestion({...permission,origin:'https://news.example.com'}),/explore_conflict/);
+ await ex.keep({id:next.id,index:0,confirm:true});
+ const [note]=await ex.diaryReading('owner',next.id,'0');assert.match(note.text,/商品页面/);
+ assert.equal(note.web.url,listing);assert.match(note.evidence[0].text,/合成摄影目录/);assert.match(note.evidence[0].text,/2 条可用候选/);
+ assert.deepEqual(await ex.diaryReading('elsewhere',next.id,'0'),[]);
+ await ex.feedback({id:j.id,useful:false,note:'不再使用这份目录'});assert.deepEqual(await ex.diaryReading('owner',next.id,'0'),[]);
+});
+
 function setup(t,overrides={}){
  const db=new Database(':memory:');db.exec('CREATE TABLE companion_evaluations(id,data); CREATE TABLE agency_intents(id,data); CREATE TABLE companion_activities(id,data); CREATE TABLE companion_activity_log(job_id,data,seq); CREATE TABLE companion_activity_reviews(seq,job,at)');
  const item={key:'photo',title:'海边摄影',choice:{status:'adopted'},sourceIds:['source']},control={hidden:false,paused:false};

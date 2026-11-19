@@ -79,6 +79,19 @@ test('普通聊天把日记的打算接到已采用的兴趣，来源暂停后�
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
 
+import {verifyRepairFollowup} from '../../scripts/verify-topic-feedback.mjs';
+test('误会跟进可换话题、重开插件、暂缓和说清，双方私聊彼此独立',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'repair-session-store'),compression:'none'});
+  plugin=await activate(ctx,{dataHome});
+  await verifyRepairFollowup({invoke:(path,b)=>plugin.app.invoke(path,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);assert.equal(r.status,'recorded',r.error);
+   await plugin.ordinary.waitEvaluations({sessionId:id});return r;
+  },restart:async()=>{await ctx.sessionPersistence.flush();await plugin.close();plugin=await activate(ctx,{dataHome});}});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyTopicFeedback} from '../../scripts/verify-topic-feedback.mjs';
 
 test('普通聊天可以单独延后一个话题、恢复，也能只为本轮说明一个用词',async()=>{

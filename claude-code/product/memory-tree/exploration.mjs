@@ -17,11 +17,13 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    const parent=get(j.followup.parentId);
    if(parent.followup||parent.channel!==j.channel||parent.key!==j.key||parent.status!=='ready'||parent.feedback?.useful===false)throw Error('explore_plan_changed');
    await guard(parent);
+   const page=parent.pages.find(p=>p.url===j.followup.pageURL);
+   if(!page||(page.sourceId&&(await tree.original(page.sourceId)).corrected))throw Error('source_unavailable');
   }
   const r=await agency.interestInspect({channel:j.channel,key:j.key}),binding=await agency.binding(j.channel);if(!r.item||r.item.contentUnavailable||r.item.choice.status!=='adopted'||hash(binding)!==j.binding)throw Error('explore_interest_changed');for(const id of j.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
  async function enqueue({channel,key,urls,operationId,discover=false},followup,recording){
   if(!Array.isArray(urls)||urls.length<1||urls.length>5||typeof discover!=='boolean'||typeof operationId!=='string'||operationId.length>100)throw Error('explore_invalid');const checked=urls.map(u=>publicURL(u).href),signature=hash({channel,key,urls:checked,discover,followup:followup?.id,...(recording?{recording}:{})});
-  if(operationId.startsWith('suggest:')&&!followup)throw Error('explore_invalid');
+  if((operationId.startsWith('suggest:')||operationId.startsWith('choose:'))&&!followup)throw Error('explore_invalid');
   const old=db.prepare('SELECT data FROM exploration_jobs WHERE operation=?').get(operationId);if(old){const j=JSON.parse(old.data);if(j.signature!==signature)throw Error('explore_conflict');return j;}
   const interest=await agency.interestInspect({channel,key});if(!interest.item||interest.item.choice.status!=='adopted'||interest.item.contentUnavailable)throw Error('explore_interest_changed');
   const j={id:randomUUID(),operationId,signature,channel,key,title:interest.item.title,sourceIds:interest.item.sourceIds,followup,...(recording?{recording}:{}),urls:checked,discover,binding:hash(await agency.binding(channel)),status:'queued',attempts:0,pages:[],createdAt:Date.now()};await guard(j);
@@ -86,17 +88,18 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   if(offline)visit.filmId=visit.mode==='subjects'?streetFilmId:recorderFilmId;
  }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
+  if(j.followup?.selection&&(await agency.context?.(j.channel))?.paused)throw Error('explore_plan_changed');
   if(j.visit){await runVisit(j,controller.signal);j.status='ready';j.error=null;save(j);return;}
   await guard(j);for(const url of j.urls){if(j.pages.some(p=>p.requestedURL===url))continue;const page=j.recording ? recordedPage(j.recording) : await reader(url,{signal:controller.signal,...(j.followup?{allowedOrigins:[publicURL(url).origin]}:{})});await guard(j);j.pages.push({...page,requestedURL:url});save(j);}
   if(j.discover){
    if(!j.discovered){const words=[...new Intl.Segmenter('zh-CN',{granularity:'word'}).segment(j.title)].filter(s=>s.isWordLike&&s.segment.length>1).map(s=>s.segment.toLowerCase()),links=j.pages.flatMap(p=>p.links??[]),ranked=links.map(l=>({...l,score:words.filter(w=>(l.title+' '+l.url).toLowerCase().includes(w)).length})).filter(l=>l.score>0&&!j.pages.some(p=>p.url===l.url)&&j.urls.some(u=>new URL(u).hostname===new URL(l.url).hostname)).sort((a,b)=>b.score-a.score||a.url.localeCompare(b.url));j.discovered=[...new Map(ranked.map(l=>[l.url,l])).values()].slice(0,2);save(j);}
-   for(const link of j.discovered){if(j.pages.some(p=>p.requestedURL===link.url))continue;const page=await reader(link.url,{signal:controller.signal});await guard(j);j.pages.push({...page,requestedURL:link.url,discoveredBecause:link.title});save(j);}
+   for(const link of j.discovered){if(j.pages.some(p=>p.requestedURL===link.url))continue;const page=await reader(link.url,{signal:controller.signal,allowedOrigins:[publicURL(link.url).origin]});await guard(j);j.pages.push({...page,requestedURL:link.url,discoveredBecause:link.title});save(j);}
   }
   j.status='ready';j.error=null;save(j);
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
- const planner=createReadingPlanner(db,{inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
- return {enqueue,catalog,selectVideo,queueVisit,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
+ const planner=createReadingPlanner(db,{pageReadable:async p=>!p.sourceId||!(await tree.original(p.sourceId)).corrected,inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
+ return {enqueue,catalog,selectVideo,queueVisit,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,chooseSuggestion:planner.choose,busy:()=>!!running,
   async diaryReading(channel,id,index){
    const job=get(id);
    if(job.channel!==channel||job.visit||job.status!=='ready')return [];
@@ -120,8 +123,10 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
       evidence:[{speaker:'对应的阅读',text:visible.map(c=>c.title).join('、')}],web:visible[0]}];
    }
    const c=visible[0];
-   return [{section:'happened',origin:'网页阅读',text:'围绕“'+job.title+'”读了《'+c.title+'》。',
-     evidence:[{speaker:'当时的网页摘录',text:c.quote},{speaker:'取回时间',text:c.retrievedAt}],web:c}];
+   const kind=c.medium==='product-listing'?'商品页面':c.medium==='public-post'?'公开帖子':'网页';
+   const choice=job.followup;
+   return [{section:'happened',origin:'网页阅读',text:'围绕“'+job.title+'”读了'+kind+'《'+c.title+'》。',
+     evidence:[...(choice?[{speaker:'为什么挑这篇',text:'在《'+choice.pageTitle+'》中看到“'+choice.title+'”，标题提到了“'+choice.matched.join('、')+'”。'+(choice.selection?'这次在所选站点的 '+choice.considered+' 条可用候选中优先挑了这一条。':'')}]:[]),{speaker:'当时的网页摘录',text:c.quote},{speaker:'取回时间',text:c.retrievedAt}],web:c}];
   },
   async diaryVisit(channel,id){
    const job=get(id),visit=job.visit;

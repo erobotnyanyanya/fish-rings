@@ -41,7 +41,26 @@ async function findDiary(ending,more=false){
 $('diarySearch').onclick=()=>act(()=>findDiary($('diarySearchEnd').value));
 $('diarySearchBack').onclick=()=>act(()=>findDiary(priorWeek,true));
 for(const id of ['diaryQuery','diaryKind','diarySearchEnd'])$(id).oninput=resetDiarySearch;
-function clearDiary(){resetDiarySearch();diaryFilter=null;$('diaryQuery').value='';$('diaryKind').value='';$('diarySearchEnd').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
+$('readRepair').onclick=()=>act(async()=>{
+ const scope=[workspace,channel],result=await api('agency/repair'),out=$('repairHistory');if(scope[0]!==workspace||scope[1]!==channel)return;out.replaceChildren();
+ if(!result){out.append(el('p','这段聊天没有可核对的误会记录。'));return;}
+ const labels={open:'提出误会',pause:'先放一放',resume:'愿意重谈',close:'对方表示已谈清'};
+ for(const step of result.steps)out.append(el('p',time(step.at)+' · '+labels[step.step]+' · “'+step.quote+'”'));
+});
+$('pastRepairs').onclick=()=>act(()=>pastRepairs());
+async function pastRepairs(before=null){
+ const scope=[workspace,channel],result=await api('agency/repair-history',{before}),out=$('repairHistory');
+ if(scope[0]!==workspace||scope[1]!==channel)return;
+ if(!before)out.replaceChildren();
+ out.querySelector('[data-more-repairs]')?.remove();
+ for(const chain of result.items){
+  const item=el('details');item.append(el('summary',time(chain.at)+' · '+chain.steps[0].quote));
+  for(const step of chain.steps)item.append(el('p',time(step.at)+' · '+step.quote));out.append(item);
+ }
+ if(!result.items.length&&!before)out.append(el('p','这段私聊还没有谈清的记录。'));
+ if(result.next){const more=el('button','更早的记录');more.dataset.moreRepairs='1';more.onclick=()=>act(()=>pastRepairs(result.next));out.append(more);}
+}
+function clearDiary(){$('repairHistory').replaceChildren();resetDiarySearch();diaryFilter=null;$('diaryQuery').value='';$('diaryKind').value='';$('diarySearchEnd').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
 async function openDiary(options={}){
  const scope=[workspace,channel],page=await api('agency/diary',options);
  if(scope[0]!==workspace||scope[1]!==channel)return;

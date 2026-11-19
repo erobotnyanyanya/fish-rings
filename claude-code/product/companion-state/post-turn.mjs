@@ -18,7 +18,51 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  const attempts=id=>db.prepare('SELECT data FROM companion_evaluation_attempts WHERE job_id=? ORDER BY rowid').all(id).map(r=>JSON.parse(r.data));
  let tail=Promise.resolve(),closed=false;const running=new Map();
  db.exec("UPDATE companion_evaluation_attempts SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='evaluating'; UPDATE companion_evaluations SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status') IN ('queued','evaluating','received','applying');");
- async function guard(j,diary=false){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous){const previous=diary&&j.diaryRecheckedHead?{...j.previous,controlHead:j.diaryRecheckedHead}:j.previous;await agency.validate(previous,{current:false,diary});}}
+ async function guardSource(j,diary=false){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous){const previous=diary&&j.diaryRecheckedHead?{...j.previous,controlHead:j.diaryRecheckedHead}:j.previous;await agency.validate(previous,{current:false,diary});}}
+ async function repairFor(channel,id=null,withSteps=false){
+  const bound=await agency.binding(channel);if(bound.audience?.kind!=='private')return null;
+  const row=id?db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id):
+   db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.bindingHash')=? AND json_extract(data,'$.result.repair') IS NOT NULL ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 1").get(channel,bound.hash);
+  if(!row)return null;
+  const latest=JSON.parse(row.data),steps=[],seen=new Set();let job=latest;
+  while(job){
+   const repair=job.result?.repair;
+   if(job.channel!==channel||job.bindingHash!==bound.hash||job.status!=='completed'||!repair||!job.sourceId||seen.has(job.id))return null;
+   try{await guardSource(job,true);}catch{return null;}
+   seen.add(job.id);steps.push({id:job.id,at:job.createdAt,step:repair.step,quote:repair.quote});
+   if(repair.step==='open')break;
+   if(!job.repairBaseId)return null;
+   const prev=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(job.repairBaseId);if(!prev)return null;
+   job=JSON.parse(prev.data);
+  }
+  const root=steps.at(-1);if(root.step!=='open')return null;
+  return {id:latest.id,phase:latest.result.repair.step,at:latest.createdAt,
+   ...(latest.result.repair.step==='pause'||latest.result.repair.step==='close'?{}:{topic:root.quote}),
+   ...(withSteps?{steps:steps.reverse()}: {})};
+ }
+ async function repairHistory(channel,before){
+  const bound=await agency.binding(channel);
+  if(bound.audience?.kind!=='private')return {items:[],next:null};
+  const end=before?db.prepare("SELECT rowid AS seq FROM companion_evaluations WHERE id=? AND json_extract(data,'$.channel')=? AND json_extract(data,'$.bindingHash')=? AND json_extract(data,'$.result.repair.step')='close'").get(before,channel,bound.hash)?.seq:Number.MAX_SAFE_INTEGER;
+  if(!end)return {items:[],next:null};
+  const sql="SELECT rowid AS seq,id FROM companion_evaluations WHERE rowid<? AND json_extract(data,'$.channel')=? AND json_extract(data,'$.bindingHash')=? AND json_extract(data,'$.result.repair.step')='close' ORDER BY rowid DESC LIMIT 24";
+  const items=[];let cursor=end;
+  while(items.length<6){
+   const rows=db.prepare(sql).all(cursor,channel,bound.hash);
+   for(const row of rows){
+    const chain=await repairFor(channel,row.id,true);
+    if(chain)items.push(chain);
+    if(items.length===6)break;
+   }
+   if(rows.length<24)break;
+   cursor=rows.at(-1).seq;
+  }
+  return {items:items.slice(0,5),next:items.length>5?items[4].id:null};
+ }
+ async function guard(j,diary=false){
+  await guardSource(j,diary);
+  if(j.repairBaseId&&!await repairFor(j.channel,j.repairBaseId))throw Error('source_unavailable');
+ }
  async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
  async function execute(id,controller){let j=get(id);const signal=controller.signal;
   try{
@@ -28,18 +72,29 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
     if(attempts(id).length>=3)throw Error('evaluation_retry_limit');j.previous=await agency.context(j.channel);j.status='evaluating';save(j);
-    const request=evaluationRequest({...j.input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
-    const answer=await call({input:j.input,request},signal);
+    const bound=await agency.binding(j.channel);
+    const repairEnabled=bound.audience?.kind==='private'&&!j.previous.paused&&j.input.assistantKind!=='recorder_ack';
+    const active=repairEnabled?await repairFor(j.channel,null,true):null;
+    const prior=active?.phase==='close'?null:active;
+    j.repairBaseId=prior?.id??null;j.repairPhase=prior?.phase??null;j.repairEnabled=repairEnabled;save(j);
+    const input={...j.input,repairEnabled,repairPhase:j.repairPhase,repairContext:prior?{phase:prior.phase,topic:prior.steps[0].quote}:null};
+    const request=evaluationRequest({...input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
+    const answer=await call({input,request},signal);
     if(answer?.simulated!==true||answer?.dispatched!==false)throw Error('offline_only');
     a.raw=answer.text;a.route=answer.route;a.usage=answer.usage??null;a.simulated=true;a.status='received';a.finishedAt=clock();put(a);j.status='received';save(j);
    }
    signal.throwIfAborted();await guard(j);let parsed;
-   try{parsed=parseEvaluation(a.raw,{...j.input,topicChoices:currentChoices(j.input.topicChoices,j.previous?.goals)});}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
+   try{parsed=parseEvaluation(a.raw,{...j.input,repairEnabled:j.repairEnabled,repairPhase:j.repairPhase,topicChoices:currentChoices(j.input.topicChoices,j.previous?.goals)});}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
+   if(parsed.repair){
+    const latest=await repairFor(j.channel);
+    const laterAtSameTime=latest?.at===j.createdAt&&db.prepare('SELECT 1 FROM companion_evaluations a,companion_evaluations b WHERE a.id=? AND b.id=? AND a.rowid>b.rowid').get(latest.id,j.id);
+    if(laterAtSameTime||(latest&&latest.at>j.createdAt)||((latest?.phase==='close'?null:latest?.id??null)!==(j.repairBaseId??null)))throw Error('continuity_stale');
+   }
    a.status='validated';put(a);j.status='applying';
    if(parsed.diary?.interestKey)j.pendingDiaryInterest=parsed.diary.interestKey;
    save(j);signal.throwIfAborted();
    j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,...(parsed.topicResponse?{topicResponse:parsed.topicResponse}:{}),simulated:true},{signal,deferActivities:!!parsed.diary?.interestKey});
-   j.result=parsed;delete j.pendingDiaryInterest;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||parsed.support||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
+   j.result=parsed;delete j.pendingDiaryInterest;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||parsed.support||parsed.repair||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
    // The durable interest observation and diary must both exist before deriving a plan.
    // A restart between these steps is repaired by the existing activity sweep.
    if(parsed.diary?.interestKey){
@@ -75,5 +130,5 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,inspect,diaryTurn,supportFor,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ return {submit,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

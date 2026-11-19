@@ -1,6 +1,36 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
+export async function verifyRepairFollowup({invoke,send,restart}){
+ const start=()=>invoke('/api/ordinary/start',{workspace:'own'});
+ const {sessionId:channel}=await start(),{sessionId:other}=await start();
+ const state=(c=channel)=>invoke('/api/agency/repair',{workspace:'own',channel:c});
+ const lines=['你误会我为什么改时间了。','这件误会先放一放。','我们接着谈刚才的误会。','这次误会已经说清楚了。'];
+ async function phase(index,step){
+  await send(channel,lines[index]);
+  for(let i=0;i<80;i++){
+   const s=await state();
+   if(s?.phase===step){assert.deepEqual(s.steps.map(e=>e.quote),lines.slice(0,index+1));return s;}
+   await new Promise(r=>setTimeout(r,100));
+  }
+  throw Error('当前误会未切换到 '+step);
+ }
+ await invoke('/api/ordinary/rehearsal',{sessionId:channel,rehearsal:'repair'});
+ await phase(0,'open');assert.equal(await state(other),null);
+ const next=await send(channel,'聊聊窗边的小船。');assert.equal(next.companionState.repair.topic,lines[0]);
+ if(restart){await restart();await invoke('/api/ordinary/open',{sessionId:channel});}
+ assert.equal((await state()).phase,'open');await phase(1,'pause');
+ const paused=await send(channel,'聊聊今天的风。');assert.equal(paused.companionState.repair.phase,'pause');assert.ok(!paused.companionState.repair.topic);
+ await phase(2,'resume');await phase(3,'close');
+ const history=await invoke('/api/agency/repair-history',{workspace:'own',channel});assert.deepEqual(history.items[0].steps.map(e=>e.quote),lines);
+ const foreign=await invoke('/api/agency/repair-history',{workspace:'own',channel:other});assert.equal(foreign.items.length,0);
+ const after=await send(channel,'换一本书。');assert.equal(after.companionState.repair,null);
+ const day=await invoke('/api/agency/diary',{workspace:'own',channel});
+ assert.ok(day.entries.some(e=>JSON.stringify(e).includes(lines[3])));
+ await invoke('/api/ordinary/enable',{sessionId:channel,enabled:false});assert.equal(await state(),null);
+ return {fourSteps:true,otherChatIsolated:true,pausedTopicHidden:true,closed:true,restarted:!!restart};
+}
+
 export async function verifyTopicFeedback({invoke,send}){
  const {sessionId:channel}=await invoke('/api/ordinary/start',{workspace:'own'});
  const options={channel,workspace:'own'};

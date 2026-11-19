@@ -37,6 +37,22 @@ export function readTopicResponse(value: unknown, choices: TopicChoice[], dialog
   return {target:choice.id, revision:choice.revision, action, ...(typeof minutes === 'number' ? {minutes} : {}), quote};
 }
 
+export type RepairStep='open'|'pause'|'resume'|'close';
+export const repairLabels:Record<RepairStep,string>={open:'有个误会想谈清',pause:'对方想先放一放',resume:'对方愿意接着谈',close:'对方表示这次已谈清'};
+
+export function readRepair(value:unknown, prior:RepairStep|null, dialogue:Dialogue[]) {
+  if(value==null)return null;
+  if(typeof value!=='object'||Array.isArray(value))throw Error('evaluation_invalid_repair');
+  const {step,sourceRef,quote}=value as Record<string,unknown>;
+  const line=dialogue.find(m=>m.role==='user'&&m.ref===sourceRef);
+  if(typeof quote!=='string'||!quote.trim()||quote.length>250||!line?.text.includes(quote))throw Error('evaluation_invalid_repair');
+  if(step==='open' && (prior===null||prior==='close') ||
+     step==='pause' && (prior==='open'||prior==='resume') ||
+     step==='resume' && prior==='pause' ||
+     step==='close' && (prior==='open'||prior==='pause'||prior==='resume'))return {step,quote,sourceRef:line.ref};
+  throw Error('evaluation_invalid_repair');
+}
+
 type Intent = {
   id: string; status: string; dueAt: number; expiresAt: number; topicRevision?: number;
   topicHoldUntil?: number; topicOriginalDueAt?: number; draft: string | null; considerAfter?: number; preparedAt: number | null

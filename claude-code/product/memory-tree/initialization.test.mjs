@@ -21,6 +21,15 @@ test('prepare/preview do not save originals or publish; confirmed init publishes
  assert.equal(review.preview.ignoredDocumentCount,1);assert.equal((await x.tree.originalPage()).items.length,0);await assert.rejects(x.init.publish({planId:p.id,previewHash:review.preview.hash}),/init_confirmation/);
  const result=await commit(x,review),view=await x.tree.beginView(),entries=await x.tree.entries(view.viewId);assert.equal(entries.length,2);const imported=entries.find(n=>n.provenance);assert.equal(imported.originals[0].text,raw);assert.equal(imported.provenance.kind,'old_memory');assert.equal(imported.provenance.notVerifiedExperience,true);assert.equal((await x.tree.originalPage()).items.length,2);assert.equal((await x.tree.publishedProfile()).profile.fields.name,identity.name);evidence(x,{preview:review.preview,result,entries});
 });
+test('大文件节选保留所选字节及片内行号；不能把缺失字节报作完整原件',async t=>{
+ const x=await start(t),raw='原件片段🐳\n'.repeat(4),width=Buffer.byteLength(raw);
+ const doc={...file('手记.md',raw),range:{startByte:8194,endByte:8194+width,fileBytes:93000}};
+ await assert.rejects(prepare(x,[{...doc,range:{...doc.range,endByte:8194+width+1}}]),/init_file/);
+ const p=await prepare(x,[doc]),v=await preview(x,p);assert.deepEqual(v.preview.items[0].source.range,doc.range);
+ await commit(x,v);const view=await x.tree.beginView(),items=await x.tree.entries(view.viewId);
+ const n=items.find(e=>e.provenance);assert.deepEqual(n.provenance.range,doc.range);assert.equal(n.originals[0].text,raw);
+});
+
 test('repeat confirmation and restart return original receipt without duplicate originals or publications',async t=>{
  const x=await start(t),p=await preview(x,await prepare(x,[file('原话.txt','幂等导入。')])),a=await commit(x,p),b=await commit(x,p);assert.equal(b.duplicate,true);assert.deepEqual(a.receipt,b.receipt);assert.equal((await x.tree.current()).generation,1);assert.equal((await x.tree.originalPage()).items.length,2);
  await x.tree.close();x.db.close();const tree=await MemoryTree.open(x.root),db=new Database(join(x.root,'workbench.sqlite')),init=createInitializer(tree,db);t.after(async()=>{await tree.close();db.close();});const again=await init.publish({planId:p.id,previewHash:p.preview.hash,confirmed:true});assert.deepEqual(again.receipt,a.receipt);const state=await init.state();assert.equal(state.plan.status,'published');assert.equal(state.plan.documents,undefined);assert.equal(state.profile.profile.fields.name,identity.name);evidence(x,{a,b,again,state});

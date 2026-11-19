@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {visibleLinks,explainEdge} from './visual-links.mjs';
+import {visibleLinks,explainEdge,citationTrail} from './visual-links.mjs';
 import {browseGroup} from './browse-groups.mjs';
 import './history-calendar.js';
+
+test('两段不同的出处连成两步，首尾仍是独立记忆，停用或只有相近词时不能穿过',()=>{
+ const make=(path,originals)=>({...entry(path,'同一批相机与镜头'),originals:originals.map(eventId=>({eventId,text:'合成的'+eventId+'原文'}))});
+ const entries=[make('A',['海边计划']),make('B',['海边计划','转天器材']),make('C',['转天器材']),make('D',['其他器材'])];
+ const first=citationTrail(entries,['A','B']);assert.deepEqual(first.choices.map(n=>n.path),['C']);
+ const proof=citationTrail(entries,['C','B','A']);assert.deepEqual(proof.steps.map(s=>s.sides.map(p=>[p.path,p.quote])),[
+  [['C','合成的转天器材原文'],['B','合成的转天器材原文']],[['B','合成的海边计划原文'],['A','合成的海边计划原文']]]);
+ assert.deepEqual(proof.choices,[]);
+ for(const path of [['A','C'],['B','D'],['A','B','A']])assert.throws(()=>citationTrail(entries,path));
+ assert.throws(()=>citationTrail(entries.map(n=>n.path==='B'?{...n,status:'restricted'}:n),['A','B','C']),/source_unavailable/);
+});
 
 const passage='合成观察记录写明下周六使用不同镜头比较近处贝壳的纹理细节';
 const entry=(path,text)=>({path,title:'和主人：'+path,body:text,status:'ready',topic:'fish-memory/owner',originals:[{eventId:path,text}]});

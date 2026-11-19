@@ -7,10 +7,11 @@ export function memoryContext(frame){
  const a=frame.companionState?.agency,p=frame.companionState;
  const supportLabels={listen:'倾听',advise:'给建议',celebrate:'一起分享好消息',repair:'澄清误解',give_space:'暂缓'};
  const support=supportLabels[p?.support?.kind];
- const companion=p?{tone:p.tone,note:p.note,...(support?{lastTurnRequest:support}:{}),interests:p.interests,explorations:p.explorations,mood:a?.mood,style:a?.style,paused:a?.paused,
+ const disagreement=p?.repair?{phase:({open:'对方提出了误会',resume:'对方愿意重谈',pause:'对方希望暂缓，请留出空间'})[p.repair.phase],...(p.repair.topic?{earlierWords:p.repair.topic}:{})}:null;
+ const companion=p?{tone:p.tone,note:p.note,...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),interests:p.interests,explorations:p.explorations,mood:a?.mood,style:a?.style,paused:a?.paused,
   basis:a?.basis,signals:a?.signals,ongoingInterests:a?.interests?.slice(0,3),activities:a?.activities?.slice?.(0,2),goals:a?.goals?.slice(0,2)}:null;
  const state=JSON.stringify(companion);
- const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,...(support?{lastTurnRequest:support}:{}),mood:a?.mood,style:a?.style,paused:a?.paused,
+ const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),mood:a?.mood,style:a?.style,paused:a?.paused,
   goals:a?.goals?.slice(0,2).map(g=>({id:g.id,kind:g.kind,title:g.title,topicRevision:g.topicRevision})),
   activities:a?.activities?.filter(j=>j.preferred||j.diaryLinked||j.dailyDecision||j.scheduledDay).slice(0,2).map(j=>({question:j.question,status:j.status,...(j.scheduledDay?{scheduledDay:j.scheduledDay}:{}),...(j.dailyDecision?{dailyDecision:j.dailyDecision}:{}),...(j.preferred?{preferred:true}:{}),localOnly:true})),
   explorations:p?.explorations?.filter(r=>r.citation).slice(0,1),detailsOmitted:true};

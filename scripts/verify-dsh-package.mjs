@@ -30,7 +30,18 @@ async function rpc(endpoint,payload){
  const response=await handler.fetch(new Request('http://localhost/api/fish-rings/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/'+endpoint,payload})}),ctx.connection.browserPeer);
  assert.equal(response.status,200);const envelope=await response.json();assert.equal(envelope.result.ok,true,JSON.stringify(envelope));return envelope.result.value;
 }
-const invoke=(path,body={})=>rpc('invoke',{path,body});
+async function invoke(path,body={}){
+ // A just-finished chat can still have a background evaluation. The backup
+ // guard explicitly rejects before creating anything; other errors must fail.
+ const deadline=Date.now()+15000;
+ for(;;){
+  try{return await rpc('invoke',{path,body});}
+  catch(e){
+   if(path!=='/api/library/backup'||!e.message.includes('正在处理对话或后台任务，稍后再备份。')||Date.now()>=deadline)throw e;
+   await new Promise(resolve=>setTimeout(resolve,200));
+  }
+ }
+}
 let plugin,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,experience,conversationChange,crossChatPlans,recallReading,topicFeedback,diaryActivity,activityChoice,activityDays,activitySchedule,memoryRevisions;
 try{
  plugin=ctx.plugin(pluginModule,{dataHome});await plugin;
@@ -60,7 +71,7 @@ try{
  const before=(await invoke('/api/ordinary/state')).recent.length;await invoke('/api/ordinary/open',{sessionId:ordinary.sessionId});assert.equal((await invoke('/api/ordinary/state')).recent.length,before);
  const resumed=ctx.agents.get(ordinary.sessionId);resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'火星矿石玉米酥继续'}]}),'next-turn',true);await resumed.whenIdle();const resumedState=await invoke('/api/ordinary/state'),resumedReceipt=await invoke('/api/ordinary/inspect',{id:resumedState.recent[0].id});assert.equal(resumedReceipt.status,'recorded');assert.equal(resumedReceipt.wire.messages.filter(m=>m.source?.kind==='user').length,3);assert.equal(resumedReceipt.memories.length,0);
  writeFileSync(join(dataHome,'ORDINARY-PACKAGE-RESUME.json'),JSON.stringify(resumedReceipt,null,2),{flag:'wx'});
- let postTurnVerified=false;
+ let postTurnVerified=false,repairFollowup;
  if(releaseStage>=18){
   await invoke('/api/ordinary/memory-probe',{sessionId:ordinary.sessionId,enabled:true});
   resumed.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'海边拍照的计划还记得吗？'}]}),'next-turn',true);await resumed.whenIdle();
@@ -119,6 +130,7 @@ try{
   }
   if(releaseStage>=49){const {verifyActivityChoice}=await import('./verify-activity-choice.mjs');activityChoice=await verifyActivityChoice({invoke,send});}
   if(releaseStage>=48){const {verifyDiaryActivity}=await import('./verify-diary-activity.mjs');diaryActivity=await verifyDiaryActivity({invoke,send});}
+  if(releaseStage>=62){const {verifyRepairFollowup}=await import('./verify-topic-feedback.mjs');repairFollowup=await verifyRepairFollowup({invoke,send,restart:async()=>{await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome});await plugin;}});}
   if(releaseStage>=47){const {verifyTopicFeedback}=await import('./verify-topic-feedback.mjs');topicFeedback=await verifyTopicFeedback({invoke,send});}
   if(releaseStage>=45){const {verifyRecallReading}=await import('./verify-recall-reading.mjs');recallReading=await verifyRecallReading({invoke,send,modelChoice:releaseStage>=46});}
   if(releaseStage>=44){const {verifyCrossChatPlans}=await import('./verify-cross-chat-plans.mjs');crossChatPlans=await verifyCrossChatPlans({invoke,send});}
@@ -154,6 +166,6 @@ try{
  if(releaseStage>=38){const {verifyWordBook}=await import('./verify-word-book.mjs');wordBook=await verifyWordBook(root,dataHome+'-words');}
  if(releaseStage>=39){const {verifyChannelDirectory}=await import('./verify-channel-directory.mjs');channelDirectory=await verifyChannelDirectory(root,dataHome+'-channels');}
  if(releaseStage>=41){const {verifyDailyBackup}=await import('./verify-daily-backup.mjs');dailyBackups=await verifyDailyBackup(root,dataHome+'-daily');}
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,experience,conversationChange,crossChatPlans,recallReading,topicFeedback,diaryActivity,activityChoice,activityDays,activitySchedule,memoryRevisions,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,repairFollowup,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,experience,conversationChange,crossChatPlans,recallReading,topicFeedback,diaryActivity,activityChoice,activityDays,activitySchedule,memoryRevisions,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}

@@ -38,9 +38,18 @@ export async function verifyReadingPlan(root,home,{live=false}={}){
   await explore.tick();const result=await explore.inspect(next.id);assert.equal(result.status,'ready',result.error);
   assert.equal(result.pages.length,1);assert.equal(result.pages[0].requestedURL,ideas[0].url);
   assert.equal((await explore.suggest(channel)).some(p=>p.url===ideas[0].url),false);
+  let selectedWithinSite=false;
+  if(!live&&typeof explore.chooseSuggestion==='function'){
+   const remaining=await explore.suggest(channel),pick={channel,ids:remaining.map(p=>p.id),origin:new URL(seed).origin,operationId:'select-one-site',confirm:true};
+   const chosen=await explore.chooseSuggestion(pick);await explore.tick();
+   const page=await explore.inspect(chosen.id);
+   assert.equal(page.pages.length,1);assert.equal(page.pages[0].requestedURL,remaining[0].url);
+   assert.equal(page.followup.considered,remaining.length);assert.equal((await explore.chooseSuggestion(pick)).id,page.id);
+   selectedWithinSite=true;
+  }
   assert.ok(!await tree.current());
   return {mode:live?'two-public-pages':'local-page-recorder',seed:read.pages[0].url,read:result.pages[0].url,
-   candidateCount:ideas.length,hasEvidence:true,feedbackUsed:true,otherConversationEmpty:true,oneFollowup:true,retryReused:true,autoPublished:false};
+   candidateCount:ideas.length,selectedWithinSite,hasEvidence:true,feedbackUsed:true,otherConversationEmpty:true,oneFollowup:true,retryReused:true,autoPublished:false};
  }finally{await explore.close();await agency.close();db.close();await tree.close();}
 }
 

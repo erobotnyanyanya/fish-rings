@@ -303,11 +303,24 @@ async function readingIdeas(){
  const items=await api('library/explore-suggest',{channel});
  if($('channel').value!==channel)return;
  const out=$('readingPlan');out.replaceChildren();
+ if(items.length){
+  const sites=[...new Set(items.map(p=>new URL(p.url).origin))],label=el('label','让她从哪个站点挑一篇'),site=el('select');
+  for(const origin of sites){const option=el('option',new URL(origin).hostname);option.value=origin;site.append(option);}label.append(site);
+  const operationBySite=new Map();
+  out.append(label,button('让她按兴趣挑一篇',async()=>{
+   if(channel!==$('channel').value)throw Error('请先刷新当前聊天的阅读建议。');
+   const origin=site.value,ids=items.filter(p=>new URL(p.url).origin===origin).map(p=>p.id);
+   if(!operationBySite.has(origin))operationBySite.set(origin,crypto.randomUUID());
+   const next=await api('library/explore-choose',{channel,origin,ids,confirm:true,operationId:operationBySite.get(origin)});
+   await refresh();await readingIdeas();await exploreDetail(next.id);
+  }));
+ }
  if(!items.length)out.append(el('p','暂时没有合适的新文章。可以先安排一次阅读，或去谈谈别的兴趣。'));
  for(const item of items){
   const card=el('div');card.className='file-row';
   card.append(el('h3',item.title),el('p','在《'+item.pageTitle+'》里看到这条链接。标题提到了“'+item.matched.join('、')+'”，和“'+item.interest+'”有关。'),
-   el('p',item.url));
+   el('p',(item.entryKind==='product'?'商品 · ':item.entryKind==='post'?'帖子 · ':'')+item.url));
+  if(item.external)card.append(el('p','这一条会打开另一个网站：'+new URL(item.url).hostname));
   if(item.positiveFeedback)card.append(el('p','你觉得上次阅读有收获，所以优先推荐。'));
   card.append(button('安排阅读这一页',async()=>{
    await api('library/explore-accept',{channel,id:item.id,confirm:true});

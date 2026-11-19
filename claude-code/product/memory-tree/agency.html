@@ -5,6 +5,7 @@
 <p id="status" role="status" aria-live="polite"></p><p id="exampleNotice" class="notice hidden">这里的状态与安排只属于隔离示例，不影响你的资料。</p>
 <div class="agency-toolbar"><div><label for="channel">查看哪段对话的状态</label><select id="channel"><option value="local">手动试用区</option></select></div><button id="refresh">刷新</button><button id="pause">暂停主动</button></div>
 <p class="muted">默认每段对话分别记录。你可以在下方明确绑定同一位伙伴。状态作为下轮上下文；目前只准备本地草稿与探索卡，不发送消息。</p>
+<details class="agency-policy"><summary>这段私聊里的误会</summary><button id="readRepair">看上次谈到哪一步</button><button id="pastRepairs">翻已谈清的事</button><div id="repairHistory" aria-live="polite"></div></details>
 <section class="agency-policy" aria-labelledby="diaryTitle"><h2 id="diaryTitle">鱼的日记</h2>
 <div class="agency-actions"><label>日期 <input id="diaryDate" type="date"></label><button id="diaryOpen">看这一天</button><button id="diaryLatest">读最近一篇</button><button id="diaryEarlier">上一篇</button><button id="diaryLater">下一篇</button><button id="diaryRandom">随机翻一天</button></div>
 <details><summary>按字句找日记</summary><label>记得的字句 <input id="diaryQuery" maxlength="100"></label>

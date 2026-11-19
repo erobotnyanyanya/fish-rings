@@ -45,12 +45,39 @@ function renderAtlas(parent){
  parent.append(atlas);
 }
 $('groupBack').onclick=async()=>{const previous=group;group='';offset=overviewOffset;await load();[...$('graph').querySelectorAll('[data-group]')].find(b=>b.dataset.group===previous)?.focus({preventScroll:true});};
+async function showTrail(paths,offset=0){
+ const v=view,ticket=++detailTicket,p=$('detail');
+ reader('detail');p.replaceChildren(el('p','正在核对沿途的原话…'));
+ try{
+  const trail=await api('trail',{viewId:v.viewId,paths,offset});
+  if(view!==v||ticket!==detailTicket)return;
+  p.replaceChildren(el('h2','沿着出处查记忆'));
+  for(const step of trail.steps){
+   const block=el('section',undefined,'edge-side');block.append(el('h3',step.sides.map(s=>shortTitle(s.title)).join(' → ')),el('p',step.reason));
+   for(const s of step.sides){const b=el('button',shortTitle(s.title));b.onclick=()=>showDetail(s.path);block.append(b,el('small',s.label),el('blockquote',s.quote));}
+   p.append(block);
+  }
+  if(paths.length===3){
+   p.append(el('p','每一步都有各自的依据。首尾是否在说同一件事，还要看原话。'));
+   const b=el('button','返回选择另一条');b.onclick=()=>showTrail(paths.slice(0,2));p.append(b);
+  }else{
+   p.append(el('h3',trail.choices.length?'接下来可以核对':'没有其他可核对的关联'));
+   for(const c of trail.choices){const b=el('button',shortTitle(c.title));b.onclick=()=>showTrail([...paths,c.path]);p.append(b);}
+   if(offset){const b=el('button','上一批');b.onclick=()=>showTrail(paths,Math.max(0,offset-12));p.append(b);}
+   if(trail.nextOffset!==null){const b=el('button','下一批关联');b.onclick=()=>showTrail(paths,trail.nextOffset);p.append(b);}
+  }
+ }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','这条路径已无法核对，请刷新记忆树。'));}
+}
 async function showEdge(edge){
  const v=view;if(!v||busy)return;const ticket=++detailTicket;reader('detail');document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';
  const p=$('detail');p.replaceChildren(el('p','正在核对两端来源…'));
  try{const proof=await api('edge',{viewId:v.viewId,from:edge.from,to:edge.to});if(view!==v||ticket!==detailTicket)return;
   p.replaceChildren(el('h2',proof.kind==='similar_words'?'为什么用词相近':'这两条为什么有关'),el('p',proof.reason));
   for(const side of proof.sides){const block=el('section',undefined,'edge-side'),b=el('button',side.title);b.onclick=()=>showDetail(side.path);block.append(el('small',side.label),b,el('blockquote',side.quote||'这里没有可核对的引文。'));p.append(block);}
+  if(proof.verified)for(const s of proof.sides){
+   const other=proof.sides.find(item=>item.path!==s.path);
+   const b=el('button','从「'+shortTitle(s.title)+'」再找一步');b.onclick=()=>showTrail([other.path,s.path]);p.append(b);
+  }
  }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','这条关系暂时无法核对。请刷新后再试。'));}
 }
 const divider=$('viewDivider'),panes=document.querySelector('.garden-workspace');let ratio=50;

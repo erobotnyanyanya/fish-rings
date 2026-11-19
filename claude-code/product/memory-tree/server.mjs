@@ -18,7 +18,7 @@ import {createInitializer} from './initialization.mjs';
 import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
-import {explainEdge} from './visual-links.mjs';
+import {explainEdge,citationTrail} from './visual-links.mjs';
 import {visualOverview,readableHistoryPage,activitySummary} from './visual-memory.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
 import {createCognition} from './cognition.mjs';
@@ -120,7 +120,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
  const agency=createAgency(tree,db,{diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
- async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);return {...preferences,support,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function activeRepair(workspace,channel,id=null){
+  if(!diaryEnabled(channel,workspace))return null;
+  const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
+  return repair?.phase==='close'?null:repair;
+ }
+ async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);return {...preferences,support,repair,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const configuredLink=linkFactory(db,root);
  db.exec('CREATE TABLE IF NOT EXISTS recall_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const recallSettings=()=>JSON.parse(db.prepare('SELECT data FROM recall_settings WHERE slot=1').get()?.data??'{"maxCandidates":128,"maxMemories":4,"maxCharacters":1200}');
@@ -180,7 +185,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   for(const id of new Set(relevant.flatMap(m=>m.sourceIds)))if(!await read(id))throw Error('source_unavailable');
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
- async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
+ async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
+   const repair=view.agency.paused?null:await activeRepair(workspace,view.agency.channel,current?null:view.repair?.id);
+   if(JSON.stringify(repair)!==JSON.stringify(view.repair))throw Error('agency_stale');
+  }if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing;
  const page=pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/workbench').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
@@ -300,6 +308,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/explore-retry':return exploration.retry(b.id);
    case '/api/library/explore-keep':return exploration.keep(b);
    case '/api/library/explore-suggest':return exploration.suggest(b.channel);
+   case '/api/library/explore-choose':return exploration.chooseSuggestion(b);
    case '/api/library/explore-accept':return exploration.acceptSuggestion(b);
    case '/api/library/explore-feedback':return exploration.feedback(b);
    case '/api/library/explore-cancel':return exploration.cancel(b.id);
@@ -324,6 +333,18 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
    case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
+   case '/api/agency/repair-history':{
+    const workspace=b.workspace??'own',c=b.channel??'local';
+    if(!diaryEnabled(c,workspace))return {items:[],next:null};
+    const history=await (await postTurnFor({workspace})).repairHistory(c,b.before);
+    return diaryEnabled(c,workspace)?history:{items:[],next:null};
+   }
+   case '/api/agency/repair':{
+    const workspace=b.workspace??'own',c=b.channel??'local';
+    if(!diaryEnabled(c,workspace))return null;
+    const result=await (await postTurnFor({workspace})).repairFor(c,null,true);
+    return diaryEnabled(c,workspace)?result:null;
+   }
    case '/api/agency/find-diary':
    case '/api/agency/diary':{
     const channel=b.channel??'local',workspace=b.workspace??'own';
@@ -427,6 +448,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     const e=v.edges.find(e=>e.from===b.from&&e.to===b.to||e.from===b.to&&e.to===b.from);
     if(!e)throw Error('source_unavailable');
     return v.tree.run(async()=>explainEdge(e,await v.tree.readEntry(b.viewId,e.from),await v.tree.readEntry(b.viewId,e.to)));
+   }
+   case '/api/visual/trail':{
+    await expireVisual();const v=visualViews.get(b.viewId);
+    if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');
+    if(!Array.isArray(b.paths)||!v.edges.some(e=>e.kind!=='similar_words'&&
+      ((e.from===b.paths[0]&&e.to===b.paths[1])||(e.to===b.paths[0]&&e.from===b.paths[1]))))throw Error('source_unavailable');
+    v.time=Date.now();return citationTrail(await v.tree.entries(b.viewId),b.paths,b.offset??0);
    }
    case '/api/visual/detail':{
     await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();const item=await v.tree.read(b.viewId,id(b.path));if(item.provenance){const {references,...own}=item.provenance;return {...item,provenance:own};}return item;

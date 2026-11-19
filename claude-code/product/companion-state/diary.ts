@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import {repairLabels} from './topic-feedback.js';
 
 type Section = 'happened' | 'reflection' | 'next';
 type Evidence = {speaker:string; text:string};
@@ -110,7 +111,7 @@ export async function readDiary(db:Database.Database, request:Request, resolve:(
 }
 
 type Turn = {contentUnavailable?:boolean; input?:{assistantKind:string; dialogue:{ref?:string;role:string;text:string}[]};
- result?:{diary?:{reflection:string; next:string|null;sourceRefs:string[]};appraisal?:{note:string;sourceRefs:string[]};initiative?:{title:string;sourceRefs:string[]}; topicResponse?:{action:string;quote:string}};
+ result?:{repair?:{step:'open'|'pause'|'resume'|'close';quote:string};diary?:{reflection:string; next:string|null;sourceRefs:string[]};appraisal?:{note:string;sourceRefs:string[]};initiative?:{title:string;sourceRefs:string[]}; topicResponse?:{action:string;quote:string}};
  effects?:{topicChanged?:boolean}};
 
 export function diaryEvidence(originals:{text:string}[]):Evidence[] {
@@ -169,6 +170,7 @@ export function turnDiary(turn:Turn):DiaryLine[] {
     if(!refs)return evidence;
     return turn.input!.dialogue.filter(m=>m.ref&&refs.includes(m.ref)).map(m=>({speaker:m.role==='user'?'你':'伙伴当时的回应',text:m.text}));
   }
+  if(r?.repair)lines.push({section:'reflection',origin:'本次误会的进展',text:repairLabels[r.repair.step],evidence:[{speaker:'你当时说',text:r.repair.quote}]});
   if(reflection)lines.push({section:'reflection',text:reflection,origin,evidence:quoted(r?.diary?.sourceRefs??r?.appraisal?.sourceRefs)});
   const next=r?.diary?r.diary.next:r?.initiative?.title;
   if(next)lines.push({section:'next',text:next,origin,evidence:quoted(r?.diary?.next?r.diary.sourceRefs:r?.initiative?.sourceRefs)});
