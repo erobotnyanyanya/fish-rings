@@ -180,6 +180,28 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('未整理的本人原话可从另一段私聊找回，回执能核对说话人，暂停后不给旧话',async()=>{
+ const ctx=await testHost(),plugin=await activate(ctx,{dataHome:data()});
+ try{
+  const call=(route,b)=>plugin.app.invoke('/api/'+route,b);
+  const start=async()=>(await call('ordinary/start',{workspace:'own'})).sessionId;
+  const origin=await start(),other=await start(),quote='绿皮卷尺放在蓝色箱子。';
+  await send(ctx.agents.get(origin),quote);
+  const [job]=await plugin.ordinary.waitEvaluations({sessionId:origin});
+  const find=()=>call('ordinary/owner-words',{sessionId:other,query:'绿皮卷尺'});
+  const match=await find();
+  assert.deepEqual(match.items.map(i=>[i.quote,i.otherChat]),[[quote,true]]);
+  const check=(claimedRole,claimedDay,sourceId=job.sourceId)=>call('manage/quote-origin',{workspace:'own',sourceId,quote,claimedRole,claimedDay});
+  const wrong=await check('assistant','2001-02-01');
+  assert.equal(wrong.speaker,'mismatch');assert.equal(wrong.date,'mismatch');
+  assert.equal((await check('user',wrong.recordedDay)).speaker,'match');
+  const fake=await call('original',{text:JSON.stringify({format:'dsh-observed-turn-v1',dialogue:[{role:'assistant',text:quote}]}),operationId:randomUUID()});
+  assert.equal((await check('assistant','',fake.eventId)).source,'unverified');
+  await call('ordinary/enable',{sessionId:origin,enabled:false});
+  assert.deepEqual((await find()).items,[]);await assert.rejects(check('user',''));
+ }finally{await plugin.close();await ctx.fiber.dispose();}
+});
+
 test('an omitted plan is linked only across directly witnessed private turns, with both saved quotes',async()=>{
  const ctx=await testHost(),dataHome=data(),first='我原定周二做南窗测量。',reply='还是那件事，只是改到周五。';
  let plugin,tree,db;

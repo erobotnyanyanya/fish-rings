@@ -7,6 +7,11 @@
  const clearPreview=()=>{editRevision++;$('expPreviewResult').replaceChildren();};
  function quoteBox(side){
   const box=el('div');box.className='source';box.append(el('strong',side.title));
+  if(side.dates){
+   const v=side.dates;
+   if(v.subjectDay)box.append(el('p',(v.kind==='planned'?'原定日期':'发生日期')+' · '+v.subjectDay+'（手动标注）'));
+   if(v.learnedDay)box.append(el('p','得知日期 · '+v.learnedDay+'（手动标注）'));
+  }
   if(side.reading==='guess')box.append(el('p','当时的猜测：'+side.body));
   for(const q of side.quotes){
    box.append(el('small',speakers[q.speaker]??'原话'),el('blockquote',q.quote));
@@ -61,7 +66,12 @@
   const title=field('短标题',el('input'));title.maxLength=120;
   const reading=$('expKind').value==='reinterpret'?field('现在怎样理解这件事（猜测）',el('textarea')):null;
   if(reading)reading.maxLength=1500;
-  const source=field('依据哪段原话',el('select'));source.append(el('option','请选择一段原话'));source.options[0].value='';
+  const dateFields=el('details');dateFields.append(el('summary','补充日期（知道时才填）'));box.append(dateFields);
+  const timing=(caption,control)=>{const label=el('label',caption);label.append(control);dateFields.append(label);return control;};
+  const kind=timing('这段原话谈的是',el('select'));for(const [value,name] of [['happened','已发生的事'],['planned','计划中的事']]){const o=el('option',name);o.value=value;kind.append(o);}
+  if($('expKind').value==='reschedule')kind.value='planned';
+  const subjectDay=timing('发生或原定日期',el('input')),learnedDay=timing('当时哪天得知',el('input'));subjectDay.type=learnedDay.type='date';
+  const source=field('依据哪段原话',el('select'));source.dataset.sourcePicker='';source.append(el('option','请选择一段原话'));source.options[0].value='';
   sources.forEach((u,i)=>addOption(source,u,i));const raw=el('blockquote');box.append(raw);
   const quote=field('逐字引用（可缩短）',el('textarea'));quote.maxLength=1500;
   source.onchange=()=>{const u=source.value===''?null:sources[Number(source.value)];raw.textContent=u?.text??'';quote.value=(u?.text??'').slice(0,1500);clearPreview();};
@@ -69,13 +79,14 @@
    const u=source.value===''?null:sources[Number(source.value)],start=u?.text.indexOf(quote.value)??-1;
    if(!title.value.trim()||!quote.value.trim()||start<0)throw Error('请为每条结果填写短标题，并从所选原话逐字摘录。');
    if(reading&&!reading.value.trim())throw Error('请写下这次不同的理解。');
-   return {...(reading?{reading:reading.value}:{}),title:title.value,sourceId:u.sourceId,ref:u.ref,start,quote:quote.value};
+   const dates=subjectDay.value||learnedDay.value?{kind:kind.value,...(subjectDay.value?{subjectDay:subjectDay.value}:{}),...(learnedDay.value?{learnedDay:learnedDay.value}:{})}:null;
+   return {...(dates?{dates}:{}),...(reading?{reading:reading.value}:{}),title:title.value,sourceId:u.sourceId,ref:u.ref,start,quote:quote.value};
   };
   $('expOutputs').append(box);
  }
  async function loadSources(){
   const page=await api('library/experience-sources',{cursor:nextSource});nextSource=page.next;
-  for(const unit of page.items){const index=sources.length;sources.push(unit);for(const sel of $('expOutputs').querySelectorAll('select'))addOption(sel,unit,index);}
+  for(const unit of page.items){const index=sources.length;sources.push(unit);for(const sel of $('expOutputs').querySelectorAll('select[data-source-picker]'))addOption(sel,unit,index);}
   $('expSources').hidden=nextSource===null;
  }
  function resetOutputs(){clearPreview();$('expOutputs').replaceChildren();addOutput();if($('expKind').value==='split')addOutput();$('expAdd').hidden=$('expKind').value!=='split';hint();}
@@ -91,7 +102,7 @@
   clearPreview();const edit=editRevision;const res=await api('library/experience-preview',{baseSnapshotId:base,paths:[...chosen.keys()],kind:$('expKind').value,outputs:[...$('expOutputs').children].map(b=>b.readResult())});
   if(edit!==editRevision)return;
   const out=$('expPreviewResult');out.append(el('h3','核对这次'+kinds[res.kind]),el('h4','原先的记录'));res.before.forEach(s=>out.append(quoteBox(s)));
-  out.append(el('h4','将用于聊天的记录'));res.after.forEach(s=>out.append(quoteBox({title:s.title,reading:s.reading?'guess':null,body:s.reading,quotes:[s]})));
+  out.append(el('h4','将用于聊天的记录'));res.after.forEach(s=>out.append(quoteBox({title:s.title,dates:s.dates,reading:s.reading?'guess':null,body:s.reading,quotes:[s]})));
   out.append(button('确认保存这次变化',async()=>{
    const receipt=await api('library/experience-confirm',{candidateId:res.candidateId,confirm:true});
    chosen.clear();resetOutputs();await catalogPage(true);out.replaceChildren(el('p','已保存为第 '+receipt.generation+' 次发布。'));

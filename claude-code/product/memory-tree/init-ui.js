@@ -16,16 +16,58 @@ function renderPlan(){const box=$('initCandidates');box.replaceChildren();select
  if(plan.status==='published'){box.append(el('p','这次初始化已发布到第 '+plan.receipt.generation+' 版。重复点击不会重复导入。'));$('initFinalPreview').replaceChildren();return;}
  if(plan.status==='unavailable'){box.append(el('p',plan.message));return;}
  box.append(el('p','以下按原文段落拆分，没有模型总结，也未确认内容真实。勾选想保留的片段，可手工编辑；未勾选的文件不会进入原件库。','muted'));
- for(const doc of plan.documents){const section=el('details',undefined,'init-doc');section.append(el('summary',doc.name+' · '+labelKinds[doc.kind]+' · '+doc.chunks.length+' 个片段'));
-  for(const [i,chunk] of doc.chunks.entries()){const saved=plan.preview?.items.find(x=>x.chunkId===chunk.id);const card=el('div',undefined,'record');const choose=el('input');choose.type='checkbox';choose.checked=!!saved;choose.setAttribute('aria-label','选入 '+doc.name+' 片段 '+(i+1));const line=el('label',undefined,'checkline');line.append(choose,el('span','片段 '+(i+1)+' · 第 '+chunk.startLine+'–'+chunk.endLine+' 行'));card.append(line,el('pre',chunk.text,'init-excerpt'));
-   const title=el('input');title.value=saved?.title??doc.name+' · 片段 '+(i+1);title.maxLength=150;title.setAttribute('aria-label','候选标题 '+doc.name+' '+(i+1));
-   const topic=el('input');topic.value=saved?.topic??(doc.kind==='role_card'?'身份/设定参考':doc.kind==='old_memory'?'导入/旧总结':'导入/待整理');topic.setAttribute('aria-label','候选主题 '+doc.name+' '+(i+1));
-   const body=el('textarea');body.value=saved?.text??chunk.text;body.maxLength=8000;body.setAttribute('aria-label','准备记住的内容 '+doc.name+' '+(i+1));
-   const inputs=el('div');inputs.hidden=!choose.checked;inputs.append(el('label','候选标题'),title,el('label','主题'),topic,el('label','准备记住的内容'),body);card.append(inputs);
-   choose.onchange=()=>{inputs.hidden=!choose.checked;selectionChanged();};for(const input of [title,topic,body])input.oninput=selectionChanged;
-   selectionControls.push({chunkId:chunk.id,originalText:chunk.text,choose,title,topic,body});section.append(card);
-  }box.append(section);
- }showPreview();
+ const selected=el('p');selected.setAttribute('aria-live','polite');box.append(selected);
+ const savedById=new Map((plan.preview?.items??[]).map(item=>[item.chunkId,item]));
+ const count=()=>selectionControls.filter(item=>item.chosen).length;
+ const countLabel=()=>{selected.textContent='已选 '+count()+' / 40 个片段';};
+ for(const doc of plan.documents){
+  const section=el('details',undefined,'init-doc');
+  section.append(el('summary',doc.name+' · '+labelKinds[doc.kind]+' · '+doc.chunks.length+' 个片段'));
+  const models=doc.chunks.map((chunk,i)=>{
+   const saved=savedById.get(chunk.id);
+   return {chunk,index:i+1,chosen:!!saved,title:saved?.title??doc.name+' · 片段 '+(i+1),
+    topic:saved?.topic??(doc.kind==='role_card'?'身份/设定参考':doc.kind==='old_memory'?'导入/旧总结':'导入/待整理'),text:saved?.text??chunk.text};
+  });
+  selectionControls.push(...models);
+  const filter=el('input');filter.type='search';filter.setAttribute('aria-label','在 '+doc.name+' 中查找文字');
+  const label=el('label','按原文找片段');label.append(filter);
+  const cards=el('div'),nav=el('div',undefined,'actions'),prev=el('button','上一页'),next=el('button','下一页'),pageLabel=el('span');
+  const select=el('button','选中本页'),clear=el('button','取消选中本页');
+  nav.append(prev,pageLabel,next,select,clear);section.append(label,nav,cards);box.append(section);
+  let page=0;
+  function visible(){const q=filter.value.trim().toLocaleLowerCase();return models.filter(m=>!q||m.chunk.text.toLocaleLowerCase().includes(q));}
+  function draw(){
+   const all=visible(),total=Math.ceil(all.length/10);
+   page=Math.max(0,Math.min(page,total-1));prev.hidden=page===0;next.hidden=page+1>=total;
+   select.hidden=clear.hidden=!all.length;pageLabel.textContent=total?'第 '+(page+1)+' / '+total+' 页':'没有找到这段文字';
+   cards.replaceChildren();
+   for(const m of all.slice(page*10,page*10+10)){
+    const {chunk,index}=m,card=el('div',undefined,'record'),choose=el('input');choose.type='checkbox';choose.checked=m.chosen;
+    choose.setAttribute('aria-label','选入 '+doc.name+' 片段 '+index);
+    const line=el('label',undefined,'checkline');line.append(choose,el('span','片段 '+index+' · 第 '+chunk.startLine+'–'+chunk.endLine+' 行'));
+    card.append(line,el('pre',chunk.text,'init-excerpt'));const inputs=el('div');inputs.hidden=!m.chosen;
+    for(const [key,caption,tag,max] of [['title','候选标题','input',150],['topic','主题','input',160],['text','准备记住的内容','textarea',8000]]){
+     const field=el(tag),label=el('label',caption);field.value=m[key];field.maxLength=max;
+     field.setAttribute('aria-label',caption+' '+doc.name+' '+index);label.append(field);inputs.append(label);
+     field.oninput=()=>{m[key]=field.value;selectionChanged();};
+    }
+    choose.onchange=()=>{
+     if(choose.checked&&count()>=40){choose.checked=false;notice('这批已经选了 40 段，请先取消一段。',true);return;}
+     m.chosen=choose.checked;inputs.hidden=!m.chosen;selectionChanged();countLabel();
+    };
+    card.append(inputs);cards.append(card);
+   }
+  }
+  function mark(value){
+   const items=visible().slice(page*10,page*10+10);
+   if(value&&count()+items.filter(m=>!m.chosen).length>40){notice('选中整页会超过 40 段。可以逐段勾选。',true);return;}
+   for(const m of items)m.chosen=value;
+   selectionChanged();countLabel();draw();
+  }
+  filter.oninput=()=>{page=0;draw();};prev.onclick=()=>{page--;draw();};next.onclick=()=>{page++;draw();};
+  select.onclick=()=>mark(true);clear.onclick=()=>mark(false);draw();
+ }
+ countLabel();showPreview();
 }
 function showPreview(){const box=$('initFinalPreview');box.replaceChildren();if(!plan?.preview)return;const p=plan.preview;box.append(el('h3','确认前预览'),el('p','将发布 1 份初始身份、'+p.items.length+' 条选中记忆；导入 '+p.selectedDocumentCount+' 份完整原件。未选入 '+p.ignoredDocumentCount+' 份资料。'));
  const identity=el('article',undefined,'record');for(const f of fields)identity.append(el('p',names[f]+'：'+p.identity[f],'raw'));box.append(identity);
@@ -37,7 +79,7 @@ $('initFiles').onchange=()=>{const files=[...$('initFiles').files];if(files.leng
 for(const f of fields)$('init-'+f).oninput=changed;
 $('initPrepare').onclick=()=>task(async()=>{if(chosenFiles.some(f=>f.size>65536))throw Error('每份资料最多 64 KB，请先拆分。');const files=[];for(const f of chosenFiles){let base64=f.bytesBase64;if(!base64){const bytes=new Uint8Array(await f.file.arrayBuffer());let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);base64=btoa(binary);}files.push({name:f.name,kind:f.kind,bytesBase64:base64});}
  const now=await api('state',{includeEntries:false});plan=await api('init/prepare',{identity:identity(),files,baseSnapshotId:now.current?.snapshotId??null,expectedPlanId:plan?.id??null});formDirty=false;previewDirty=true;window.initUnsaved=false;renderPlan();notice('资料已在本机暂存。请展开文件、勾选片段，然后生成确认前预览。');});
-$('initPreview').onclick=()=>task(async()=>{const selections=selectionControls.filter(x=>x.choose.checked).map(x=>({chunkId:x.chunkId,title:x.title.value,topic:x.topic.value,text:x.body.value===x.originalText.replace(/\r\n?/g,'\n')?x.originalText:x.body.value}));plan=await api('init/preview',{planId:plan.id,selections});previewDirty=false;window.initUnsaved=false;$('initConfirm').checked=false;showPreview();notice('预览已保存。检查身份、选中内容和出处，确认后才会发布。');});
+$('initPreview').onclick=()=>task(async()=>{const selections=selectionControls.filter(x=>x.chosen).map(x=>({chunkId:x.chunk.id,title:x.title,topic:x.topic,text:x.text===x.chunk.text.replace(/\r\n?/g,'\n')?x.chunk.text:x.text}));plan=await api('init/preview',{planId:plan.id,selections});previewDirty=false;window.initUnsaved=false;$('initConfirm').checked=false;showPreview();notice('预览已保存。检查身份、选中内容和出处，确认后才会发布。');});
 $('initConfirm').onchange=sync;
 $('initPublish').onclick=()=>task(async()=>{await api('init/publish',{planId:plan.id,previewHash:plan.preview.hash,confirmed:$('initConfirm').checked});window.initUnsaved=false;formDirty=false;previewDirty=true;await load();await refresh(false);notice('初始化已发布到本机记忆树。可以按主题找回，并点开核对导入原件。尚未接入 DSH 或真实模型。');});
 window.addEventListener('beforeunload',e=>{if(window.initUnsaved){e.preventDefault();e.returnValue='';}});

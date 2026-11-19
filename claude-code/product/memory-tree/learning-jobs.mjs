@@ -149,6 +149,29 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
     recovered:!!a.recoveredAt,lastCheck:a.lastCheck??null};
   });
  }
+ async function dayUsage(day){
+  const label=t=>new Date(t+8*3600000).toISOString().slice(0,10);
+  day??=label(clock());const start=Date.parse(day+'T00:00:00+08:00'),end=start+86400000;
+  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(start)||label(start)!==day)fail('learning_invalid');
+  const head=await tree.head(),groups=new Map();
+  const rows=db.prepare("SELECT DISTINCT job FROM learning_calls WHERE json_extract(data,'$.startedAt')>=? AND json_extract(data,'$.startedAt')<?").all(start,end);
+  for(const {job} of rows){
+   try{await validate(get(job));}catch(e){if(['source_unavailable','learning_stale','learning_missing'].includes(e.message))continue;throw e;}
+   for(const a of callReceipts(job)){
+    if(a.startedAt<start||a.startedAt>=end)continue;
+    const g=groups.get(a.effort)??{effort:a.effort,calls:0,notDispatched:0,pending:0,recovered:0,input:0,output:0,unknownInput:0,unknownOutput:0};
+    groups.set(a.effort,g);g.calls++;
+    if(a.recovered)g.recovered++;
+    if(a.dispatched===false){g.notDispatched++;continue;}
+    if(a.state==='dispatched')g.pending++;
+    for(const [field,total,missing] of [['inputTokens','input','unknownInput'],['outputTokens','output','unknownOutput']]){
+     const n=a.usage?.[field];if(Number.isSafeInteger(n)&&n>=0)g[total]+=n;else g[missing]++;
+    }
+   }
+  }
+  if(head!==await tree.head())fail('learning_stale');
+  return {day,groups:[...groups.values()].sort((a,b)=>a.effort.localeCompare(b.effort))};
+ }
  async function recoverReceipt(id){
   const j=get(id);await validate(j);
   if(!j.callId||!['failed','interrupted','queued','ready'].includes(j.status))fail('learning_retry');
@@ -182,7 +205,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   }
   return cancelled;
  }
- return {enqueue,batch,tick,refreshSection,history,stopWatching,settings,recoverReceipt,
+ return {enqueue,batch,tick,refreshSection,history,dayUsage,stopWatching,settings,recoverReceipt,
   configure(b){if(typeof b.enabled!=='boolean'||!['high','max'].includes(b.effort)||!Number.isInteger(b.startHour)||b.startHour<0||b.startHour>23||!Number.isInteger(b.endHour)||b.endHour<1||b.endHour>24||b.startHour===b.endHour||b.timeZone!==undefined&&b.timeZone!=='Asia/Shanghai')fail('learning_invalid');const s={enabled:b.enabled,effort:b.effort,startHour:b.startHour,endHour:b.endHour,timeZone:'Asia/Shanghai'};db.prepare('INSERT INTO learning_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(s));return s;},
   state(){return {settings:settings(),running:!!running,route:link.state().route??null,automaticPublish:false,...history()};},
   async inspect(id){const j=get(id);await validate(j);return {...j,callReceipts:callReceipts(id)};},

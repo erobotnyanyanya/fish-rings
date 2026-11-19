@@ -30,6 +30,7 @@ function clearDiary(){diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;
 async function openDiary(options={}){
  const scope=[workspace,channel],page=await api('agency/diary',options);
  if(scope[0]!==workspace||scope[1]!==channel)return;
+ if(options.neighbor&&!page.day){$('status').textContent=options.neighbor==='earlier'?'已经到最早一篇。':'已经到最近一篇。';return;}
  const view=$('diaryPage');diaryDay=page.day;diaryOffset=page.nextOffset;$('diaryMore').hidden=diaryOffset===null;
  if(!options.offset){
   view.replaceChildren();
@@ -40,10 +41,13 @@ async function openDiary(options={}){
  }
  const names={happened:'今天的经历',reflection:'回头看',next:'下次想做'};
  for(const line of page.entries){const entry=el('details');entry.append(el('summary',names[line.section]+' · '+line.text),el('small',time(line.at)+' · '+line.origin));
-  for(const e of line.evidence)entry.append(el('p',e.speaker+'：'+e.text));if(line.video)entry.append(renderVideoEvidence(line.video));view.append(entry);}
+  for(const e of line.evidence)entry.append(el('p',e.speaker+'：'+e.text));if(line.video)entry.append(renderVideoEvidence(line.video));
+  if(line.web){const url=new URL(line.web.url);if(url.protocol==='https:'){const link=el('a','打开网页出处');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';entry.append(link);}}
+  view.append(entry);}
 }
 $('diaryOpen').onclick=()=>act(()=>openDiary($('diaryDate').value?{day:$('diaryDate').value}:{}));
 $('diaryLatest').onclick=()=>act(()=>openDiary());
+for(const [id,neighbor] of [['diaryEarlier','earlier'],['diaryLater','later']])$(id).onclick=()=>act(()=>openDiary({neighbor,anchor:diaryDay||$('diaryDate').value||new Date(Date.now()+8*3600000).toISOString().slice(0,10)}));
 $('diaryRandom').onclick=()=>act(()=>openDiary({random:true,...(diaryDay?{exclude:diaryDay}:{})}));
 $('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset}));
 async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
@@ -106,7 +110,7 @@ function renderActivities(){
  $('moreActivities').hidden=!state.activities.next;
 }
 function showComparison(parent, choice){
- const first=choice.ordered[0];
+ const first=choice.ordered.find(item=>item.id===choice.selectedId)??choice.ordered[0];
  if(!first){parent.append(el('p','这段聊天里还没有可以挑的小行动。'));return;}
  parent.append(el('h3',choice.selectedId?'为什么先选「'+first.title+'」':'这些兴趣先放一放'));
  if(choice.selectedId)parent.append(el('p',first.question),el('p',first.why));
@@ -128,14 +132,14 @@ function appendChoiceEvidence(part,item){
 
 async function showSchedule(){
  const plan=await api('activity/schedule'),panel=$('detail');
- panel.replaceChildren(el('h2','未来七天的兴趣安排'));panel.classList.remove('hidden');
- panel.append(el('p','从 '+plan.start+' 起，按北京时间每天留一个位置。'));
+ panel.replaceChildren(el('h2','兴趣日程'));panel.classList.remove('hidden');
+ panel.append(el('p','从 '+plan.start+' 起，按北京时间每天留一个位置。自动安排未来七天，也可以打开活动卡约更远的日期。'));
  if(!plan.entries.length)panel.append(el('p','这段聊天还没有待安排的小行动。'));
  for(const entry of plan.entries){
   const part=el('section'),when=entry.day??(entry.state==='held'?'先放一放':'等下一个空档');
   part.append(el('h3',when+' · '+entry.title),el('p',entry.question),el('p',entry.why));
   const button=action('看排期依据',()=>showScheduleHistory(entry.id));
-  button.dataset.scheduleFor=entry.id;part.append(button);panel.append(part);
+  button.dataset.scheduleFor=entry.id;part.append(button,action('打开活动卡',()=>activityDetail(entry.id)));panel.append(part);
  }
  panel.append(action('收起',()=>{panel.classList.add('hidden');$('activitySchedule').focus();}));
  panel.tabIndex=-1;panel.focus();
@@ -152,7 +156,7 @@ async function showScheduleHistory(id){
   panel.append(part);
  }
  if(!history.items.length)panel.append(el('p','当前没有可以核对的排期记录。'));
- panel.append(action('回到七天安排',showSchedule),action('打开活动卡',()=>activityDetail(id)));
+ panel.append(action('回到兴趣日程',showSchedule),action('打开活动卡',()=>activityDetail(id)));
  panel.tabIndex=-1;panel.focus();
 }
 $('activitySchedule').onclick=()=>act(showSchedule);
@@ -169,6 +173,13 @@ async function activityDetail(id){
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
   d.append(action('看排期依据',()=>showScheduleHistory(id)));
+  if(j.status==='suggested'&&j.originChannel===channel){
+   const label=el('label','固定日期（北京时间）'),date=el('input');date.type='date';label.append(date);
+   if(Number.isInteger(j.fixedDay))date.value=new Date(j.fixedDay*86400000).toISOString().slice(0,10);
+   const book=async day=>{await api('activity/book',{id,expectedRevision:j.revision,day,operationId:crypto.randomUUID()});await showSchedule();};
+   d.append(label,action('约在这天',async()=>{if(!date.value)throw Error('请先选一天。');await book(date.value);}));
+   if(Number.isInteger(j.fixedDay))d.append(action('交还自动排期',()=>book(null)));
+  }
   if(r.comparison)showComparison(d,r.comparison);
   for(const review of [...(r.followup??[]),...(r.dailyReviews??[])]){
    const part=el('details'),label={continue:'继续',adjust:'换个做法',hold:'先放一放'}[review.action];

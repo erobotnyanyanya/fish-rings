@@ -2,7 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 
 import {decideActivityReview,openActivityReviews} from '../../../dist/plugin/claude-code/product/companion-state/activity-review.js';
 import {diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
-import {openActivitySchedule,calendarDay,dayLabel,scheduledOrder,assignDays} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+import {openActivitySchedule,appointmentDay,calendarDay,dayLabel,scheduledOrder,assignDays} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {compareActivities} from '../../../dist/plugin/claude-code/product/companion-state/activity-choice.js';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -216,6 +216,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
       if (job?.status === 'suggested' && await lastChoice(channel,job.id)) picked = job;
     }
     const calendarView=await calendar(channel);
+    if(picked?.fixedDay>calendarDay(clock()))picked=null;
     const scheduled=calendarView.entries.filter(e=>e.state==='scheduled').slice(0,2);
     const ordered=[];
     for(const e of scheduled)ordered.push(visible.find(j=>j.id===e.id)??get(e.id));
@@ -246,6 +247,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
     const job = scoped(input);
     if (job.revision !== input.expectedRevision) fail('activity_stale');
     if (!['suggested', 'failed', 'interrupted'].includes(job.status)) fail('activity_retry_invalid');
+    if (job.fixedDay>calendarDay(clock()))fail('activity_not_due');
     if (job.attempts >= 3) fail('activity_retry_limit');
     if (!['normal', 'fail_once'].includes(input.rehearsal ?? 'normal')) fail('activity_invalid');
     await guard(job);
@@ -354,18 +356,23 @@ export function createActivities({db, clock, sources, binding, interest, setting
     const stateChannel = binding(channel).stateChannel, version = revision(stateChannel), head = await sources.head();
     const rows = db.prepare(`SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.originChannel')=?
       AND json_extract(data,'$.status')='suggested' ORDER BY rowid`).all(stateChannel,channel);
-    const candidates = [], created=new Map();
+    const candidates = [], created=new Map(), dates=new Map();
     for (const row of rows) {
       const job=JSON.parse(row.data);
       if (!reviewScope(job)) continue;
       const evidence = await choiceEvidence(job, channel);
-      if (evidence) { candidates.push(evidence); created.set(job.id,job.createdAt); }
+      if (evidence) { candidates.push(evidence); created.set(job.id,job.createdAt); if(Number.isSafeInteger(job.fixedDay))dates.set(job.id,job.fixedDay); }
     }
     if (version !== revision(stateChannel) || head !== await sources.head()) fail('activity_stale');
     const original=compareActivities(candidates);
     const ordered=scheduledOrder(original.ordered,created,calendarDay(clock()));
-    return {ordered,selectedId:ordered[0]?.level>0?ordered[0].id:null,
-      tied:original.tied && ordered[0]?.why===original.ordered[0]?.why && ordered[0]?.id===original.selectedId};
+    const today=calendarDay(clock());
+    const eligible=ordered.filter(item=>item.level>0&&!(dates.get(item.id)>today));
+    const selected=eligible.find(item=>dates.get(item.id)===today)??eligible[0];
+    const explained=ordered.map(item=>dates.get(item.id)>=today
+      ? {...item,why:'你约在 '+dayLabel(dates.get(item.id))+'。'+item.why} : item);
+    return {ordered:explained,selectedId:selected?.id??null,dates,
+      tied:original.tied && selected?.why===original.ordered[0]?.why && selected?.id===original.selectedId};
   }
 
   async function choose(channel, comparison) {
@@ -389,7 +396,36 @@ export function createActivities({db, clock, sources, binding, interest, setting
         bump(stateChannel);
       }
     })();
-    return comparison;
+    const {dates,...result}=comparison;
+    return result;
+  }
+
+  async function book(input){
+    const job=scoped(input),channel=input.channel??'local';
+    if(job.originChannel!==channel||!diaryEnabled(channel))fail('activity_missing');
+    await guard(job);
+    const op=operation(input);
+    if(op.result)return op.result;
+    if(job.revision!==input.expectedRevision||job.status!=='suggested')fail('activity_stale');
+    const today=calendarDay(clock()),day=input.day===null?null:appointmentDay(input.day,today);
+    const rankedNow=await ranked(channel);
+    if(day!==null){
+      const item=rankedNow.ordered.find(e=>e.id===job.id);
+      if(!item?.level)fail('activity_stale');
+      if((day===today&&schedules.used(scheduleScope(channel),today))||
+         [...rankedNow.dates].some(([id,value])=>id!==job.id&&value===day))fail('activity_date_taken');
+    }
+    let result;
+    db.transaction(()=>{
+      if((job.fixedDay??null)!==day){
+        if(day===null)delete job.fixedDay;else job.fixedDay=day;
+        job.revision++;
+        put(job);log(job,'appointment',{day});bump(job.channel);
+      }
+      result=receipt(job);remember(op,result);
+    })();
+    await calendar(channel);
+    return result;
   }
 
   function statusOf(id) {
@@ -401,11 +437,11 @@ export function createActivities({db, clock, sources, binding, interest, setting
     const scope=scheduleScope(channel);
     comparison??=await ranked(channel);
     const used=schedules.used(scope,today);
-    const entries=assignDays(comparison.ordered.map(({level,why,...e})=>({id:e.id,level,why,hash:digest(e)})),today,used);
+    const entries=assignDays(comparison.ordered.map(({level,why,...e})=>({id:e.id,level,why,hash:digest(e)})),today,used,comparison.dates);
     if(!diaryEnabled(channel)||scope!==scheduleScope(channel)||today!==calendarDay(clock()))fail('activity_stale');
     schedules.save(scope,clock(),entries,used,statusOf);
     return {start,entries:entries.map((e,i)=>({id:e.id,title:comparison.ordered[i].title,question:comparison.ordered[i].question,
-      day:e.day===null?null:dayLabel(e.day),state:e.state,why:e.why}))};
+      day:e.day===null?null:dayLabel(e.day),state:e.state,why:e.why})).sort((a,b)=>Number(a.day===null)-Number(b.day===null)||(a.day??'').localeCompare(b.day??''))};
   }
 
   async function scheduleHistory(channel,id) {
@@ -578,7 +614,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
     }
     if(rows.length<100)automaticCursor=0;
   }
-  return {propose, choose, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
+  return {propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
     async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
   };

@@ -53,6 +53,29 @@ export function compareSources(left:Entry,right:Entry) {
     explanation:shared.length?'两篇整理稿引用了相同的原件。重复引用只算一份来源。':'两篇整理稿没有共用原件。不同原件仍可能转述同一人的说法。'};
 }
 
+type SpokenLine = {role:'user'|'assistant';text:string};
+type ObservedQuoteSource = {dialogue:SpokenLine[];capturedAt:number;assistantKind:string;synthetic:boolean};
+export function quoteOrigin(quote:string, claimedRole:string, claimedDay:string, observed:ObservedQuoteSource|null, document:string|null) {
+  if(typeof quote!=='string'||!quote.trim()||quote.length>600||
+     !['','user','assistant'].includes(claimedRole)||typeof claimedDay!=='string')throw Error('maintenance_invalid');
+  if(claimedDay){
+    const date=Date.parse(claimedDay+'T00:00:00Z');
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(claimedDay)||!Number.isFinite(date)||new Date(date).toISOString().slice(0,10)!==claimedDay)throw Error('maintenance_invalid');
+  }
+  const lines=observed?observed.dialogue.filter(line=>line.role==='user'||observed.assistantKind!=='recorder_ack')
+     :document===null?[]:[{role:'document',text:document}];
+  const matches=lines.flatMap(line=>{
+    const offset=line.text.indexOf(quote);
+    return offset<0?[]:[{role:line.role,offset,excerpt:line.text.slice(Math.max(0,offset-35),offset+quote.length+35)}];
+  });
+  const roles=new Set(matches.map(m=>m.role));
+  const day=observed&&matches.length&&Number.isSafeInteger(observed.capturedAt)
+    ?new Date(observed.capturedAt+8*3600000).toISOString().slice(0,10):null;
+  const speaker=!observed||!matches.length?'unknown':roles.size>1?'both':!claimedRole?'located':roles.has(claimedRole)?'match':'mismatch';
+  return {source:observed?'turn':document===null?'unverified':'document',matches,speaker,recordedDay:day,
+    date:!day?'unknown':!claimedDay?'located':day===claimedDay?'match':'mismatch',rehearsal:observed?.synthetic===true};
+}
+
 type RecallHit = {path:string; recall:{method:string}};
 export function exposureComparison(hits:RecallHit[], sources:Map<string,string[]>, times:Map<string,number>, now:number) {
   // Only the product's completed turn receipts supply times. Editing, publishing,

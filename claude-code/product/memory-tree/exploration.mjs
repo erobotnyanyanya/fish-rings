@@ -97,6 +97,29 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
  const planner=createReadingPlanner(db,{inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
  return {enqueue,catalog,selectVideo,queueVisit,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,busy:()=>!!running,
+  async diaryReading(channel,id,index){
+   const job=get(id);
+   if(job.channel!==channel||job.visit||job.status!=='ready')return [];
+   try{await guard(job);}catch{return [];}
+   const feedback=index==='feedback',pages=feedback?job.pages:[job.pages[Number(index)]];
+   const visible=[];
+   for(const p of pages){
+    if(!p?.sourceId||p.synthetic||p.medium==='video-catalog')continue;
+    try{
+     const c=webCitation(p.sourceId,await tree.original(p.sourceId),p.url);
+     if(c)visible.push(c);
+    }catch(e){if(e.message!=='source_unavailable')throw e;}
+   }
+   if(!visible.length)return [];
+   if(feedback){
+    if(!job.feedback||visible.length!==job.pages.length)return [];
+    return [{section:'reflection',origin:'你的阅读反馈',text:job.feedback.note||(job.feedback.useful?'这次阅读有帮助。':'这次阅读没帮上忙。'),
+      evidence:[{speaker:'对应的阅读',text:visible.map(c=>c.title).join('、')}],web:visible[0]}];
+   }
+   const c=visible[0];
+   return [{section:'happened',origin:'网页阅读',text:'围绕“'+job.title+'”读了《'+c.title+'》。',
+     evidence:[{speaker:'当时的网页摘录',text:c.quote},{speaker:'取回时间',text:c.retrievedAt}],web:c}];
+  },
   async diaryVisit(channel,id){
    const job=get(id),visit=job.visit;
    if(job.channel!==channel||job.status!=='ready'||!visit?.frames?.length)return [];

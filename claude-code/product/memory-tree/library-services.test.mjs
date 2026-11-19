@@ -189,6 +189,7 @@ test('a lost learning reply can be recovered without resending and missing recei
  const other=await jobs.enqueue({...input,operationId:'unresolved'});await jobs.tick();available=false;
  const unknown=await jobs.inspect(other.id);await jobs.recoverReceipt(other.id);
  await jobs.retry(other.id,{replaceUnknownCall:unknown.callId});await jobs.tick();assert.equal(calls,3);
+ const report=await jobs.dayUsage();assert.equal(report.groups[0].calls,3);assert.equal(report.groups[0].input,0);assert.equal(report.groups[0].unknownInput,3);assert.equal(report.groups[0].output,3);assert.equal(report.groups[0].unknownOutput,2);assert.equal(report.groups[0].recovered,1);
  const ledger=(await jobs.inspect(other.id)).callReceipts;assert.equal(ledger.length,2);assert.equal(ledger[0].usage,null);
  await f.tree.restrict(f.a.eventId);await assert.rejects(jobs.recoverReceipt(other.id),/source_unavailable|learning_stale/);
  await jobs.close();

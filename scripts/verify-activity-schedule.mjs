@@ -56,6 +56,21 @@ export async function verifyActivitySchedule({invoke,send,restart,keepVisible=fa
   const wire=receipt.parts.find(p=>p.category==='memory').text;
   for(const entry of adjusted.entries)assert.ok(wire.includes(entry.day)&&wire.includes(entry.question),'missing dated activity in ordinary chat');
   if(!keepVisible){
+    const far=new Date(Date.parse(first.start+'T00:00:00Z')+19*86400000).toISOString().slice(0,10);
+    const rev=(await inspect(bird)).job.revision;
+    const booking={id:bird,expectedRevision:rev,day:far,operationId:randomUUID()};
+    const booked=await call('activity/book',booking);
+    assert.deepEqual(await call('activity/book',booking),booked);
+    const other=adjusted.entries.find(e=>e.id!==bird).id;
+    await assert.rejects(call('activity/book',{id:other,expectedRevision:(await inspect(other)).job.revision,day:far,operationId:randomUUID()}));
+    await assert.rejects(call('activity/start',{id:bird,expectedRevision:booked.revision,operationId:randomUUID()}));
+    await restart();
+    assert.equal((await schedule()).entries.find(e=>e.id===bird).day,far);
+    assert.notEqual((await call('activity/choose')).selectedId,bird);
+    assert.ok((await history(bird)).items.some(m=>m.to===far&&m.reason.includes(far)));
+    await call('activity/book',{id:bird,expectedRevision:booked.revision,day:null,operationId:randomUUID()});
+    assert.deepEqual(await ids(),cards);
+    assert.ok((await schedule()).entries.find(e=>e.id===bird).day<far);
     await invoke('/api/ordinary/enable',{sessionId:channel,enabled:false});
     assert.deepEqual((await schedule()).entries,[]);assert.deepEqual((await history(bird)).items,[]);
   }

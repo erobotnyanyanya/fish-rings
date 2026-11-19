@@ -36,5 +36,15 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
   const rows=search.all(JSON.stringify(peers)),matches=rows.slice(0,256).filter(r=>looksLikePlan(r.line));
   return {items:matches.slice(0,32).map(({id,channel})=>({id,channel})),overflow:rows.length>256||matches.length>32};
  }
- return {active:(channel:string)=>!!allowed.get(channel),attests,find};
+ const findLines=db.prepare<[string,number],Candidate & {cursor:number}>(`SELECT t.rowid AS cursor,t.id,t.session_id AS channel,
+   json_extract(t.data,'$.request.input.dialogue[0].text') AS line FROM ordinary_completed_turns t
+   JOIN bindings b ON b.id=t.session_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.rowid<?
+   AND ${active} AND json_extract(t.data,'$.workspace')='own' AND json_extract(t.data,'$.status')='accepted'
+   AND json_extract(t.data,'$.request.input.assistantKind')='recorder_ack' ORDER BY t.rowid DESC LIMIT 41`);
+ function phrasePage(peers:string[],query:string,before:number){
+  const rows=findLines.all(JSON.stringify(peers),before),window=rows.slice(0,40);
+  return {items:window.filter(row=>typeof row.line==='string'&&row.line.includes(query)).map(({id,channel})=>({id,channel})),
+    next:rows.length>40?window[39].cursor:null};
+ }
+ return {phrasePage,active:(channel:string)=>!!allowed.get(channel),attests,find};
 }

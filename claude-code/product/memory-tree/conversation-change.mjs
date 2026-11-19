@@ -136,5 +136,23 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   db.prepare('INSERT INTO ordinary_change_reviews VALUES(?,?,?,NULL) ON CONFLICT(receipt) DO UPDATE SET candidate=excluded.candidate,choice=excluded.choice WHERE published IS NULL').run(receipt,draft.candidateId,String(choice));
   return {candidateId:draft.candidateId,kind:hint.kind,before:old.quote,after:now};
  }
- return {propose,review};
+ async function searchOwnerWords({channel,query,before=Number.MAX_SAFE_INTEGER}){
+  if(typeof query!=='string'||!query.trim()||query.length>160||!Number.isSafeInteger(before)||before<1)throw Error('ordinary_invalid');
+  const who=await binding(channel);
+  if(!ownerPlans?.active(channel)||!matchingOwner(who,who))throw Error('source_unavailable');
+  const head=await tree.head(),page=ownerPlans.phrasePage([channel,...ownerPeers(db,channel,who)],query.trim(),before),items=[];
+  for(const hit of page.items){
+   const jobId=digest({channel:hit.channel,turnKey:hit.id});
+   const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(jobId);
+   if(!row||!await sameOwner(channel,hit.channel)||!ownerPlans.attests(hit.channel,hit.id,jobId))continue;
+   const job=JSON.parse(row.data),checked=await observedOriginal(tree,binding,hit.channel,jobId,job);
+   if(!checked||checked.turn.synthetic||checked.turn.participant)continue;
+   const line=checked.turn.dialogue[0].text,offset=line.indexOf(query.trim());
+   if(offset<0)continue;
+   items.push({id:jobId,quote:line,observedAt:job.createdAt,otherChat:hit.channel!==channel});
+  }
+  if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
+  return {items,next:page.next};
+ }
+ return {propose,review,searchOwnerWords};
 }

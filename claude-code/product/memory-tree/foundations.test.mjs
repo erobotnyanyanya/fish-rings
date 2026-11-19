@@ -1,4 +1,16 @@
 import assert from 'node:assert/strict';
+import {chooseMeaning} from '../../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
+import {quoteOrigin} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
+test('点名纠正一个黑话只影响本轮；同一句双方都说过时保留两个出处',()=>{
+ const hints=['小灯','夜航'].map(term=>({term,meanings:['集合','返航'],ambiguous:true}));
+ assert.deepEqual(chooseMeaning('小灯在这里指的是返航。',hints,'r'),{term:'小灯',meaning:'返航',revision:'r'});
+ assert.equal(chooseMeaning('不是小灯在这里指返航。',hints,'r'),null);
+ assert.equal(chooseMeaning('我指的是返航。',hints,'r'),null);
+ const turn={dialogue:[{role:'user',text:'记得集合'},{role:'assistant',text:'集合好'}],capturedAt:Date.UTC(2026,0,1,16),assistantKind:'synthetic_reply',synthetic:true};
+ const report=quoteOrigin('集合','user','2026-01-02',turn,null);
+ assert.deepEqual([report.speaker,report.date,report.matches.length],['both','match',2]);
+ assert.equal(quoteOrigin('集合好','assistant','',{...turn,assistantKind:'recorder_ack'},null).matches.length,0);
+});
 import test from 'node:test';
 import {createOfflineExample} from './offline-example.mjs';
 import {createMaintenance} from './maintenance.mjs';

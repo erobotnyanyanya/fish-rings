@@ -25,6 +25,7 @@ import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
+import {quoteOrigin} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
 import {observedOriginal} from './observed-original.mjs';
 import {matchingOwner} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {projectReadings,quotePage,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
@@ -66,7 +67,7 @@ Object.assign(messages,{erasure_host_required:'请在 DSH 的鱼的年轮面板�
 Object.assign(messages,{leaf_identity:'两个版本对应不同的猜测，请分别回看。',leaf_unchanged:'与当前保存的版本相同。',experience_reading:'请把新的理解和引用的原话分开填写。',experience_reading_exists:'这件事已有一条猜测。请选中已有的猜测继续修订。',experience_unchanged:'这次理解和引文没有变化。',experience_shape:'请核对变更种类、原有记忆和结果条数。',experience_evidence:'请在对应原话里逐字选择依据，并区分每个分支。',experience_missing:'这条经历已不可用。请刷新后重新选择。',experience_window:'几条记忆的适用时段不同，请先分别核对。',experience_confirm:'请先核对原话，再确认这次变更。'});
 Object.assign(messages,{backup_destination:'请选择插件资料库以外、已经存在的文件夹，并确认原来的备份盘已接好。',backup_confirmation:'请先核对这次操作再确认。',backup_hour:'请选择 0 至 23 时。',backup_plan_off:'请先启用当前库的每日备份。',daily_damaged:'今天的副本未通过校验，请保留现场并检查备份盘。',daily_full:'备份盘空间不足。腾出空间后可以立即重试。',daily_unavailable:'未能写完备份，请检查原备份盘的连接和写入权限。'});
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
-Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
+Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_not_due:'这张卡已约在以后。想提前做，可以先改日期。',activity_date_taken:'那天已经有固定安排，请另选一天。',activity_date_invalid:'请选择今天或以后的有效日期（北京时间）。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 // Keep a slow worker or a repeated timer tick from starting a second background task.
 // Resume at the next worker after a chat; a busy queue cannot starve its neighbours.
 export function backgroundCycle(workers,idle,onError){
@@ -207,7 +208,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange'})[route];
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords'})[route];
    if(!method)throw Error('invalid_input');
    if(method==='inspect'){
     const r=ordinary.inspect(b);try{await validateReadings(r);if(r.changeHint&&r.changeHint.head!==await (await selectedTree({workspace:r.workspace})).head())throw Error('request_stale');if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
@@ -240,6 +241,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/intake-submit':return intake.submit(b);
    case '/api/library/intake-watch':return intake.configure(b);
    case '/api/library/batch':return learning.batch(b);
+   case '/api/library/day-usage':return learning.dayUsage(b.day);
    case '/api/library/jobs':return learning.history(b.before??null);
    case '/api/library/section-preview':return learning.refreshSection(b.id);
    case '/api/library/settings':return learning.configure(b);
@@ -301,6 +303,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/explore-accept':return exploration.acceptSuggestion(b);
    case '/api/library/explore-feedback':return exploration.feedback(b);
    case '/api/library/explore-cancel':return exploration.cancel(b.id);
+   case '/api/activity/book':return (await agencyFor(b)).activityBook(b);
    case '/api/activity/schedule':return (await agencyFor(b)).activitySchedule(b);
    case '/api/activity/schedule-history':return (await agencyFor(b)).activityScheduleHistory(b);
    case '/api/activity/choose':return (await agencyFor(b)).activityChoose(b);
@@ -335,8 +338,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      }
      return diaryEvidence(entries);
     }
-    const result=await readDiary(storage,{channel,day:b.day,random:b.random,exclude:b.exclude,offset:b.offset},async ref=>{
+    const result=await readDiary(storage,{channel,day:b.day,random:b.random,exclude:b.exclude,offset:b.offset,neighbor:b.neighbor,anchor:b.anchor},async ref=>{
      if(!allowed())return [];
+     if(ref.kind==='reading'||ref.kind==='reading-feedback')return exploration.diaryReading(channel,ref.id,ref.action);
      if(ref.kind==='video')return exploration.diaryVisit(channel,ref.id);
      if(ref.kind==='turn')return turnDiary(await flow.diaryTurn(ref.id));
      if(ref.kind==='activity'){
@@ -383,6 +387,23 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/manage/model-result':return (await maintenanceFor(b)).stageProposal(b);
    case '/api/manage/preview':return (await maintenanceFor(b)).preview(b);
    case '/api/manage/publish':return (await maintenanceFor(b)).publish(b);
+   case '/api/manage/quote-origin':{
+    const t=await selectedTree(b),head=await t.head(),s=await t.original(b.sourceId);
+    if(s.corrected)throw Error('source_corrected_needs_revision');
+    const a=await agencyFor(b),storage=b.workspace==='example'?example.db:db;
+    const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1").get(s.eventId);
+    let observed=null;
+    if(row){
+     const job=JSON.parse(row.data);
+     if(!diaryEnabled(job.channel,b.workspace??'own'))throw Error('source_unavailable');
+     const checked=await observedOriginal(t,c=>a.binding(c),job.channel,row.id,job);
+     if(!checked||checked.turn.capturedAt!==job.createdAt||checked.turn.synthetic!==job.input.synthetic)throw Error('source_unavailable');
+     observed=checked.turn;
+    }
+    const result=quoteOrigin(b.quote,b.claimedRole??'',b.claimedDay??'',observed,savedDocument(s.text)?.text??null);
+    if(head!==await t.head())throw Error('maintenance_stale');
+    return result;
+   }
    case '/api/manage/doctor':return (await maintenanceFor(b)).doctor(b);
    case '/api/manage/source':return (await maintenanceFor(b)).sourcePage(b);
    case '/api/manage/compare':return (await maintenanceFor(b)).compare(b);

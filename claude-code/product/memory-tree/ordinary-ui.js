@@ -56,7 +56,27 @@ async function inspect(id){closePlan();const r=await api('inspect',{id});$('rece
  for(const p of r.parts??[]){const section=node('details',undefined,'input-part');section.append(node('summary',({'identity':'DSH 人设与系统指令',memory:'鱼的年轮 · 实际记忆区','other-context':'DSH 或其他插件的上下文',conversation:p.role==='assistant'?'之前的助手回应或记录器回执':'当前对话与历史'})[p.category]??p.category),node('pre',p.text||'（空）'));$('parts').append(section);}
  $('rawBox').classList.toggle('hidden',!!r.contentUnavailable);$('raw').textContent=r.contentUnavailable?'':JSON.stringify(r,null,2);if(r.contentUnavailable)$('note').textContent=r.note;
 }
-async function refresh(){const s=await api('state');$('start').disabled=!s.available;$('availability').textContent=s.available?'接入已就绪：只使用本地记录器，不会调用已配置的真实模型。':'请在 DSH 中安装并打开鱼的年轮插件。独立网页预览不具备普通对话接入。';$('sessions').replaceChildren();
+let wordCursor=null,wordEpoch=0;
+function resetWords(){wordEpoch++;wordCursor=null;$('foundWords').replaceChildren();$('earlierWords').hidden=true;}
+for(const id of ['wordChat','wordPhrase'])$(id).addEventListener('input',resetWords);
+async function findWords(more){
+ if(!more)resetWords();
+ const epoch=wordEpoch,sessionId=$('wordChat').value,query=$('wordPhrase').value.trim();
+ if(!sessionId||!query)throw Error('请先选一段已启用的自己的聊天，填入记得的字句。');
+ const result=await api('owner-words',{sessionId,query,...(more?{before:wordCursor}:{})});
+ if(epoch!==wordEpoch)return;
+ for(const hit of result.items){
+  const part=node('details');part.append(node('summary',originLabel(hit,'我当时说的话')),node('blockquote',hit.quote,'source'));$('foundWords').append(part);
+ }
+ wordCursor=result.next;$('earlierWords').hidden=wordCursor===null;
+ status(result.items.length?'本批找到 '+result.items.length+' 段，点开看当时的原话。':wordCursor?'这批没有找到，可以继续翻更早的聊天。':'这一批没有找到，已查到最早的可用记录。');
+}
+$('findMyWords').onclick=()=>action($('findMyWords'),()=>findWords(false));
+$('earlierWords').onclick=()=>action($('earlierWords'),()=>findWords(true));
+async function refresh(){resetWords();const s=await api('state');$('start').disabled=!s.available;$('availability').textContent=s.available?'接入已就绪：只使用本地记录器，不会调用已配置的真实模型。':'请在 DSH 中安装并打开鱼的年轮插件。独立网页预览不具备普通对话接入。';$('sessions').replaceChildren();
+ const old=$('wordChat').value;
+ $('wordChat').replaceChildren(...s.sessions.filter(b=>b.workspace==='own'&&b.enabled).map(b=>new Option(b.id,b.id)));
+ if([...$('wordChat').options].some(o=>o.value===old))$('wordChat').value=old;
  if(!s.sessions.length)$('sessions').append(node('p','还没有测试会话。先用隔离示例库试一次。','muted'));
  for(const [i,b]of s.sessions.entries()){const row=node('div',undefined,'input-part');row.append(node('h3',(b.workspace==='example'?'示例记忆':'我的记忆')+' · 会话 '+(s.sessions.length-i)),node('small',b.id));const actions=node('div',undefined,'inline-actions'),open=node('button','去 DSH 聊天'),toggle=node('button',b.enabled?'暂停记忆与评估':'恢复记忆与评估');open.onclick=()=>openSession(b.id);toggle.onclick=()=>action(toggle,async()=>{await api('enable',{sessionId:b.id,enabled:!b.enabled});await refresh();status(b.enabled?'已暂停。旧证据保留，后续输入不加记忆，也不新建评估。':'已恢复，下次发送时读取当前可用记忆。');});const companion=node('a','心情与主动安排');companion.href='/agency#workspace='+b.workspace+'&channel='+encodeURIComponent(b.id);const probe=node('button',b.memoryProbe?'关闭原话展开演练':'演练按需读取原话');probe.onclick=()=>action(probe,async()=>{await api('memory-probe',{sessionId:b.id,enabled:!b.memoryProbe});await refresh();status('已设置。下一轮相关话题会由记录器演练一次真实工具读取，仍不调用模型。');});actions.append(open,toggle,companion,probe);row.append(actions);const label=node('label','下一轮怎样演练评估'),select=node('select');select.id='rehearsal-'+i;label.htmlFor=select.id;for(const [value,title]of Object.entries({none:'普通记录器 · 评估后不改变状态',spark:'合成演练 · 兴趣萌芽',support:'合成演练 · 倾听或给建议',birdsong:'合成演练 · 新兴趣辨认鸟鸣',diary_plan:'合成演练 · 从日记选下次活动',progress:'合成演练 · 继续探索',cooling:'合成演练 · 暂时放一放',uncertain:'合成演练 · 感受不确定',topic_later:'合成演练 · 松塔试拍晚两小时聊'})){const opt=node('option',title);opt.value=value;select.append(opt);}select.value=b.rehearsal??'none';const choose=node('button','应用到后续轮次');choose.onclick=()=>action(choose,async()=>{await api('rehearsal',{sessionId:b.id,rehearsal:select.value});await refresh();status('演练方式已保存。请回到同一段 DSH 聊天发一句话，再查看心情页的评估记录。');});row.append(label,select,choose,node('p','演练回应与评估结论均为预先写好的合成内容；不会根据你输入的关键词偷偷判断心情。','muted'));const capture=(s.captures??[]).find(t=>t.sessionId===b.id);if(capture?.error)row.append(node('p',capture.status==='skipped'?'本轮评估已跳过：记忆与评估处于暂停状态。':'最近一轮尚未登记为评估。原对话已保存；内容过长时请缩短下一轮输入，其他情况可重新打开插件后刷新。','notice'));if(!b.live)row.append(node('p','会话当前未打开；在 DSH 打开后继续。','muted'));$('sessions').append(row);}
  $('history').replaceChildren();if(!s.recent.length)$('history').append(node('p','发出第一句话后，回来点“刷新记录”。','muted'));

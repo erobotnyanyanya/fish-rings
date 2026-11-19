@@ -227,6 +227,18 @@ $('moveLeaf').onclick=()=>act(async()=>{
 });
 $('classify').onclick=()=>act(async()=>{await api('library/enqueue',{kind:'semantic',paths:[...selectedPaths],effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
 $('organize').onclick=()=>act(async()=>{await api('library/batch',{sourceIds:[...selectedSources],effort:$('effort').value,operationId:crypto.randomUUID()});await refresh();});
+$('usageDay').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+$('usageDay').oninput=()=>$('dayUsage').replaceChildren();
+$('loadUsage').onclick=()=>act(async()=>{
+ const out=$('dayUsage');out.replaceChildren();
+ const report=await api('library/day-usage',{day:$('usageDay').value});
+ if(!report.groups.length)out.append(el('p','这一天没有可核对的后台整理回执。'));
+ for(const g of report.groups){
+  out.append(el('h3',g.effort+' · '+g.calls+' 次尝试'),
+   el('p','有数字的部分共输入 '+g.input+'、输出 '+g.output+' tokens。另有 '+g.unknownInput+' 次输入、'+g.unknownOutput+' 次输出缺少数字。'),
+   el('p',g.notDispatched+' 次明确未送出，'+g.pending+' 次仍等结果，'+g.recovered+' 次后来找回回答。'));
+ }
+});
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});

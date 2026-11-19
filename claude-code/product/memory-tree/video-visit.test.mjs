@@ -12,12 +12,29 @@ function setup(t,overrides={}){
  const db=new Database(':memory:');db.exec('CREATE TABLE companion_evaluations(id,data); CREATE TABLE agency_intents(id,data); CREATE TABLE companion_activities(id,data); CREATE TABLE companion_activity_log(job_id,data,seq); CREATE TABLE companion_activity_reviews(seq,job,at)');
  const item={key:'photo',title:'海边摄影',choice:{status:'adopted'},sourceIds:['source']},control={hidden:false,paused:false};
  const agency={binding:async()=>({channel:'owner'}),interestInspect:async()=>({item}),interestPage:async()=>({items:[item],next:null}),context:async()=>({paused:control.paused})};
- const ex=createExploration({original:async()=>({corrected:control.hidden})},db,{agency,...overrides});
+ const kept=new Map();
+ const ex=createExploration({original:async id=>({text:kept.get(id),corrected:control.hidden}),
+   appendOriginal:async text=>{const eventId='kept-'+kept.size;kept.set(eventId,text);return {eventId};}},db,{agency,...overrides});
  t.after(async()=>{await ex.close();db.close();});
  const queue=(operationId,mode='recorder',platform='both')=>ex.queueVisit({channel:'owner',operationId,mode,platform});
  const diary=(channel='owner')=>readDiary(db,{channel},r=>ex.diaryVisit(channel,r.id),true);
- return {ex,control,queue,diary};
+ return {ex,control,queue,diary,db};
 }
+test('留存的网页按阅读日入日记，隔日反馈另记；前后翻阅跳过空日和停用来源',async t=>{
+ const retrievedAt='2020-04-01T17:00:00Z',url='https://example.org/spring';
+ const {ex,db,control}=setup(t,{reader:async()=>({url,title:'春日记录',text:'窗边有三枝新芽。',retrievedAt})});
+ const j=await ex.enqueue({channel:'owner',key:'photo',urls:[url],operationId:'read'});await ex.tick();
+ const diary=(extra={},channel='owner')=>readDiary(db,{channel,...extra},r=>ex.diaryReading(channel,r.id,r.action),true);
+ assert.equal((await diary()).total,0);
+ await ex.keep({id:j.id,index:0,confirm:true});
+ const day=(await diary()).day;assert.equal(day,'2020-04-02');
+ await ex.feedback({id:j.id,useful:false,note:'以后少看介绍，多看实拍。'});
+ const original=await diary({day});assert.equal(original.total,1);assert.equal(original.entries[0].web.quote,'窗边有三枝新芽。');
+ const later=await diary({anchor:day,neighbor:'later'});assert.equal(later.entries[0].origin,'你的阅读反馈');
+ assert.equal((await diary({anchor:later.day,neighbor:'earlier'})).day,day);
+ assert.equal((await diary({},'other')).total,0);
+ control.hidden=true;assert.equal((await diary()).total,0);
+});
 test('automatic interests search both directories, prefer unseen video, produce one sourced diary receipt per completed visit',async t=>{
  const {ex,control,queue,diary}=setup(t,{videoSearch:()=>{throw Error('unexpected network');}});
  assert.equal(ex.busy(),false);assert.equal(typeof ex.suggest,'function');assert.equal(typeof ex.acceptSuggestion,'function');

@@ -20,7 +20,9 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  const detail=(v,p)=>experienceDetail(tree,{snapshotId:v.snapshotId,path:p});
  const b=await source('还是那件事，改到周日。票已经换好了。');
  const bQuote='改到周日。';
- const p=await preview('reschedule',[path],[{...out(b),quote:bQuote,start:b.text.indexOf(bQuote)}]);assert.equal((await tree.current()).snapshotId,v1.snapshotId);
+ const dates={kind:'planned',subjectDay:'2026-11-22',learnedDay:'2026-11-20'};
+ await assert.rejects(preview('reschedule',[path],[{...out(b),dates:{...dates,subjectDay:'2026-02-31'}}]),/experience_shape/);
+ const p=await preview('reschedule',[path],[{...out(b),dates,quote:bQuote,start:b.text.indexOf(bQuote)}]);assert.equal((await tree.current()).snapshotId,v1.snapshotId);
  await assert.rejects(preview('reschedule',[path],[{...out(b),quote:'改到周三。'}]),/experience_evidence/);
  await assert.rejects(preview('merge',[path,path],[out(b)]),/experience_shape/);
  await assert.rejects(confirmExperience(tree,{candidateId:p.candidateId}),/experience_confirm/);
@@ -37,7 +39,8 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  const latest=await detail(v5,merge.after[0].path);assert.equal(latest.kind,'merge');
  assert.deepEqual(latest.before.map(s=>s.quotes[0].quote),[d.text,e.text]);assert.equal(latest.after[0].quotes[0].quote,f.text);
  for(const branch of latest.before){const step=await experienceDetail(tree,branch);assert.equal(step.kind,'split');assert.equal(step.before[0].quotes[0].quote,c.text);assert.deepEqual(step.after.map(o=>o.path),branches);}
- assert.equal((await detail(v3,path)).before[0].quotes[0].quote,bQuote);
+ const prior=(await detail(v3,path)).before[0];assert.equal(prior.quotes[0].quote,bQuote);assert.deepEqual(prior.dates,{basis:'owner-note',...dates});
+ assert.equal((await detail(v3,path)).current.dates,undefined);
  assert.equal((await detail(v2,path)).before[0].quotes[0].quote,a.text);
  assert.equal((await detail(v1,path)).kind,'origin');assert.equal((await detail(v5,other)).kind,'origin');
  await assert.rejects(detail(v4,path),/experience_missing/);

@@ -19,6 +19,18 @@ function readOriginals(tree,ids,handle){
   eventId:r.eventId,text:Buffer.from(r.payload.bytesBase64,'base64').toString('utf8'),corrected:!!r.effective?.corrected
  })));
 }
+function ownerDates(value){
+ if(value===undefined)return null;
+ if(!value||typeof value!=='object'||!['happened','planned'].includes(value.kind))fail('experience_shape');
+ for(const date of [value.subjectDay,value.learnedDay]){
+  if(date===undefined)continue;
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date))fail('experience_shape');
+  const at=Date.parse(date+'T00:00:00Z');
+  if(!Number.isFinite(at)||new Date(at).toISOString().slice(0,10)!==date)fail('experience_shape');
+ }
+ if(!value.subjectDay&&!value.learnedDay)return null;
+ return {basis:'owner-note',kind:value.kind,...(value.subjectDay?{subjectDay:value.subjectDay}:{}),...(value.learnedDay?{learnedDay:value.learnedDay}:{})};
+}
 function proof(original,out){
  if(typeof out.quote!=='string'||!out.quote.trim()||out.quote.length>1500||!Number.isSafeInteger(out.start)||out.start<0)fail('experience_evidence');
  const unit=organizationPages(original).flatMap(p=>p.units).find(u=>u.ref===out.ref);
@@ -33,7 +45,7 @@ function ownEvidence(tree,record,node,originals){
  const manifest=tree.manifest(row,{allFiles:false}),step=manifest.experienceChange;
  const out=step?.outputs.find(x=>x.path===node.path),source=out&&originals.find(s=>s.eventId===out.sourceId);
  if(!out||(step.base??'first-publication')!==node.experienceBase||!source)fail('published_manifest_corrupt');
- return {row,manifest,step,proof:proof(source,out)};
+ return {row,manifest,step,dates:out.dates??null,proof:proof(source,out)};
 }
 async function readSide(tree,record,path,handle){
  const node=record.manifest.nodes.find(n=>n.path===path);
@@ -44,7 +56,7 @@ async function readSide(tree,record,path,handle){
  tree.verifiedFiles(record.row,[node]);
  const previous=ownEvidence(tree,record,node,originals);
  const quotes=previous?[previous.proof]:originals.flatMap(s=>organizationPages(s).flatMap(p=>p.units.map(u=>({sourceId:s.eventId,ref:u.ref,speaker:u.speaker,quote:u.text}))));
- return {node,previous,originals,display:{snapshotId:record.row.snapshot_id,path,title:node.title,body:node.text,reading:interpretation({text:node.text,origin:node.provenance})?'guess':null,quotes,hasStep:!!previous}};
+ return {node,previous,originals,display:{snapshotId:record.row.snapshot_id,path,title:node.title,body:node.text,reading:interpretation({text:node.text,origin:node.provenance})?'guess':null,quotes,...(previous?.dates?{dates:previous.dates}:{}),hasStep:!!previous}};
 }
 
 export async function experienceSources(tree,{cursor=null}){
@@ -80,7 +92,8 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
    if(!o||typeof o.title!=='string'||!o.title.trim()||o.title.length>120||typeof o.sourceId!=='string'||o.sourceId.length>160)fail('experience_shape');
    const [original]=await readOriginals(tree,[o.sourceId],handle);
    if(original.corrected)fail('source_corrected_needs_revision');
-   const selected=proof(original,o);
+   const selected=proof(original,o),dates=ownerDates(o.dates);
+   if(dates)selected.dates=dates;
    if(kind==='reinterpret'){
     if(typeof o.reading!=='string'||!o.reading.trim()||o.reading.length>1500)fail('experience_reading');
     verified.push({title:o.title.trim(),...selected,reading:o.reading.trim()});

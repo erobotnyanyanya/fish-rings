@@ -14,11 +14,33 @@ export function scheduledOrder<T extends Ranked>(items:T[], created:Map<string,n
   return [...items].sort((a,b)=>Math.max(0,wait(b)-2)-Math.max(0,wait(a)-2))
     .map(item=>wait(item)>=3 ? {...item,why:'这张卡已经等了至少三天，先给这个兴趣留一天。'+item.why} : item);
 }
-type Entry = {id:string; day:number|null; state:'scheduled'|'waiting'|'held'; why:string; hash:string};
-export function assignDays(items:(Ranked & {hash:string})[], today:number, used:boolean):Entry[] {
+export function appointmentDay(value:unknown,today:number):number {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error('activity_date_invalid');
+  const day=Date.parse(value+'T00:00:00Z')/DAY;
+  if(!Number.isSafeInteger(day)||dayLabel(day)!==value||day<today)throw Error('activity_date_invalid');
+  return day;
+}
+
+type Entry = {id:string; day:number|null; state:'scheduled'|'waiting'|'held'; why:string; hash:string; fixedDay?:number};
+export function assignDays(items:(Ranked & {hash:string})[], today:number, used:boolean, dates:ReadonlyMap<string,number>=new Map()):Entry[] {
   let next=today+Number(used);
+  const reserved=new Set<number>();
+  const fixed=new Map<string,number>();
+  for(const {id,level} of items){
+    const day=dates.get(id);
+    if(level>0&&day!==undefined&&day>=next&&!reserved.has(day)){
+      reserved.add(day);
+      fixed.set(id,day);
+    }
+  }
   return items.map(({id,level,why,hash})=>{
     if(level===0)return {id,day:null,state:'held',why,hash};
+    const day=fixed.get(id);
+    if(day!==undefined)return {id,day,state:'scheduled',why:'你把这张卡约在 '+dayLabel(day)+'。',hash,fixedDay:day};
+    const requested=dates.get(id);
+    if(requested!==undefined&&requested>=today)return {id,day:null,state:'waiting',why:'约定当天的位置已被占用，等你另选日期。',hash};
+    if(requested!==undefined)why='约定日期已过，重新找一个空档。'+why;
+    while(reserved.has(next))next++;
     if(next>=today+7)return {id,day:null,state:'waiting',why,hash};
     return {id,day:next++,state:'scheduled',why,hash};
   });
@@ -36,6 +58,8 @@ function changes(old:Entry[], next:Entry[], today:number, used:boolean, status:(
     let cause:string|null=null, reason:string, ended:string|null=null;
     if(!to){ended=status(id);reason='这张卡已退出待办日程。';}
     else if(!from)reason='首次排入日程。'+to.why;
+    else if(to.fixedDay!==undefined)reason=to.why;
+    else if(from.fixedDay!==undefined&&to.state==='scheduled')reason='原来的固定日期已释放。'+to.why;
     else if(to.state==='held'||to.hash!==from.hash)reason=to.why;
     else if(from.day!==null&&from.day<today&&to.day!==from.day)reason='原定日期已过，按当前空档重新排。';
     else {
