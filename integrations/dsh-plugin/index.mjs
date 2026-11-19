@@ -41,7 +41,15 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   const next=await startWorkbench({stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
- async function stopStore(){const a=app,o=ordinary;app=null;ordinary=null;try{await o?.close();}finally{await a?.close();}}
+ async function stopStore(){
+  const a=app,o=ordinary;app=null;ordinary=null;
+  try{
+   // An in-flight schedule check can still need the ordinary session's visibility rules.
+   await a?.stopBackground();
+  }finally{
+   try{await o?.close();}finally{await a?.close();}
+  }
+ }
  async function switchTo(b){
   if(b?.confirm!==true||b.expected!==registry.active())throw Error('library_stale');
   const old=registry.active(),dest=registry.pathFor(b.target);if(b.target===old)return registry.state();

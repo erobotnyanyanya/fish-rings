@@ -114,14 +114,48 @@ function showComparison(parent, choice){
  for(const item of choice.ordered){
   const part=el('details');part.append(el('summary',(item.id===choice.selectedId?'本次选择 · ':'也考虑过 · ')+item.title));
   part.append(el('p',item.why));
+  appendChoiceEvidence(part,item);
+  parent.append(part);
+ }
+}
+function appendChoiceEvidence(part,item){
   if(item.diaryQuestion)part.append(el('p','日记里的打算：'+item.diaryQuestion));
   for(const quote of item.diaryQuotes)part.append(el('p',quote.speaker+'：'+quote.text));
   if(item.source&&!item.diaryQuotes.length)part.append(el('p','兴趣的原话：'+item.source.excerpt+(item.source.truncated?'…':'')));
   if(item.outcome)part.append(el('p','上次的小问题：'+item.earlierQuestion),el('p',item.completion??activityWords[item.outcome]));
   if(item.feedback)part.append(el('p','你上次的反馈：'+item.feedback.note));
-  parent.append(part);
- }
 }
+
+async function showSchedule(){
+ const plan=await api('activity/schedule'),panel=$('detail');
+ panel.replaceChildren(el('h2','未来七天的兴趣安排'));panel.classList.remove('hidden');
+ panel.append(el('p','从 '+plan.start+' 起，按北京时间每天留一个位置。'));
+ if(!plan.entries.length)panel.append(el('p','这段聊天还没有待安排的小行动。'));
+ for(const entry of plan.entries){
+  const part=el('section'),when=entry.day??(entry.state==='held'?'先放一放':'等下一个空档');
+  part.append(el('h3',when+' · '+entry.title),el('p',entry.question),el('p',entry.why));
+  const button=action('看排期依据',()=>showScheduleHistory(entry.id));
+  button.dataset.scheduleFor=entry.id;part.append(button);panel.append(part);
+ }
+ panel.append(action('收起',()=>{panel.classList.add('hidden');$('activitySchedule').focus();}));
+ panel.tabIndex=-1;panel.focus();
+}
+async function showScheduleHistory(id){
+ const history=await api('activity/schedule-history',{id}),panel=$('detail');
+ panel.replaceChildren(el('h2','排期为什么变了'));panel.classList.remove('hidden');
+ for(const move of history.items){
+  const part=el('section');
+  part.append(el('h3',move.from+' → '+move.to),el('small',time(move.at)),el('p',move.reason));
+  if(move.cause){part.append(el('h4','影响这次安排的兴趣 · '+move.cause.title));if(move.cause.why)part.append(el('p',move.cause.why));appendChoiceEvidence(part,move.cause);}
+  if(move.status)part.append(el('p','当时的进展：'+(activityWords[move.status]??move.status)));
+  if(move.evidence){part.append(el('h4','这张卡 · '+move.evidence.title));appendChoiceEvidence(part,move.evidence);}
+  panel.append(part);
+ }
+ if(!history.items.length)panel.append(el('p','当前没有可以核对的排期记录。'));
+ panel.append(action('回到七天安排',showSchedule),action('打开活动卡',()=>activityDetail(id)));
+ panel.tabIndex=-1;panel.focus();
+}
+$('activitySchedule').onclick=()=>act(showSchedule);
 $('chooseActivity').onclick=()=>act(async()=>{
  const choice=await api('activity/choose');
  const d=$('detail');d.replaceChildren();d.classList.remove('hidden');showComparison(d,choice);
@@ -134,6 +168,7 @@ async function activityDetail(id){
  if(r.contentUnavailable)d.append(el('p','兴趣、来源或归属已变化，旧正文不再展示。'));
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
+  d.append(action('看排期依据',()=>showScheduleHistory(id)));
   if(r.comparison)showComparison(d,r.comparison);
   for(const review of [...(r.followup??[]),...(r.dailyReviews??[])]){
    const part=el('details'),label={continue:'继续',adjust:'换个做法',hold:'先放一放'}[review.action];

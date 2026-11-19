@@ -2,6 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 
 import {decideActivityReview,openActivityReviews} from '../../../dist/plugin/claude-code/product/companion-state/activity-review.js';
 import {diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
+import {openActivitySchedule,calendarDay,dayLabel,scheduledOrder,assignDays} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {compareActivities} from '../../../dist/plugin/claude-code/product/companion-state/activity-choice.js';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -55,6 +56,8 @@ export function createActivities({db, clock, sources, binding, interest, setting
     return JSON.parse(row.data);
   };
   const reviews = openActivityReviews(db);
+  const schedules = openActivitySchedule(db);
+  const scheduleScope=channel=>digest(['activity-schedule-v1',binding(channel)]);
   const log = (job, kind, extra = {}) => {
     const at=clock();
     const inserted=db.prepare('INSERT INTO companion_activity_log(job_id,data) VALUES(?,?)')
@@ -118,6 +121,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
   async function propose(channel, candidates) {
     if (closed) return;
     const bound = binding(channel);
+    let added=false;
     for (const candidate of candidates.slice(0, 5)) {
       const current = await interest(bound.stateChannel, candidate.key);
       if (!current?.affectsResponse || !current.sourceIds.length) continue;
@@ -173,7 +177,9 @@ export function createActivities({db, clock, sources, binding, interest, setting
         }
         log(job, 'proposed', {planningMethod: plan.planningMethod}); bump(job.channel);
       })();
+      added=true;
     }
+    if(added)await calendar(channel);
   }
 
   async function list(channel, {before = Number.MAX_SAFE_INTEGER, limit = 20} = {}) {
@@ -209,7 +215,13 @@ export function createActivities({db, clock, sources, binding, interest, setting
       const job = row && JSON.parse(row.data);
       if (job?.status === 'suggested' && await lastChoice(channel,job.id)) picked = job;
     }
-    const ordered = picked ? [picked,...visible.filter(j=>j.id!==picked.id)] : visible;
+    const calendarView=await calendar(channel);
+    const scheduled=calendarView.entries.filter(e=>e.state==='scheduled').slice(0,2);
+    const ordered=[];
+    for(const e of scheduled)ordered.push(visible.find(j=>j.id===e.id)??get(e.id));
+    if(picked&&!ordered.some(j=>j.id===picked.id))ordered.push(picked);
+    const pinned=new Set(ordered.map(j=>j.id));
+    ordered.push(...visible.filter(j=>!pinned.has(j.id)));
     const projected=[], seenTopics=new Set();
     for (const j of ordered.slice(0,3)) {
       let decision;
@@ -219,7 +231,8 @@ export function createActivities({db, clock, sources, binding, interest, setting
         decision=notes.at(-1);
       }
       seenTopics.add(j.interestKey);
-      projected.push({id: j.id, title: j.plan.title, ...(j.id === picked?.id ? {preferred:true,question:j.plan.question} : {}), ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
+      const slot=scheduled.find(e=>e.id===j.id);
+      projected.push({id: j.id, title: j.plan.title, ...(slot?{scheduledDay:slot.day,scheduleAsOf:calendarView.start,question:j.plan.question}:{}), ...(j.id === picked?.id ? {preferred:true,question:j.plan.question} : {}), ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
         result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false,
         ...(decision ? {dailyDecision:{action:decision.action,reason:decision.reason},question:decision.question} : {})});
     }
@@ -239,7 +252,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
     const reason = gate(job.channel, job.attempts > 0); if (reason !== 'eligible') return {id: job.id, reason};
     job.status = 'running'; job.revision++; job.attempts++; job.error = null;
     const result = receipt(job), p = digest(settings());
-    db.transaction(() => { put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })();
+    db.transaction(() => { if(job.attempts===1&&job.originChannel===(input.channel??'local')) schedules.started(scheduleScope(job.originChannel),job.id,calendarDay(clock())); put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })();
     const controller = new AbortController();
     const running = {id: job.id, controller, promise: null}; active = running;
     running.promise = run(job, p, controller, input.rehearsal ?? 'normal').finally(() => { if (active === running) active = null; });
@@ -337,17 +350,27 @@ export function createActivities({db, clock, sources, binding, interest, setting
     };
   }
 
-  async function choose(channel) {
+  async function ranked(channel) {
     const stateChannel = binding(channel).stateChannel, version = revision(stateChannel), head = await sources.head();
     const rows = db.prepare(`SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.originChannel')=?
       AND json_extract(data,'$.status')='suggested' ORDER BY rowid`).all(stateChannel,channel);
-    const candidates = [];
+    const candidates = [], created=new Map();
     for (const row of rows) {
-      const evidence = await choiceEvidence(JSON.parse(row.data), channel);
-      if (evidence) candidates.push(evidence);
+      const job=JSON.parse(row.data);
+      if (!reviewScope(job)) continue;
+      const evidence = await choiceEvidence(job, channel);
+      if (evidence) { candidates.push(evidence); created.set(job.id,job.createdAt); }
     }
     if (version !== revision(stateChannel) || head !== await sources.head()) fail('activity_stale');
-    const comparison = compareActivities(candidates);
+    const original=compareActivities(candidates);
+    const ordered=scheduledOrder(original.ordered,created,calendarDay(clock()));
+    return {ordered,selectedId:ordered[0]?.level>0?ordered[0].id:null,
+      tied:original.tied && ordered[0]?.why===original.ordered[0]?.why && ordered[0]?.id===original.selectedId};
+  }
+
+  async function choose(channel, comparison) {
+    const stateChannel=binding(channel).stateChannel;
+    comparison??=await ranked(channel);
     db.transaction(() => {
       const pointer = db.prepare('SELECT signature FROM companion_current_activity_choice WHERE origin=?').get(channel);
       if (!comparison.selectedId) {
@@ -367,6 +390,62 @@ export function createActivities({db, clock, sources, binding, interest, setting
       }
     })();
     return comparison;
+  }
+
+  function statusOf(id) {
+    return db.prepare("SELECT json_extract(data,'$.status') AS status FROM companion_activities WHERE id=?").get(id)?.status??null;
+  }
+  async function calendar(channel,comparison) {
+    const today=calendarDay(clock()),start=dayLabel(today);
+    if(!diaryEnabled(channel))return {start,entries:[]};
+    const scope=scheduleScope(channel);
+    comparison??=await ranked(channel);
+    const used=schedules.used(scope,today);
+    const entries=assignDays(comparison.ordered.map(({level,why,...e})=>({id:e.id,level,why,hash:digest(e)})),today,used);
+    if(!diaryEnabled(channel)||scope!==scheduleScope(channel)||today!==calendarDay(clock()))fail('activity_stale');
+    schedules.save(scope,clock(),entries,used,statusOf);
+    return {start,entries:entries.map((e,i)=>({id:e.id,title:comparison.ordered[i].title,question:comparison.ordered[i].question,
+      day:e.day===null?null:dayLabel(e.day),state:e.state,why:e.why}))};
+  }
+
+  async function scheduleHistory(channel,id) {
+    const job=scoped({channel,id});
+    if(job.originChannel!==channel||!diaryEnabled(channel)||!await available(job))return {items:[]};
+    await calendar(channel);
+    const scope=scheduleScope(channel), version=revision(job.channel), head=await sources.head();
+    const proofs=new Map(), snapshots=new Map(), items=[];
+    async function readable(seq) {
+      if(!seq)return true;
+      if(snapshots.has(seq))return snapshots.get(seq);
+      for(const entry of schedules.entries(scope,seq)){
+        if(!proofs.has(entry.id)){
+          const row=db.prepare('SELECT data FROM companion_activities WHERE id=?').get(entry.id);
+          const item=row&&JSON.parse(row.data);
+          proofs.set(entry.id,item&&reviewScope(item)?await choiceEvidence(item,channel):null);
+        }
+        const proof=proofs.get(entry.id);
+        if(!proof||digest(proof)!==entry.hash){snapshots.set(seq,false);return false;}
+      }
+      snapshots.set(seq,true);return true;
+    }
+    const label=e=>e?.day!=null?dayLabel(e.day):e?.state==='held'?'暂缓':e?.state==='waiting'?'候排':'未排期';
+    for(const row of schedules.history(scope,id)){
+      if(!await readable(row.seq)||!await readable(row.previous))continue;
+      const move=JSON.parse(row.data);
+      const cause=move.cause?proofs.get(move.cause):null;
+      items.push({at:row.at,from:label(move.from),to:label(move.to),reason:move.reason,status:move.status,
+        evidence:proofs.get(id),cause:cause?{...cause,why:(schedules.entries(scope,row.seq).find(e=>e.id===cause.id)?.why??null)}:null});
+    }
+    if(version!==revision(job.channel)||head!==await sources.head()||scope!==scheduleScope(channel)||!diaryEnabled(channel))return {items:[]};
+    return {items};
+  }
+
+  const checkedSchedules=new Map();
+  async function maintainSchedule(channel) {
+    const stamp=digest([binding(channel),revision(binding(channel).stateChannel),calendarDay(clock()),await sources.head(),diaryEnabled(channel)]);
+    if(checkedSchedules.get(channel)===stamp)return;
+    await calendar(channel);
+    checkedSchedules.set(channel,stamp);
   }
 
   async function lastChoice(channel, id) {
@@ -487,15 +566,19 @@ export function createActivities({db, clock, sources, binding, interest, setting
       automaticCursor = row.rowid;
       if (gate(row.channel) !== 'eligible' || considered.has(row.origin)) continue;
       considered.add(row.origin);
-      const {selectedId} = await choose(row.origin);
-      if (!selectedId) continue;
-      const job = get(selectedId);
+      if(schedules.used(scheduleScope(row.origin),calendarDay(clock())))continue;
+      const comparison=await ranked(row.origin);
+      const plan=await calendar(row.origin,comparison);
+      const due=plan.entries.find(e=>e.day===plan.start);
+      if (!due) continue;
+      await choose(row.origin,comparison);
+      const job = get(due.id);
       await start({id:job.id,channel:row.origin,expectedRevision:job.revision,operationId:'auto-activity-'+job.id});
       automaticCursor=0; return;
     }
     if(rows.length<100)automaticCursor=0;
   }
-  return {propose, choose, list, inspect, context, start, cancel, feedback, tick,
+  return {propose, choose, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
     async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
   };

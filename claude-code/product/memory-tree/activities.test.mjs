@@ -194,6 +194,51 @@ test('真实反馈使第二个兴趣优先，预览不执行，重启能核对�
  assert.equal((await detail()).job.result.question,note);
 });
 
+test('等到第三天的兴趣能轮到新反馈前面，已暂缓的兴趣不会因等得久重新排入',async()=>{
+ const {scheduledOrder,assignDays,calendarDay}=await import('../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js');
+ const day=86400000,today=calendarDay(Date.UTC(2026,10,19,4));
+ const items=[{id:'new',level:5,why:'具体反馈',hash:'n'},{id:'old',level:2,why:'想试试',hash:'o'},{id:'held',level:0,why:'暂缓',hash:'h'}];
+ const created=new Map([['new',today*day],['old',(today-3)*day],['held',(today-8)*day]]);
+ assert.equal(scheduledOrder(items,created,today-1)[0].id,'new');
+ const ordered=scheduledOrder(items,created,today);
+ assert.deepEqual(ordered.map(i=>i.id),['old','new','held']);
+ assert.match(ordered[0].why,/等了至少三天/);
+ const days=assignDays(ordered,today,true);assert.equal(days[0].day,today+1);assert.equal(days[2].state,'held');assert.equal(days[2].day,null);
+});
+
+test('九项兴趣滚动安排七天，超出的候排，后台每天只做当天一件，重启不会重新占位',async t=>{
+ const x=fixture(t),scope={channel:'A'},day=86400000;
+ const titles=['鸟鸣','光线','云层','岩石','潮汐','花草','晚霞','月相','星座'];
+ for(const [i,title] of titles.entries()){
+  const key='interest-'+i;
+  await x.agency.acceptModel({...scope,operationId:key,sourceIds:['S1'],simulated:true,interestUpdates:[{key,title,note:'想继续了解'+title,signal:'spark',confidence:'high'}]});
+  await x.agency.interestChoice({...scope,key,action:'adopt',expectedRevision:0});
+ }
+ const plan=()=>x.agency.activitySchedule(scope),p=await plan();
+ assert.deepEqual(p.entries.map(e=>e.title),titles);
+ assert.equal(new Set(p.entries.slice(0,7).map(e=>e.day)).size,7);
+ assert.equal(p.entries[0].day,'2026-11-17');assert.equal(p.entries[6].day,'2026-11-23');
+ assert.ok(p.entries.slice(7).every(e=>e.state==='waiting'&&e.day===null));
+ assert.deepEqual((await x.agency.activitySchedule({channel:'B'})).entries,[]);
+ const n=()=>x.db.prepare('SELECT COUNT(*) n FROM companion_schedules').get().n;
+ const before=n();await x.reopen();assert.deepEqual(await plan(),p);assert.equal(n(),before);
+ const settings=(await x.agency.state('A')).settings;
+ await x.agency.configure({...settings,expectedRevision:settings.revision,localActivities:true,quietStart:0,quietEnd:0});
+ await x.agency.tick();await x.agency.activityWait(p.entries[0].id);
+ x.advance(31*60000);await x.agency.tick();
+ const all=async()=>(await x.agency.activityPage(scope)).items;
+ assert.equal((await all()).filter(j=>j.status==='completed').length,1);
+ assert.equal((await plan()).entries[0].day,'2026-11-18');
+ await x.reopen();x.advance(day);await x.agency.tick();await x.agency.activityWait(p.entries[1].id);
+ assert.equal((await all()).filter(j=>j.status==='completed').length,2);
+ x.advance(day*3);const later=await plan();assert.match(later.entries[0].why,/等了至少三天/);
+ assert.equal((await all()).length,9);assert.equal(later.entries[0].id,p.entries[2].id);
+ const log=await x.agency.activityScheduleHistory({...scope,id:later.entries[0].id});
+ assert.ok(log.items.some(m=>m.from!==m.to&&m.reason.includes('原定日期已过')));
+ x.originals.get('S1').denied=true;assert.deepEqual((await plan()).entries,[]);
+ assert.deepEqual((await x.agency.activityScheduleHistory({...scope,id:later.entries[0].id})).items,[]);
+});
+
 test('负面反馈之后维持同一做法时暂缓；后台不占名额也不重新执行',async t=>{
  const x=fixture(t);await x.interest();const photo=await x.adopt(),done=await x.start(photo);
  await x.agency.activityFeedback({channel:'A',id:photo.id,expectedRevision:done.job.revision,operationId:'unhelpful',kind:'not_useful',note:'这样没有帮到我。'});

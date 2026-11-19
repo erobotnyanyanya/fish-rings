@@ -15,6 +15,20 @@ import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/
 
 import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
 
+import {verifyActivitySchedule} from '../../scripts/verify-activity-schedule.mjs';
+
+test('普通聊天的日记和成果反馈会调整七天日程，同一张卡能重开核对',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'session-store'),compression:'none'});
+  const open=()=>activate(ctx,{dataHome});
+  plugin=await open();
+  await verifyActivitySchedule({invoke:(path,b)=>plugin.app.invoke(path,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const receipt=latest(plugin.ordinary);assert.equal(receipt.status,'recorded',receipt.error);return receipt;
+  },restart:async()=>{await ctx.sessionPersistence.flush();await plugin.close();plugin=await open();}});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyActivityDays} from '../../scripts/verify-activity-days.mjs';
 
 test('普通聊天的活动跨日继续、调整、暂停，恢复两次仍是同三张卡',async()=>{

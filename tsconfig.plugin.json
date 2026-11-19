@@ -14,6 +14,7 @@
     "claude-code/product/companion-state/diary.ts",
     "claude-code/product/companion-state/activity-choice.ts",
     "claude-code/product/companion-state/activity-review.ts",
+    "claude-code/product/companion-state/activity-schedule.ts",
     "claude-code/product/memory-tree/word-choice.ts",
     "claude-code/product/memory-tree/web-observation.ts",
     "claude-code/product/memory-tree/plan-language.ts",

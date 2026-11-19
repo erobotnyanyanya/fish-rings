@@ -5,6 +5,7 @@ import {assess} from './appraisal.mjs';
 import {motives,selectIntent} from './motivation.mjs';
 import {createContinuity} from './continuity.mjs';
 import {createInterests,interestUpdates} from './interests.mjs';
+import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {createActivities} from './activities.mjs';
 import {moodKinds as kinds,moodLabels as labels,moodDefaults,moodPolicy,moodDetails,moodEligible,projectMood} from './affect.mjs';
 
@@ -153,7 +154,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
- async function validate(view,{current=true,diary=false}={}){if(view.activities?.some(j=>j.diaryLinked||j.dailyDecision)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
+ async function validate(view,{current=true,diary=false}={}){if(current && view.activities?.some(j=>j.scheduleAsOf && j.scheduleAsOf!==dayLabel(calendarDay(clock()))))fail('agency_stale');if(view.activities?.some(j=>j.diaryLinked||j.dailyDecision||j.scheduledDay)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
  async function inspect(b){const table=b.type==='event'?'agency_events':b.type==='intent'?'agency_intents':fail('agency_invalid'),row=db.prepare('SELECT data FROM '+table+' WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const item=JSON.parse(row.data);if(!await usable(item))return {id:item.id,contentUnavailable:true};return {item,sources:await originals(item.sourceIds)};}
  async function prepare(id,c,selection){
   const row=db.prepare('SELECT data FROM agency_intents WHERE id=?').get(text(id,100));if(!row)fail('agency_missing');const j=JSON.parse(row.data);
@@ -201,11 +202,13 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   // No chat scan, evaluator call or send is involved; page across state owners.
   if(clock()>=activitySweepAt){
    const rows=db.prepare("SELECT rowid,channel,topic,json_extract(data,'$.originChannel') AS origin FROM companion_interest_choices WHERE rowid>? AND json_extract(data,'$.status')='adopted' ORDER BY rowid LIMIT 16").all(activityCursor);
+   const origins=new Set();
    for(const row of rows){
     activityCursor=row.rowid;
     const origin=row.origin??(row.channel.startsWith('partner:')?db.prepare("SELECT id FROM companion_channels WHERE json_extract(data,'$.partnerId')=? ORDER BY id LIMIT 1").get(row.channel.slice(8))?.id:row.channel);
-    if(origin&&resolve(origin)===row.channel)await proposeActivities(origin,row.topic);
+    if(origin&&resolve(origin)===row.channel){await proposeActivities(origin,row.topic);origins.add(origin);}
    }
+   for(const origin of origins)await activities.maintainSchedule(origin);
    if(rows.length<16)activityCursor=0;activitySweepAt=clock()+30000;
   }
   await activities.tick();
@@ -221,6 +224,6 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   }
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
- activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
+ activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
  reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

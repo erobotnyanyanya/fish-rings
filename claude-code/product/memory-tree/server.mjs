@@ -263,6 +263,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    case '/api/library/explore-accept':return exploration.acceptSuggestion(b);
    case '/api/library/explore-feedback':return exploration.feedback(b);
    case '/api/library/explore-cancel':return exploration.cancel(b.id);
+   case '/api/activity/schedule':return (await agencyFor(b)).activitySchedule(b);
+   case '/api/activity/schedule-history':return (await agencyFor(b)).activityScheduleHistory(b);
    case '/api/activity/choose':return (await agencyFor(b)).activityChoose(b);
    case '/api/activity/page':return (await agencyFor(b)).activityPage(b);
    case '/api/activity/inspect':return (await agencyFor(b)).activityInspect(b);
@@ -459,7 +461,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
  function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await tail;await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
- return {origin,root,close,server,panelToken:token,switchBusy:()=>!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+ function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
+ return {origin,root,close,stopBackground,server,panelToken:token,switchBusy:()=>!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
