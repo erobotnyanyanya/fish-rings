@@ -69,6 +69,72 @@ test('daily diary groups genuine turns by Shanghai midnight, random selects a re
  assert.equal(activityDiary('feedback',activity,[])[0].origin,'你的反馈');
 });
 
+test('a diary plan names its own supported interest; unlinked thoughts stay in the diary',()=>{
+ const input={assistantKind:'synthetic_reply',dialogue:[{ref:'U0',role:'user'},{ref:'U1',role:'user'},{ref:'A0',role:'assistant'}]};
+ const diary={reflection:'我还想继续。',next:'比较两种光。',interestKey:'photography',sourceRefs:['U0','A0']};
+ const interest={...turnInterest(),subject:'companion',sourceRefs:['U0','A0']};
+ const parse=(d,i)=>parseEvaluation(JSON.stringify(answer({affect:null,diary:d,interests:[i]})),input);
+ assert.equal(parse(diary,interest).diary.interestKey,'photography');
+ for(const [d,i] of [[{...diary,next:null},interest],[{...diary,interestKey:'other'},interest],[diary,{...interest,sourceRefs:['U1','A0']}],[diary,{...interest,signal:'cooling'}],[diary,{...interest,confidence:'low'}]])
+  assert.throws(()=>parse(d,i),/evaluation_invalid_diary_interest/);
+ assert.equal(parse({...diary,interestKey:null},interest).diary.interestKey,undefined);
+});
+
+test('diary to activity survives reopening, stays in its chat, and owner feedback changes only the next card',async t=>{
+ const next='比较顺光和逆光。',note='下次只找一段关于侧光的原话。';
+ const evaluate=async()=>result(answer({affect:null,interests:[{...turnInterest(),subject:'companion',sourceRefs:['U0']}],diary:{reflection:'我想试不同的光。',next,interestKey:'photography',sourceRefs:['U0']}}));
+ const x=fixture(t,evaluate);
+ for(const c of ['A','B'])await register(x.agency,c);
+ const partner=await x.agency.createPartner({channel:'A',label:'合成伙伴',expectedRevision:0,confirm:true});
+ await x.agency.bindPartner({channel:'B',partnerId:partner.id,expectedRevision:0,confirm:true});
+ const j=await x.flow.submit(await x.input());
+ assert.equal((await x.flow.wait(j.id)).status,'completed');
+ const sourceId=(await x.flow.inspect(j.id)).sourceId;
+ await x.reopen(async()=>result(answer({affect:null,interests:[{...turnInterest(),subject:'companion',sourceRefs:['U0']}]})));
+ x.advance(86400000);
+ // The next day brings a new observation, but no new diary proposal.
+ const observed=await x.flow.submit(await x.input('A','more'));
+ assert.equal((await x.flow.wait(observed.id)).status,'completed');
+ await x.agency.interestChoice({channel:'A',key:'photography',action:'adopt',expectedRevision:0});
+ const [card]=(await x.agency.activityPage({channel:'A'})).items;
+ assert.equal(card.plan.question,next);
+ assert.equal((await x.agency.activityPage({channel:'B'})).items.length,0);
+ await assert.rejects(x.agency.activityInspect({id:card.id,channel:'B'}),/activity_missing/);
+ const settings=(await x.agency.state('A')).settings;
+ await x.agency.configure({...settings,expectedRevision:settings.revision,quietStart:0,quietEnd:0,dailyLimit:10});
+ assert.equal((await x.flow.diaryTurn(j.id)).contentUnavailable,undefined);
+ const strictView=(await x.agency.state('A')).settings;
+ await x.agency.configure({...strictView,expectedRevision:strictView.revision,moodMode:'off'});
+ assert.equal((await x.agency.activityInspect({id:card.id,channel:'A'})).contentUnavailable,true);
+ const muted=(await x.agency.state('A')).settings;
+ await x.agency.configure({...muted,expectedRevision:muted.revision,moodMode:strictView.moodMode});
+ await x.agency.activityStart({id:card.id,channel:'A',operationId:'start',expectedRevision:0});
+ await x.agency.activityWait(card.id);
+ const done=await x.agency.activityInspect({id:card.id,channel:'A'});
+ assert.equal(done.diary.sourceId,sourceId);assert.equal(done.job.result.question,next);assert.equal(done.job.result.modelDispatched,false);
+ await x.agency.activityFeedback({id:card.id,channel:'A',expectedRevision:done.job.revision,operationId:'adjust',kind:'adjust',note});
+ const [follow]=(await x.agency.activityPage({channel:'A'})).items;
+ assert.equal(follow.plan.question,note);assert.equal(follow.plan.planningMethod,'owner-feedback-v1');assert.equal(follow.previousId,card.id);
+ assert.equal(done.diary.evidence[0].text,'今天的摄影计划失败了，想换一种办法。');
+ x.records.get(done.diary.sourceId).corrected=true;
+ assert.equal((await x.agency.activityInspect({id:follow.id,channel:'A'})).contentUnavailable,true);
+ assert.equal((await x.agency.context('A')).activities.length,0);
+});
+
+test('recovery never replaces a committed interest and interrupted diary with a generic card',async t=>{
+ const output=answer({affect:null,interests:[{...turnInterest(),subject:'companion',sourceRefs:['U0']}],diary:{reflection:'想动手整理。',next:'只比较侧光。',interestKey:'photography',sourceRefs:['U0']}});
+ const x=fixture(t,async()=>result(output)),b=await x.input(),j=await x.flow.submit(b);await x.flow.wait(j.id);
+ const row=JSON.parse(x.db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(j.id).data);
+ // Crash window: agency receipt committed, evaluation result not yet acknowledged.
+ row.status='applying';row.pendingDiaryInterest='photography';delete row.result;delete row.effects;
+ x.db.prepare('UPDATE companion_evaluations SET data=? WHERE id=?').run(JSON.stringify(row),j.id);
+ await x.reopen(async()=>{throw Error('validated reply must be reused');});
+ await x.agency.interestChoice({channel:'A',key:'photography',action:'adopt',expectedRevision:0});
+ assert.deepEqual((await x.agency.activityPage({channel:'A'})).items,[]);
+ await x.flow.retry(j.id);assert.equal((await x.flow.wait(j.id)).status,'completed');
+ const list=await x.agency.activityPage({channel:'A'});assert.equal(list.items.length,1);assert.equal(list.items[0].plan.question,output.diary.next);
+});
+
 test('topic feedback uses the exact user quote and only a shown target, survives retry and expires on time',async t=>{
  const x=fixture(t,async()=>result(answer({affect:null,topicResponse:{target:'G1',action:'later',minutes:30,sourceRef:'U0',quote:'想换一种办法'}})));
  const id=(await x.agency.offer({channel:'A',operationId:'goal',kind:'interest',title:'摄影灯光',note:'调整一次',sourceIds:[]})).id;

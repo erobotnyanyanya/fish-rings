@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {turnDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {adjustTopic} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
 import {assess} from './appraisal.mjs';
 import {motives,selectIntent} from './motivation.mjs';
@@ -17,7 +18,7 @@ const defaults={revision:0,style:'lively',paused:false,localActivities:false,qui
 // An inspectable product state, not a claim of subjective experience. Each
 // conversation has its own state; user silence is never a negative event.
 // The module has no model transport or outbound delivery capability.
-export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint}){
+export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint,diaryEnabled=()=>true}){
  db.exec(`CREATE TABLE IF NOT EXISTS agency_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agency_channels(id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agency_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,channel TEXT NOT NULL,data TEXT NOT NULL);
@@ -28,7 +29,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  CREATE INDEX IF NOT EXISTS agency_preparations_time ON agency_preparations(at);
  CREATE TABLE IF NOT EXISTS agency_operations(id TEXT PRIMARY KEY,signature TEXT NOT NULL,result TEXT NOT NULL);`);
  if(!db.prepare('PRAGMA table_info(agency_channels)').all().some(x=>x.name==='revision'))db.exec('ALTER TABLE agency_channels ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
- let tail=Promise.resolve(),closed=false,activityCursor='',activitySweepAt=0;
+ let tail=Promise.resolve(),closed=false,activityCursor=0,activitySweepAt=0;
  const serial=fn=>(...args)=>{if(closed)fail('agency_closed');const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
  const settings=()=>{const r=db.prepare('SELECT data FROM agency_settings WHERE slot=1').get();return {...defaults,...(r?JSON.parse(r.data):{})};};
  const revision=c=>db.prepare('SELECT revision FROM agency_channels WHERE id=?').get(c)?.revision??0;
@@ -36,6 +37,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  const put=j=>db.prepare('INSERT INTO agency_intents VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.channel,JSON.stringify(j));
  const day=t=>Math.floor((t+settings().utcOffsetMinutes*60000)/86400000);
  const policy=p=>hash(p);
+ // A change in quiet hours or daily quota reschedules work; it does not change what the reader can see.
+ const diaryPolicy=p=>hash([p.paused,p.style,p.moodMode,p.moodConfidence,p.moodHalfLifeHours]);
  function operation(b){const id=text(b.operationId,160),signature=hash(b),old=db.prepare('SELECT * FROM agency_operations WHERE id=?').get(id);if(old&&old.signature!==signature)fail('agency_conflict');return {id,signature,result:old?JSON.parse(old.result):null};}
  const remember=(op,result)=>db.prepare('INSERT INTO agency_operations VALUES(?,?,?)').run(op.id,op.signature,JSON.stringify(result));
  function refs(ids){if(!Array.isArray(ids)||ids.length>8||new Set(ids).size!==ids.length)fail('agency_invalid');return ids.map(x=>text(x,200));}
@@ -45,12 +48,26 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  const continuity=createContinuity(db),interests=createInterests(db,{usable,clock});
  const binding=c=>continuity.binding(channel(c)),resolve=c=>binding(c).stateChannel;
  function checkBinding(c,expected){if(expected!==undefined&&hash(binding(c))!==expected)fail('continuity_stale');}
- async function findInterest(c,key){let before=null;do{const p=await interests.list(c,{before,limit:100}),item=p.items.find(i=>i.key===key);if(item)return item;before=p.next;}while(before);return null;}
  function activityGate(c,retry=false){const p=settings();if(retry)return p.paused?'paused':p.style==='quiet'?'quiet_style':quiet(p)?'quiet_hours':'eligible';return gate({channel:c,status:'waiting',dueAt:0,expiresAt:Number.MAX_SAFE_INTEGER,kind:'explore'},p);}
- const activities=createActivities({db,clock,sources:tree,binding,interest:findInterest,settings,gate:activityGate,bump,
+ async function diaryStep(turnId,origin,key){
+  if(!diaryEnabled(origin))return null;
+  const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(turnId);
+  if(!row)return null;
+  const j=JSON.parse(row.data),entry=j.result?.diary;
+  if(j.channel!==origin||!j.sourceId||hash(binding(origin))!==j.bindingHash)return null;
+  if(j.pendingDiaryInterest===key&&['queued','evaluating','received','applying','interrupted'].includes(j.status))return {pending:true,sourceId:j.sourceId};
+  if(j.status!=='completed'||!entry?.next||entry.interestKey!==key)return null;
+  try{
+   await verifiedSources([j.sourceId]);
+   if(j.previous)await validate(j.previous,{current:false,diary:true});
+  }catch{return null;}
+  if(!diaryEnabled(origin))return null;
+  return {question:entry.next,sourceId:j.sourceId,evidence:turnDiary(j).find(line=>line.section==='next')?.evidence??[]};
+ }
+ const activities=createActivities({db,diaryStep,clock,sources:tree,binding,interest:interests.find,settings,gate:activityGate,bump,
   executor:activityExecutor,timeoutMs:activityTimeoutMs,checkpoint:activityCheckpoint,revision,
   reserve:j=>{if(j.attempts===1)db.prepare('INSERT INTO agency_preparations VALUES(?,?,?,?,?)').run(randomUUID(),j.id,j.channel,clock(),JSON.stringify({activityId:j.id,localOnly:true}));}});
- async function proposeActivities(c){await activities.propose(channel(c),await interests.active(resolve(c)));}
+ async function proposeActivities(c,key){await activities.propose(channel(c),key?[{key}]:await interests.active(resolve(c)));}
  function configure(b){
   const old=settings();if(b.expectedRevision!==old.revision)fail('agency_stale');
   if(!['quiet','natural','lively'].includes(b.style)||typeof b.paused!=='boolean'||![b.quietStart,b.quietEnd].every(x=>Number.isInteger(x)&&x>=0&&x<=23)||!Number.isInteger(b.utcOffsetMinutes)||b.utcOffsetMinutes< -720||b.utcOffsetMinutes>840||!Number.isInteger(b.dailyLimit)||b.dailyLimit<1||b.dailyLimit>10||!Number.isInteger(b.cooldownMinutes)||b.cooldownMinutes<15||b.cooldownMinutes>1440)fail('agency_invalid');
@@ -77,7 +94,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function offer(b){const op=operation(b);if(op.result)return op.result;const j=intentInput(b,'owner');await verifiedSources(j.sourceIds);db.transaction(()=>{put(j);bump(j.channel);remember(op,{id:j.id});})();return {id:j.id};}
  // Called only with validated cognition output. One transaction commits both
  // state and proposal, so replaying a received model result cannot grow it twice.
- async function acceptModel(b,{signal}={}){
+ async function acceptModel(b,{signal,deferActivities=false}={}){
   const op=operation(b);if(op.result)return op.result;
   checkBinding(b.channel,b.expectedBinding);const updates=interestUpdates(b.interestUpdates),observedAt=b.observedAt??clock();if(!Number.isSafeInteger(observedAt)||observedAt<0||observedAt>clock())fail('agency_invalid');
   const e=b.appraisal?eventInput({...b.appraisal,channel:b.channel,operationId:b.operationId,sourceIds:b.sourceIds,causedBy:b.operationId,observedAt},b.simulated?'rehearsal':'model'):null;
@@ -103,7 +120,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
     const record={kind:'intent_action',action:feedback.action,intentId:target.id,channel:target.channel,createdAt:observedAt,note:feedback.quote,sourceIds:[...new Set([...target.sourceIds,...b.sourceIds])]};
     db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),target.channel,JSON.stringify(record));
    }
-   if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length||target)bump(resolve(b.channel));remember(op,result);})();await proposeActivities(b.channel);return result;
+   if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length||target)bump(resolve(b.channel));remember(op,result);})();if(!deferActivities)await proposeActivities(b.channel);return result;
  }
  function quiet(p){const h=Math.floor(((clock()+p.utcOffsetMinutes*60000)%86400000+86400000)%86400000/3600000);return p.quietStart!==p.quietEnd&&(p.quietStart<p.quietEnd?h>=p.quietStart&&h<p.quietEnd:h>=p.quietStart||h<p.quietEnd);}
  function gate(j,p){
@@ -133,10 +150,10 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   }
   const grown=await interests.active(c);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
   const activityView=p.paused?[]:await activities.context(requested);for(const j of activityView)for(const id of j.sourceIds)sourceIds.add(id);
-  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),controlHead:await tree.head()};
+  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
- async function validate(view,{current=true}={}){if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');if(view.policyRevision!==policy(settings())||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
+ async function validate(view,{current=true,diary=false}={}){if(view.activities?.some(j=>j.diaryLinked)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
  async function inspect(b){const table=b.type==='event'?'agency_events':b.type==='intent'?'agency_intents':fail('agency_invalid'),row=db.prepare('SELECT data FROM '+table+' WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const item=JSON.parse(row.data);if(!await usable(item))return {id:item.id,contentUnavailable:true};return {item,sources:await originals(item.sourceIds)};}
  async function prepare(id,c,selection){
   const row=db.prepare('SELECT data FROM agency_intents WHERE id=?').get(text(id,100));if(!row)fail('agency_missing');const j=JSON.parse(row.data);
@@ -182,9 +199,14 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function tick(){
   // Reconstruct missing proposals from durable adopted interests after a crash.
   // No chat scan, evaluator call or send is involved; page across state owners.
-  if(clock()>=activitySweepAt){const rows=db.prepare("SELECT DISTINCT channel FROM companion_interest_choices WHERE channel>? AND json_extract(data,'$.status')='adopted' ORDER BY channel LIMIT 16").all(activityCursor);
-   for(const row of rows){activityCursor=row.channel;const origin=row.channel.startsWith('partner:')?db.prepare("SELECT id FROM companion_channels WHERE json_extract(data,'$.partnerId')=? ORDER BY id LIMIT 1").get(row.channel.slice(8))?.id:row.channel;if(origin)await proposeActivities(origin);}
-   if(rows.length<16)activityCursor='';activitySweepAt=clock()+30000;
+  if(clock()>=activitySweepAt){
+   const rows=db.prepare("SELECT rowid,channel,topic,json_extract(data,'$.originChannel') AS origin FROM companion_interest_choices WHERE rowid>? AND json_extract(data,'$.status')='adopted' ORDER BY rowid LIMIT 16").all(activityCursor);
+   for(const row of rows){
+    activityCursor=row.rowid;
+    const origin=row.origin??(row.channel.startsWith('partner:')?db.prepare("SELECT id FROM companion_channels WHERE json_extract(data,'$.partnerId')=? ORDER BY id LIMIT 1").get(row.channel.slice(8))?.id:row.channel);
+    if(origin&&resolve(origin)===row.channel)await proposeActivities(origin,row.topic);
+   }
+   if(rows.length<16)activityCursor=0;activitySweepAt=clock()+30000;
   }
   await activities.tick();
   const p=settings();if(p.paused||quiet(p))return;
@@ -198,7 +220,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:['当前推进价值较低，五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();
   }
  }
- return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c});bump(c);await proposeActivities(b.channel);return r;}),
- activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);await proposeActivities(b.channel);return r;}),activityWait:id=>activities.wait(id),
- context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
+ return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
+ activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
+ reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

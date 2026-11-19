@@ -82,6 +82,18 @@ export function diaryEvidence(originals:{text:string}[]):Evidence[] {
   });
 }
 
+type TurnInterest = {key:string; signal:string; confidence:string; sourceRefs:string[]};
+
+// The evaluator names the interest. Similar words and unlinked diary entries do not schedule work.
+export function activityInterest(key:unknown, next:string|null, refs:string[], interests:TurnInterest[], humanRefs:string[]) {
+  if(key==null)return undefined;
+  const match=interests.find(i=>i.key===key);
+  if(typeof key!=='string'||!next||!match||match.confidence==='low'||
+      !['spark','continue','progress','resume'].includes(match.signal)||
+      !refs.some(r=>humanRefs.includes(r)&&match.sourceRefs.includes(r)))throw Error('evaluation_invalid_diary_interest');
+  return key;
+}
+
 type Activity = {plan:{title:string;question:string};feedback?:{note:string;kind:string};priorFeedback?:{note:string};sourceIds:string[]};
 export function activityDiary(action:string, job:Activity, evidence:Evidence[]):DiaryLine[] {
   const title=job.plan.title;

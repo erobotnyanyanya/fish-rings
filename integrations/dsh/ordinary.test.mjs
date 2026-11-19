@@ -15,6 +15,18 @@ import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/
 
 import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
 
+import {verifyDiaryActivity} from '../../scripts/verify-diary-activity.mjs';
+
+test('普通聊天把日记的打算接到已采用的兴趣，来源暂停后收起活动',async()=>{
+ const ctx=await testHost();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome:data()});
+  await verifyDiaryActivity({invoke:(path,b)=>plugin.app.invoke(path,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);assert.equal(r.status,'recorded',r.error);return r;
+  }});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyTopicFeedback} from '../../scripts/verify-topic-feedback.mjs';
 
 test('普通聊天可以单独延后一个话题、恢复，也能只为本轮说明一个用词',async()=>{

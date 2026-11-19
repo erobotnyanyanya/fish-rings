@@ -9,7 +9,7 @@ const text = (value, max) => {
 const terminal = new Set(['completed', 'cancelled']);
 
 // This executor performs an actual local operation: it assembles a source-backed
-// worksheet. Its questions are templates, not model reasoning or learned skills.
+// worksheet from the selected plan; completing the card does not establish a learned skill.
 export async function recordExploration({request, signal}) {
   signal.throwIfAborted();
   return {
@@ -25,7 +25,7 @@ export async function recordExploration({request, signal}) {
   };
 }
 
-export function createActivities({db, clock, sources, binding, interest, settings,
+export function createActivities({db, clock, sources, binding, interest, settings, diaryStep,
   gate, reserve, bump, revision, executor = recordExploration, timeoutMs = 10000, checkpoint = () => {}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS companion_activities(
     id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL,
@@ -65,7 +65,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
 
   function scoped(input) {
     const job = get(input.id);
-    if (job.channel !== binding(input.channel ?? 'local').stateChannel) fail('activity_missing');
+    if ((job.diaryTurnId && job.originChannel !== (input.channel ?? 'local')) || job.channel !== binding(input.channel ?? 'local').stateChannel) fail('activity_missing');
     return job;
   }
   async function guard(job) {
@@ -73,6 +73,8 @@ export function createActivities({db, clock, sources, binding, interest, setting
     if (digest(binding(job.originChannel)) !== job.bindingHash) fail('activity_stale');
     const current = await interest(job.channel, job.interestKey);
     if (!current?.affectsResponse || current.choice.revision !== job.choiceRevision) fail('activity_interest_paused');
+    const diary = job.diaryTurnId ? await diaryStep(job.diaryTurnId, job.originChannel, job.interestKey) : null;
+    if (job.diaryTurnId && !diary?.question) fail('activity_stale');
     const head = await sources.head(), originals = [];
     for (const id of job.sourceIds) {
       const source = await sources.original(id);
@@ -81,9 +83,21 @@ export function createActivities({db, clock, sources, binding, interest, setting
     }
     if (head !== await sources.head()) fail('activity_stale');
     if (digest(binding(job.originChannel)) !== job.bindingHash || version !== revision(job.channel)) fail('activity_stale');
-    return originals;
+    return {originals,diary};
   }
   async function available(job) { try { await guard(job); return true; } catch { return false; } }
+
+  async function recentDiary(channel, current) {
+    for (const observation of current.history) {
+      if (observation.confidence === 'low') continue;
+      if (['cooling','pause','frustration'].includes(observation.signal)) break;
+      const match = /^post-turn:([a-f0-9]{64})$/.exec(observation.operationId);
+      const entry = match && await diaryStep(match[1], channel, current.key);
+      if (entry && observation.sourceIds.includes(entry.sourceId)) return {...entry, turnId:match[1]};
+      if (observation.signal === 'resume') break;
+    }
+    return null;
+  }
 
   async function propose(channel, candidates) {
     if (closed) return;
@@ -96,23 +110,31 @@ export function createActivities({db, clock, sources, binding, interest, setting
       const previous = previousRow ? JSON.parse(previousRow.data) : null;
       const sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
       if (previous && sameBinding && previous.choiceRevision === current.choice.revision && (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback)) continue;
-      const lastObservation = current.history.find(e => e.confidence !== 'low')?.id;
-      const feedback = previous?.feedback ?? null;
-      const anchor = digest({lastObservation, choiceRevision: current.choice.revision, stateChannel:bound.stateChannel,
+      const observation = current.history.find(e => e.confidence !== 'low');
+      const lastObservation = observation?.id;
+      // Only carry private feedback forward while its diary can still be read here.
+      const canInherit = previous && sameBinding && (!previous.diaryTurnId || previous.originChannel === channel && await available(previous));
+      const feedback = canInherit && (!previous.diaryTurnId || previous.feedback?.kind === 'adjust') ? previous.feedback : null;
+      const adjust = feedback?.kind === 'adjust';
+      const fromDiary = adjust ? null : await recentDiary(channel, current);
+      if (fromDiary?.pending) continue;
+      const diaryTurnId = adjust ? previous.diaryTurnId : fromDiary?.turnId;
+      const sourceIds = adjust && previous.diaryTurnId ? previous.sourceIds : fromDiary ? [fromDiary.sourceId] : [];
+      const anchor = digest({lastObservation:diaryTurnId ?? lastObservation, choiceRevision: current.choice.revision, stateChannel:bound.stateChannel,
         supersededBinding: previous && !sameBinding ? previous.id : null,
         adjustment: feedback?.kind === 'adjust' ? feedback.id : null});
       if (db.prepare('SELECT 1 FROM companion_activities WHERE channel=? AND topic=? AND anchor=?')
         .get(bound.stateChannel, candidate.key, anchor)) continue;
       const plan = {
         action: 'exploration_card', title: `为${current.title}整理一个小问题`.slice(0, 100),
-        question: feedback?.kind === 'adjust' ? feedback.note : `我想从“${current.title}”的现有原话中，找一个值得继续问的小问题。`,
+        question: adjust ? feedback.note : fromDiary?.question ?? `我想从“${current.title}”的现有原话中，找一个值得继续问的小问题。`,
         why: current.note, successCriterion: '生成一张可核对来源的探索卡',
-        planningMethod: 'local-template-v1', realWorldCompletion: false,
+        planningMethod: adjust ? 'owner-feedback-v1' : fromDiary ? 'diary-next-v1' : 'local-template-v1', realWorldCompletion: false,
       };
       const job = {id: randomUUID(), channel: bound.stateChannel, originChannel: channel,
         bindingHash: digest(bound), interestKey: candidate.key, interestTitle: current.title,
-        choiceRevision: current.choice.revision, sourceIds: current.sourceIds.slice(0, 8),
-        anchor, plan, previousId: previous?.id ?? null, priorFeedback: feedback,
+        choiceRevision: current.choice.revision, sourceIds: [...new Set([...sourceIds,...current.sourceIds])].slice(0, 8),
+        anchor, plan, ...(diaryTurnId ? {diaryTurnId} : {}), previousId: canInherit ? previous.id : null, priorFeedback: feedback,
         status: 'suggested', revision: 0, createdAt: clock(), attempts: 0, result: null,
         feedback: null, error: null, automaticSend: false};
       try { await guard(job); } catch { continue; }
@@ -125,8 +147,8 @@ export function createActivities({db, clock, sources, binding, interest, setting
 
   async function list(channel, {before = Number.MAX_SAFE_INTEGER, limit = 20} = {}) {
     if (!Number.isSafeInteger(before) || before < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) fail('activity_invalid');
-    const rows = db.prepare('SELECT rowid,data FROM companion_activities WHERE channel=? AND rowid<? ORDER BY rowid DESC LIMIT ?')
-      .all(binding(channel).stateChannel, before, limit + 1), items = [];
+    const rows = db.prepare('SELECT rowid,data FROM companion_activities WHERE channel=? AND rowid<? AND (json_extract(data,\'$.diaryTurnId\') IS NULL OR json_extract(data,\'$.originChannel\')=?) ORDER BY rowid DESC LIMIT ?')
+      .all(binding(channel).stateChannel, before, channel, limit + 1), items = [];
     for (const row of rows.slice(0, limit)) {
       const job = JSON.parse(row.data);
       items.push(await available(job) ? {...job, reason: gate(job.channel, job.attempts > 0), result: job.result ?
@@ -137,14 +159,15 @@ export function createActivities({db, clock, sources, binding, interest, setting
   }
   async function inspect(input) {
     const job = scoped(input);
-    if (!await available(job)) return {id: job.id, status: job.status, contentUnavailable: true};
-    return {job, attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
+    let checked;
+    try { checked=await guard(job); } catch { return {id:job.id,status:job.status,contentUnavailable:true}; }
+    return {job,...(checked.diary?{diary:checked.diary}:{}), attempts: db.prepare('SELECT data FROM companion_activity_attempts WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data)),
       history: db.prepare('SELECT data FROM companion_activity_log WHERE job_id=? ORDER BY seq').all(job.id).map(r => JSON.parse(r.data))};
   }
   async function context(channel) {
     const page = await list(channel, {limit: 20});
     return page.items.filter(j => !j.contentUnavailable && j.status !== 'cancelled').slice(0, 3)
-      .map(j => ({id: j.id, title: j.plan.title, status: j.status, sourceIds: j.sourceIds,
+      .map(j => ({id: j.id, title: j.plan.title, ...(j.diaryTurnId ? {diaryLinked:true,question:j.plan.question} : {}), status: j.status, sourceIds: j.sourceIds,
         result: j.result, feedback: j.feedback, localOnly: true, skillLearned: false}));
   }
 
@@ -171,7 +194,7 @@ export function createActivities({db, clock, sources, binding, interest, setting
     let attempt, seq, timer;
     const signal = controller.signal;
     try {
-      const originals = await guard(job); signal.throwIfAborted();
+      const {originals} = await guard(job); signal.throwIfAborted();
       const captured = originals.map(o => ({id: o.eventId, text: o.text.slice(0, 4000), truncated: o.text.length > 4000, sha256: digest(o.text)}));
       const request = {format: 'interest-activity-request-v1', plan: job.plan,
         interest: {key: job.interestKey, title: job.interestTitle}, sources: captured,

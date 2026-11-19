@@ -97,7 +97,8 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
- const agency=createAgency(tree,db);let exampleAgency;
+ const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
+ const agency=createAgency(tree,db,{diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
  async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);return {...preferences,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const configuredLink=linkFactory(db,root);
@@ -130,7 +131,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
  async function dshFor(b){await offlineFor(b);return b.workspace==='example'?(exampleDsh??=createOfflineRecorder(example.tree,example.db,{engine:'dsh',receive:receiveDsh})):dsh;}
  async function maintenanceFor(b){await offlineFor(b);return b.workspace==='example'?(exampleMaintenance??=createMaintenance(example.tree,example.db)):maintenance;}
  async function workFor(b){await offlineFor(b);return b.workspace==='example'?(exampleWork??=createCompanionWork(example.tree,example.db,exampleMaintenance??=createMaintenance(example.tree,example.db))):work;}
- async function agencyFor(b){await offlineFor(b);return b.workspace==='example'?(exampleAgency??=createAgency(example.tree,example.db)):agency;}
+ async function agencyFor(b){await offlineFor(b);return b.workspace==='example'?(exampleAgency??=createAgency(example.tree,example.db,{diaryEnabled:c=>diaryEnabled(c,'example')})):agency;}
  async function readingSources(workspace,channel){
   const t=await selectedTree({workspace}),a=await agencyFor({workspace}),storage=workspace==='example'?example.db:db;
   const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1");
@@ -283,8 +284,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
     const channel=b.channel??'local',workspace=b.workspace??'own';
     const a=await agencyFor({workspace}),flow=await postTurnFor({workspace}),t=await selectedTree({workspace});
     const storage=workspace==='example'?example.db:db,head=await t.head(),binding=await a.binding(channel);
-    const enrolled=channel.startsWith('fish-rings-');
-    const allowed=()=>!enrolled||ordinary?.diaryEnabled(channel,workspace)===true;
+    const allowed=()=>diaryEnabled(channel,workspace);
     async function evidence(ids){
      const entries=[];
      for(const id of ids){

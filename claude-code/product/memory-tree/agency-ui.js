@@ -84,7 +84,7 @@ function renderActivities(){
   row.append(el('p',activityWords[j.status]));
   if(j.contentUnavailable)row.append(el('p','旧记录保留，当前不再读取或执行其中的内容。'));
   else{
-   row.append(el('p',j.plan.question),el('small','来自兴趣：'+j.interestTitle+' · 本地探索卡'));
+   row.append(el('p',j.plan.question),el('small',j.interestTitle+' · '+(j.plan.planningMethod==='diary-next-v1'?'来自日记里的打算':j.plan.planningMethod==='owner-feedback-v1'?'按你的反馈调整':'本地探索卡')));
    if(j.error)row.append(el('p',activityErrors[j.error]??'整理未完成，输入和回执已保留；请查看记录。'));
    if(j.result)row.append(el('p',j.result.completion));
    if(j.feedback)row.append(el('p','你的反馈：'+feedbackWords[j.feedback.kind]+' · '+j.feedback.note));
@@ -110,6 +110,11 @@ async function activityDetail(id){
  if(r.contentUnavailable)d.append(el('p','兴趣、来源或归属已变化，旧正文不再展示。'));
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
+  if(r.diary){
+   const entry=el('details');entry.append(el('summary','核对日记里的打算和原话'),el('p',r.diary.question));
+   for(const quote of r.diary.evidence)entry.append(el('p',quote.speaker+'：'+quote.text));
+   d.append(entry);
+  }
   if(j.result){
    d.append(el('h3','这次留下的探索卡'),el('p',j.result.question));const qs=el('ul');for(const q of j.result.nextQuestions)qs.append(el('li',q));d.append(qs,el('p',j.result.completion));
    const sourceDetails=el('details');sourceDetails.append(el('summary','核对这张卡用到的原话'));showSources(sourceDetails,j.result.sources);d.append(sourceDetails);

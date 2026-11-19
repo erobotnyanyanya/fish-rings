@@ -1,11 +1,12 @@
+import {activityInterest} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {readTopicResponse} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
 import {moodDetails} from './affect.mjs';
 import {motives} from './motivation.mjs';
 import {interestUpdates} from './interests.mjs';
 
-export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later'];
+export const rehearsalModes=['none','spark','progress','cooling','uncertain','topic_later','diary_plan'];
 export function rehearsalReply(mode){
- const replies={topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
+ const replies={diary_plan:'我想把顺光和逆光的区别整理进下一张摄影卡。',topic_later:'我们可以晚些再聊这个安排。',spark:'我想继续了解摄影，先从观察光线开始。',progress:'这次的讨论让我更想继续试试构图；这只是演练中的自述，不代表完成了实际练习。',cooling:'这个方向先放一放吧，原来的兴趣记录还可以保留。',uncertain:'我还不确定自己的感受，想先听清楚再判断。'};
  if(!rehearsalModes.includes(mode))throw Error('post_turn_invalid');return mode==='none'?null:'【合成回应演练】'+replies[mode];
 }
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('evaluation_output_invalid');return x.trim();};
@@ -27,6 +28,8 @@ export function parseEvaluation(raw,input){
   if(input.assistantKind==='recorder_ack')throw Error('evaluation_ack_not_experience');
   const {reflection,next,sourceRefs}=x.diary;
   r.diary={reflection:str(reflection,500),next:next==null?null:str(next,240),sourceRefs:refs(sourceRefs)};
+  const key=activityInterest(x.diary.interestKey,r.diary.next,r.diary.sourceRefs,x.interests,input.dialogue.filter(m=>m.role==='user').map(m=>m.ref));
+  if(key)r.diary.interestKey=key;
  }
  const response=readTopicResponse(x.topicResponse,input.topicChoices??[],input.dialogue);
  if(response){if(r.initiative)throw Error('evaluation_output_invalid');r.topicResponse=response;}
@@ -47,7 +50,7 @@ export function evaluationRequest(input,previous){
  const {schemaNotes,...outputShape}=shape;
  const types='基本字段为 summary、uncertainties、affect、initiative、interests。strength 必须是 JSON 整数 1、2 或 3，不能加引号。kind 不是 mixed 时，components 只能是 [kind]；有两种以上感觉时 kind 必须是 mixed，components 列出各个具体 kind。没有变化可返回 null／空数组；不复制字段说明。';
  const topics='可另附 topicResponse，用于处理用户对本轮某个已有安排的明确回应。只在 topicsThisTurn 有唯一匹配且用户确实在回应它时填写。continue 表示愿意继续、later 表示推迟明确的时长、change 表示想把这件事搁下。时间不清楚不要编数字，指代不明或只是提到相似词就省略。格式 {target:"G1",action:"later",minutes:120,sourceRef:"U0",quote:"用户逐字证据"}。不从助手发言推断，不为同一安排再建 initiative。';
- const diary='值得回顾时可附 diary:{reflection:"我今天对这件事的理解",next:"下一次想怎样尝试，或填 null",sourceRefs:["U0"]}。核对以往活动真正完成的内容和反馈，把猜测、感想和未做的事分清。不能依据回执编日记。';
+ const diary='值得回顾时可附 diary:{reflection:"我今天对这件事的理解",next:"下一次想怎样尝试，或填 null",sourceRefs:["U0"]}。核对以往活动真正完成的内容和反馈，把猜测、感想和未做的事分清。若 next 适合作为本地探索卡的题目，可以附 interestKey。只选本轮同一条用户原话支持、把握足够且仍想继续的兴趣；现实出行、含糊的打算或已暂缓的兴趣只留日记。不能依据回执编日记。';
  const messages=[{role:'system',content:rule+'\n'+diary+'\n'+types+(choices.length?'\n'+topics:'')+'\n输出外形：'+JSON.stringify(outputShape)+'\n非空字段说明（不是要返回的字段）：'+JSON.stringify(schemaNotes)},{role:'user',content:JSON.stringify(data)}];
  if(JSON.stringify(messages).length>48000)throw Error('evaluation_input_limit');return {messages,tools:[],mode:'offline',purpose:'post-turn-evaluation',format:'post-turn-evaluation-v1'};
 }
@@ -61,7 +64,8 @@ export async function localEvaluator({input,request},signal){
   if(targets.length===1&&input.dialogue.find(m=>m.ref==='U0')?.text===quote)output.topicResponse={target:targets[0].target,action:'later',minutes:120,sourceRef:'U0',quote};
  }else if(input.assistantKind!=='recorder_ack'&&mode!=='none'){
   const quiet=mode==='cooling',low=mode==='uncertain';output.affect={subject:'companion',kind:quiet?'settled':low?'mixed':'curiosity',strength:low?1:2,confidence:low?'low':'medium',note:quiet?'演练判断：想暂时放下这个方向。':low?'演练判断：感受还不清楚。':'演练判断：想继续了解摄影。',coping:quiet?'make_space':low?'clarify':'explore',sourceRefs:['U0','A0']};
-  if(mode==='spark')output.diary={reflection:'今天聊到光线时，我对摄影起了兴趣。',next:'下一次我想先比较顺光和逆光。',sourceRefs:['U0','A0']};
+  if(mode==='spark'||mode==='diary_plan')output.diary={reflection:'今天聊到光线时，我对摄影起了兴趣。',next:'下一次我想先比较顺光和逆光。',sourceRefs:['U0','A0']};
+  if(mode==='diary_plan')output.diary.interestKey='photography';
   output.interests=[{subject:'companion',key:'photography',title:'摄影与光线',signal:quiet?'cooling':mode==='progress'?'progress':'spark',confidence:low?'low':'medium',note:quiet?'本轮演练选择暂缓。':mode==='progress'?'本轮有继续探索的自述，未核实实际练习成果。':'本轮演练提出了这个方向。',sourceRefs:['U0','A0']}];
  }
  return {text:JSON.stringify(output),simulated:true,dispatched:false,usage:null,route:{provider:'local-recorder',model:'selected-evaluation-fixture-v1'}};

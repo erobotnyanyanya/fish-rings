@@ -146,6 +146,22 @@ test('explicit partner binding shares activities and feedback; detaching prevent
   assert.equal(x.db.prepare('SELECT json_extract(data,\'$.result\') AS result FROM companion_activities WHERE id=?').get(job.id).result,null);
 });
 
+test('all adopted interests receive proposals and recover them after restart beyond the five shown in chat',async t=>{
+ const x=fixture(t);
+ for(let n=1;n<=18;n++){
+  const key='hobby-'+String(n).padStart(2,'0');
+  await x.agency.acceptModel({channel:'A',operationId:key,sourceIds:['S1'],simulated:true,interestUpdates:[{key,title:key,note:'合成兴趣',confidence:'high',signal:'spark'}]});
+  await x.agency.interestChoice({channel:'A',key,action:'adopt',expectedRevision:0});
+ }
+ const list=async()=>(await x.agency.activityPage({channel:'A'})).items;
+ assert.equal((await list()).length,18);
+ assert.equal((await x.agency.context('A')).interests.length,5);
+ x.db.prepare('DELETE FROM companion_activities').run();
+ await x.reopen();await x.agency.tick();assert.equal((await list()).length,16);
+ x.advance(30000);await x.agency.tick();assert.equal((await list()).length,18);
+ x.advance(30000);await x.agency.tick();assert.equal((await list()).length,18);
+});
+
 test('automatic local work is opt-in, shares the existing task budget, and obeys global pause and quiet hours',async t=>{
   const x=fixture(t);await x.interest();const job=await x.adopt();await x.agency.tick();
   assert.equal((await x.agency.activityInspect({channel:'A',id:job.id})).job.status,'suggested');
