@@ -125,11 +125,16 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   const nodes=b.nodes.map((n,i)=>{bounded(n.title,150);bounded(n.text,65536);if(!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(id=>!j.sourceIds.includes(id))||new Set(n.sourceIds).size!==n.sourceIds.length)fail('maintenance_invalid');
    const staged=j.nodes.find(old=>old.path===n.path),same=staged?.provenance?.organizationAttempt&&['title','text','topic'].every(k=>staged[k]===n[k])&&json(staged.sourceIds)===json(n.sourceIds);
    return {path:'experiences/'+j.id+'-'+i+'.md',title:n.title,text:n.text,topic:normalizeTopic(n.topic),sourceIds:n.sourceIds,provenance:same?staged.provenance:{kind:n.sourceIds.some(id=>j.roleSourceIds?.includes(id))?'role_card':'manual_interpretation',transformation:'人工整理；只核来源完整性，事实与推断由发布人核对',maintenanceJob:j.id,...(staged?.provenance?.organizationAttempt?{editedFromOrganization:staged.provenance.organizationAttempt}:{})}};});
-  const previous=await tree.run(()=>{const p=tree.latest();return p?tree.manifest(p).nodes:[];});
-  // Preserve other leaves and identity, including original provenance.
-  const candidate=await tree.draft([...previous.map(({sha256,...n})=>n),...nodes],j.baseSnapshotId);
+  const {candidate,duplicates}=await tree.run(()=>{
+   const p=tree.latest(),previous=p?tree.manifest(p).nodes:[];
+   const paths=nodes.map(n=>n.path);
+   if(previous.some(n=>paths.includes(n.path)))fail('maintenance_stale');
+   const material=[...previous.map(({sha256,...n})=>n),...nodes];
+   const candidate=tree.saveDraft(material,j.baseSnapshotId,{editedPaths:paths});
+   return {candidate,duplicates:duplicateCandidates(nodes,previous.filter(n=>n.sourceIds.every(id=>j.sourceIds.includes(id))))};
+  });
   const review=await tree.review(candidate.candidateId);await guard(j);
-  j.nodes=nodes;j.editRevision=(j.editRevision??0)+1;j.duplicates=duplicateCandidates(nodes,previous);j.candidateId=candidate.candidateId;j.reviewId=review.reviewId;j.status='previewed';j.previewHash=hash({candidateId:j.candidateId,reviewId:j.reviewId,controlHead:j.controlHead});save(j);
+  j.nodes=nodes;j.editRevision=(j.editRevision??0)+1;j.duplicates=duplicates;j.candidateId=candidate.candidateId;j.reviewId=review.reviewId;j.status='previewed';j.previewHash=hash({candidateId:j.candidateId,reviewId:j.reviewId,controlHead:j.controlHead});save(j);
   return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(displayOriginal),checks:{sources:'passed',structure:'passed',meaning:'human_review_required',modelUsed:false,structuredProposal:!!j.organization,duplicates:j.duplicates}};
  }
  async function publish(b){

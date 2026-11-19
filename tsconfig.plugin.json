@@ -11,6 +11,7 @@
   },
   "include": [
     "claude-code/product/memory-tree/plan-language.ts",
+    "claude-code/product/memory-tree/recall-reading.ts",
     "integrations/dsh/owner-plan-history.ts"
   ]
 }

@@ -268,7 +268,7 @@ export class MemoryTree {
   if(this.latest()?.snapshot_id!==snapshotId||await this.head()!==controlHead||(validUntil!=null&&this.clock()>=validUntil))fail('request_stale');
   return true;
  });}
- readMaterial({snapshotId,controlHead,path,source=-1,offset=0}){return this.run(async()=>{
+ readMaterial({snapshotId,controlHead,path,source=-1,offset=0,identifySource=false}){return this.run(async()=>{
   const p=this.latest();if(p?.snapshot_id!==snapshotId||await this.head()!==controlHead)fail('request_stale');
   if(typeof path!=='string'||!Number.isInteger(source)||source< -1||!Number.isInteger(offset)||offset<0)fail('invalid_input');
   const manifest=this.manifest(p),pinned=await this.pin(),viewId=randomUUID();
@@ -282,7 +282,7 @@ export class MemoryTree {
    const text=body.slice(offset,offset+1000),nextOffset=offset+text.length<body.length?offset+text.length:null;
    if(await this.head()!==controlHead)fail('request_stale');
    if(!factStatus(n.validity,this.clock()).current)fail('request_stale');
-   return {text,source,offset,nextOffset,sourceCount:n.originals.length,kind:source===-1?'reviewed-memory':'original-quote'};
+   return {text,source,offset,nextOffset,sourceCount:n.originals.length,...(identifySource&&source>=0?{sourceId:n.originals[source].eventId}:{}),kind:source===-1?'reviewed-memory':'original-quote'};
   }finally{this.views.delete(viewId);}
  });}
  candidate(id){if(!/^[a-f0-9]{64}$/.test(id))fail('invalid_candidate_id');const text=readFileSync(join(this.root,'candidates',id+'.json'),'utf8');if(hash(text)!==id)fail('candidate_changed');return JSON.parse(text);}

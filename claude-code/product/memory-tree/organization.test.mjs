@@ -21,6 +21,20 @@ const evidence=()=>organizationRequest([{eventId:'original-a',text:sentence}]);
 const item=(overrides={})=>({title:'看海的打算',topic:'生活/计划',text:'小林计划周六看海，尚未订票。',kind:'plan',subject:'小林',time:'周六，具体日期未确定',basis:[{ref:'S1-0',quote:sentence}],...overrides});
 const output=(candidates=[item()],questions=[])=>({version:1,candidates,questions});
 async function fixture(t){const x=await createOfflineExample();t.after(()=>x.close());x.manager=createMaintenance(x.tree,x.db);const s=await x.tree.appendOriginal(sentence);x.source=s; x.job=await x.manager.prepare({sourceIds:[s.eventId]});x.request=await x.manager.modelRequest(x.job.id);x.args={id:x.job.id,operationId:'synthetic-result',requestHash:x.request.requestHash,output:output()};return x;}
+test('整理新解释时原样保留已停用的旧叶，不能重新读出旧叶',async t=>{
+ const x=await fixture(t),publish=async job=>{
+  const p=await x.manager.preview({id:job.id,nodes:job.nodes});
+  return x.manager.publish({id:p.id,previewHash:p.previewHash,confirm:true});
+ };
+ const first=await publish(x.job),path=x.job.nodes[0].path;
+ await x.tree.restrict(x.source.eventId);
+ const newSource=await x.tree.appendOriginal('我今天只睡了三个小时。');
+ const next=await x.manager.prepare({sourceIds:[newSource.eventId]});
+ const updated=await publish(next);assert.notEqual(first.publication.snapshotId,updated.publication.snapshotId);
+ const view=await x.tree.beginView();
+ try{assert.equal((await x.tree.read(view.viewId,path)).status,'restricted');assert.equal((await x.tree.read(view.viewId,next.nodes[0].path)).status,'ready');}
+ finally{await x.tree.release(view.viewId);}
+});
 const proof=(x,name,value)=>writeFileSync(join(x.root,name+'.json'),JSON.stringify(value,null,2));
 test('organization accepts exact source quotes and rejects fabricated quotation, unknown ref and malformed result',()=>{
  assert.equal(reviewOrganization(output(),evidence()).accepted.length,1);

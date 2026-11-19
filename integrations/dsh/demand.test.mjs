@@ -8,6 +8,19 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import {registerMemoryTools,memoryContext} from './ordinary-memory.mjs';
 
+test('重要事项中另搜一次仍核对原话，资料摘录保留文档身份',async()=>{
+ const {projectReadings,savedDocument}=await import('../../dist/plugin/claude-code/product/memory-tree/recall-reading.js');
+ const m={path:'sample',title:'旧判断',topic:'回顾',text:'推理内容',sourceIds:['a'],origin:{kind:'manual_interpretation'}};
+ const docs=await projectReadings([m],'verify',async()=>savedDocument('一份合成笔记'),100);
+ assert.equal(docs.memories[0].reading,'document-quote');assert.equal(docs.memories[0].text,'一份合成笔记');assert.ok(!JSON.stringify(docs).includes(m.title));
+ const foreign=await projectReadings([{...m,sourceIds:['a','b']}],'everyday',async id=>id==='a'?savedDocument('可读') : savedDocument('{"format":"dsh-observed-turn-v1"}'),100);
+ assert.equal(foreign.memories.length,0);assert.equal(foreign.unavailable,1);
+ const defs=new Map(),agent={id:'reader'},f={workspace:'own',sessionId:agent.id,reading:'verify',snapshotId:'s',controlHead:'h',memories:[]};
+ const app={validateMemory:async()=>true,memoryMaterial:async(_w,_q,_c,reading)=>{assert.equal(reading,'verify');return {status:'ready',snapshotId:'s',controlHead:'h',memories:docs.memories};}};
+ const off=registerMemoryTools({tools:{register(t){defs.set(t.name,t);return ()=>defs.delete(t.name);}}},{frames:new Map([[agent.id,f]]),getBinding:()=>({workspace:'own',enabled:true}),app,save:()=>{},isClosed:()=>false});
+ try{await defs.get('fish_memory_search').execute({query:'切回普通回忆'},{agent,signal:new AbortController().signal});assert.equal(f.memories[0].reading,'document-quote');}finally{off();}
+});
+
 test('a second query cannot switch a running turn to a different vocabulary revision',async()=>{
  const defs=new Map(),ctx={tools:{register(d){defs.set(d.name,d);return ()=>defs.delete(d.name);}}},agent={id:'isolation'};
  const frame={workspace:'own',snapshotId:'s',controlHead:'h',languageRevision:'first',memories:[],memoryCalls:0};

@@ -6,6 +6,7 @@ import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {readingRequest} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
@@ -150,11 +151,18 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     const decision=await next();if(decision.kind!=='enter')return decision;
     const human=decision.messages.filter(isHuman);frame.userIds=human.map(m=>m.id);
     if(human.some(m=>m.content.some(b=>b.type!=='text')))throw Error('ordinary_text_only');
-    if(human.length)queries.set(agent.id,(channel?.query??text(human.at(-1))).slice(0,200));
+    const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
+    const input=human.length?(channel?.query??text(human.at(-1))):'';
+    const reading=readingRequest(input);
+    if(localReading)frame.reading=continuing?previous.reading:reading.mode;
+    if(human.length){
+     const followUp=localReading&&reading.mode==='verify'&&!reading.query;
+     if(!followUp)queries.set(agent.id,localReading?reading.query:input.slice(0,200));
+    }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
     if(binding.enabled){
-     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id);signal.throwIfAborted();
+     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id,frame.reading);signal.throwIfAborted();
      if(continuing&&previous.snapshotId){await app.validateMemory(binding.workspace,previous.snapshotId,previous.controlHead,agent.id,previous.languageRevision,previous.window);if(material.snapshotId!==previous.snapshotId||material.controlHead!==previous.controlHead||material.languageRevision!==previous.languageRevision)throw Error('request_stale');}
      frame.window=material.window;
      frame.language=material.language??[];frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
@@ -189,6 +197,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(closed||!!get(agent.id).enabled!==frame.enabled)throw Error('ordinary_binding_changed');
      if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision,frame.window);
      if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
+     await app.validateReadings?.(frame);
      options.signal?.throwIfAborted();
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
      if(JSON.stringify(wire).length>2000000)throw Error('ordinary_input_limit');
@@ -235,6 +244,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
         }
        }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
       }
+     }
+     if(frame.enabled&&frame.reading==='verify'){
+      question+='\n'+(frame.memories.length?'已把当时的原文放入本轮记忆区。原文没有说明的原因，还要问你。':'这次没有找到能核对的原文。你指的是哪次对话？');
+     }else if(frame.memories.some(m=>m.reading==='partner-guess')){
+      question+='\n这轮带入了一条后来形成的猜测。可以在本次记录里对照当时的原文。';
      }
      const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'+question);
      yield {type:'block-start',index:0,blockType:'text'};
@@ -304,7 +318,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(!turn?.jobId)throw Error('ordinary_change_pending');
    return app.conversationChange(f.workspace,'review',{channel:f.sessionId,receipt:id,hint:f.changeHint,jobId:turn.jobId,choice,selectedCandidate,candidateId,confirm});
   }
-  async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
+  async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
   return {stopUsingSources,ownerPlans,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};

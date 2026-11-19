@@ -45,7 +45,7 @@ async function inspect(id){closePlan();const r=await api('inspect',{id});$('rece
  if(r.retrieval)$('recall').append(node('p','查找了 '+r.retrieval.candidatesChecked+' 条候选（上限 '+r.retrieval.candidateLimit+'），匹配 '+r.retrieval.matched+' 条。带入的摘录共 '+r.retrieval.injectedCharacters+' 个字符单位。','muted'));
  if(r.contextBudget)$('recall').append(node('p','这轮记忆区使用 '+r.contextBudget.characters+' 字符；先给短摘录，展开原话后才增加正文。这个数字不包含 DSH 人设与对话历史。','muted'));
  for(const [i,m]of (r.memories??[]).entries()){
-  const section=node('section',undefined,'input-part'),ref=m.ref??'M'+(i+1);section.append(node('h3',m.title),node('p',m.text,'prose'),node('small',m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。'));
+  const section=node('section',undefined,'input-part'),ref=m.ref??'M'+(i+1);section.append(node('h3',m.title),node('p',m.text,'prose'),node('small',({'partner-guess':'伙伴后来形成的猜测，可展开当时的原文核对。','owner-quote':'这段话来自你当时的普通聊天。','document-quote':'这是资料中的原文，说话人需另行核实。'})[m.reading]??(m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。')));
   for(let source=0;source<m.sourceIds.length;source++){
    const read=node('button','核对原话 '+(source+1)),quote=node('p',undefined,'source');let offset=0;
    read.onclick=()=>action(read,async()=>{const page=await api('source',{id:r.id,ref,source,offset});quote.textContent+=(offset?'\n':'')+page.text;offset=page.nextOffset;read.textContent=offset===null?'原话已读完':'继续读原话';if(offset===null)read.hidden=true;status('已读取当前仍可用的原话；没有改变模型输入或发布记忆。');});section.append(read,quote);
