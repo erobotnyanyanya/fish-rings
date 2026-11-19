@@ -27,6 +27,7 @@ function productTests(){
 }
 try{
  checkEnvironment();
+ if(['build','start','test','product','dsh','demo','boundary'].includes(action))run([join(ROOT,'node_modules/typescript/bin/tsc'),'-p','tsconfig.plugin.json']);
  if(action==='build'){
   for(const name of ['claude-code','common-runner'])run([join(ROOT,'node_modules/typescript/bin/tsc'),'-p','tsconfig.json'],join(ROOT,name));
   verifyCore();

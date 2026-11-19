@@ -1,10 +1,12 @@
 import {mkdirSync,readFileSync,writeFileSync,copyFileSync,readdirSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {join,dirname,resolve,relative,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {ROOT} from './check-environment.mjs';
 const output=join(ROOT,'runs','dsh-package-'+new Date().toISOString().replaceAll(':','-')+'-'+randomUUID().slice(0,6));
 mkdirSync(output,{recursive:true});
-const files=new Set(['baseline/core-build.json','common-input/fixtures/fixture-data.json']);
+execFileSync(process.execPath,[join(ROOT,'node_modules/typescript/bin/tsc'),'-p',join(ROOT,'tsconfig.plugin.json')],{stdio:'inherit'});
+const files=new Set(['baseline/core-build.json','common-input/fixtures/fixture-data.json','dist/plugin/claude-code/product/memory-tree/plan-language.js','dist/plugin/integrations/dsh/owner-plan-history.js']);
 for(const f of JSON.parse(readFileSync(join(ROOT,'baseline/core-build.json'),'utf8')).builtFiles)files.add('claude-code/'+f.path);
 for(const dir of ['claude-code/product/memory-tree','claude-code/product/companion-state','integrations/dsh','integrations/dsh-cognition-plugin','integrations/dsh-plugin']){
  for(const f of readdirSync(join(ROOT,dir),{withFileTypes:true})){
@@ -28,6 +30,6 @@ writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag
 copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
 for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest={label:'DSH-FISH-RINGS-P0-43',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+const manifest={label:'DSH-FISH-RINGS-P0-44',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
 writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(output);

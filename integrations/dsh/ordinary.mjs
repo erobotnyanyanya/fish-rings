@@ -4,7 +4,8 @@ import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
-import {changeKind} from '../../claude-code/product/memory-tree/conversation-change.mjs';
+import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
+import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
@@ -39,6 +40,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_options(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ordinary_completed_turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,data TEXT NOT NULL);');
  db.exec('CREATE TABLE IF NOT EXISTS archived_bindings(id TEXT PRIMARY KEY)');
  db.exec('CREATE TABLE IF NOT EXISTS stopped_chat_sessions(id TEXT PRIMARY KEY)');
+ const ownerPlans=ownerPlanHistory(db,ownerPlanLine);
+ ownerPlans.settle=async(channel,key)=>{
+  await deliveries.get(key);
+  const row=db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(key,channel);
+  const t=row&&JSON.parse(row.data);
+  if(t?.workspace==='own'&&t.jobId&&ownerPlans.active(channel))await app.waitOrdinaryEvaluation('own',t.jobId);
+ };
  function stopUsingSources(ids){
   if(!ids.length)return;
   // Keep the host transcript intact. A thread that already received this
@@ -208,7 +216,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       if(proposal){
        const {hint,labels,cited}=proposal;
        const count=hint.options.length,kind=hint.kind==='reschedule'?'改期':'纠正';
-       const ask=!count?'你指的是哪个计划？请补一句原来的安排。':count===1&&!hint.overflow?'找到了一个可能的原计划，要把这次'+kind+'记在它下面吗？':'你指的是哪个计划？请选原话相符的那一项，也可以都不选。';
+       const ask=!count?'你指的是哪个计划？请补一句原来的安排。':count===1&&!hint.overflow?(hint.options[0]?.origin?'找到了你在另一段聊天里提过的计划，要把这次':'找到了一个可能的原计划，要把这次')+kind+'记在它下面吗？':'你指的是哪个计划？请选原话相符的那一项，也可以都不选。';
        question='\n'+ask+(count?' 在「鱼的年轮 → 普通对话接入」点这轮的「核对计划变化」，可以对照两次原话，再决定是否保存。':'');
        if(count>1)question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+'\n也可以直接回复“第一个”或“第二个”。';
        save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1?cited:[]});
@@ -299,6 +307,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {stopUsingSources,ownerPlans,busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

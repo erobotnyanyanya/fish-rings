@@ -8,20 +8,24 @@ async function action(button,fn){button.disabled=true;status('正在处理…');
 function openSession(id){if(window.fishOpenSession){window.fishOpenSession(id);status('正在打开 DSH 普通聊天。');}else status('请在 DSH 左侧会话列表打开：'+id+'。这个网页预览没有 DSH 聊天外壳。');}
 let planView=0;
 function closePlan(){planView++;$('planReview').replaceChildren();$('planReview').hidden=true;}
+function originLabel(q,fallback){
+ const at=q.observedAt&&new Date(q.observedAt);
+ return [fallback,q.otherChat?'另一段自己的普通聊天':null,at&&!Number.isNaN(at.getTime())?at.toLocaleString('zh-CN',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'}):null].filter(Boolean).join(' · ');
+}
 async function openPlan(id){
  closePlan();const seq=planView,box=$('planReview');
  const details=await api('plan-change',{id});if(planView!==seq)return;
  box.hidden=false;
  if(details.published){box.append(node('p','这次计划变化已经保存。可以在经历沿革里核对原话。'));return;}
  if(details.candidateId){box.append(node('h2','核对你在聊天中选的计划'));showDraft(details,box);box.scrollIntoView({block:'nearest'});return;}
- box.append(node('h2',details.kind==='correct'?'核对计划纠正':'核对计划改期'),node('h3','这次说的原话'),node('blockquote',details.now.quote,'source'));
+ box.append(node('h2',details.kind==='correct'?'核对计划纠正':'核对计划改期'),node('h3',originLabel(details.now,'这次说的原话')),node('blockquote',details.now.quote,'source'));
  const options=node('div'),preview=node('div');box.append(options,preview);
  options.append(node('h3',details.options.length?'你指的是哪个计划？':'还缺原来的安排'));
  if(details.overflow)options.append(node('p','这里只列出近期找到的安排。没有你指的那项，可以先留着。'));
  let choiceEpoch=0;
  for(const item of details.options){
   const row=node('details',undefined,'input-part'),pick=node('button','用这条原话预览变化');
-  row.append(node('summary',item.title),node('blockquote',item.quote.quote,'source'),pick);options.append(row);
+  row.append(node('summary',item.title),node('small',originLabel(item.quote,'原来的话')),node('blockquote',item.quote.quote,'source'),pick);options.append(row);
   pick.onclick=()=>action(pick,async()=>{
    const epoch=++choiceEpoch;preview.replaceChildren();
    const draft=await api('plan-change',{id,choice:item.choice});if(seq!==planView||epoch!==choiceEpoch)return;
@@ -30,7 +34,7 @@ async function openPlan(id){
  }
  function showDraft(draft,preview){
    const save=node('button','确认并保存这次变化');
-   preview.append(node('h3','保存前核对'),node('small','原来的话'),node('blockquote',draft.before.quote,'source'),node('small','这次的话'),node('blockquote',draft.after.quote,'source'),save);
+   preview.append(node('h3','保存前核对'),node('small',originLabel(draft.before,'原来的话')),node('blockquote',draft.before.quote,'source'),node('small',originLabel(draft.after,'这次的话')),node('blockquote',draft.after.quote,'source'),save);
    save.onclick=()=>action(save,async()=>{await api('plan-change',{id,candidateId:draft.candidateId,confirm:true});if(seq===planView){closePlan();status('已保存这次变化。两段原话都留在经历沿革里。');}});
  }
  const later=node('button','先留着');later.onclick=()=>{closePlan();status('已收起。可以从这轮记录再打开。');};box.append(later);

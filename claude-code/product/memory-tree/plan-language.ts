@@ -1,0 +1,34 @@
+import type Database from 'better-sqlite3';
+
+type OwnerBinding={audience:{kind:string;key:string}|null;identityKey:string|null;partnerId:string|null};
+export function matchingOwner(a:OwnerBinding,b:OwnerBinding){
+ return [a,b].every(x=>x.audience?.kind==='private'&&x.audience.key==='local-owner')&&
+  !!a.identityKey&&a.identityKey===b.identityKey&&a.partnerId===b.partnerId;
+}
+export function ownerPeers(db:Database.Database,channel:string,who:OwnerBinding):string[]{
+ if(who.audience?.kind!=='private'||who.audience.key!=='local-owner'||!who.identityKey)return [];
+ return db.prepare<[string,string,string|null],{id:string}>(
+  "SELECT id FROM companion_channels WHERE id<>? AND json_extract(data,'$.audience.kind')='private' AND json_extract(data,'$.audience.key')='local-owner' AND json_extract(data,'$.identityKey')=? AND json_extract(data,'$.partnerId') IS ?"
+ ).all(channel,who.identityKey,who.partnerId).map(row=>row.id);
+}
+
+const uncertain=/[?？]|要不要|要不然|或许|也许|没定|不确定|如果|假如|可能|考虑|要是|假设|例如|比如|举例|不要改|别改|不改|没有改|没改|不用改|不必改|不是要改|要改吗|的话|要不|另一件事|另一个计划|别人说|他说[：:“「]|她说[：:“「]|转述/;
+export const looksBack=(line:string)=>/(?:上(?:一)?次|之前|昨天|前天|先前|那天|前几天|原来)(?:[^。！？?！]{0,16})(?:件事|计划|安排|说的|说过|提过|约[的好定]|那次)|还是(?:那件事|原计划)/u.test(line);
+export function changeKind(line: string){
+ if(typeof line!=='string'||line.length>400||uncertain.test(line))return null;
+ if(/不是(?:说|指)?上次|照旧|原样|按原计划|另约|另外约|取消|不去|不再去|再说吧/.test(line))return null;
+ if(looksBack(line)&&/(?:下下|这|下|本)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|明天|后天)(?:上午|下午|晚上)?(?:再去|再来|再做|再出发|再见面|再过去|再一起去)(?:吧|好了)?[。！!\s]*$/u.test(line))return 'reschedule';
+ if(/(?:不是)(?:下|这|本)?(?:周|星期|礼拜)[一二三四五六日天][，, ]+(?:而)?是(?:下|这|本)?(?:周|星期|礼拜)[一二三四五六日天]/u.test(line))return 'correct';
+ if(/(?:我)?(?:记错了|说错了|弄错了)|更正(?:一下)?[，,:： ]|纠正(?:一下)?[，,:： ]|(?:(?:时间|地点|日子)写错了)/u.test(line)&&/(?:应该|应为|其实|正确|而是|是|改为|改成).{1,100}/u.test(line))return 'correct';
+ if(/(?:改到|挪到|推迟到|提前到|延期到|改成|改为|调整到)\s*(?:下下|这|下|本)?(?:周[一二三四五六日天末]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|明天|后天|今天|下月|\d{1,4}[月日号点时:/-]|(?:早|中|晚)上|下午|上午)/u.test(line))return 'reschedule';
+ return null;
+}
+export function planLine(line: string){
+ if(typeof line!=='string'||line.length>450||uncertain.test(line)||changeKind(line)||/取消|已经结束|不打算|不计划|不去了|没打算|原本.*但是|本来.*但是/.test(line))return false;
+ return /(?:约好|约定|原定|定在|计划|打算|安排在|说好).{1,110}/u.test(line)||/(?:周[一二三四五六日天末]|明天|后天|星期[一二三四五六日天]).{0,14}(?:去|一起|参加|看展|开会|拍照|见面|打球|聚餐|排练|培训|取件).{0,80}/u.test(line);
+}
+export function ownerPlanLine(line: string){
+ if(!planLine(line)||/[“「"]|转告|听说|听他|听她|听朋友|替别人|他(?:们)?(?:说|约|打算)|她(?:们)?(?:说|约|打算)/u.test(line))return false;
+ // A subjectless commitment is common in a private conversation. A named third party is not evidence of the owner's plan.
+ return /^(?:(?:昨天|前天|之前|当时|上次)[，, ]*)?(?:我(?:们|俩)?|咱(?:们|俩)?|咱俩|咱两|咱仨|约好|说好|原定|计划|打算|周[一二三四五六日天末]|星期[一二三四五六日天]|明天|后天|下周|这周)/u.test(line.trim());
+}

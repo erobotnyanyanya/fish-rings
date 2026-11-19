@@ -15,6 +15,45 @@ import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/
 
 import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
 
+import {verifyCrossChatPlans} from '../../scripts/verify-cross-chat-plans.mjs';
+
+test('昨天的普通聊天在新会话可核对，两个拍照计划要选择，暂停旧聊天使预览失效',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  const initial=new Date(2026,10,18,20).getTime();t.mock.timers.enable({apis:['Date'],now:initial});
+  plugin=await activate(ctx,{dataHome});
+  const invoke=(path,b)=>plugin.app.invoke(path,b);
+  await verifyCrossChatPlans({invoke,nextDay:()=>t.mock.timers.setTime(initial+86400000),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const receipt=latest(plugin.ordinary);assert.equal(receipt.status,'recorded',receipt.error);
+   if(receipt.changeHint?.options.length>1){const [job]=await plugin.ordinary.waitEvaluations({sessionId:id});assert.match(job.input.dialogue.at(-1).text,/你指的是哪个计划/);}
+   return receipt;
+  }});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+test('重开宿主后只取本人同一伙伴的普通聊天，群、其他人、转述和演练均排除',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome});const old=plugin.ordinary;
+  const line='我们约好周六去银沙湾拍照。',good=await old.start({workspace:'own'});
+  await send(ctx.agents.get(good.sessionId),line);
+  await send(ctx.agents.get(good.sessionId),'小林约好周六去松石滩拍照。');
+  const rehearsal=await old.start({workspace:'own'});old.setRehearsal({sessionId:rehearsal.sessionId,rehearsal:'spark'});
+  await send(ctx.agents.get(rehearsal.sessionId),'我们约好周六去演练湾拍照。');
+  const register=plugin.app.registerOrdinary.bind(plugin.app);
+  for(const [kind,key,identityKey,location] of [['group','local-owner','default','群聊湾'],['private','other-owner','default','他人湾'],['private','local-owner','another-persona','别的伙伴湾']]){
+   const mock=t.mock.method(plugin.app,'registerOrdinary',(w,b)=>register(w,{...b,audience:{kind,key},identityKey}));
+   const foreign=await old.start({workspace:'own'});mock.mock.restore();
+   await send(ctx.agents.get(foreign.sessionId),'我们约好周六去'+location+'拍照。');
+  }
+  await old.waitEvaluations();await plugin.close();plugin=null;
+  plugin=await activate(ctx,{dataHome});const o=plugin.ordinary,{sessionId}=await o.start({workspace:'own'}),agent=ctx.agents.get(sessionId);
+  await send(agent,'还是上次那件事，周日再去吧');const rec=latest(o),v=await o.planChange({id:rec.id});
+  assert.deepEqual(v.options.map(x=>x.quote.quote),[line]);
+  const result=await o.planChange({id:rec.id,choice:0});assert.equal(result.before.quote,line);
+  await plugin.app.invoke('/api/agency/partner-create',{workspace:'own',channel:good.sessionId,label:'另一个伙伴',expectedRevision:0,confirm:true});
+  await assert.rejects(o.planChange({id:rec.id,candidateId:result.candidateId,confirm:true}),/stale/);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
 test('日常聊天直接提出改期和纠正，核对双边原话，歧义留给本人，跨聊天隔离',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
  try{

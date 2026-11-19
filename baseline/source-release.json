@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-43-2026-11-19",
-  "previousCommit": "03f0a19c28bad6eaf703f6817510575906a2a0a7",
+  "exportId": "FISH-RINGS-P0-44-2026-11-19",
+  "previousCommit": "6a95eb4a24f7abba34eeda14e9aa3855987cf24c",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "ed9a7b58ffcbcacd0ea0db86080ca699e716891b1ad99209bd099c59da7f6dba",
+  "previousManifestSha256": "1b38c103ef678c39d1997cfa005f790f6f9025f4855def89fbb9f6a08608dfe5",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "b79219be4222396fd974271240c3d0aa3e974c9b1c5f2570ba1fb66687a7f11e"
+      "sha256": "59b00d230b698af9fb924a0cb3ad4f5f8388110d3ecfd45a3e78138bec6ebf30"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -232,6 +232,10 @@
       "sha256": "ed9a7b58ffcbcacd0ea0db86080ca699e716891b1ad99209bd099c59da7f6dba"
     },
     {
+      "path": "baseline/source-release-P0-43.json",
+      "sha256": "1b38c103ef678c39d1997cfa005f790f6f9025f4855def89fbb9f6a08608dfe5"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -277,7 +281,7 @@
     },
     {
       "path": "claude-code/product/companion-state/post-turn.mjs",
-      "sha256": "bc484b8db3d952f2e54b70c0e6d14fb2e69d21603bfb3ef74378f59f8cb2fcc1"
+      "sha256": "3098afec0346a4971c7e214198241aac4412392e1b436cdc2d40bbaefbe241df"
     },
     {
       "path": "claude-code/product/memory-tree/DSH-OFFLINE-CONTRACT.md",
@@ -361,7 +365,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/conversation-change.mjs",
-      "sha256": "bc50a97b6e130e729b15312cf2909558c203c26c82e3c5806d8f550f18afbf32"
+      "sha256": "28ae57091d8fb5d8d01935a43b547b4dbe577e3512635a9ee08f7e15e08ac05b"
     },
     {
       "path": "claude-code/product/memory-tree/cross-module.test.mjs",
@@ -553,7 +557,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/ordinary-ui.js",
-      "sha256": "16f503f54e201a9d7fbc18037ff1469db4025acb0116be76649597196fd033fa"
+      "sha256": "fa06b52a50fe938fbc6aaeb17ded5c7cc01bb4c4d935837986459316ec02fde5"
     },
     {
       "path": "claude-code/product/memory-tree/ordinary.html",
@@ -570,6 +574,10 @@
     {
       "path": "claude-code/product/memory-tree/page-shell.mjs",
       "sha256": "7b72d67836dfb6bcc14aa1222bd23c118020990517b5bd09475621eeabd5c8e2"
+    },
+    {
+      "path": "claude-code/product/memory-tree/plan-language.ts",
+      "sha256": "2379a1697b1eaadbf241cfa0475e58e116e632b6ab955ab02a45d0d02638e259"
     },
     {
       "path": "claude-code/product/memory-tree/portable-backup.mjs",
@@ -629,7 +637,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "def8da84bc462509ed5c8c1adeaeb4400842a1a3f7c07829602b4ae1b3711d73"
+      "sha256": "cdf2abd61397beed1010e218d56ad9f3ca102ac0de142e58603e02303994e9b3"
     },
     {
       "path": "claude-code/product/memory-tree/talk-http.test.mjs",
@@ -1057,7 +1065,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "5d3b3e0263b39378e235c2ad760b07832564bff97c1f14a133340cf6bf50a885"
+      "sha256": "a265dde85dcc842e59c58a774fb1e3a9512a419f82ddb2460050ed814c2f39d7"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1244,6 +1252,10 @@
       "sha256": "1d306532265c95267ddd65a526871ac5fd0e42380dab7bcd4dab3f7eafc2d179"
     },
     {
+      "path": "docs/P0-44-OWNER-PLANS.md",
+      "sha256": "56d0dac2f59131524031e6919e485060797cd780f38d913586690439f797f673"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1257,7 +1269,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "3d0d4f3e63c6735e2f053d9f06906c42528117552dd0bd4e36a4d7ff05bd33a7"
+      "sha256": "1d5f9dd3f5eeedfaa8be4fdbd6ff724396678346c35b06371ef8899833027a8b"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1269,7 +1281,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "89eafc634c7e02c4f6a711edc21003bcf766c24a3eb236b684db8493b95d6b91"
+      "sha256": "b4ca126168fa2eae935a84612d07a47a5bd9b4f4889b4d053c74dd191986958a"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1325,7 +1337,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "6f5c8a78c239cd32a1e7edb95acb194b843b6b357895daa932a2f982a7e21b0d"
+      "sha256": "846ba7606832ec5f2e01a0a7a88171af3969ef3b6495742b9545d5d2528c6022"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1373,11 +1385,15 @@
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "ef01b5e2d3db3fb9704f3bfb1d044dad60959a22048321157b7acb428cdb26ad"
+      "sha256": "dfee6ec54895f3c2340ab23f490f38bcf88f89bcf341c8fe49d933e9b254c872"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "a5f68375f16c178a6f4de21d496e6f89cc316fc2b9cf3536559545c5ff4e87da"
+      "sha256": "b455908abb3d9846cee0e452a9b177a6081a6e379b70eab024c2e16eb46e020e"
+    },
+    {
+      "path": "integrations/dsh/owner-plan-history.ts",
+      "sha256": "bc8a18385f287b64e5c265826b7aeffe9dd785cf36d82f6400d0a7423f659b66"
     },
     {
       "path": "integrations/dsh/package-lock.json",
@@ -1441,7 +1457,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "eb553bd6b7f655e7d577335881d791555548c11dc84f300c414d10b0f95ea39b"
+      "sha256": "45fc18e31ec0cab77244a8a39c7e22056aebf0a28608c9e5648ca9660e85700c"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1449,11 +1465,11 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "1caf5b010e6d4f2b5e342eee16a41a4c957032443d50d54f4d756bfd0e84be7a"
+      "sha256": "826deb7347bea34fd9d74fa524efff882feb81bdea599185c043e37736ecb083"
     },
     {
       "path": "scripts/tasks.mjs",
-      "sha256": "7cd4fdf76873a9447c325661cffd017a0c8b90dcd5570c63fae4fa5949f10730"
+      "sha256": "e8834e43417ba647f81ed859718836250e91a76f74fc3f12909c6d7bbda86780"
     },
     {
       "path": "scripts/test-engcore.ps1",
@@ -1473,7 +1489,11 @@
     },
     {
       "path": "scripts/verify-conversation-change.mjs",
-      "sha256": "db60bf116f045a717fbe5c38045789b5a4650076ec844d13fa4b576a51ff98cd"
+      "sha256": "3f48cf289b927d7f8840c1ab38f96da61ffc39a30835f179226f2c6e97f03e5e"
+    },
+    {
+      "path": "scripts/verify-cross-chat-plans.mjs",
+      "sha256": "21cc250d88a60d75f7fe2dea54e1f668b7944e442b880b2068ee5edd5b0b95eb"
     },
     {
       "path": "scripts/verify-daily-backup.mjs",
@@ -1481,7 +1501,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "68e6363925d3230698e5f42c38474839abfa953d5970e2d66985f2879bc1f5aa"
+      "sha256": "479005c951c8c0477dd778c60f2360e5f28852cc1a55091d963e24cc118d1563"
     },
     {
       "path": "scripts/verify-experience.mjs",
@@ -1520,19 +1540,23 @@
       "sha256": "9d9f481ad5ce8ef702d6f71867877c0b3aae922335010d2f2b685b4474e2e3e7"
     },
     {
+      "path": "tsconfig.plugin.json",
+      "sha256": "31247714aae6b25d764c2b0bc909deab163fd988f14fd341501fbeeb5ba75401"
+    },
+    {
       "path": "打开鱼的年轮.cmd",
       "sha256": "8af716a940bc4e97979f6dc8fb6ec5b2fa8de185d684937c7d994a15001ec13f"
     }
   ],
   "verification": {
-    "packageVersion": "0.32.0",
-    "packageFiles": 101,
-    "packageSha256": "70f3e2f2c9fc5b084983ba1c91647b375d7329eee90cde4b2d60be8cb5f6bdee",
+    "packageVersion": "0.33.0",
+    "packageFiles": 103,
+    "packageSha256": "104c70dd666c956e1b29a34ce23bc9a4ce922e3144435bed784c8bd99a9812a4",
     "core": 136,
     "product": 189,
     "runner": 22,
-    "dsh": 31,
-    "recorder": "ENGCORE 隔离 DSH 普通聊天确认改期与纠正，区分相似计划，校验两侧原话、选择失效和保存历史。",
+    "dsh": 33,
+    "recorder": "ENGCORE 普通聊天跨会话找回未整理计划，两个相似安排核对原话，暂停旧聊天后原预览失效。",
     "browser": "真实浏览器展开原话、换选候选并确认。",
     "qq": "not_run",
     "provider": "not_run"

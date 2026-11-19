@@ -8,6 +8,7 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
  db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS companion_evaluation_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS companion_evaluation_channel ON companion_evaluations(json_extract(data,'$.channel'));
+ CREATE INDEX IF NOT EXISTS companion_evaluation_source ON companion_evaluations(json_extract(data,'$.sourceId'));
  CREATE INDEX IF NOT EXISTS companion_evaluation_job ON companion_evaluation_attempts(job_id);`);
  const get=id=>{const r=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);if(!r)throw Error('evaluation_missing');return JSON.parse(r.data);};
  const save=j=>db.prepare('INSERT INTO companion_evaluations VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,JSON.stringify(j));

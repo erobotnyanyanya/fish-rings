@@ -403,7 +403,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},
   async conversationChange(workspace,method,request){
    const t=await selectedTree({workspace}),a=await agencyFor({workspace});
-   const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel));
+   const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel),workspace==='own'?ordinary?.ownerPlans:null);
    return service[method](request);
   },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},

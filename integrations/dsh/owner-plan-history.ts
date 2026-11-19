@@ -1,0 +1,40 @@
+import type Database from 'better-sqlite3';
+type TextRow={data:string};
+type Candidate={id:string;channel:string;line:string};
+type RecordedInput={id:string;role:string;source?:{kind:string};content:{type:string;text?:string}[]};
+type Capture={status:string;jobId?:string;workspace:string;request?:{
+ channel:string;turnKey:string;input?:{assistantKind:string;rehearsal:string;dialogue:{role:string;text:string}[]}
+}};
+type Receipt={status:string;workspace:string;enabled:boolean;rehearsal:string;userIds:string[];wire?:{messages:RecordedInput[]}};
+
+// Look only at enrolled recorder turns. The general DSH session store is never opened here.
+export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string)=>boolean){
+ const active="b.workspace='own' AND b.enabled=1 AND NOT EXISTS(SELECT 1 FROM archived_bindings a WHERE a.id=b.id) AND NOT EXISTS(SELECT 1 FROM stopped_chat_sessions s WHERE s.id=b.id)";
+ const allowed=db.prepare('SELECT 1 FROM bindings b WHERE b.id=? AND '+active);
+ const search=db.prepare<[string],Candidate>(`SELECT t.rowid,t.id,t.session_id AS channel,
+  json_extract(t.data,'$.request.input.dialogue[0].text') AS line
+  FROM ordinary_completed_turns t JOIN bindings b ON b.id=t.session_id
+  WHERE t.session_id IN (SELECT value FROM json_each(?)) AND ${active}
+   AND json_extract(t.data,'$.workspace')='own'
+   AND json_extract(t.data,'$.status') IN ('accepted','pending')
+   AND json_extract(t.data,'$.request.input.assistantKind')='recorder_ack'
+  ORDER BY t.rowid DESC LIMIT 257`);
+ const turn=db.prepare<[string,string],TextRow>('SELECT t.data FROM ordinary_completed_turns t JOIN bindings b ON b.id=t.session_id WHERE t.id=? AND t.session_id=? AND '+active);
+ const receipt=db.prepare<[string,string],TextRow>('SELECT data FROM receipts WHERE id=? AND session_id=? ORDER BY seq DESC LIMIT 1');
+ function attests(channel:string,key:string,job:string){
+  const row=turn.get(key,channel);if(!row)return false;
+  const t:Capture=JSON.parse(row.data),req=t.request;
+  if(t.status!=='accepted'||t.jobId!==job||t.workspace!=='own'||req?.channel!==channel||req.turnKey!==key||
+   req.input?.assistantKind!=='recorder_ack'||req.input.rehearsal!=='none'||req.input.dialogue?.length!==2)return false;
+  const r=receipt.get(key.split(':').at(-1)??'',channel);if(!r)return false;
+  const f:Receipt=JSON.parse(r.data),user=f.wire?.messages?.findLast(m=>m.id===f.userIds?.at(-1));
+  return f.status==='recorded'&&f.workspace==='own'&&f.enabled&&f.rehearsal==='none'&&user?.role==='user'&&user.source?.kind==='user'&&
+   req.input.dialogue[0].role==='user'&&req.input.dialogue[1].role==='assistant'&&
+   user.content.every(b=>b.type==='text')&&user.content.map(b=>b.text).join('\n')===req.input.dialogue[0].text;
+ }
+ function find(peers:string[]){
+  const rows=search.all(JSON.stringify(peers)),matches=rows.slice(0,256).filter(r=>looksLikePlan(r.line));
+  return {items:matches.slice(0,32).map(({id,channel})=>({id,channel})),overflow:rows.length>256||matches.length>32};
+ }
+ return {active:(channel:string)=>!!allowed.get(channel),attests,find};
+}

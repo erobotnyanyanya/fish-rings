@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export async function verifyConversationChange({invoke,send}){
  const start=async()=>(await invoke('/api/ordinary/start',{workspace:'own'})).sessionId;
- const chat=await start(),elsewhere=await start();
+ const chat=await start(),elsewhere=(await invoke('/api/ordinary/start',{workspace:'example'})).sessionId;
  const before='我们约好周六去东堤拍晚霞。',similar='我们约好周六去西堤拍晚霞。',later='还是上次那件事，改到周日。';
  const correct='我记错了，其实是周一。';
  const open=(id,more={})=>invoke('/api/ordinary/plan-change',{id,...more});
