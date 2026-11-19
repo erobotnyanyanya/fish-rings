@@ -182,7 +182,7 @@ export class MemoryTree {
   if((this.latest()?.snapshot_id??null)!==baseSnapshotId)fail('base_changed');if(!Array.isArray(nodes)||(!nodes.length&&!extra.removalId))fail('empty_candidate');
   const names=new Set();for(const n of nodes){if(!/^[a-z0-9-]+\/[a-z0-9-]+\.md$/.test(n.path)||names.has(n.path))fail('invalid_memory_path');names.add(n.path);if(typeof n.title!=='string'||typeof n.text!=='string'||!n.title.trim()||!n.text.trim()||!Array.isArray(n.sourceIds)||!n.sourceIds.length||n.sourceIds.some(x=>typeof x!=='string'))fail('invalid_node');}
   const latest=this.latest(),profile=extra.profile??(latest?this.manifest(latest).profile:null);
-  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic),...(n.validity?{validity:factWindow(n.validity)}:{})})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
+  const data={format:1,baseSnapshotId,nodes:nodes.map(n=>({...structuredClone(n),topic:normalizeTopic(n.topic),...(n.validity?{validity:factWindow(n.validity)}:{})})),...(profile?{profile}:{}),...(extra.initialization?{initialization:extra.initialization}:{}),...(extra.experienceChange?{experienceChange:extra.experienceChange}:{}),...(extra.editedPaths?{editedPaths:extra.editedPaths}:{})},text=JSON.stringify(data),id=hash(text);const file=join(this.root,'candidates',id+'.json');if(!existsSync(file))persistNew(file,text);return {candidateId:id,baseSnapshotId};
  }
  // Editing one leaf retains every other leaf. The base check prevents a stale tab
  // from overwriting a newer publication; review still checks all sources.
@@ -192,9 +192,10 @@ export class MemoryTree {
   const previous=nodes.find(n=>n.path===node.path);
   if(current&&this.manifest(current).profile&&node.path==='identity/companion.md')fail('identity_edit_via_init');
   if(previous)await this.sources(previous.sourceIds,(await this.pin()).readHandle);
+  if(previous?.experienceBase&&previous.sourceIds.every(id=>node.sourceIds.includes(id)))node={...node,experienceBase:previous.experienceBase,experienceSource:previous.experienceSource};
   if(previous?.validity&&!Object.hasOwn(node,'validity'))node={...node,validity:previous.validity};
   if(previous?.provenance&&JSON.stringify(previous.sourceIds)===JSON.stringify(node.sourceIds))node={...node,provenance:{...previous.provenance,transformation:previous.text===node.text?previous.provenance.transformation:'人工编辑，尚未核实事实'}};
-  const draft=this.saveDraft([...nodes.filter(n=>n.path!==node.path).map(({sha256,...n})=>n),node],baseSnapshotId);
+  const draft=this.saveDraft([...nodes.filter(n=>n.path!==node.path).map(({sha256,...n})=>n),node],baseSnapshotId,{editedPaths:[node.path]});
   return {...draft,path:node.path};
  });}
  loadDraft(candidateId,path){return this.run(async()=>{
@@ -243,6 +244,7 @@ export class MemoryTree {
     if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}
     const validity=factStatus(n.validity,now);if(validity.next!==null)validUntil=Math.min(validUntil??Infinity,validity.next);
     if(!validity.current)continue;
+    if(n.experienceBase)r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
     readable.push({path:n.path,...r});}
    const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
@@ -274,6 +276,8 @@ export class MemoryTree {
   try{
    const n=await this.readEntry(viewId,path);
    if(n.status!=='ready'||n.identityProfile||n.provenance?.kind==='role_card'||!factStatus(n.validity,this.clock()).current)fail('source_unavailable');
+   const entry=manifest.nodes.find(m=>m.path===path);
+   if(entry?.experienceBase)n.originals=n.originals.filter(o=>o.eventId===entry.experienceSource);
    const body=source===-1?n.body:n.originals[source]?.text;if(typeof body!=='string'||offset>body.length)fail('invalid_input');
    const text=body.slice(offset,offset+1000),nextOffset=offset+text.length<body.length?offset+text.length:null;
    if(await this.head()!==controlHead)fail('request_stale');
@@ -289,24 +293,41 @@ export class MemoryTree {
  }
  treeObject(files){const dirs=new Map(),entries=[];for(const [name,text] of files){const slash=name.indexOf('/');if(slash>=0){const dir=name.slice(0,slash);if(!dirs.has(dir))dirs.set(dir,[]);dirs.get(dir).push([name.slice(slash+1),text]);}else entries.push('100644 blob '+this.blob(text)+'\t'+name);}
   for(const [dir,children] of dirs)entries.push('040000 tree '+this.treeObject(children)+'\t'+dir);return this.git(['mktree'],entries.sort().join('\n')+'\n');}
+ // An untouched leaf from the immutable base may be carried verbatim. Its
+ // source controls still apply to every read, even after a later publication.
+ async checkCandidateSources(candidate){
+  let checked=candidate.nodes;
+  if(candidate.baseSnapshotId&&Array.isArray(candidate.editedPaths)){
+   const base=this.latest();if(base?.snapshot_id!==candidate.baseSnapshotId)fail('base_changed');
+   const prior=new Map(this.manifest(base,{allFiles:false}).nodes.map(({sha256,...node})=>[node.path,JSON.stringify(node)]));
+   const edited=new Set(candidate.editedPaths);
+   checked=checked.filter(n=>edited.has(n.path)||prior.get(n.path)!==JSON.stringify(n));
+  }
+  const pinned=await this.pin(),projection=checked.length>50?await this.sourceProjection(pinned.readHandle):null;
+  for(const node of checked){
+   const sources=await this.sources(node.sourceIds,pinned.readHandle,projection);
+   if(sources.some(s=>s.effective?.corrected))fail('source_corrected_needs_revision');
+  }
+  if(candidate.profile){
+   const s=await this.sources([candidate.profile.sourceEventId],pinned.readHandle);
+   if(s.some(x=>x.effective?.corrected))fail('source_corrected_needs_revision');
+  }
+ }
  review(candidateId){return this.run(async()=>{
-  const c=this.candidate(candidateId);if((this.latest()?.snapshot_id??null)!==c.baseSnapshotId)fail('base_changed');const pinned=await this.pin(),projection=c.nodes.length>50?await this.sourceProjection(pinned.readHandle):null;
-  for(const n of c.nodes){const sources=await this.sources(n.sourceIds,pinned.readHandle,projection);if(sources.some(s=>s.effective?.corrected))fail('source_corrected_needs_revision');}
-  if(c.profile){const s=await this.sources([c.profile.sourceEventId],pinned.readHandle);if(s.some(x=>x.effective?.corrected))fail('source_corrected_needs_revision');}
+  const c=this.candidate(candidateId);if((this.latest()?.snapshot_id??null)!==c.baseSnapshotId)fail('base_changed');await this.checkCandidateSources(c);
   const nodes=c.nodes.map(n=>{const markdown='# '+n.title+'\n\n'+n.text+'\n\n主题：'+normalizeTopic(n.topic)+'\n\n原件引用：'+n.sourceIds.join('、');return {...n,markdown,sha256:hash(markdown)};});
-  const manifest={format:1,builder:'memory-tree-v0',namespace:'owner-test',candidateId,nodes:nodes.map(({markdown,...n})=>n),...(c.profile?{profile:c.profile}:{}),...(c.initialization?{initialization:c.initialization}:{})},manifestText=JSON.stringify(manifest);
+  const manifest={format:1,builder:'memory-tree-v0',namespace:'owner-test',candidateId,nodes:nodes.map(({markdown,...n})=>n),...(c.profile?{profile:c.profile}:{}),...(c.initialization?{initialization:c.initialization}:{}),...(c.experienceChange?{experienceChange:c.experienceChange}:{})},manifestText=JSON.stringify(manifest);
   const tree=this.treeObject([...nodes.map(n=>['MEMORY/'+n.path,n.markdown]),['manifest.json',manifestText]]);const current=this.latest();const commit=this.git(['commit-tree',tree,...(current?['-p',current.commit_sha]:[]),'-m','Synthetic reviewed candidate '+candidateId]);this.git(['update-ref','refs/heads/candidates',commit]);
   this.fault?.('afterCandidateCommit');
   const review={candidateId,baseSnapshotId:c.baseSnapshotId,commit,manifestText,manifestSha:hash(manifestText),controlHead:await this.head(),reviewMode:'explicit synthetic structural review; no factual NLP judgment'};
   const id=randomUUID();persistNew(join(this.root,'reviews',id+'.json'),JSON.stringify(review));return {reviewId:id,candidateId,commit,published:false};
  });}
  publish(reviewId,expectedGeneration,origin={action:'review',taskId:null}){return this.run(async()=>{
-  if(!['review','entry','identity','organization','knowledge','removal','dialogue','exchange','validity'].includes(origin.action)||(origin.taskId!=null&&(typeof origin.taskId!=='string'||origin.taskId.length>160)))fail('invalid_publication_origin');
+  if(!['review','entry','identity','organization','knowledge','removal','dialogue','exchange','validity','experience'].includes(origin.action)||(origin.taskId!=null&&(typeof origin.taskId!=='string'||origin.taskId.length>160)))fail('invalid_publication_origin');
 
   if(!/^[a-f0-9-]{36}$/.test(reviewId))fail('invalid_review_id');const review=JSON.parse(readFileSync(join(this.root,'reviews',reviewId+'.json'),'utf8')),c=this.candidate(review.candidateId),current=this.latest();
   if((current?.generation??0)!==expectedGeneration||(current?.snapshot_id??null)!==c.baseSnapshotId)fail('publication_conflict');
-  if(await this.head()!==review.controlHead)fail('review_stale');const pinned=await this.pin(),projection=c.nodes.length>50?await this.sourceProjection(pinned.readHandle):null;for(const n of c.nodes){const s=await this.sources(n.sourceIds,pinned.readHandle,projection);if(s.some(s=>s.effective?.corrected))fail('source_corrected_needs_revision');}
-  if(c.profile){const s=await this.sources([c.profile.sourceEventId],pinned.readHandle);if(s.some(x=>x.effective?.corrected))fail('source_corrected_needs_revision');}
+  if(await this.head()!==review.controlHead)fail('review_stale');await this.checkCandidateSources(c);
   const manifestText=this.git(['show',review.commit+':manifest.json']);if(manifestText!==review.manifestText||hash(manifestText)!==review.manifestSha||JSON.parse(manifestText).candidateId!==review.candidateId)fail('review_artifact_changed');
   const id=hash(JSON.stringify(['owner-test',review.commit,'memory-tree-v0',review.manifestSha]));const row={snapshot_id:id,commit_sha:review.commit,manifest_json:manifestText,manifest_sha:review.manifestSha};this.manifest(row);
   // Single coordinator owns every archive/control operation. No await follows this last control check

@@ -22,6 +22,7 @@ import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
+import {experienceSources,previewExperience,confirmExperience,experienceDetail,experienceOriginal} from './experience.mjs';
 import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
@@ -51,6 +52,7 @@ Object.assign(messages,{transfer_missing:'接收目录里没有找到对应文�
 Object.assign(messages,{exchange_invalid:'这份交换文件格式、大小或校验不符，请重新导出。',exchange_conflict:'这些路径已有记忆，请核对冲突。',invalid_fact_window:'请核对开始与截止时间，截止须晚于开始。'});
 Object.assign(messages,{backup_unavailable:'这里只保留了旧备份的目录记录，文件不在当前副本中。请从原备份位置取回，或创建一份新备份。',knowledge_changed_targets:'这份候选涉及的内容或来源已改变，请重新整理；旧建议仍保留。',learning_applying:'结果正在保存，请稍后刷新。已保存的候选不会自动发布。',learning_finished:'这项任务已经完成，请在待核对区查看结果。',learning_retry:'这项任务已到重试上限或当前不能重试，请核对记录后新建任务。'});
 Object.assign(messages,{ordinary_stopped_history:'这段聊天曾用过已停用的原话。请新开聊天继续，旧对话仍可查阅。',backup_inspect_query:'请输入 1 到 120 字的标题或原话关键词，再查看备份。',library_stop_sync:'没有核实停用清单，尚未切换资料库。请检查资料库后重试。',library_missing:'这份资料库没有找到，请核对本机副本。',library_busy:'当前还有对话或整理正在进行，请等它结束后再切换。',library_stale:'正在使用的库已经改变，请重新打开鱼的年轮。'});
+Object.assign(messages,{experience_shape:'请核对变更种类、原有记忆和结果条数。',experience_evidence:'请在对应原话里逐字选择依据，并区分每个分支。',experience_missing:'这条经历已不可用。请刷新后重新选择。',experience_window:'几条记忆的适用时段不同，请先分别核对。',experience_confirm:'请先核对原话，再确认这次变更。'});
 Object.assign(messages,{backup_destination:'请选择插件资料库以外、已经存在的文件夹，并确认原来的备份盘已接好。',backup_confirmation:'请先核对这次操作再确认。',backup_hour:'请选择 0 至 23 时。',backup_plan_off:'请先启用当前库的每日备份。',daily_damaged:'今天的副本未通过校验，请保留现场并检查备份盘。',daily_full:'备份盘空间不足。腾出空间后可以立即重试。',daily_unavailable:'未能写完备份，请检查原备份盘的连接和写入权限。'});
 messages.offline_only='当前版本先完成离线验收，真实模型尚未开放。请使用本地演练；旧记录仍可查看。';
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
@@ -159,6 +161,11 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
    }return ordinary[method](b);
   }
   switch(route){
+   case '/api/library/experience-sources':return experienceSources(tree,b);
+   case '/api/library/experience-preview':return previewExperience(tree,b);
+   case '/api/library/experience-confirm':return confirmExperience(tree,b);
+   case '/api/library/experience-original':return experienceOriginal(tree,b);
+   case '/api/library/experience-detail':return experienceDetail(tree,b);
    case '/api/library/export':return publications.exportFile(b);
    case '/api/library/import-preview':return publications.preview(b);
    case '/api/library/import-confirm':return publications.apply(b);
@@ -354,6 +361,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   if(req.method==='GET'&&req.url==='/talk')return send(200,talkPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/library')return send(200,libraryPage,'text/html; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/experience-ui.js')return send(200,readFileSync(join(import.meta.dirname,'experience-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/library-ui.js')return send(200,readFileSync(join(import.meta.dirname,'library-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&['/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/history-calendar.js','/memory-diff.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
@@ -403,7 +411,7 @@ export async function startWorkbench({root=join(RUNS,'workbench-local'),port=0,d
   async readMemory(workspace,request){return (await selectedTree({workspace})).readMaterial(request);},
   async validateMemory(workspace,snapshotId,controlHead,channel,languageRevision,window){if(window?.budgetKey&&window.budgetKey!==JSON.stringify(recallSettings()))throw Error('request_stale');if(workspace==='own'&&channel&&languageRevision!==undefined&&languageRevision!==null&&knowledge.languageRevision(channel)!==languageRevision)throw Error('request_stale');return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead,window?.validUntil);},
   page(path){if(path==='/library')return libraryPage;if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['library-ui.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['experience-ui.js','library-ui.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');const job=tail.then(()=>action(route,b));tail=job.catch(()=>{});return job;}
  };
 }

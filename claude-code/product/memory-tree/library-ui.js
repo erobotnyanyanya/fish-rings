@@ -280,7 +280,7 @@ function validityText(window){
 async function pastTree(selector){
  const out=$('pastTree');out.replaceChildren();const result=await api('library/tree-at',selector);
  if(result.status!=='ready'){out.append(el('p',result.status==='unknown_time'?'旧库没有保存准确发布时间，请按版本号查看。':'这个时间或版本没有可查看的发布。'));return;}
- const receipt=result.receipt,actions={entry:'编辑记忆',identity:'初始化',organization:'整理原话',knowledge:'分类与关联',removal:'移出记忆',dialogue:'从对话发布',validity:'更新使用时段',exchange:'导入',review:'发布候选'};
+ const receipt=result.receipt,actions={experience:'更新经历',entry:'编辑记忆',identity:'初始化',organization:'整理原话',knowledge:'分类与关联',removal:'移出记忆',dialogue:'从对话发布',validity:'更新使用时段',exchange:'导入',review:'发布候选'};
  out.append(el('h3','第 '+result.generation+' 次发布 · 当前可读 '+result.entries.length+' 条'));
  if(receipt){out.append(el('p',new Date(receipt.at).toLocaleString()+' · '+(actions[receipt.action]??receipt.action)+' · 本机主人权限'));if(receipt.taskId)out.append(el('small','操作记录 '+receipt.taskId));}
  else out.append(el('p','旧版本未登记发布时间和操作来源。'));

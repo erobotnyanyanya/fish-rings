@@ -1,0 +1,132 @@
+import {createHash} from 'node:crypto';
+import {organizationPages} from './organization-model.mjs';
+
+const fail=code=>{throw Error(code);};
+const unique=items=>[...new Set(items)];
+const pathPattern=/^[a-z0-9-]+\/[a-z0-9-]+\.md$/;
+const versionPattern=/^[a-f0-9]{64}$/;
+const kinds=new Set(['reschedule','correct','split','merge']);
+const cap=8;
+
+function readVersion(tree,snapshotId){
+ const row=tree.db.prepare('SELECT * FROM publications WHERE snapshot_id=?').get(snapshotId);
+ if(!row)fail('experience_missing');
+ return {row,manifest:tree.manifest(row,{allFiles:false})};
+}
+function readOriginals(tree,ids,handle){
+ return tree.sources(ids,handle).then(rows=>rows.map(r=>({
+  eventId:r.eventId,text:Buffer.from(r.payload.bytesBase64,'base64').toString('utf8'),corrected:!!r.effective?.corrected
+ })));
+}
+function proof(original,out){
+ if(typeof out.quote!=='string'||!out.quote.trim()||out.quote.length>1500||!Number.isSafeInteger(out.start)||out.start<0)fail('experience_evidence');
+ const unit=organizationPages(original).flatMap(p=>p.units).find(u=>u.ref===out.ref);
+ if(!unit||unit.text.slice(out.start,out.start+out.quote.length)!==out.quote)fail('experience_evidence');
+ return {sourceId:original.eventId,ref:unit.ref,start:out.start,quote:out.quote,speaker:unit.speaker};
+}
+function ownEvidence(tree,record,node,originals){
+ if(!node.experienceBase)return null;
+ // Publications form a linear sequence even when the experiences inside them branch.
+ const row=tree.db.prepare('SELECT p.* FROM publications p JOIN publications b ON p.generation=b.generation+1 WHERE b.snapshot_id=? AND p.generation<=?').get(node.experienceBase,record.row.generation);
+ if(!row)fail('published_manifest_corrupt');
+ const manifest=tree.manifest(row,{allFiles:false}),step=manifest.experienceChange;
+ const out=step?.outputs.find(x=>x.path===node.path),source=out&&originals.find(s=>s.eventId===out.sourceId);
+ if(!out||step.base!==node.experienceBase||!source)fail('published_manifest_corrupt');
+ return {row,manifest,step,proof:proof(source,out)};
+}
+async function readSide(tree,record,path,handle){
+ const node=record.manifest.nodes.find(n=>n.path===path);
+ if(!node||node.path==='identity/companion.md'||node.provenance?.kind==='role_card')return null;
+ let originals;
+ try{originals=await readOriginals(tree,node.sourceIds,handle);}catch(e){if(e.message==='source_unavailable')return null;throw e;}
+ if(originals.some(s=>s.corrected))return null;
+ tree.verifiedFiles(record.row,[node]);
+ const previous=ownEvidence(tree,record,node,originals);
+ const quotes=previous?[previous.proof]:originals.flatMap(s=>organizationPages(s).flatMap(p=>p.units.map(u=>({sourceId:s.eventId,ref:u.ref,speaker:u.speaker,quote:u.text}))));
+ return {node,previous,originals,display:{snapshotId:record.row.snapshot_id,path,title:node.title,body:node.text,quotes,hasStep:!!previous}};
+}
+
+export async function experienceSources(tree,{cursor=null}){
+ const page=await tree.originalPage(cursor);
+ return {next:page.next,items:page.items.filter(s=>!s.corrected).flatMap(s=>organizationPages(s).flatMap(p=>p.units))};
+}
+
+export function previewExperience(tree,{baseSnapshotId,kind,paths,outputs}){
+ return tree.run(async()=>{
+  if(!versionPattern.test(baseSnapshotId)||!kinds.has(kind)||!Array.isArray(paths)||!Array.isArray(outputs)||
+   paths.length<1||paths.length>cap||outputs.length<1||outputs.length>cap||paths.some(p=>typeof p!=='string'||!pathPattern.test(p))||
+   unique(paths).length!==paths.length||(kind==='merge'?paths.length<2:paths.length!==1)||(kind==='split'?outputs.length<2:outputs.length!==1))fail('experience_shape');
+  const record=readVersion(tree,baseSnapshotId);
+  if(tree.latest()?.snapshot_id!==baseSnapshotId)fail('base_changed');
+  const handle=(await tree.pin()).readHandle,parents=[];
+  for(const path of paths){const side=await readSide(tree,record,path,handle);if(!side)fail('experience_missing');parents.push(side);}
+  const validity=parents[0].node.validity;
+  if(parents.some(s=>JSON.stringify(s.node.validity??null)!==JSON.stringify(validity??null)))fail('experience_window');
+  const verified=[];
+  for(const o of outputs){
+   if(!o||typeof o.title!=='string'||!o.title.trim()||o.title.length>120||typeof o.sourceId!=='string'||o.sourceId.length>160)fail('experience_shape');
+   const [original]=await readOriginals(tree,[o.sourceId],handle);
+   if(original.corrected)fail('source_corrected_needs_revision');
+   verified.push({title:o.title.trim(),...proof(original,o)});
+  }
+  if(unique(verified.map(o=>JSON.stringify([o.sourceId,o.ref,o.start,o.quote]))).length!==verified.length)fail('experience_evidence');
+  const seed=createHash('sha256').update(JSON.stringify([baseSnapshotId,kind,paths,verified])).digest('hex').slice(0,24);
+  const preserved=record.manifest.nodes.filter(n=>!paths.includes(n.path)).map(({sha256,...n})=>n);
+  const outputsInfo=verified.map((o,i)=>({...o,path:['split','merge'].includes(kind)?'experiences/'+seed+'-'+(i+1)+'.md':paths[0]}));
+  const inherited=parents.flatMap(p=>p.node.sourceIds);
+  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.quote,topic:parents[0].node.topic,
+   sourceIds:unique([...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId,experienceSource:o.sourceId}));
+  const change={kind,base:baseSnapshotId,inputs:paths,outputs:outputsInfo};
+  const draft=tree.saveDraft([...preserved,...nodes],baseSnapshotId,{experienceChange:change,editedPaths:nodes.map(n=>n.path)});
+  return {...draft,kind,before:parents.map(p=>p.display),after:outputsInfo};
+ });
+}
+
+export async function confirmExperience(tree,{candidateId,confirm}){
+ if(confirm!==true||!versionPattern.test(candidateId))fail('experience_confirm');
+ const receipt=()=>tree.run(()=>{
+  const row=tree.db.prepare("SELECT * FROM publications WHERE json_extract(publication_info,'$.action')='experience' AND json_extract(publication_info,'$.taskId')=?").get(candidateId);
+  if(!row)return null;
+  const m=tree.manifest(row,{allFiles:false});
+  if(m.candidateId!==candidateId||!m.experienceChange)fail('published_manifest_corrupt');
+  return {snapshotId:row.snapshot_id,generation:row.generation};
+ });
+ const done=await receipt();if(done)return done;
+ const generation=await tree.run(()=>{
+  const c=tree.candidate(candidateId);if(!c.experienceChange)fail('experience_confirm');
+  return readVersion(tree,c.baseSnapshotId).row.generation;
+ });
+ try{
+  const check=await tree.review(candidateId);
+  const result=await tree.publish(check.reviewId,generation,{action:'experience',taskId:candidateId});
+  return {snapshotId:result.snapshotId,generation:result.generation};
+ }catch(e){if(!['base_changed','publication_conflict'].includes(e.message))throw e;const other=await receipt();if(other)return other;throw e;}
+}
+
+// Resolve the cited turn again on every click, including requests for later pages.
+export function experienceOriginal(tree,{snapshotId,path,sourceId,ref,page}){
+ return tree.run(async()=>{
+  if(!versionPattern.test(snapshotId)||typeof path!=='string'||!pathPattern.test(path))fail('experience_missing');
+  const record=readVersion(tree,snapshotId),handle=(await tree.pin()).readHandle;
+  const side=await readSide(tree,record,path,handle);
+  if(!side||!side.display.quotes.some(q=>q.sourceId===sourceId&&q.ref===ref))fail('experience_missing');
+  const pages=organizationPages(side.originals.find(s=>s.eventId===sourceId));
+  const at=page??pages.findIndex(p=>p.units.some(u=>u.ref===ref));
+  if(!Number.isSafeInteger(at)||at<0||at>=pages.length)fail('experience_missing');
+  return {page:at,pages:pages.length,units:pages[at].units.map(({speaker,text})=>({speaker,text}))};
+ });
+}
+
+export function experienceDetail(tree,{snapshotId,path}){
+ return tree.run(async()=>{
+  if(!versionPattern.test(snapshotId)||typeof path!=='string'||!pathPattern.test(path))fail('experience_missing');
+  const record=readVersion(tree,snapshotId),handle=(await tree.pin()).readHandle,side=await readSide(tree,record,path,handle);
+  if(!side)fail('experience_missing');
+  if(!side.previous)return {kind:'origin',current:side.display,before:[],after:[]};
+  const {row,manifest,step}=side.previous,base=readVersion(tree,step.base);
+  const before=[],after=[];
+  for(const p of step.inputs){const s=await readSide(tree,base,p,handle);if(s)before.push(s.display);}
+  for(const o of step.outputs){const s=await readSide(tree,{row,manifest},o.path,handle);if(s)after.push(s.display);}
+  return {kind:step.kind,generation:row.generation,publishedAt:JSON.parse(row.publication_info).at,current:side.display,before,after};
+ });
+}

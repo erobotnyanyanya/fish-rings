@@ -31,7 +31,7 @@ async function rpc(endpoint,payload){
  assert.equal(response.status,200);const envelope=await response.json();assert.equal(envelope.result.ok,true,JSON.stringify(envelope));return envelope.result.value;
 }
 const invoke=(path,body={})=>rpc('invoke',{path,body});
-let plugin,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups;
+let plugin,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,experience;
 try{
  plugin=ctx.plugin(pluginModule,{dataHome});await plugin;
  const {html}=await rpc('page',{path:'/'});assert.match(html,/记忆树/);
@@ -117,6 +117,7 @@ try{
    const {verifyRestoredChat}=await import('./verify-restored-chat.mjs');
    stopCarryover=await verifyRestoredChat({invoke,send,restart:async()=>{await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome});await plugin;}});
   }
+  if(releaseStage>=42){const {verifyExperience}=await import('./verify-experience.mjs');experience=await verifyExperience({invoke,send});}
   if(releaseStage>=32){const {verifyObservedWords}=await import('./verify-observed-words.mjs');observedWords=await verifyObservedWords({invoke,send});}
   if(releaseStage>=33){const {verifyLearningIntake}=await import('./verify-learning-intake.mjs');learningIntake=await verifyLearningIntake({invoke,send});}
  }
@@ -128,6 +129,6 @@ try{
  if(releaseStage>=38){const {verifyWordBook}=await import('./verify-word-book.mjs');wordBook=await verifyWordBook(root,dataHome+'-words');}
  if(releaseStage>=39){const {verifyChannelDirectory}=await import('./verify-channel-directory.mjs');channelDirectory=await verifyChannelDirectory(root,dataHome+'-channels');}
  if(releaseStage>=41){const {verifyDailyBackup}=await import('./verify-daily-backup.mjs');dailyBackups=await verifyDailyBackup(root,dataHome+'-daily');}
- mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
+ mkdirSync(dataHome,{recursive:true});const receipt={result:'passed',packageFilesVerified:manifest.files.length,standaloneInstall:true,nativeHostRpc:true,clientFactoryRegistered:true,fiberActivateDisposeReopen:true,hostModules:process.argv[4]?'explicit-runtime':'isolated-test-dependencies',runtime:{node:process.versions.node,electron:process.versions.electron??null,modules:process.versions.modules},listener:null,modelCalls:0,demoAttempts:2,memories:result.memories.length,ordinaryTurns:3,ordinaryMemoryCounts:[...ordinaryReceipts.map(r=>r.memories.length),resumedReceipt.memories.length],ordinaryDurableResume:true,restoredLibraryChatAndSwitchBack:releaseStage>=24,stopCarryover,observedWords,learningIntake,readingPlan,backupHistory,learningReceipts,backupDifferences,wordBook,channelDirectory,dailyBackups,experience,agencyNativeWire:true,agencyPersistence:true,agencyPageSyntax:true,postTurnVerified,postTurnAdditionalTurns:postTurnVerified?2:0,organizationVerified:releaseStage>=19,desktopUi:'not_run',actualProvider:'not_run'};
  writeFileSync(join(dataHome,'PACKAGE-SMOKE.json'),JSON.stringify(receipt,null,2),{flag:'wx'});console.log(JSON.stringify(receipt));
 }finally{await plugin?.dispose();await ctx.fiber.dispose();}
