@@ -36,6 +36,7 @@ import {createLanguageDiscovery} from './language-discovery.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
 import {createLearningJobs} from './learning-jobs.mjs';
 import {speechPreview} from './offline-speech.mjs';
+import {recorderSubtitles} from './recorder-film.mjs';
 import {observeFrames} from '../../../dist/plugin/claude-code/product/memory-tree/frame-observation.js';
 import {createExploration} from './exploration.mjs';
 import {organizationEvidence} from './organization-model.mjs';
@@ -283,6 +284,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/restore-preview':return backups.preview(b.id);
    case '/api/library/restore':return backups.restore(b);
    case '/api/library/video-frames':return {frames:observeFrames(b.frames,b.duration)};
+   case '/api/library/recorder-film':return {base64:readFileSync(join(import.meta.dirname,'studio-light-v1.webm')).toString('base64'),subtitles:recorderSubtitles};
    case '/api/library/video-catalog':return exploration.catalog(b);
    case '/api/library/video-visit':return exploration.queueVisit(b);
    case '/api/library/video-select':return exploration.selectVideo(b);

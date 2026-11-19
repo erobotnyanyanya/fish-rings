@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {createExploration} from './exploration.mjs';
 import {recorderSearch,recorderWatch} from './video-visit.mjs';
-import {videoCues,attachVideoCues} from '../../../dist/plugin/claude-code/product/memory-tree/video-cues.js';
+import {videoCues} from '../../../dist/plugin/claude-code/product/memory-tree/video-cues.js';
+import {selectHighlights} from '../../../dist/plugin/claude-code/product/memory-tree/video-highlights.js';
+import {recorderFilmId,recorderSamples} from './recorder-film.mjs';
 import {readDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 
 function setup(t,overrides={}){
@@ -21,7 +23,10 @@ test('automatic interests search both directories, prefer unseen video, produce 
  assert.equal(ex.busy(),false);assert.equal(typeof ex.suggest,'function');assert.equal(typeof ex.acceptSuggestion,'function');
  const first=await queue('first');assert.equal((await queue('first')).id,first.id);assert.equal((await diary()).total,0);
  await ex.tick();const a=await ex.inspect(first.id),page=await diary();
- assert.equal(a.visit.candidates,2);assert.equal(page.total,1);assert.equal(page.entries[0].video.synthetic,true);assert.equal(page.entries[0].video.frames[0].caption.time,1);
+ assert.equal(a.visit.candidates,2);assert.equal(page.total,1);assert.equal(page.entries[0].video.synthetic,true);const entry=page.entries[0];assert.equal(entry.video.filmId,recorderFilmId);
+ assert.deepEqual(entry.video.frames.map(f=>f.time),[2,27,58,69]);assert.match(entry.text,/58 秒.*蓝色.*红色.*字幕.*摄影/);
+ assert.match(entry.video.frames[1].text,/19% 移到 78%/);
+ assert.match(entry.video.frames[1].interestNote,/字幕提到了“摄影”/);
  assert.match(page.entries[0].evidence[0].text,/海边摄影/);assert.equal((await diary('other')).total,0);
  const next=await queue('second');await ex.tick();assert.notEqual((await ex.inspect(next.id)).visit.picked.url,a.visit.picked.url);assert.equal((await diary()).total,2);
  control.hidden=true;assert.equal((await diary()).total,0);
@@ -33,9 +38,24 @@ test('one unavailable platform, failed decoding and retry cannot produce invente
  await ex.retry(j.id);await ex.tick();const done=await ex.inspect(j.id);assert.equal(done.visit.picked.url,failed.visit.picked.url);assert.equal((await diary()).total,1);
  control.paused=true;await queue('pause','public');await ex.tick();assert.equal(reads,2);
 });
-test('caption evidence retains cue times; out-of-window cues and malformed intervals are omitted',()=>{
- const text='WEBVTT\n\n00:00:01.250 --> 00:00:02.500\nFirst\n\n00:00:22.000 --> 00:00:24.000\nLater';
- assert.deepEqual(videoCues(text),[{time:1.25,end:2.5,text:'First'}]);
- const v=videoCues(JSON.stringify({body:[{from:1.5,to:2,content:'独立字幕'},{from:3,to:1,content:'invalid'}]}));assert.equal(attachVideoCues([{time:0},{time:3}],v)[0].caption.time,1.5);
- assert.equal(attachVideoCues([{time:0}],v)[0].caption,undefined);
+test('late subtitles, repeated quotes, and subsecond evidence keep their own source times',()=>{
+ const text='WEBVTT\n\n00:00:01.250 --> 00:00:02.500\nIntro\n\n00:01:05.250 --> 00:01:05.400\n摄影\n\n00:01:08.250 --> 00:01:08.400\n摄影';
+ const cues=videoCues(text);assert.deepEqual(cues.map(c=>c.time),[1.25,65.25,68.25]);
+ const frames=selectHighlights(recorderSamples(),cues,'摄影');
+ const late=frames.find(f=>f.caption?.text==='摄影');
+ assert.ok(late&&late.time<=late.caption.time&&late.caption.time<late.time+.5);
+ assert.equal(late.time,68);assert.equal(late.caption.time,68.25);
+ assert.equal(videoCues(JSON.stringify({body:[{from:3,to:1,content:'invalid'}]})).length,0);
+});
+test('silent, static and one-frame clips preserve visual evidence without inventing an interest or a quotation',()=>{
+ const samples=recorderSamples(),flat=samples.map(f=>({...f,rgb:samples[0].rgb}));
+ const still=selectHighlights(flat,[],'爵士乐');
+ assert.deepEqual(still.map(f=>f.time),[0,36,71.5]);
+ assert.ok(still.every(f=>!f.caption&&!f.matches.length&&f.interestNote.includes('没有足够线索')));
+ const silent=selectHighlights(samples,[],'摄影');
+ assert.ok(silent.some(f=>f.time===58&&!f.caption&&f.interestNote.includes('关系还不确定')));
+ const unrelated=selectHighlights(flat,[{time:36,end:38,text:'Please start here.'}],'art');
+ assert.ok(unrelated.every(f=>!f.matches.length));
+ const single=selectHighlights(flat.slice(0,1),[{time:50,end:52,text:'片外台词'}],'摄影');
+ assert.equal(single.length,1);assert.equal(single[0].caption,undefined);
 });

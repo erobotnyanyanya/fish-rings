@@ -2,6 +2,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree/video-catalog.js';
 import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
+import {recorderFilmId} from './recorder-film.mjs';
 import {searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -76,9 +77,11 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    visit.reason='我的兴趣是“'+j.title+'”，这条的标题或简介提到了“'+visit.picked.matched.join('、')+'”。本次有 '+candidates.length+' 条相关结果'+(seen.has(visit.picked.url)?'，这是重看。':'，优先看还没记过的。');
    save(j);
   }
-  const frames=await (offline?recorderWatch:videoWatch)(visit.picked,signal);await check();
+  const frames=await (offline?recorderWatch:videoWatch)(visit.picked,signal,j.title);await check();
   if(!frames?.length)throw Error('visit_no_evidence');
   visit.frames=frames;visit.watchedAt=Date.now();
+  visit.wholeTimeline=true;
+  if(offline)visit.filmId=recorderFilmId;
  }
  async function execute(j){j.status='running';j.attempts++;save(j);controller=new AbortController();try{
   if(j.visit){await runVisit(j,controller.signal);j.status='ready';j.error=null;save(j);return;}
@@ -97,10 +100,15 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    if(job.channel!==channel||job.status!=='ready'||!visit?.frames?.length)return [];
    try{await guard(job);}catch{return [];}
    const picked=visit.picked,synthetic=visit.mode==='recorder',cue=visit.frames.find(f=>f.caption)?.caption;
-   const text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
+   let text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
+   if(visit.wholeTimeline){
+    const rank=f=>(f.matches?.length?75:0)+(f.change??0);
+    const focus=visit.frames.reduce((best,f)=>rank(f)>rank(best)?f:best);
+    text='从头到尾抽看了《'+picked.title+'》，留下 '+visit.frames.length+' 段。我想回看 '+focus.time+' 秒：'+focus.text+'。'+(focus.caption?'当时的字幕是“'+focus.caption.text+'”。':'')+focus.interestNote;
+   }
    return [{section:'happened',origin:synthetic?'合成观影演练':'公开视频采样',text,
     evidence:[{speaker:'为什么挑它',text:visit.reason},{speaker:'来源',text:(picked.platform==='youtube'?'YouTube':'B站')+' · '+picked.author}],
-    video:{platform:picked.platform,id:picked.id,synthetic,frames:visit.frames}}];
+    video:{platform:picked.platform,id:picked.id,synthetic,filmId:visit.filmId,frames:visit.frames}}];
   },
   async context(channel,query=''){
    const items=[];
