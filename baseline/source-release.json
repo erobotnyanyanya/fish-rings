@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-68-R1-2026-11-20",
-  "previousCommit": "434168be3d149d68542be7872488e6de5eedcc29",
+  "exportId": "FISH-RINGS-P0-69-2026-11-20",
+  "previousCommit": "b4163a2fac9ad5e71af3861bf069bf310489c744",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "9994a4dd85134afa7327d28883ccbe2c32031ce0035d81d2c10be4391b6db48c",
+  "previousManifestSha256": "bf3a6cf79983effdbe07441a16ed3f7461ee513aec1248aacf1d15a0b2e4991c",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "f3317c52bd988ee077f34a5a11174c0faedff8b6a52d0e1c9851f4c0ec9d29b1"
+      "sha256": "02563ff3ae12b1d05871b64d82ba35e5ee35f3acce8770ccf43aba75dd8d4403"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -328,6 +328,10 @@
       "sha256": "9994a4dd85134afa7327d28883ccbe2c32031ce0035d81d2c10be4391b6db48c"
     },
     {
+      "path": "baseline/source-release-P0-68-R1.json",
+      "sha256": "bf3a6cf79983effdbe07441a16ed3f7461ee513aec1248aacf1d15a0b2e4991c"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -425,7 +429,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
-      "sha256": "0f330e5224d704ca128b98cc8bbf1f8fb3c344eb2b24ce28b60026c5c6c64b20"
+      "sha256": "3c5faf0b708c7992c1c5808f0d28e9977ee37aaf1c170d5b29c9c1f33f97da1f"
     },
     {
       "path": "claude-code/product/memory-tree/boundary-demo.mjs",
@@ -525,7 +529,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/erasure-rows.ts",
-      "sha256": "e55633d86f8e6951e2a58910b08da5d0aa43eb92c5628dc0428be8473dc6b694"
+      "sha256": "73136e1ce21dd4e112a4b194e8258ece9f91944ab7c46312821cbd3863c1cc92"
     },
     {
       "path": "claude-code/product/memory-tree/erasure.mjs",
@@ -609,7 +613,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "2b53809299792302d64a53cabc957fc617ff8c3dad6f5d41f7ed1748b646c04f"
+      "sha256": "d2a9ae7e835c2bd6db07714438ea0c1cce63431140a6eb26c727429cd414144f"
     },
     {
       "path": "claude-code/product/memory-tree/language-discovery.mjs",
@@ -633,11 +637,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "95b9a731eeccd77592e06996004ccf44de16c3a3306819ed549d4590baf4ed5d"
+      "sha256": "3597583e53e8c8fff011c765350fdc5e03b0e716e3766c9119aec593bf985958"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "27e7c25bb14fb42af64ad3527fe6a3ec47cc331f14a7fbdd39b413795e43d59a"
+      "sha256": "b12a701c6c721d083dcfa15325481b61f8820d3675a35db9517cf606166b0f57"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
@@ -657,7 +661,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/media-foundations.test.mjs",
-      "sha256": "18156f6631d1a1cdcd6227f166fd02a44b84be05a68c3686e98c178f8a7a019e"
+      "sha256": "f64dbcf52ca070e91e7024756b3ef9040a520c10d5f91960641a79e128057c92"
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.js",
@@ -689,7 +693,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "aaa783824c2478f8e39204633276d42cb1c0e22909b11317f4aa536c625f6339"
+      "sha256": "186778ee1d555a301ddf22a99e2f64c6c6ba2e69a87ed5e01b3c33416d022f3e"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
@@ -825,7 +829,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "5e407c218ce0aba4021f24281bbfe19a5f07c7bb669fe8b99f0736d6becd4a85"
+      "sha256": "430e984f6483fc3cdb9859868dc553ac79cb377cf1cc5df23f7a418ad4c890fe"
+    },
+    {
+      "path": "claude-code/product/memory-tree/source-media.ts",
+      "sha256": "c68ea984f708aeb611dcf3759a7637e51fcea497aadc0b4c80d2e12ba0d15db8"
     },
     {
       "path": "claude-code/product/memory-tree/speech-ui.js",
@@ -1325,7 +1333,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "14897a2eb900882140fb906867d9551130ad47ca3d7245881ea13fb9ed29b46f"
+      "sha256": "0801c054712d5aa07e6ce30b93f6c8d8320bd1bc92debe13f184f9083f87d048"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1589,7 +1597,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "83a9c6c582128ada30ec999974217173c4d80b228031e105a7a11c7f07682d9d"
+      "sha256": "8fa6698d1e72606f59585fff50631eedc234c1d1c0567a40a5adcf972502c84d"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -1609,11 +1617,11 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "343e78321928fef4981aca2eeae7cd6c7610d60e1343c2f7bbf0fc854ee94476"
+      "sha256": "f5842c7e8337948be4ec01a16cfab30551026a7cfb6408d66c476a8211cd0d93"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
-      "sha256": "1ce5cd28977d508417456b64c2b2536a94bfb2c665dbddb05bd9352601ebbc14"
+      "sha256": "e925d11d8936b5b78cb68df2a90bda04d636909020c03714da54d21ebba12d7e"
     },
     {
       "path": "integrations/dsh/.npmrc",
@@ -1685,7 +1693,7 @@
     },
     {
       "path": "integrations/dsh/permanent-erasure.test.mjs",
-      "sha256": "d7a821a7dec6217d54e3d417bd2b5777a6cf6b2030cde0c27aeff3736e7851b8"
+      "sha256": "9ad395ce0316b4323e055acbf7b3bfe6c8077ab2fe15d4ae61af501d30a0879b"
     },
     {
       "path": "integrations/dsh/plugin.test.mjs",
@@ -1749,7 +1757,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "45798868f470d674b991c9c65cd4271dfee9dfe5536a9db8fb15ed1ca185cfa1"
+      "sha256": "9ad17508df0daf96c93d3c480584bb0ca41376eda2b01cd4134c608ce3f2c912"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1757,7 +1765,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "4b998a50c6b6e4cc73df276d5d018acd055e87938ae6940993edb6e71ab03e34"
+      "sha256": "f6d0d00d7b6456f639ea2173bca1810e07c0b7db0669729a6814f15de3d4b226"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -1817,7 +1825,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "d2b8e0a4b7af78dc74c9d89824a47159fdf4fecc48275cbd7bac6c10ecc1cabf"
+      "sha256": "142aebb2966b4292588a1f6068921994a8d97e6444f7e7bbf5cf3272edb75bc7"
     },
     {
       "path": "scripts/verify-experience.mjs",
@@ -1868,6 +1876,10 @@
       "sha256": "e525eab54e565b8ceee62dd6d1276ce884dbf84850e45270880f6c1ac8ddf814"
     },
     {
+      "path": "scripts/verify-source-media.mjs",
+      "sha256": "7f78ddb2767dadd5fbdf95ec14312b415cbec5f9af655645013e2d22b7bb0da2"
+    },
+    {
       "path": "scripts/verify-topic-feedback.mjs",
       "sha256": "7a62d649443ec850f25e18dbbd9bc24dc98ac56377bb87586c878d3aa00e9bde"
     },
@@ -1885,7 +1897,7 @@
     },
     {
       "path": "tsconfig.plugin.json",
-      "sha256": "b3be709de8a133d11f77f846b09427d4f89ac9ff44276716d5f7813ab446a197"
+      "sha256": "f1dbbc18a68e35235ef58f70f6b656ec69d8c9823c88f476e458d758611e17d0"
     },
     {
       "path": "打开鱼的年轮.cmd",
@@ -1895,15 +1907,14 @@
   "verification": {
     "core": 136,
     "runner": 22,
-    "product": 249,
+    "product": 250,
     "dsh": 52,
-    "productSuite": 248,
-    "mediaRestoreCasesIncludedInProduct": true,
-    "packageVersion": "0.55.1",
-    "packageFiles": 139,
-    "packageSha256": "b9ed60810a26059c71c83ad49df3fab86f5bb7026797dde93efc1b84283fc983",
-    "browser": "合成私聊：两篇记忆指向同一份发言；在页面核对引文与说话人。",
-    "engcore": "独立 DSH 配置安装后逐项核验 139 个文件，用本地记录器查跨库停用、取消刚提起的回访与迟到用量。",
+    "coreRunner": "沿用本轮上一版的全量核验，内核和共同运行器源码逐项相同。",
+    "packageVersion": "0.56.0",
+    "packageFiles": 140,
+    "packageSha256": "806084ecf15b91fc7998031e694cda0ab695fea2790fdd7a97d47445212e306f",
+    "browser": "Chrome 插件面板从记忆树选原话、保存并解码合成图片、换一段原话后核对附件隔离。",
+    "engcore": "隔离 DSH 安装核验 140 个文件，合成录音中断、重开、续传、重复确认及错误摘要均有回执。",
     "provider": "not_run",
     "qq": "not_run",
     "liveGoogleAccount": "not_run"

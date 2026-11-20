@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {categoryGuide,corroboratedCategory,planGuide,planEvidence,continuedPlanEvidence,planContext,topics as reviewTopics} from './semantic-review.mjs';
 import {normalizeTopic} from './retrieval.mjs';
 import {evidencedLinks} from './visual-links.mjs';
+import {mediaImpact} from '../../../dist/plugin/claude-code/product/memory-tree/source-media.js';
 import {attributeDialogue} from './observed-original.mjs';
 import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -350,6 +351,7 @@ export function createKnowledge(tree,db){
    const siblings=visible.filter(n=>!selectedPaths.has(n.path)&&mentions(n,touched));
    const confirmedLinks=evidencedLinks(visible).filter(edge=>affectedPaths.has(edge.from)||affectedPaths.has(edge.to)).length;
    const impact={selected:selected.length,shared:siblings.map(n=>({path:n.path,title:n.title})),evidenceLinks:confirmedLinks,references:await referenceCounts(touched)};
+   if(mode!=='memory')impact.media=mediaImpact(db,touched);
    const plan={id:randomUUID(),...b,mode,paths:[...affectedPaths],titles:affected.map(n=>n.title),sourceIds:[...touched],impact,...(stoppedPlan?{stoppedPlan}:{}),status:'preview',done:[],
     note:mode==='permanent'?'永久删除当前库中所选原话、历史里的引用及相关回执。用过原话的聊天需另开一段。旧备份可恢复。':mode==='memory'?'移出后，这些条目退出当前记忆。引用同一原话的其他记忆仍可使用。':'停用后，这些原话和引用它们的记忆退出本库的日常使用。'};
    await guard(b);plan.previewHash=hash(plan);put('removal_plans',plan);return plan;
@@ -359,6 +361,7 @@ export function createKnowledge(tree,db){
   const plan=get('removal_plans',planId);
   if((requiredMode&&plan.mode!==requiredMode)||plan.status!=='preview'||plan.previewHash!==previewHash)throw Error('knowledge_stale');
   await guard(plan);
+  if(plan.mode!=='memory'&&(plan.impact?.media?.revision??null)!==(mediaImpact(db,plan.sourceIds)?.revision??null))throw Error('knowledge_stale');
   if(plan.stoppedPlan){if((await tree.archiveAvailability(plan.sourceIds)).restricted!==plan.sourceIds.length)throw Error('source_unavailable');}
   else if(plan.mode==='permanent'){for(const id of plan.sourceIds)await tree.original(id);}
   else await sourceCheck(plan.sourceIds);
@@ -367,7 +370,10 @@ export function createKnowledge(tree,db){
  async function remove({id,previewHash,confirm}){
   const p=get('removal_plans',id);if(p.mode==='permanent')throw Error('erasure_host_required');if(confirm!==true||p.previewHash!==previewHash)throw Error('knowledge_confirmation');if(p.status==='done')return p;
   if(p.candidateId){const receipt=await tree.run(()=>tree.db.prepare("SELECT snapshot_id FROM publications WHERE json_extract(manifest_json,'$.candidateId')=?").get(p.candidateId));if(receipt){p.status='done';put('removal_plans',p);return p;}}
-  if(p.status==='preview')await guard(p);else if((await tree.current())?.snapshotId!==p.snapshotId)throw Error('knowledge_stale');
+  if(p.status==='preview'){
+   await guard(p);
+   if(p.mode==='source'&&(p.impact?.media?.revision??null)!==(mediaImpact(db,p.sourceIds)?.revision??null))throw Error('knowledge_stale');
+  }else if((await tree.current())?.snapshotId!==p.snapshotId)throw Error('knowledge_stale');
   p.status='applying';put('removal_plans',p);
   if(p.mode==='source'){for(const source of p.sourceIds){if(p.done.includes(source))continue;await tree.restrict(source,p.id+'-'+p.sourceIds.indexOf(source));p.done.push(source);put('removal_plans',p);}}
   else{const all=await nodes(),d=await tree.draftRemoval(all.filter(n=>!p.paths.includes(n.path)).map(({sha256,...n})=>n),p.snapshotId,p.id);p.candidateId=d.candidateId;put('removal_plans',p);const r=await tree.review(d.candidateId);await tree.publish(r.reviewId,(await tree.current())?.generation??0,{action:'removal',taskId:p.id});}

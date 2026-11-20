@@ -1,5 +1,6 @@
 import {mkdirSync,readdirSync,lstatSync,readFileSync,copyFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync,chmodSync,openSync,readSync,closeSync,unlinkSync,constants} from 'node:fs';
 import {join,resolve,relative,dirname,isAbsolute,posix,win32} from 'node:path';
+import {verifyArchivedMedia} from '../../../dist/plugin/claude-code/product/memory-tree/source-media.js';
 import {portableBackup} from './portable-backup.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -22,7 +23,7 @@ function directories(){
  const created=new Set();
  return file=>{const base=dirname(file);if(!created.has(base)){mkdirSync(base,{recursive:true});created.add(base);}};
 }
-function checkDatabase(path){const d=new Database(path,{readonly:true,fileMustExist:true});try{if(d.pragma('integrity_check',{simple:true})!=='ok')throw Error('backup_database');}finally{d.close();}}
+function checkDatabase(path){const d=new Database(path,{readonly:true,fileMustExist:true});try{if(d.pragma('integrity_check',{simple:true})!=='ok')throw Error('backup_database');verifyArchivedMedia(d);}finally{d.close();}}
 export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
  dataHome=resolve(dataHome);const home=join(dirname(dataHome),'.fish-rings-backups-'+hash(dataHome).slice(0,12));mkdirSync(home,{recursive:true});
  db.exec('CREATE TABLE IF NOT EXISTS full_backups(id TEXT PRIMARY KEY,data TEXT NOT NULL)');

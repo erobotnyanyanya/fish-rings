@@ -64,6 +64,13 @@ if(process.send&&process.argv[2]==='power-loss'){
   await publish(other,'银杏实验第二版',keep+' 第二版',b.sourceId);
   const task=await post('manage/prepare',{sourceIds:[a.sourceId]}),spare=await post('manage/prepare',{sourceIds:[b.sourceId]});
   const diary=await post('agency/diary',{workspace:'own',channel:affected});assert.ok(JSON.stringify(diary).includes(marker));
+  async function attach(id,label){
+   const bytes=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.from(label)]);
+   const item=await post('library/media-begin',{sourceId:id,name:'record.png',bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),confirm:true});
+   await post('library/media-write',{sourceId:id,id:item.id,n:0,data:bytes.toString('base64')});
+   await post('library/media-finish',{sourceId:id,id:item.id});return item.id;
+  }
+  const removedMedia=await attach(a.sourceId,marker),survivingMedia=await attach(b.sourceId,keep);
   const backup=await post('library/backup'),originalFingerprint=fingerprint(backups(home));
   const pending=await post('draft',{path:'notes/wind.md',title:'独立草稿',topic:'合成',text:'另一次风铃记录',sourceIds:[b.sourceId],baseSnapshotId:(await post('library/catalog')).snapshotId});
   await post('check',{candidateId:pending.candidateId});
@@ -84,6 +91,11 @@ if(process.send&&process.argv[2]==='power-loss'){
   await powerLoss('cleaning');
   plugin=await activate(ctx,{dataHome:home});
   assert.deepEqual(fingerprint(backups(home)),originalFingerprint);
+  assert.deepEqual((await post('library/media-list',{sourceId:b.sourceId})).map(m=>m.id),[survivingMedia]);
+  const checkedMedia=new Database(join(home,'owner','workbench.sqlite'),{readonly:true});
+  try{for(const [table,key] of [['source_media','id'],['source_media_blocks','media']]){
+   assert.equal(checkedMedia.prepare('SELECT count(*) n FROM '+table+' WHERE '+key+'=?').get(removedMedia).n,0);
+  }}finally{checkedMedia.close();}
   assert.equal(readdirSync(home).some(n=>n.startsWith('.fish-rings-erasing-')),false);
   assert.ok((await post('library/backup-history')).backups.find(x=>x.id===backup.id)?.beforePermanentDeletion);
   assert.equal((await panel('library/permanent-delete',req)).status,'done');

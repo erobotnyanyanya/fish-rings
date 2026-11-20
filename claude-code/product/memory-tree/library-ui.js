@@ -7,7 +7,72 @@ async function api(route,body={}){const r=await fetch('/api/'+route,{method:'POS
 async function act(fn){if(busy)return;busy=true;$('status').textContent='正在处理…';const disabled=new Map([...document.querySelectorAll('button')].map(b=>[b,b.disabled]));document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();$('status').textContent='已更新。';}catch(e){$('status').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=disabled.get(b)??false);}}
 function checkbox(label,value,selected){const n=el('label');n.className='source-option';const c=el('input');c.type='checkbox';c.checked=selected.has(value);c.onchange=()=>c.checked?selected.add(value):selected.delete(value);n.append(c,el('span',label));return n;}
 async function catalog(reset=false){if(reset){offset=0;$('memories').replaceChildren();}const r=await api('library/catalog',{offset,query:$('search').value});if(reset)catalogSnapshot=r.snapshotId??null;for(const m of r.items)$('memories').append(checkbox(m.title+' · '+m.topic,m.path,selectedPaths));offset=r.nextOffset;$('moreMemories').hidden=offset===null;}
-async function sourcePage(){const r=await api('library/originals',{cursor});for(const s of r.items){if(originals.has(s.eventId))continue;originals.set(s.eventId,s);$('originals').append(checkbox(s.text.slice(0,180),s.eventId,selectedSources));for(const unit of s.evidence??[]){const o=el('option',unit.speaker+'：'+unit.text.slice(0,90));o.value=JSON.stringify([s.eventId,unit.ref]);$('languageSource').append(o);}}cursor=r.next;$('moreOriginals').hidden=cursor===null;}
+async function sourcePage(){const r=await api('library/originals',{cursor});for(const s of r.items){if(originals.has(s.eventId))continue;originals.set(s.eventId,s);const option=el('option',s.text.slice(0,100));option.value=s.eventId;$('mediaSource').append(option);$('originals').append(checkbox(s.text.slice(0,180),s.eventId,selectedSources));for(const unit of s.evidence??[]){const o=el('option',unit.speaker+'：'+unit.text.slice(0,90));o.value=JSON.stringify([s.eventId,unit.ref]);$('languageSource').append(o);}}cursor=r.next;$('moreOriginals').hidden=cursor===null;$('mediaMore').hidden=cursor===null;}
+let mediaURL=null,mediaView=0;
+function clearMedia(){
+ mediaView++;if(mediaURL){URL.revokeObjectURL(mediaURL);mediaURL=null;}
+ $('mediaPreview').replaceChildren();
+}
+function chosenSource(){
+ const sourceId=$('mediaSource').value;if(!sourceId)throw Error('先选一段原话。');return sourceId;
+}
+async function fileDigest(bytes){
+ if(!crypto.subtle)throw Error('此页面无法核对文件，请通过 DSH 本机入口打开。');
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function openMedia(sourceId,item){
+ clearMedia();const view=mediaView,parts=[];
+ for(let n=0;n<item.blocks;n++){
+  const {data}=await api('library/media-read',{sourceId,id:item.id,n});
+  if(view!==mediaView)return;
+  parts.push(Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
+ }
+ const blob=new Blob(parts,{type:item.mime}),verified=await fileDigest(await blob.arrayBuffer());
+ if(view!==mediaView)return;
+ if(blob.size!==item.bytes||verified!==item.sha256)throw Error('文件核对未通过，请重新打开。');
+ const tag=item.mime.startsWith('image/')?'img':item.mime.startsWith('audio/')?'audio':'video';
+ const player=el(tag);if(tag==='img'){player.alt=item.name;player.width=280;}else{player.controls=true;if(tag==='video')player.width=280;}
+ player.onerror=()=>{if(view===mediaView)$('mediaPreview').replaceChildren(el('p',item.name+' 已核对，与保存时一致。浏览器未能解码这个文件。'));};
+ mediaURL=URL.createObjectURL(blob);player.src=mediaURL;
+ $('mediaPreview').replaceChildren(el('p',item.name+' · 已与保存时的原件核对'),player);
+}
+async function listMedia(){
+ clearMedia();const sourceId=chosenSource(),view=mediaView;
+ const items=await api('library/media-list',{sourceId});if(view!==mediaView)return;
+ const out=$('mediaRows');out.replaceChildren();
+ if(!items.length){out.textContent='这段原话还没有保存附件。';return;}
+ for(const item of items){
+  const row=el('div');row.className='file-row';
+  row.append(el('span',item.name+' · '+Math.ceil(item.bytes/1024)+' KB'));
+  if(item.complete)row.append(button('打开原件',()=>openMedia(sourceId,item)));
+  else row.append(el('span','未存完，重新选择同一文件可续存。'),button('丢弃未存完的附件',async()=>{
+   await api('library/media-discard',{sourceId,id:item.id});await listMedia();
+  }));
+  out.append(row);
+ }
+}
+$('mediaSource').onchange=()=>{clearMedia();$('mediaFile').value='';$('mediaRows').replaceChildren();};
+$('mediaMore').onclick=()=>act(sourcePage);
+$('mediaList').onclick=()=>act(listMedia);
+$('mediaSave').onclick=()=>act(async()=>{
+ const sourceId=chosenSource(),file=$('mediaFile').files[0],view=mediaView;
+ if(!file||!file.size||file.size>32*1024*1024)throw Error('请选择 32 MB 以内的图片、WAV 录音或短片。');
+ const sha256=await fileDigest(await file.arrayBuffer());
+ if(view!==mediaView)return;
+ const item=await api('library/media-begin',{sourceId,name:file.name,bytes:file.size,sha256,confirm:true});
+ const received=new Set(item.received);
+ for(let n=0;n<item.blocks;n++){
+  if(view!==mediaView)return;if(received.has(n))continue;
+  const bytes=new Uint8Array(await file.slice(n*item.blockBytes,(n+1)*item.blockBytes).arrayBuffer());
+  let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  await api('library/media-write',{sourceId,id:item.id,n,data:btoa(binary)});
+  $('status').textContent='正在保存第 '+(n+1)+' / '+item.blocks+' 段…';
+ }
+ if(view!==mediaView)return;
+ await api('library/media-finish',{sourceId,id:item.id});if(view!==mediaView)return;
+ $('mediaFile').value='';await listMedia();
+});
+window.addEventListener('pagehide',clearMedia);
 function channelLabel(c){
  const id=c.id.length>18?c.id.slice(0,8)+'…'+c.id.slice(-6):c.id;
  return (c.audience.kind==='group'?'群聊：':'私聊：')+c.audience.key+' · '+id;
@@ -469,6 +534,7 @@ $('removalPreview').onclick=()=>act(async()=>{
  const p=await api('library/removal-preview',{...selection,mode}),out=$('removalDetail'),permanent=p.mode==='permanent',source=p.mode!=='memory';
  out.replaceChildren(el('p',p.note),el('h3','当前库会怎样变化'),el('p','本次影响 '+p.paths.length+' 条可见记忆、'+p.sourceIds.length+' 段原话，相关的 '+p.impact.evidenceLinks+' 条有依据的连线会从当前图中消失。'));
  for(const title of p.titles)out.append(el('p',title));
+ if(p.impact.media){const m=p.impact.media;out.append(el('p','这些原话有 '+m.saved+' 份已保存附件、'+m.pending+' 份未传完。'+(p.mode==='permanent'?'它们会从当前库删除，历史备份仍保留。':'停用后也无法从这些原话打开附件。')));}
  const refs=p.impact.references;
  if(refs)out.append(el('h3','还有哪些地方引用了原话'),el('p','预览时有 '+refs.meanings+' 个在用词义、'+refs.proposals+' 份待处理的分类或关联建议、'+refs.jobs+' 个有来源的后台任务引用了这些原话。'),
   el('p',permanent?'依赖原话的聊天回执、日记条目和后台任务会一并清理。':source?'停用后，这些记录不能再使用这份依据。已经发出的请求和历史记录仍然保留。':'这次只移出树上的条目，原话仍可作为词义、建议和整理任务的依据。'));
@@ -492,4 +558,9 @@ $('removalPreview').onclick=()=>act(async()=>{
  }
  out.append(button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
 });
-act(async()=>{await refresh();await catalog(true);await sourcePage();if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();if(window.FISH_ROUTE_HASH==='#locations-erased')$('removalDetail').textContent='当前库的原话和相关记录已删除。旧备份仍可恢复。';});
+act(async()=>{await refresh();await catalog(true);await sourcePage();
+ const mediaRoute=(window.FISH_ROUTE_HASH||location.hash).match(/^#media\/([^/]{1,220})$/);
+ if(mediaRoute){const source=decodeURIComponent(mediaRoute[1]);$('mediaSource').closest('details').open=true;
+  if(!Array.from($('mediaSource').options).some(o=>o.value===source)){const o=el('option','从记忆树选中的原话');o.value=source;$('mediaSource').append(o);}
+  $('mediaSource').value=source;await listMedia();$('mediaRows').scrollIntoView({block:'center'});}
+ if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();if(window.FISH_ROUTE_HASH==='#locations-erased')$('removalDetail').textContent='当前库的原话和相关记录已删除。旧备份仍可恢复。';});

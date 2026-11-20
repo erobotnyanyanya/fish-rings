@@ -54,6 +54,46 @@ test('已归档原片和字幕随完整、差量及换机备份恢复，字幕�
  await check(receiver.backup,received);
  assert.deepEqual(readFileSync(join(sender.home,entries[0][0])),movie);
 });
+test('普通插件入口可续存录音、发现内容损坏、依原话限制读取，并在备份中核对原件',async t=>{
+ const {startWorkbench}=await import('./server.mjs'),{verifySourceMedia}=await import('../../../scripts/verify-source-media.mjs');
+ const home=mkdtempSync(join(tmpdir(),'fish-source-audio-')),root=join(home,'owner');
+ const open=()=>startWorkbench({dataHome:home,root,listen:false});let app=await open();
+ t.after(()=>app.close());
+ const invoke=(path,body)=>app.invoke(path,body);
+ const proof=await verifySourceMedia(invoke,async()=>{await app.close();app=await open();});
+ const draft=await invoke('/api/draft',{path:'notes/sound.md',title:'合成轻响',topic:'听写练习',text:'录音里有一次轻响。',sourceIds:[proof.source],baseSnapshotId:null});
+ await invoke('/api/check',{candidateId:draft.candidateId});await invoke('/api/publish',{candidateId:draft.candidateId});
+ const current=await invoke('/api/visual/state',{workspace:'own'});
+ const detail=await invoke('/api/visual/detail',{workspace:'own',viewId:current.viewId,path:'notes/sound.md'});
+ assert.equal(detail.originals[0].mediaCount,1);
+ const previous=await invoke('/api/library/removal-preview',{mode:'source',paths:['notes/sound.md']});
+ assert.equal(previous.impact.media.saved,1);
+ const pending=await invoke('/api/library/media-begin',{sourceId:proof.source,name:'未存完.wav',bytes:40,sha256:'f'.repeat(64),confirm:true});
+ await assert.rejects(invoke('/api/library/remove',{id:previous.id,previewHash:previous.previewHash,confirm:true}),/knowledge_stale/);
+ await invoke('/api/library/media-discard',{sourceId:proof.source,id:pending.id});
+ const full=await invoke('/api/library/backup',{});
+ const b={sourceId:proof.source,id:proof.media,n:0};
+ const db=new Database(join(root,'workbench.sqlite'));
+ try{
+  const row=db.prepare('SELECT data FROM source_media_blocks WHERE media=? AND n=0').get(proof.media);
+  const bad=Buffer.from(row.data);bad[50]^=1;
+  const change=db.prepare('UPDATE source_media_blocks SET data=? WHERE media=? AND n=0');
+  change.run(bad,proof.media);
+  await assert.rejects(invoke('/api/library/media-read',b),/media_corrupt/);
+  await assert.rejects(invoke('/api/library/backup',{}),/media_corrupt/);
+  change.run(row.data,proof.media);
+ }finally{db.close();}
+ const stop=await invoke('/api/library/removal-preview',{mode:'source',paths:['notes/sound.md']});
+ await invoke('/api/library/remove',{id:stop.id,previewHash:stop.previewHash,confirm:true});
+ await assert.rejects(invoke('/api/library/media-list',b),/source_unavailable/);
+ await assert.rejects(invoke('/api/library/media-read',b),/source_unavailable/);
+ const restored=await invoke('/api/library/restore',{id:full.id,manifestSha256:full.manifestSha256,confirm:true});
+ const old=new Database(join(restored.destination,'owner','workbench.sqlite'),{readonly:true});
+ try{
+  const data=old.prepare('SELECT data FROM source_media_blocks WHERE media=? ORDER BY n').all(proof.media);
+  assert.equal(createHash('sha256').update(Buffer.concat(data.map(r=>r.data))).digest('hex'),proof.sha256);
+ }finally{old.close();}
+});
 const rgb=(r,g,b)=>Buffer.from(Array.from({length:32*18},()=>[r,g,b]).flat()).toString('base64');
 test('sampled pixels preserve times and compare adjacent frames independently of titles',()=>{
  const red=rgb(255,0,0),blue=rgb(0,0,255),frames=[{time:0,rgb:red},{time:.5,rgb:red},{time:1.2,rgb:blue}];
