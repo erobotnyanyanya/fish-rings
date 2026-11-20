@@ -13,6 +13,18 @@ import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 
+import {verifyConversationTiming} from '../../scripts/verify-conversation-timing.mjs';
+test('普通聊天先听、推迟、重开后择机分享一次；沉默与另一段私聊独立',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'timing-store'),compression:'none'});
+  const open=()=>activate(ctx,{dataHome});plugin=await open();
+  await verifyConversationTiming({invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);await plugin.ordinary.waitEvaluations({sessionId:id});return r;
+  },restart:async()=>{await ctx.sessionPersistence.flush();await plugin.close();plugin=await open();}});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyConversationChange} from '../../scripts/verify-conversation-change.mjs';
 
 import {verifyMemoryRevisions} from '../../scripts/verify-memory-revisions.mjs';

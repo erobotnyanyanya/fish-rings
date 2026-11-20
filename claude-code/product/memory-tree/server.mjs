@@ -179,6 +179,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   };
  }
  async function validateReadings(f){
+  if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
   const relevant=f.memories?.filter(m=>m.reading);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
   if(!sources.size)return;
@@ -565,6 +566,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
+  async chatShare(workspace,view,claim){return (await agencyFor({workspace})).chatShare(view,claim);},
   validateCompanion,
   validateReadings,
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},

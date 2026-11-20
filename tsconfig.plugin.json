@@ -10,6 +10,7 @@
     "noEmitOnError": true
   },
   "include": [
+    "claude-code/product/companion-state/conversation-timing.ts",
     "claude-code/product/companion-state/topic-feedback.ts",
     "claude-code/product/companion-state/diary.ts",
     "claude-code/product/companion-state/activity-choice.ts",

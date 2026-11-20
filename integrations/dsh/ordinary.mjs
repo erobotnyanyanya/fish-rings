@@ -7,6 +7,7 @@ import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
+import {conversationTiming} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
@@ -42,6 +43,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_options(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS ordinary_completed_turns(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,data TEXT NOT NULL);');
  db.exec('CREATE TABLE IF NOT EXISTS archived_bindings(id TEXT PRIMARY KEY)');
  db.exec('CREATE TABLE IF NOT EXISTS stopped_chat_sessions(id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS cleaned_chat_diaries(id TEXT PRIMARY KEY)');
+ db.exec("CREATE INDEX IF NOT EXISTS ordinary_floor_by_chat ON receipts(session_id,json_extract(data,'$.timing.binding'),seq DESC) WHERE status='recorded' AND json_extract(data,'$.timing.fresh')=1");
+ const lastFloor=db.prepare("SELECT json_extract(data,'$.timing.floor') AS floor FROM receipts WHERE session_id=? AND json_extract(data,'$.timing.binding')=? AND status='recorded' AND json_extract(data,'$.timing.fresh')=1 ORDER BY seq DESC LIMIT 1");
  const ownerPlans=ownerPlanHistory(db,ownerPlanLine);
  ownerPlans.settle=async(channel,key)=>{
   await deliveries.get(key);
@@ -60,8 +63,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     json_each(r.data,'$.trail') hop, json_each(hop.value,'$.sourceIds') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
    UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.changeSources') s
+   WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
+   UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.timing.offer.sourceIds') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`;
-  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list,list);})();
+  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list,list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list,list,list);})();
  }
  stopUsingSources(stoppedSources.map(r=>r.source));
  const checkSession=id=>{if(db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id))throw Error('ordinary_stopped_history');};
@@ -185,6 +190,25 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
      if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,input);
+     if(localReading&&frame.rehearsal==='none'&&app.chatShare&&frame.companionState?.agency.bindingRevision){
+      const view=frame.companionState.agency,bound=view.bindingRevision;
+      // DSH claims inbox messages before pre-step and emits user/message afterwards.
+      // Only accept user's original text that also survived the pre-step chain.
+      const inbox=payload.messages.filter(isHuman);
+      const fresh=inbox.length>0&&inbox.length===human.length&&inbox.every((m,i)=>m.id===human[i].id&&text(m)===text(human[i]));
+      if(!fresh&&!inbox.length&&continuing&&previous.timing?.binding===bound){frame.timing=previous.timing;frame.addressedGoals=previous.addressedGoals;}
+      else{
+       const utterance=fresh?inbox.map(text).join('\n'):undefined;
+       frame.addressedGoals=fresh?(view.goals??[]).filter(g=>g.title&&utterance.includes(g.title)).map(g=>g.id):[];
+       const prior=lastFloor.get(agent.id,bound)?.floor??'neutral';
+       frame.timing={...conversationTiming(utterance,prior),binding:bound,fresh};
+       if(frame.timing.action==='consider'){
+        const selected=await app.chatShare(binding.workspace,view);
+        frame.timing.choiceReason=selected.reason;
+        if(selected.offer)frame.timing.offer=selected.offer;
+       }
+      }
+     }
     }
     if(closed||get(agent.id)?.enabled!==binding.enabled)throw Error('ordinary_binding_changed');
     const contextText=memoryContext(frame);
@@ -268,6 +292,17 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
      }
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
+     if(frame.timing?.offer){
+      const offer=frame.timing.offer;
+      const result=await app.chatShare(frame.workspace,frame.companionState.agency,{id:offer.id,revision:offer.revision,receipt:frame.id});
+      if(result.offer)question+='\n我想跟你分享一件事：'+offer.title+'。'+offer.note;
+      else{
+       // Keep the wire receipt accurate: this offer was in the input but was not spoken.
+       frame.timing={...frame.timing,withheld:result.reason};
+       frame.topicChoices=frame.topicChoices.filter(g=>g.id!==offer.id);
+       save(frame,'recorded',{...receipt,timing:frame.timing,topicChoices:frame.topicChoices});
+      }
+     }
      const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'+question);
      yield {type:'block-start',index:0,blockType:'text'};
      yield {type:'text-delta',index:0,text:reply};

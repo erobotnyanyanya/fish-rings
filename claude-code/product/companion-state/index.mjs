@@ -28,6 +28,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  CREATE INDEX IF NOT EXISTS agency_intents_channel ON agency_intents(channel);
  CREATE TABLE IF NOT EXISTS agency_preparations(id TEXT PRIMARY KEY,intent_id TEXT NOT NULL,channel TEXT NOT NULL,at INTEGER NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS agency_preparations_time ON agency_preparations(at);
+ CREATE TABLE IF NOT EXISTS agency_chat_shares(intent_id TEXT PRIMARY KEY,channel TEXT NOT NULL,receipt TEXT UNIQUE NOT NULL,at INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS agency_chat_shares_time ON agency_chat_shares(channel,at);
  CREATE TABLE IF NOT EXISTS agency_operations(id TEXT PRIMARY KEY,signature TEXT NOT NULL,result TEXT NOT NULL);`);
  if(!db.prepare('PRAGMA table_info(agency_channels)').all().some(x=>x.name==='revision'))db.exec('ALTER TABLE agency_channels ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
  let tail=Promise.resolve(),closed=false,activityCursor=0,activitySweepAt=0;
@@ -154,6 +156,45 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
+ async function chatShare(view,claim){
+  const c=view.channel,p=settings(),at=clock();
+  const none=reason=>({reason,offer:null});
+  if(binding(c).audience?.kind!=='private'||p.paused||p.style==='quiet'||quiet(p))return none('当前是暂停或安静时段。');
+  await validate(view);
+  const start=day(at)*86400000-p.utcOffsetMinutes*60000;
+  const shown=db.prepare('SELECT MAX(at) AS last,COUNT(CASE WHEN at>=? THEN 1 END) AS today FROM agency_chat_shares WHERE channel=?').get(start,view.stateChannel);
+  if(shown.today>=p.dailyLimit||shown.last!=null&&at-shown.last<p.cooldownMinutes*60000)return none('刚分享过或今天已达到上限。');
+  const candidates=[];
+  let after=0;
+  while(candidates.length<32){
+   const batch=db.prepare(`SELECT i.rowid,i.data FROM agency_intents i WHERE i.channel=? AND i.rowid>?
+    AND json_extract(i.data,'$.originChannel')=? AND json_extract(i.data,'$.status') IN ('waiting','ready')
+    AND json_extract(i.data,'$.dueAt')<=? AND json_extract(i.data,'$.expiresAt')>?
+    AND NOT EXISTS (SELECT 1 FROM agency_chat_shares s WHERE s.intent_id=i.id)
+    ORDER BY i.rowid LIMIT 32`).all(view.stateChannel,after,c,at,at);
+   for(const row of batch){
+    after=row.rowid;const item=JSON.parse(row.data);
+    // Preparing a local draft does not mean somebody has already heard it.
+    // The limit above counts conversational shares, independently of preparation.
+    if(item.confirmed===false||item.topicHoldUntil>at||item.considerAfter>at)continue;
+    if(await usable(item))candidates.push(item);
+    if(candidates.length===32)break;
+   }
+   if(batch.length<32)break;
+  }
+  const choice=selectIntent(candidates,{at,affect:view,style:p.style}),item=candidates.find(j=>j.id===choice.selectedId);
+  if(!item)return none('当前没有合适的待分享事项。');
+  await verifiedSources(item.sourceIds);
+  if(quiet(p)||clock()>=item.expiresAt)return none('这件事当前不适合再提。');
+  if(claim){
+   if(claim.id!==item.id||claim.revision!==(item.topicRevision??0))return none('待分享事项已变化。');
+   const saved=db.prepare('INSERT OR IGNORE INTO agency_chat_shares VALUES(?,?,?,?)').run(item.id,view.stateChannel,text(claim.receipt,160),clock());
+   if(!saved.changes)return none('这件事已经提过。');
+  }
+  const reasons=[...choice.reasons];
+  if(candidates.some(j=>j.id!==item.id&&j.motives?.importance<item.motives?.importance))reasons.push('它在几件待分享的事中更重要');
+  return {reason:reasons.join('。'),offer:{id:item.id,title:item.title,note:item.note,revision:item.topicRevision??0,sourceIds:item.sourceIds}};
+ }
  async function validate(view,{current=true,diary=false}={}){if(current && view.activities?.some(j=>j.scheduleAsOf && j.scheduleAsOf!==dayLabel(calendarDay(clock()))))fail('agency_stale');if(view.activities?.some(j=>j.diaryLinked||j.dailyDecision||j.scheduledDay)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
  async function inspect(b){const table=b.type==='event'?'agency_events':b.type==='intent'?'agency_intents':fail('agency_invalid'),row=db.prepare('SELECT data FROM '+table+' WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const item=JSON.parse(row.data);if(!await usable(item))return {id:item.id,contentUnavailable:true};return {item,sources:await originals(item.sourceIds)};}
  async function prepare(id,c,selection){
@@ -225,5 +266,5 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
  activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
- reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
+ chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }
