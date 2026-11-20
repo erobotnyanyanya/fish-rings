@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-rings",
-  "version": "0.56.1",
+  "version": "0.57.0",
   "private": true,
   "type": "module",
   "main": "index.mjs",

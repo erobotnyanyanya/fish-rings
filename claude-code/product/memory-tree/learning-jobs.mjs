@@ -3,7 +3,7 @@ import {attributeDialogue} from './observed-original.mjs';
 import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const fail=x=>{throw Error(x);};
-export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBinding,idle=()=>true,clock=()=>Date.now(),fault=()=>{}}){
+export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBinding,scheduler,idle=()=>true,clock=()=>Date.now(),fault=()=>{}}){
  db.exec(`CREATE TABLE IF NOT EXISTS learning_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_batches(operation TEXT PRIMARY KEY,signature TEXT NOT NULL);
@@ -137,7 +137,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   else{const v=JSON.parse(output);if(v.version!==1||!Array.isArray(v.candidates)||v.candidates.length>20)fail('knowledge_invalid');for(const c of v.candidates){if(typeof c.term!=='string'||!c.term||c.term.length>40||typeof c.meaning!=='string'||!c.meaning||c.meaning.length>300||!Array.isArray(c.basis)||!c.basis.length||c.basis.length>8)fail('knowledge_invalid');for(const b of c.basis){const u=j.request.units.find(u=>u.ref===b.ref);if(typeof b.quote!=='string'||!b.quote||!u?.text.includes(b.quote))fail('knowledge_evidence');}}j.result={candidates:v.candidates,channel:j.channel,sourceIds:j.sourceIds,requiresConfirmation:true};}
   active(j);j.status='ready';j.error=null;j.finishedAt=clock();save(j);
  }
- async function execute(j){j.status='running';save(j);try{
+ async function execute(j){let ticket;j.status='running';save(j);try{
   if(j.intake)await validate(j);
   await prepare(j);await validate(j);active(j);
   let a=j.callId?JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data):null;
@@ -149,6 +149,10 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   const reserved=db.transaction(()=>{
    const at=clock();
    if(dispatchBudget(at).remaining===0){j.status='queued';save(j);return false;}
+   if(scheduler){
+    const turns=j.intake?db.prepare("SELECT json_extract(data,'$.turnKey') AS turnKey FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.sourceId') IN (SELECT value FROM json_each(?))").all(j.intake.channel,JSON.stringify(j.sourceIds)).map(row=>String(row.turnKey).split(':').at(-1)):[];
+    ticket=scheduler.begin('learning',turns);if(!ticket){j.status='queued';save(j);return false;}
+   }
    j.attempts++;a={id:randomUUID(),receiptKey:randomBytes(32).toString('hex'),job:j.id,status:'dispatched',effort:j.effort,requestHash:hash(j.request),startedAt:at,route:link.state().route};
    j.callId=a.id;saveCall(a);save(j);return true;
   }).immediate();
@@ -156,11 +160,11 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   fault('after-dispatch-record');abort=new AbortController();
   const repair=j.repair?' 上次候选未通过引用或格式检查。请使用来源中唯一出现的完整引用；如果原句重复，basis.start 必须是它在该 ref 文本中的准确字符位置。只返回完整 JSON，避免省略字段。':'';
   const wire={messages:[{role:'system',content:[{type:'text',text:j.request.instructions+repair+(j.shortReply?' 上次输出提前结束。只列最有依据的一项，给出足以核对的短引用，返回完整 JSON。':'')}]},{role:'user',content:[{type:'text',text:JSON.stringify({...j.request,instructions:undefined})}]}]};
-  const response=await link.callBackground({id:a.id,receiptKey:a.receiptKey,effort:j.effort,wire},abort.signal);a.response=response;a.status='received';a.finishedAt=clock();saveCall(a);fault('after-response-record');
+  const response=await link.callBackground({id:a.id,receiptKey:a.receiptKey,effort:j.effort,wire},abort.signal);a.response=response;a.status='received';a.finishedAt=clock();saveCall(a);ticket?.(response.ok);ticket=null;fault('after-response-record');
   active(j);if(!response.ok)fail(response.code??'model_failed');await applyResponse(j,a);
- }catch(e){if(get(j.id).status==='cancelled')return;j.status=closing?'interrupted':'failed';j.error=e.message;if(j.callId&&(/^(organization_|knowledge_)/.test(e.message)||e instanceof SyntaxError)){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);a.validationError=e.message;saveCall(a);}save(j);}finally{abort=null;}}
+ }catch(e){if(get(j.id).status==='cancelled')return;j.status=closing?'interrupted':'failed';j.error=e.message;if(j.callId&&(/^(organization_|knowledge_)/.test(e.message)||e instanceof SyntaxError)){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);a.validationError=e.message;saveCall(a);}save(j);}finally{ticket?.(false);abort=null;}}
  function allowed(){const s=settings(),hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:s.timeZone,hour:'2-digit',hourCycle:'h23'}).format(clock()));return s.enabled&&idle()&&(s.startHour<s.endHour?hour>=s.startHour&&hour<s.endHour:hour>=s.startHour||hour<s.endHour);}
- async function tick(){if(closing||running||!allowed())return;const row=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? AND (?=0 OR json_extract(data,'$.callId') IS NOT NULL) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock(),Number(dispatchBudget().remaining===0));if(!row)return;running=execute(JSON.parse(row.data));try{await running;}finally{running=null;}}
+ async function tick(){if(closing||running||!allowed())return;const row=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? AND (?=0 OR json_extract(data,'$.callId') IS NOT NULL) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock(),Number(dispatchBudget().remaining===0||(scheduler?.canBegin('learning')===false)));if(!row)return;running=execute(JSON.parse(row.data));try{await running;}finally{running=null;}}
  function history(before=null){
   if(before!==null&&(!Number.isSafeInteger(before)||before<1))fail('learning_invalid');
   const rows=db.prepare('SELECT rowid,data FROM learning_jobs WHERE rowid < ? ORDER BY rowid DESC LIMIT 101')

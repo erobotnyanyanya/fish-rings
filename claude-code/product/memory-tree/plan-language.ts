@@ -23,6 +23,31 @@ export function changeKind(line: string){
  if(/(?:改到|挪到|推迟到|提前到|延期到|改成|改为|调整到)\s*(?:下下|这|下|本)?(?:周[一二三四五六日天末]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|明天|后天|今天|下月|\d{1,4}[月日号点时:/-]|(?:早|中|晚)上|下午|上午)/u.test(line))return 'reschedule';
  return null;
 }
+// A question can recall a commitment without proposing to change it.
+export function planIntent(line:string){
+ const change=changeKind(line);
+ if(change)return change;
+ if(typeof line!=='string'||line.length>400||/转述|他说|她说|比如|例如|如果|假如|别改|不要改|改到|改为|改成|换到|推迟到/u.test(line))return null;
+ const recalled=/(?:上次|以前|之前|那次|当初|当时|上回|那回|几个月前|去年|很久以前|很久前)/u.test(line);
+ return recalled&&/(?:记得|想起|还记|哪件|哪个|那[个件次项]|那场|没去成|约的|约好|计划|约定|安排)/u.test(line)?'recall':null;
+}
+const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
+const aliasGroups=[['下雨','大雨','暴雨','雨天','雨太大','雨停','淋雨'],['拍照','拍摄','摄影','拍相片'],['骑车','骑行','自行车']];
+function normalizeCue(text:string){
+ let s=text.normalize('NFKC').toLowerCase();
+ for(const group of aliasGroups)for(const word of group)s=s.replaceAll(word,group[0]);
+ return s;
+}
+export function planCues(line:string){
+ const raw=normalizeCue(line).replace(/(?:改到|挪到|推迟到|提前到|调整到|改为|改成|延期到).{0,25}$/u,'')
+  .replace(/很久以前|几个月前|当时|上次|昨天|前天|那次|以前|之前|上回|那回|当初|去年|很久前|还是|原来|那天|再去吧|再去|还记得吗|还记得|记得|想起来|想起|说过|说的|没去成|那[个件次项场]|件事|一件事|那件|那个|哪个|什么|安排|约好|计划|约定|我们|是不是|怎么|因为|后来|本来|当年|的事|(?:下下|上|下|这|本)?(?:周|星期|礼拜)[一二三四五六日天末]/gu,' ');
+ const tokens=Array.from(words.segment(raw)).filter(w=>w.isWordLike).map(w=>w.segment);
+ return [...new Set(tokens.filter(t=>t.length>=2&&!['没有','那边','还有','可以','记错','纠正','明天','后天','一起','那件事'].includes(t)))];
+}
+export function planMatch(quote:string,cues:string[]){
+ const text=normalizeCue(quote);
+ return cues.reduce((n,c)=>n+(text.includes(c)?1:0),0);
+}
 export function planLine(line: string){
  if(typeof line!=='string'||line.length>450||uncertain.test(line)||changeKind(line)||/取消|已经结束|不打算|不计划|不去了|没打算|原本.*但是|本来.*但是/.test(line))return false;
  return /(?:约好|约定|原定|定在|计划|打算|安排在|说好).{1,110}/u.test(line)||/(?:周[一二三四五六日天末]|明天|后天|星期[一二三四五六日天]).{0,14}(?:去|一起|参加|看展|开会|拍照|见面|打球|聚餐|排练|培训|取件).{0,80}/u.test(line);

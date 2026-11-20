@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import {planMatch} from '../../claude-code/product/memory-tree/plan-language.js';
 type TextRow={data:string};
 type Candidate={id:string;channel:string;line:string};
 type RecordedInput={id:string;role:string;source?:{kind:string};content:{type:string;text?:string}[]};
@@ -11,14 +12,15 @@ type Receipt={status:string;workspace:string;enabled:boolean;rehearsal:string;us
 export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string)=>boolean){
  const active="b.workspace='own' AND b.enabled=1 AND NOT EXISTS(SELECT 1 FROM archived_bindings a WHERE a.id=b.id) AND NOT EXISTS(SELECT 1 FROM stopped_chat_sessions s WHERE s.id=b.id)";
  const allowed=db.prepare('SELECT 1 FROM bindings b WHERE b.id=? AND '+active);
- const search=db.prepare<[string],Candidate>(`SELECT t.rowid,t.id,t.session_id AS channel,
+ const search=db.prepare<[string,number],Candidate & {cursor:number;previous:string|null}>(`SELECT t.rowid AS cursor,t.id,t.session_id AS channel,
+  json_extract(t.data,'$.request.previousPrivateTurnKey') AS previous,
   json_extract(t.data,'$.request.input.dialogue[0].text') AS line
   FROM ordinary_completed_turns t JOIN bindings b ON b.id=t.session_id
   WHERE t.session_id IN (SELECT value FROM json_each(?)) AND ${active}
    AND json_extract(t.data,'$.workspace')='own'
    AND json_extract(t.data,'$.status') IN ('accepted','pending')
    AND json_extract(t.data,'$.request.input.assistantKind')='recorder_ack'
-  ORDER BY t.rowid DESC LIMIT 257`);
+  AND t.rowid<? ORDER BY t.rowid DESC LIMIT 256`);
  const turn=db.prepare<[string,string],TextRow>('SELECT t.data FROM ordinary_completed_turns t JOIN bindings b ON b.id=t.session_id WHERE t.id=? AND t.session_id=? AND '+active);
  const receipt=db.prepare<[string,string],TextRow>('SELECT data FROM receipts WHERE id=? AND session_id=? ORDER BY seq DESC LIMIT 1');
  function attests(channel:string,key:string,job:string){
@@ -32,9 +34,28 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
    req.input.dialogue[0].role==='user'&&req.input.dialogue[1].role==='assistant'&&
    user.content.every(b=>b.type==='text')&&user.content.map(b=>b.text).join('\n')===req.input.dialogue[0].text;
  }
- function find(peers:string[]){
-  const rows=search.all(JSON.stringify(peers)),matches=rows.slice(0,256).filter(r=>looksLikePlan(r.line));
-  return {items:matches.slice(0,32).map(({id,channel})=>({id,channel})),overflow:rows.length>256||matches.length>32};
+ async function find(peers:string[],cues:string[]){
+  const sessions=JSON.stringify(peers), matches:{id:string;channel:string;score:number;contextKey?:string}[]=[];
+  const adjacent=new Map<string,{key:string;channel:string;score:number}>();
+  let before=Number.MAX_SAFE_INTEGER;
+  while(peers.length){
+   const rows=search.all(sessions,before);
+   for(const row of rows){
+    if(typeof row.line!=='string')continue;
+    const score=planMatch(row.line,cues),context=adjacent.get(row.id);
+    adjacent.delete(row.id);
+    if(looksLikePlan(row.line)){
+     if(!cues.length||score>0)matches.push({id:row.id,channel:row.channel,score});
+     else if(context?.channel===row.channel)matches.push({id:row.id,channel:row.channel,score:context.score,contextKey:context.key});
+    }else if(score&&row.previous&&/^(?:那次|那一回|那个计划|那天我们|结果|后来因为)/u.test(row.line)&&!/[?？“「]|他说|她说|另外|另一件|不过话说/u.test(row.line)){
+     adjacent.set(row.previous,{key:row.id,channel:row.channel,score});
+    }
+   }
+   if(rows.length<256)break;
+   before=rows[rows.length-1].cursor;
+   await new Promise<void>(resolve=>setImmediate(resolve));
+  }
+  return matches.sort((a,b)=>b.score-a.score);
  }
  const findLines=db.prepare<[string,number],Candidate & {cursor:number}>(`SELECT t.rowid AS cursor,t.id,t.session_id AS channel,
    json_extract(t.data,'$.request.input.dialogue[0].text') AS line FROM ordinary_completed_turns t

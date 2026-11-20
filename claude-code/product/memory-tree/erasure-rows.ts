@@ -33,7 +33,7 @@ export class ErasureEvidence {
   }
 }
 
-const protectedTables=new Set(['source_media','source_media_blocks','full_backups','backup_retention','carried_stops','erased_turn_jobs','bindings','archived_bindings','ordinary_options','stopped_chat_sessions','cleaned_chat_diaries','companion_channels','companion_partners','companion_bindings_log','agency_channels']);
+const protectedTables=new Set(['source_media','source_media_links','source_media_blocks','full_backups','backup_retention','carried_stops','erased_turn_jobs','bindings','archived_bindings','ordinary_options','stopped_chat_sessions','cleaned_chat_diaries','companion_channels','companion_partners','companion_bindings_log','agency_channels']);
 export function scrubReceipts(dbs:Database.Database[],evidence:ErasureEvidence) {
   const tables=dbs.flatMap(db=>db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'").all()
     .map(r=>(r as {name:string}).name).filter(n=>!protectedTables.has(n)).map(name=>({db,name})));
@@ -107,7 +107,8 @@ export function scrubReceipts(dbs:Database.Database[],evidence:ErasureEvidence) 
     if(tableExists(db,'source_media')){
       // The trigger drops only blocks belonging to this attachment in the staged copy.
       const remove=db.prepare('DELETE FROM source_media WHERE source=?');
-      for(const source of evidence.ids)remove.run(source);
+      const links=tableExists(db,'source_media_links')?db.prepare('DELETE FROM source_media_links WHERE source=?'):null;
+      for(const source of evidence.ids){remove.run(source);links?.run(source);}
     }
     if(tableExists(db,'companion_evaluations')){
       db.exec('CREATE TABLE IF NOT EXISTS erased_turn_jobs(id TEXT PRIMARY KEY)');

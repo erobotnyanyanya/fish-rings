@@ -5,7 +5,7 @@ import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} f
 import {organizationPages} from './organization-model.mjs';
 import {factStatus} from './fact-window.mjs';
 
-import {looksBack,changeKind,planLine,ownerPlanLine,matchingOwner,ownerPeers} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingOwner,ownerPeers} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=()=>{throw Error('ordinary_change_stale');};
 const limit=12;
@@ -61,27 +61,37 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   return q?{...checked.get(q.sourceId),...q}:null;
  }
  async function propose({channel,line}){
-  const kind=changeKind(line);if(!kind)return null;
+  const kind=planIntent(line);if(!kind)return null;
   const bindingHash=await bound(channel),head=await tree.head(),{base,nodes}=await catalog(),options=[],labels=[],cited=new Set();
   const covered=new Set(nodes.flatMap(n=>n.sourceIds));
   const recent=db.prepare("SELECT id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 33").all(channel);
-  let overflow=recent.length>32;
-  for(const row of recent.slice(0,32)){
+  const across=!!ownerPlans&&(looksBack(line)||kind==='recall'||/(?:上次|那次|之前|去年|几个月前)/u.test(line));
+  const cues=across?planCues(line):[];
+  let overflow=!across&&recent.length>32;
+  for(const row of across?[]:recent.slice(0,32)){
    const q=await heard(channel,row.id);
    if(q&&!covered.has(q.sourceId)&&planLine(q.quote)){options.push({job:row.id});labels.push(q.quote);cited.add(q.sourceId);}
    if(options.length===limit){overflow=true;break;}
   }
-  const across=!!ownerPlans&&looksBack(line);
   if(across){
    const who=await binding(channel);
-   const peers=ownerPeers(db,channel,who);
-   const batch=ownerPlans.find(peers);overflow||=batch.overflow;
-   for(const {channel:origin,id:key} of batch.items){
-    if(options.length>=limit){overflow=true;break;}
+   const peers=matchingOwner(who,who)?[channel,...ownerPeers(db,channel,who)]:[];
+   const candidates=await ownerPlans.find(peers,cues);
+   for(const {channel:origin,id:key,contextKey} of candidates){
     await ownerPlans.settle(origin,key);
     const job=digest({channel:origin,turnKey:key}),q=await heard(origin,job,channel);
-    if(!q||covered.has(q.sourceId)||!ownerPlanLine(q.quote))continue;
-    options.push({job,origin});labels.push('另一段自己的聊天 · '+q.quote);cited.add(q.sourceId);
+    if(!q||covered.has(q.sourceId)||cited.has(q.sourceId)||!ownerPlans.attests(origin,key,job)||!ownerPlanLine(q.quote))continue;
+    const ref=origin===channel?{job}:{job,origin};let context=null;
+    if(contextKey){
+     await ownerPlans.settle(origin,contextKey);
+     ref.contextJob=digest({channel:origin,turnKey:contextKey});
+     if(!ownerPlans.attests(origin,contextKey,ref.contextJob))continue;
+     context=await heard(origin,ref.contextJob,channel);
+     if(!context||!planMatch(context.quote,cues))continue;
+    }
+    if(options.length>=limit){overflow=true;break;}
+    options.push(ref);labels.push((origin===channel?'':'另一段自己的聊天 · ')+q.quote+(context?'（随后说：'+context.quote+'）':''));
+    cited.add(q.sourceId);if(context)cited.add(context.sourceId);
    }
   }
   const leaves=nodes.filter(n=>n.path!=='identity/companion.md'&&n.provenance?.kind!=='role_card'&&(n.experienceSource||planLine(n.text)||planLine(n.title)));
@@ -89,7 +99,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   for(const n of leaves.slice(0,32)){
    if(options.length===limit){overflow=true;break;}
    const q=await publishedQuote(base,n,channel,across);
-   if(q){options.push({path:n.path});labels.push(n.experienceSource?n.title:q.quote);for(const id of n.sourceIds)cited.add(id);}
+   if(q&&(!cues.length||planMatch(q.quote,cues)>0)){options.push({path:n.path});labels.push(n.experienceSource?n.title:q.quote);for(const id of n.sourceIds)cited.add(id);}
   }
   if(head!==await tree.head()||base!==((await tree.current())?.snapshotId??null)||bindingHash!==await bound(channel))need();
   for(const ref of options)if(ref.origin&&!(await sameOwner(channel,ref.origin)))need();
@@ -107,16 +117,22 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   if(saved?.published&&choice===undefined&&confirm!==true)return {published:true,publication:JSON.parse(saved.published)};
   if(hint.head!==await tree.head()||hint.base!==((await tree.current())?.snapshotId??null))need();
   const now=await heard(channel,jobId);
-  if(!now||digest(now.quote)!==hint.lineHash||changeKind(now.quote)!==hint.kind)need();
+  if(!now||digest(now.quote)!==hint.lineHash||planIntent(now.quote)!==hint.kind)need();
   const {nodes}=await catalog(),options=[];
   for(const [i,ref] of hint.options.entries()){
    const n=ref.path&&nodes.find(n=>n.path===ref.path);
    const q=ref.job?await heard(ref.origin??channel,ref.job,channel):n&&await publishedQuote(hint.base,n,channel,hint.across);
    if(!q)need();
-   options.push({choice:i,title:n?.title??q.quote,quote:q});
+   const context=ref.contextJob?await heard(ref.origin??channel,ref.contextJob,channel):null;
+   if(ref.contextJob&&!context)need();
+   options.push({choice:i,title:n?.title??q.quote,quote:q,...(context?{context}:{})});
   }
   if(hint.head!==await tree.head()||hint.bindingHash!==await bound(channel))need();
   if(choice===undefined&&confirm!==true)return {kind:hint.kind,options,now,overflow:hint.overflow,published:!!saved?.published};
+  if(hint.kind==='recall'){
+   if(confirm===true||!Number.isInteger(choice)||!options[choice])need();
+   return {kind:'recall',before:options[choice].quote,context:options[choice].context,after:now};
+  }
   if(saved?.published)need();
   if(confirm===true){
    if(!saved||saved.candidate!==candidateId||!options[Number(saved.choice)])need();

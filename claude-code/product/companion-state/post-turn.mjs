@@ -4,7 +4,7 @@ import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from '.
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('post_turn_invalid');return x;};
 import {copyChoices,currentChoices} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
-export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
+export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
  if(!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>60000)throw Error('post_turn_invalid');
  db.exec('CREATE TABLE IF NOT EXISTS erased_turn_jobs(id TEXT PRIMARY KEY)');
  db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -64,14 +64,17 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   if(j.repairBaseId&&!await repairFor(j.channel,j.repairBaseId))throw Error('source_unavailable');
  }
  async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
- async function execute(id,controller){let j=get(id);const signal=controller.signal;
+ async function execute(id,controller){let j=get(id),ticket;const signal=controller.signal;
   try{
    signal.throwIfAborted();await guard(j);
    if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,...(j.input.participant?{participant:j.input.participant}:{}),assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
    await guard(j);signal.throwIfAborted();
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
-    if(attempts(id).length>=3)throw Error('evaluation_retry_limit');j.previous=await agency.context(j.channel);j.status='evaluating';save(j);
+    if(attempts(id).length>=3)throw Error('evaluation_retry_limit');
+    ticket=scheduler?.begin('evaluation',[j.turnKey.split(':').at(-1)]);
+    if(scheduler&&!ticket){j.status='budget_wait';save(j);return;}
+    j.previous=await agency.context(j.channel);j.status='evaluating';save(j);
     const bound=await agency.binding(j.channel);
     const repairEnabled=bound.audience?.kind==='private'&&!j.previous.paused&&j.input.assistantKind!=='recorder_ack';
     const active=repairEnabled?await repairFor(j.channel,null,true):null;
@@ -100,7 +103,12 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
    if(parsed.diary?.interestKey){
     try{await agency.reconcileActivities(j.channel,parsed.diary.interestKey);}catch(e){j.activityReconciliationError=e.message;save(j);}
    }
-  }catch(e){for(const a of attempts(id))if(a.status==='evaluating'){a.status=signal.aborted?'cancelled':'failed';a.error=e.message;a.finishedAt=clock();put(a);}j=get(id);j.status=signal.aborted?'cancelled':'failed';j.error=e.message;save(j);}
+  }catch(e){for(const a of attempts(id))if(a.status==='evaluating'){a.status=signal.aborted?'cancelled':'failed';a.error=e.message;a.finishedAt=clock();put(a);}j=get(id);j.status=signal.aborted?'cancelled':'failed';j.error=e.message;save(j);}finally{ticket?.(['completed','no_change'].includes(j.status));}
+ }
+ async function tick(){
+  if(closed||running.size||scheduler&&!scheduler.hasAllowance('evaluation'))return;
+  const row=db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.status')='budget_wait' ORDER BY rowid LIMIT 1").get();
+  if(row){const job=JSON.parse(row.data);launch(job);await running.get(job.id)?.promise;}
  }
  function launch(j){if(closed)throw Error('evaluation_closed');if(running.has(j.id))return;const controller=new AbortController();const promise=tail.then(()=>execute(j.id,controller)).finally(()=>running.delete(j.id));tail=promise.catch(()=>{});running.set(j.id,{controller,promise});}
  function normalize(b){
@@ -130,5 +138,5 @@ export function createPostTurn({db,sources,agency,evaluate=localEvaluator,clock=
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ return {submit,tick,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

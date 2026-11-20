@@ -23,6 +23,7 @@
     "claude-code/product/memory-tree/recall-reading.ts",
     "claude-code/product/memory-tree/erasure-rows.ts",
     "claude-code/product/memory-tree/source-media.ts",
+    "claude-code/product/memory-tree/shared-work.ts",
     "claude-code/product/memory-tree/memory-lenses.ts",
     "claude-code/product/memory-tree/captions.ts",
     "claude-code/product/memory-tree/page-metadata.ts",

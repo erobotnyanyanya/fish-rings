@@ -30,7 +30,7 @@ export async function recordExploration({request, signal}) {
   };
 }
 
-export function createActivities({db, clock, sources, binding, interest, settings, diaryStep, diaryEnabled,
+export function createActivities({db, scheduler, clock, sources, binding, interest, settings, diaryStep, diaryEnabled,
   gate, reserve, bump, revision, executor = recordExploration, timeoutMs = 10000, checkpoint = () => {}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS companion_activities(
     id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL,
@@ -252,12 +252,14 @@ export function createActivities({db, clock, sources, binding, interest, setting
     if (!['normal', 'fail_once'].includes(input.rehearsal ?? 'normal')) fail('activity_invalid');
     await guard(job);
     const reason = gate(job.channel, job.attempts > 0); if (reason !== 'eligible') return {id: job.id, reason};
+    const ticket = scheduler?.begin('activity');
+    if (scheduler && !ticket) return {id:job.id, reason:'shared_work_wait'};
     job.status = 'running'; job.revision++; job.attempts++; job.error = null;
     const result = receipt(job), p = digest(settings());
-    db.transaction(() => { if(job.attempts===1&&job.originChannel===(input.channel??'local')) schedules.started(scheduleScope(job.originChannel),job.id,calendarDay(clock())); put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })();
+    try { db.transaction(() => { if(job.attempts===1&&job.originChannel===(input.channel??'local')) schedules.started(scheduleScope(job.originChannel),job.id,calendarDay(clock())); put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })(); } catch (error) { ticket?.(false); throw error; }
     const controller = new AbortController();
     const running = {id: job.id, controller, promise: null}; active = running;
-    running.promise = run(job, p, controller, input.rehearsal ?? 'normal').finally(() => { if (active === running) active = null; });
+    running.promise = run(job, p, controller, input.rehearsal ?? 'normal').finally(() => { ticket?.(job.status === 'completed'); if (active === running) active = null; });
     return result;
   }
   async function run(job, policyHash, controller, rehearsal) {

@@ -1,6 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const words={ordinary_change_stale:'原话、记忆版本或会话设置已经变化。请重新核对当前计划。',ordinary_change_pending:'这轮原话正在保存，请稍后再打开。',ordinary_stopped_history:'这段聊天曾用过已停用的原话，请新开聊天继续。',ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
+const words={shared_budget_full:'今天的共享执行名额已用完，可在学习与保管里调整。',ordinary_change_stale:'原话、记忆版本或会话设置已经变化。请重新核对当前计划。',ordinary_change_pending:'这轮原话正在保存，请稍后再打开。',ordinary_stopped_history:'这段聊天曾用过已停用的原话，请新开聊天继续。',ordinary_recorder_only:'这个测试会话只允许本地记录器。请将模型切回“鱼的年轮 · 本地记录器”，再发送。',ordinary_input_conflict:'本轮发现重复或冲突，已停止。请核对下方记录。',request_stale:'准备输入时记忆或来源已变化。本轮未继续，请重新发送。',source_unavailable:'来源暂时无法使用。本轮未继续；原话和旧记录仍保留。',ordinary_busy:'这个会话还在处理，请等它结束后再改变设置。',ordinary_session_required:'请从本页新建测试会话后，在 DSH 聊天框里发送。',ordinary_text_only:'这轮先支持文字。请移除附件后再试。'};
+function showReceiptWork(container,groups){
+ const labels={chat:'聊天',evaluation:'轮后评估',learning:'由本轮资料触发的整理'};
+ const counts=new Map();
+ for(const g of groups)counts.set(g.kind,(counts.get(g.kind)??0)+g.count);
+ container.textContent=counts.size?[...counts].map(([key,n])=>(labels[key]??key)+' '+n+' 次').join('，'):'这条回执还没有关联用量。';
+}
 const node=(tag,value,cls)=>{const e=document.createElement(tag);if(value!==undefined)e.textContent=value;if(cls)e.className=cls;return e;};
 async function api(method,body={}){const r=await fetch(method==='library/recorder-film'?'/api/library/recorder-film':'/api/ordinary/'+method,{method:'POST',headers:{'Content-Type':'application/json','x-memfs-token':token},body:JSON.stringify(body)}),v=await r.json();if(!r.ok)throw Error(v.error||'连接中断，请刷新后重试。');return v;}
 function status(s){$('status').textContent=s;}
@@ -17,19 +23,23 @@ async function openPlan(id){
  const details=await api('plan-change',{id});if(planView!==seq)return;
  box.hidden=false;
  if(details.published){box.append(node('p','这次计划变化已经保存。可以在经历沿革里核对原话。'));return;}
+ if(details.kind==='recall'&&details.before){box.append(node('h2','选中的原计划'),node('blockquote',details.before.quote,'source'),node('p',originLabel(details.before,'当时的原话')));return;}
  if(details.candidateId){box.append(node('h2','核对你在聊天中选的计划'));showDraft(details,box);box.scrollIntoView({block:'nearest'});return;}
- box.append(node('h2',details.kind==='correct'?'核对计划纠正':'核对计划改期'),node('h3',originLabel(details.now,'这次说的原话')),node('blockquote',details.now.quote,'source'));
+ box.append(node('h2',details.kind==='recall'?'核对当时的约定':details.kind==='correct'?'核对计划纠正':'核对计划改期'),node('h3',originLabel(details.now,'这次说的原话')),node('blockquote',details.now.quote,'source'));
  const options=node('div'),preview=node('div');box.append(options,preview);
  options.append(node('h3',details.options.length?'你指的是哪个计划？':'还缺原来的安排'));
- if(details.overflow)options.append(node('p','这里只列出近期找到的安排。没有你指的那项，可以先留着。'));
+ if(details.overflow)options.append(node('p','还有其他可能的安排。没有你指的那项，可以先留着。'));
  let choiceEpoch=0;
  for(const item of details.options){
-  const row=node('details',undefined,'input-part'),pick=node('button','用这条原话预览变化');
-  row.append(node('summary',item.title),node('small',originLabel(item.quote,'原来的话')),node('blockquote',item.quote.quote,'source'),pick);options.append(row);
+  const row=node('details',undefined,'input-part'),pick=node('button',details.kind==='recall'?'就是这条':'用这条原话预览变化');
+  row.append(node('summary',item.title),node('small',originLabel(item.quote,'原来的话')),node('blockquote',item.quote.quote,'source'));
+  if(item.context)row.append(node('small','同一段聊天里，你紧接着说'),node('blockquote',item.context.quote,'source'));
+  row.append(pick);options.append(row);
   pick.onclick=()=>action(pick,async()=>{
    const epoch=++choiceEpoch;preview.replaceChildren();
    const draft=await api('plan-change',{id,choice:item.choice});if(seq!==planView||epoch!==choiceEpoch)return;
-   showDraft(draft,preview);
+   if(draft.kind==='recall')preview.append(node('h3','选中的原计划'),node('blockquote',draft.before.quote,'source'));
+   else showDraft(draft,preview);
   });
  }
  function showDraft(draft,preview){
@@ -48,6 +58,7 @@ async function showShareSource(id,where){
 }
 async function inspect(id,openSource=false){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ if(r.workUsage?.length){const usage=node('details'),totals=node('p');usage.append(node('summary','这次回执用到的执行名额'),totals);showReceiptWork(totals,r.workUsage);$('recall').append(usage);}
  if(r.ownerTimeline){
   const detail=node('details');detail.append(node('summary','按时间核对本人原话（'+r.ownerTimeline.items.length+' 段）'));
   for(const item of r.ownerTimeline.items)detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));

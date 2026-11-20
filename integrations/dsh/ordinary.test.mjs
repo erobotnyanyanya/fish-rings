@@ -292,6 +292,63 @@ const send=async(agent,message)=>{agent.send(createUserMessage({content:[{type:'
 function data(){mkdirSync(RUNS,{recursive:true});return mkdtempSync(join(RUNS,'ordinary-dsh-'));}
 const latest=o=>o.inspect({id:o.state().recent[0].id});
 
+test('同库聊天用完最后一格仍留下原话，轮后评估在补足名额后恢复',async()=>{
+ const ctx=await testHost(),dataHome=data(),plugin=await activate(ctx,{dataHome});
+ try{
+  const set=limit=>plugin.app.invoke('/api/library/work-budget',{limit});
+  const state=()=>plugin.app.invoke('/api/library/work-state',{});
+  await set(1);
+  const o=plugin.ordinary,current=await o.start({workspace:'own'});
+  await send(ctx.agents.get(current.sessionId),'我们约好去溪边野餐。');
+  assert.equal(latest(o).status,'recorded');
+  const [job]=await o.waitEvaluations({sessionId:current.sessionId});
+  assert.equal(job.status,'budget_wait');assert.ok(job.sourceId);
+  assert.equal((await state()).used,1);
+  await set(3);
+  const end=Date.now()+30000;let usage;
+  do{usage=await state();if(usage.groups.some(g=>g.kind==='evaluation'&&g.state==='done'))break;await new Promise(r=>setTimeout(r,100));}while(Date.now()<end);
+  assert.equal(usage.used,2);assert.equal(usage.queued.evaluation,0);assert.equal(usage.remaining,1);
+  const checked=await plugin.app.invoke('/api/ordinary/inspect',{id:latest(o).id});
+  assert.deepEqual(checked.workUsage.map(g=>[g.kind,g.count]),[['chat',1],['evaluation',1]]);
+ }finally{await plugin.close();await ctx.fiber.dispose();}
+});
+
+test('远期约定能从雨天线索找回两段原话，隔过分页、补选和停用都尊重原会话',async t=>{
+ const start=Date.parse('2026-01-12T12:00:00+08:00');t.mock.timers.enable({apis:['Date'],now:start});
+ const ctx=await testHost(),dataHome=data(),plugin=await activate(ctx,{dataHome});
+ try{
+  const o=plugin.ordinary,origin=await o.start({workspace:'own'}),agent=ctx.agents.get(origin.sessionId);
+  const quotes=['我们约好去老码头拍照，遇上大雨没去成。','我们打算去灯塔看船。'];
+  for(const line of [...quotes,'结果下雨没能出门。','我们计划去山顶看星星。','换个话题，雨天的音乐很好听。'])await send(agent,line);
+  await o.waitEvaluations({sessionId:origin.sessionId});
+  // Simulate a long interval with ordinary non-plan turns. Both candidate turns and their receipts are real recorder output.
+  const store=new Database(join(dataHome,'ordinary-conversation.sqlite'));
+  try{
+   const sample=JSON.parse(store.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? LIMIT 1').get(origin.sessionId).data);
+   sample.request.input.dialogue[0].text='这是合成的普通寒暄。';
+   const insert=store.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?)');
+   store.transaction(()=>{for(let i=0;i<520;i++)insert.run('filler-'+i,origin.sessionId,JSON.stringify(sample));})();
+  }finally{store.close();}
+  t.mock.timers.setTime(start+180*86400000);
+  const current=await o.start({workspace:'own'}),next=ctx.agents.get(current.sessionId);
+  const cue='上次下雨没去成的那个，还记得吗？';
+  await send(next,cue);
+  const receipt=latest(o),view=await o.planChange({id:receipt.id});
+  assert.equal(receipt.changeHint.kind,'recall');
+  assert.deepEqual(new Set(view.options.map(i=>i.quote.quote)),new Set(quotes));
+  assert.equal(view.options.find(i=>i.quote.quote===quotes[1]).context.quote,'结果下雨没能出门。');
+  const picked=await o.planChange({id:receipt.id,choice:1});
+  assert.equal(picked.before.quote,view.options[1].quote.quote);assert.equal(picked.after.quote,cue);
+  await send(next,'第二个');
+  const [answer]=await o.waitEvaluations({sessionId:current.sessionId});
+  assert.ok(answer.input.dialogue.at(-1).text.includes(picked.before.quote));
+  await send(next,'去年那次去冰川的约定，还记得吗？');
+  assert.equal(latest(o).changeHint.options.length,0);
+  await o.setEnabled({sessionId:origin.sessionId,enabled:false});
+  await assert.rejects(o.planChange({id:receipt.id,choice:1}),/stale/);
+ }finally{await plugin.close();await ctx.fiber.dispose();}
+});
+
 test('未整理的本人原话可从另一段私聊找回，回执能核对说话人，暂停后不给旧话',async()=>{
  const ctx=await testHost(),plugin=await activate(ctx,{dataHome:data()});
  try{

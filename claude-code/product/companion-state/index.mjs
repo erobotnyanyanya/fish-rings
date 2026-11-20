@@ -19,7 +19,7 @@ const defaults={revision:0,style:'lively',paused:false,localActivities:false,qui
 // An inspectable product state, not a claim of subjective experience. Each
 // conversation has its own state; user silence is never a negative event.
 // The module has no model transport or outbound delivery capability.
-export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint,reminderRegister,diaryEnabled=()=>true}){
+export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint,reminderRegister,scheduler,diaryEnabled=()=>true}){
  db.exec(`CREATE TABLE IF NOT EXISTS agency_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agency_channels(id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agency_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,channel TEXT NOT NULL,data TEXT NOT NULL);
@@ -89,7 +89,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   if(!diaryEnabled(origin))return null;
   return {question:entry.next,sourceId:j.sourceId,evidence:turnDiary(j).find(line=>line.section==='next')?.evidence??[]};
  }
- const activities=createActivities({db,diaryStep,diaryEnabled,clock,sources:tree,binding,interest:interests.find,settings,gate:activityGate,bump,
+ const activities=createActivities({db,scheduler,diaryStep,diaryEnabled,clock,sources:tree,binding,interest:interests.find,settings,gate:activityGate,bump,
   executor:activityExecutor,timeoutMs:activityTimeoutMs,checkpoint:activityCheckpoint,revision,
   reserve:j=>{if(j.attempts===1)db.prepare('INSERT INTO agency_preparations VALUES(?,?,?,?,?)').run(randomUUID(),j.id,j.channel,clock(),JSON.stringify({activityId:j.id,localOnly:true}));}});
  async function proposeActivities(c,key){await activities.propose(channel(c),key?[{key}]:await interests.active(resolve(c)));}

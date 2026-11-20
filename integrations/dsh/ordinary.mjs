@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
-import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {planIntent,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
@@ -254,7 +254,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     options.signal?.throwIfAborted();
     const agent=ctx.agents.currentInitiator(),frame=agent&&frames.get(agent.id);
     if(!frame||!get(agent.id)||options.purpose||options.model!==MODEL)throw Error('ordinary_session_required');
+    let complete,ok=false;
     try{
+     complete=await app.admitChat?.(options.signal,[frame.id]);
      if(closed||!!get(agent.id).enabled!==frame.enabled)throw Error('ordinary_binding_changed');
      if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision,frame.window);
      if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
@@ -279,12 +281,12 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       yield {type:'block-start',index:0,blockType:'tool-call'};
       yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args};
       yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}};
-      yield {type:'finish',reason:{kind:'tool-calls'}};return;
+      ok=true;yield {type:'finish',reason:{kind:'tool-calls'}};return;
      }
      let question=frame.reminderReply?'\n'+frame.reminderReply:'';
      const current=humans.at(-1),line=current&&text(current);
      const personal=frame.enabled&&['own','example'].includes(frame.workspace)&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&app.conversationChange;
-     if(personal&&!frame.reminderReply&&changeKind(line)){
+     if(personal&&!frame.reminderReply&&planIntent(line)){
       const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
       await awaitCapture(last);
       const proposal=await app.conversationChange(frame.workspace,'propose',{channel:agent.id,line});
@@ -293,20 +295,22 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        const count=hint.options.length,kind=hint.kind==='reschedule'?'改期':'纠正';
        const ask=!count?'你指的是哪个计划？请补一句原来的安排。':count===1&&!hint.overflow?(hint.options[0]?.origin?'找到了你在另一段聊天里提过的计划，要把这次':'找到了一个可能的原计划，要把这次')+kind+'记在它下面吗？':'你指的是哪个计划？请选原话相符的那一项，也可以都不选。';
        question='\n'+ask+(count?' 在「鱼的年轮 → 普通对话接入」点这轮的「核对计划变化」，可以对照两次原话，再决定是否保存。':'');
-       if(count>1)question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+'\n也可以直接回复“第一个”或“第二个”。';
-       save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1?cited:[]});
+       if(hint.kind==='recall')question=count?'\n你指的是哪个计划？这些是我找到的当时原话，可以选择或补充线索。':'\n还没有找到能核对的原计划。你还记得地点或当时发生了什么吗？';
+       if(count>1||count&&hint.kind==='recall')question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+(count===1?'\n也可以直接回复“第一个”。':'\n也可以直接回复选项编号。');
+       save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1||hint.kind==='recall'?cited:[]});
       }
      }
      if(personal&&/^(?:选)?第?([一二三四五六七八九十]|1[012]|[1-9])(?:个|项|条)?[。！!]?$/u.test(line.trim())){
       const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
       const turn=await awaitCapture(last),id=turn?.id.split(':').at(-1),prior=id&&inspect({id});
-      if(prior?.changeHint&&prior.changeHint.options.length>1){
+      if(prior?.changeHint&&(prior.changeHint.options.length>1||prior.changeHint.kind==='recall')){
        const word=line.trim().match(/[一二三四五六七八九十]|\d+/u)?.[0];
        const index=/^\d/.test(word)?Number(word)-1:'一二三四五六七八九十'.indexOf(word);
        try{
         if(index<0||index>=prior.changeHint.options.length)question='\n没有这个选项。可以打开上一轮的「核对计划变化」重新选择。';
         else{const draft=await planChange({id,choice:index});question='\n已选第 '+(index+1)+' 项。请到「普通对话接入」打开本轮的「核对计划变化」，核对两段原话后再保存。';
-         save(frame,'recorded',{...receipt,changeSelection:{id,choice:index,candidateId:draft.candidateId}});
+         if(draft.kind==='recall')question='\n你选中的原话是：“'+draft.before.quote+'”。';
+         save(frame,'recorded',{...receipt,changeSources:prior.changeSources,changeSelection:{id,choice:index,candidateId:draft.candidateId}});
         }
        }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
       }
@@ -337,8 +341,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      yield {type:'block-start',index:0,blockType:'text'};
      yield {type:'text-delta',index:0,text:reply};
      yield {type:'block-end',index:0,block:{type:'text',text:reply}};
-     yield {type:'finish',reason:'stop'};
-    }catch(e){if(e.message!=='ordinary_input_conflict')save(frame,'blocked',{error:e.message});throw e;}
+     ok=true;yield {type:'finish',reason:'stop'};
+    }catch(e){if(e.message!=='ordinary_input_conflict')save(frame,'blocked',{error:e.message});throw e;}finally{complete?.(ok);}
    }
   }
   disposers.push(ctx.llm.registerAdapter([RECORDER],new Recorder()));

@@ -36,7 +36,9 @@ import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
 import {createLearningJobs} from './learning-jobs.mjs';
-import {sourceMedia} from '../../../dist/plugin/claude-code/product/memory-tree/source-media.js';
+import {sharedWork} from '../../../dist/plugin/claude-code/product/memory-tree/shared-work.js';
+import {publicURL,readPublicPage} from './public-reader.mjs';
+import {externalByteLimit,sourceMedia} from '../../../dist/plugin/claude-code/product/memory-tree/source-media.js';
 import {speechPreview} from './offline-speech.mjs';
 import {streetFilmId,streetSubtitles} from './video-visit.mjs';
 import {recorderSubtitles,recorderFilmId} from './recorder-film.mjs';
@@ -71,6 +73,7 @@ messages.offline_only='当前版本先完成离线验收，真实模型尚未开
 Object.assign(messages,{activity_invalid:'请检查任务选择和反馈内容。',activity_missing:'这段聊天里没有找到这件事，请刷新。',activity_stale:'兴趣、来源或聊天归属已变化，请刷新后查看当前任务。',activity_interest_paused:'这个兴趣已暂停或依据已改变，旧任务不会继续执行。',activity_conflict:'同次操作内容已改变，请刷新后重新操作。',activity_busy:'已有一件事正在整理，请稍后刷新。',activity_retry_invalid:'这件事目前不能执行或重试，已保存的结果仍保留。',activity_retry_limit:'这件事已尝试三次，请查看回执；不会无限重试。',activity_not_due:'这张卡已约在以后。想提前做，可以先改日期。',activity_date_taken:'那天已经有固定安排，请另选一天。',activity_date_invalid:'请选择今天或以后的有效日期（北京时间）。',activity_feedback_invalid:'这件事还没有完成，或已有反馈。请刷新核对。',activity_closed:'活动正在关闭，记录会保留。'});
 // Keep a slow worker or a repeated timer tick from starting a second background task.
 // Resume at the next worker after a chat; a busy queue cannot starve its neighbours.
+Object.assign(messages,{media_consent:'请核对这条原话和网址，再点允许保存。',external_busy:'另一份外部原件正在保存，请稍后再试。',shared_budget_full:'今天的共享执行预算已用完，或只剩留给聊天的一次。可到学习与保管调整。'});
 export function backgroundCycle(workers,idle,onError){
  let stopped=false,active=null,next=0;
  async function run(){
@@ -103,8 +106,8 @@ export async function startWorkbench(options={}){
   return app;
  }catch(error){if(!options.libraryLease)lease.close();throw error;}
 }
-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,recognizeSpeech,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
- let ordinary;const activeChats=new Set();
+async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
+ let ordinary,externalSave;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
  // Complete the carry-over before opening listeners, schedules or ordinary chat.
@@ -116,11 +119,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const initializer=createInitializer(tree,db);
  const offline=createOfflineRecorder(tree,db);let example;
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
+ const scheduler=sharedWork(db,()=>activeChats.size>0);
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
- const work=createCompanionWork(tree,db,maintenance);let exampleWork;
+ const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
- const agency=createAgency(tree,db,{reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
- const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
+ const agency=createAgency(tree,db,{scheduler,reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
+ const postTurn=createPostTurn({db,sources:tree,agency,scheduler});let examplePostTurn;
  async function activeRepair(workspace,channel,id=null){
   if(!diaryEnabled(channel,workspace))return null;
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
@@ -138,9 +142,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const publications=createPublicationTools(tree,db,dataHome);
  const knowledge=createKnowledge(tree,db),attachments=sourceMedia(db);
  const localWords=createLanguageDiscovery(tree,db,{knowledge,binding:channel=>agency.binding(channel)});
- const learning=createLearningJobs(tree,db,{maintenance,knowledge,link:configuredLink,intakeBinding:channel=>agency.binding(channel),idle:()=>!activeChats.size&&!exploration.busy()});
+ const learning=createLearningJobs(tree,db,{maintenance,knowledge,scheduler,link:configuredLink,intakeBinding:channel=>agency.binding(channel),idle:()=>!activeChats.size&&!exploration.busy()});
  const intake=createLearningIntake(tree,db,{binding:channel=>agency.binding(channel),learning});
- const exploration=createExploration(tree,db,{agency,idle:()=>!activeChats.size&&!learning.busy()});
+ const exploration=createExploration(tree,db,{agency,scheduler,idle:()=>!activeChats.size&&!learning.busy()});
  const backups=createBackup(tree,db,{dataHome,transfer,idle:()=>!activeChats.size&&!background.busy()&&!learning.busy()&&!exploration.busy()});
  const daily=dailyPlan?createDailyBackup({store:dailyPlan,backup:backups,idle:()=>!activeChats.size&&!ordinary?.busy()&&!learning.busy()&&!exploration.busy()}):null;
  // The current product milestone is offline-only. A saved route, a forged UI
@@ -218,11 +222,30 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(saved){try{draft={...saved,...await tree.loadDraft(saved.candidateId,saved.path)};}catch(e){draftWarning=messages[e.message]??'已保存的草稿目前无法载入，原文件仍保留。';}}
   return {current:view.status==='ready'?{snapshotId:view.snapshotId,generation:view.generation}:null,entries,originals,draft,draftWarning};
  }
+ async function archiveExternal(body){
+  if(body.confirm!==true||body.workspace&&body.workspace!=='own')throw Error('media_consent');
+  const source=id(body.sourceId),ref=id(body.id);
+  if((await tree.original(source)).corrected)throw Error('source_unavailable');
+  const link=attachments.link(source,ref);
+  if(link.url!==body.url)throw Error('media_consent');
+  if(link.media)return {saved:true,media:link.media};
+  const target=publicURL(link.url);
+  const file=await readExternal(target.href,{original:true,maxBytes:externalByteLimit,allowedOrigins:[target.origin]});
+  if(publicURL(file.url).origin!==target.origin)throw Error('explore_site_changed');
+  if((await tree.original(source)).corrected)throw Error('source_unavailable');
+  const stored=attachments.keepExternal(source,ref,file.bytes,file.mime);
+  return {saved:true,media:stored.id};
+ }
  function dispatch(route,body){
+  if(route==='/api/library/external-save'){
+   if(externalSave)throw Error('external_busy');
+   externalSave=archiveExternal(body).finally(()=>{externalSave=null;});return externalSave;
+  }
   if(route==='/api/talk/speech-preview'){
    // Dictation only reads the submitted audio. Keep its OS worker out of the library queue.
    if(activeSpeech)throw Error('speech_busy');
-   activeSpeech=speechPreview(body.audio,recognizeSpeech).finally(()=>{activeSpeech=null;});
+   const done=scheduler.begin('speech');if(!done)throw Error('shared_budget_full');
+   activeSpeech=Promise.resolve().then(()=>speechPreview(body.audio,recognizeSpeech)).then(value=>{done(true);return value;},error=>{done(false);throw error;}).finally(()=>{activeSpeech=null;});
    return activeSpeech;
   }
   const job=tail.then(()=>action(route,body));
@@ -240,13 +263,17 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return exploration.shareEvidence(r.sessionId,r.timing.offer);
    }
    if(method==='inspect'){
-    const r=ordinary.inspect(b);try{await validateReadings(r);if(r.changeHint&&r.changeHint.head!==await (await selectedTree({workspace:r.workspace})).head())throw Error('request_stale');if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
+    const r=ordinary.inspect(b);try{await validateReadings(r);if(r.changeHint&&r.changeHint.head!==await (await selectedTree({workspace:r.workspace})).head())throw Error('request_stale');if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return {...r,workUsage:scheduler.forTurn(r.id)};
    }return ordinary[method](b);
   }
   switch(route){
    case '/api/library/experience-sources':return experienceSources(tree,b);
+   case '/api/library/work-state':return scheduler.state();
+   case '/api/library/work-budget':return scheduler.configure(b.limit);
    case '/api/library/experience-preview':return previewExperience(tree,b);
    case '/api/library/experience-confirm':return confirmExperience(tree,b);
+   case '/api/library/external-link':
+   case '/api/library/external-list':
    case '/api/library/media-list':
    case '/api/library/media-begin':
    case '/api/library/media-write':
@@ -256,6 +283,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     const sourceId=id(b.sourceId);
     if((b.workspace&&b.workspace!=='own')||(await tree.original(sourceId)).corrected)throw Error('source_unavailable');
     switch(route){
+     case '/api/library/external-link':return attachments.rememberLink(sourceId,publicURL(b.url).href);
+     case '/api/library/external-list':return attachments.links(sourceId);
      case '/api/library/media-list':return attachments.list(sourceId);
      case '/api/library/media-begin':return attachments.begin(sourceId,b);
      case '/api/library/media-write':return attachments.write(sourceId,b);
@@ -607,14 +636,15 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  origin=listen?'http://127.0.0.1:'+server.address().port:null;
  const background=backgroundCycle([
   ()=>work.tick(),()=>exampleWork?.tick(),()=>agency.tick(),()=>exampleAgency?.tick(),
-  ()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
+  ()=>postTurn.tick(),()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,panelToken:token,
-  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+  admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,

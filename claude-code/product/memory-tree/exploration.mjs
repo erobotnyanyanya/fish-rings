@@ -8,7 +8,7 @@ import {recorderFilmId} from './recorder-film.mjs';
 import {streetRecorderSearch,streetRecorderWatch,streetFilmId,searchPublicVideos,watchPublicVideo,recorderSearch,recorderWatch} from './video-visit.mjs';
 import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,lists=youtubeLists(),idle=()=>true}={}){
+export function createExploration(tree,db,{agency,scheduler,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,lists=youtubeLists(),idle=()=>true}={}){
  db.exec('CREATE TABLE IF NOT EXISTS exploration_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL)');
  db.exec("CREATE INDEX IF NOT EXISTS exploration_ready_channel ON exploration_jobs(json_extract(data,'$.channel')) WHERE json_extract(data,'$.status')='ready'");
  db.exec("UPDATE exploration_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running'");
@@ -127,7 +127,9 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   }
   j.status='ready';j.error=null;save(j);
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
- async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
+ async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;
+  const job=JSON.parse(r.data),ticket=scheduler?.begin('exploration');if(scheduler&&!ticket)return;
+  running=execute(job);try{await running;}finally{ticket?.(job.status==='ready');running=null;}}
  // Historical jobs use the same stored observations as new ones. Preparing a share
  // never fetches a URL, watches another video or publishes a memory.
  async function sourceMaterial(j,index){

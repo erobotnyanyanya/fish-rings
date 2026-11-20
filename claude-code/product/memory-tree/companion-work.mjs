@@ -6,7 +6,7 @@ const clean=(x,n)=>{if(typeof x!=='string'||x.length>n)fail('work_invalid');retu
 const tones=['自然','安静倾听','轻松活泼','认真讨论'];
 // Product state only. No permanent emotions inferred from chat, no external
 // delivery, no model spending, no automatic publication.
-export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now(),fault=()=>{}}={}){
+export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now(),fault=()=>{},scheduler}={}){
  db.exec('CREATE TABLE IF NOT EXISTS companion_preferences(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS companion_tasks(id TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS companion_operation ON companion_tasks(json_extract(data,\'$.operationId\'));');
  db.exec("UPDATE companion_tasks SET data=json_set(data,'$.status','interrupted','$.error','process_interrupted') WHERE json_extract(data,'$.status')='running'");
  db.exec('CREATE TABLE IF NOT EXISTS companion_queue(slot INTEGER PRIMARY KEY CHECK(slot=1),paused INTEGER NOT NULL); INSERT OR IGNORE INTO companion_queue VALUES(1,0)');
@@ -65,7 +65,9 @@ export function createCompanionWork(tree,db,maintenance,{clock=()=>Date.now(),fa
   if(closing||running||paused())return;
   const row=db.prepare("SELECT data FROM companion_tasks WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock());
   if(!row)return;
-  running=run(JSON.parse(row.data));try{await running;}finally{running=null;}
+  const job=JSON.parse(row.data),ticket=scheduler?.begin('maintenance');
+  if(scheduler&&!ticket)return;
+  running=run(job);try{await running;}finally{ticket?.(job.status==='ready');running=null;}
  }
  async function reconcile(j){
   if(j.maintenanceId&&j.status==='ready')try{const m=await maintenance.inspect(j.maintenanceId);if(m.status==='published'){j.status='published';j.publication=m.publication;save(j);}}catch{/* Preserve evidence when the base or sources changed. */}
