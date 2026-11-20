@@ -17,11 +17,21 @@ export async function prepareSyntheticTransfer(invoke){
   const draft=await invoke('/api/draft',{baseSnapshotId:snapshotId,path:entry.path,title:entry.title,text:entry.body,topic:'换机验收',sourceIds:[source.eventId]});
   await invoke('/api/check',{candidateId:draft.candidateId});await invoke('/api/publish',{candidateId:draft.candidateId});
  }
- const full=await invoke('/api/library/backup');
- const delta=await invoke('/api/library/backup',{baseId:full.id,baseManifestSha256:full.manifestSha256});
+ const channel='local',title='合成换机回访';
+ const reminder=await invoke('/api/agency/offer',{workspace:'own',channel,title,note:'保留待办的取消决定',dueAt:Date.now()+3600000,kind:'interest',sourceIds:[],motives:{importance:.5},operationId:randomUUID()});
+ async function backup(body={}){
+  const deadline=Date.now()+20000;
+  for(;;){try{return await invoke('/api/library/backup',body);}catch(error){
+   if(!/backup_busy|正在处理对话或后台任务/.test(error.message)||Date.now()>=deadline)throw error;
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }}
+ }
+ const full=await backup();
+ const delta=await backup({baseId:full.id,baseManifestSha256:full.manifestSha256});
  assert.ok(delta.reusedFiles>0);
  const stop=await invoke('/api/library/removal-preview',{paths:[hidden.path],mode:'source'});
  await invoke('/api/library/remove',{id:stop.id,previewHash:stop.previewHash,confirm:true});
+ await invoke('/api/agency/change',{workspace:'own',channel,id:reminder.id,action:'cancel'});
  const pack=await invoke('/api/library/transfer-prepare',{id:delta.id,manifestSha256:delta.manifestSha256,confirm:true});
  assert.equal(pack.stopped,1);
  const archive=await invoke('/api/library/backup-inspect',{id:delta.id,manifestSha256:delta.manifestSha256,confirm:true,query:hidden.title});
@@ -44,6 +54,8 @@ export async function receiveSyntheticTransfer({invoke,send,restart,code}){
  const swap=(expected,target)=>invoke('/api/library/switch',{expected,target,confirm:true});
  await swap('original',restore.libraryId);
  async function check(){
+  const queue=await invoke('/api/agency/state',{workspace:'own',channel:'local'});
+  assert.equal(queue.intents.find(j=>j.title==='合成换机回访')?.status,'cancelled');
   const {sessionId}=await invoke('/api/ordinary/start',{workspace:'own'});
   const negative=await send(sessionId,hidden.title),wire=JSON.stringify(negative.wire);
   assert.ok(!wire.includes(hidden.body)&&!wire.includes(hidden.quote));

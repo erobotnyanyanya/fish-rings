@@ -100,10 +100,10 @@ export function createDailyBackup({store,backup,idle,clock=()=>new Date()}){
   if(!existing)return writeDay();
   try{return await recover(dayPath,day);}catch{throw Error('backup_corrupt');}
   async function writeDay(){
-   return backup.dailySnapshot(async(source,{manifest,stops,asOf})=>{
+   return backup.dailySnapshot(async(source,{manifest,stops,reminders,asOf})=>{
     await shelfFor(current);
     const archiveHash=digest(JSON.stringify(manifest,null,2));
-    const {raw,code}=transferManifest(manifest,archiveHash,stops,asOf,{dailyDate:day,dailyDestination:current.identity});
+    const {raw,code}=transferManifest(manifest,archiveHash,stops,asOf,{dailyDate:day,dailyDestination:current.identity,reminders});
     const staging=await mkdtemp(join(shelf,'.incomplete-'));
     try{
      const pack=join(staging,code);await mkdir(pack);await mkdir(join(pack,'data'));

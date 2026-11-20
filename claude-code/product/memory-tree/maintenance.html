@@ -11,6 +11,8 @@
 <h2>对照两条记忆</h2><p>选两条记忆核对原话，也可以改一个条件试想。试想只在本页显示。</p>
 <div class="field-row"><div><label for="compareLeft">第一条记忆</label><select id="compareLeft"></select></div>
 <div><label for="compareRight">第二条记忆</label><select id="compareRight"></select></div></div>
+<label for="compareQuote">两篇都提到的那句话（可选）</label><input id="compareQuote" maxlength="600" placeholder="粘贴原句，查看各份原件里是谁说的">
+<label for="compareRole">印象中的说话人</label><select id="compareRole"><option value="">帮我找</option><option value="user">对话者</option><option value="assistant">伙伴</option></select>
 <button id="compareSources">核对两边的来源</button>
 <label for="dreamCondition">如果当时……</label><input id="dreamCondition" maxlength="300" placeholder="例如，那天下雨，我们改在室内见面">
 <button id="tryDream">试想这个变化</button><div id="compareResult" aria-live="polite"></div>

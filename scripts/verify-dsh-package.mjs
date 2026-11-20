@@ -146,7 +146,7 @@ try{
   }
   if(releaseStage>=65){
    const isolate=async()=>{await ctx.sessionPersistence.flush();await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome:dataHome+'-share-timing'});await plugin;};
-   await isolate();const {verifyConversationTiming}=await import('./verify-conversation-timing.mjs');conversationTiming=await verifyConversationTiming({invoke,send,restart:isolate,repair:releaseStage>=67});
+   await isolate();const {verifyConversationTiming}=await import('./verify-conversation-timing.mjs');conversationTiming=await verifyConversationTiming({invoke,send,restart:isolate,repair:releaseStage>=67,relativeControl:releaseStage>=68});
  }
  if(releaseStage>=63){
    await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome:dataHome+'-chat-trail'});await plugin;
@@ -175,7 +175,7 @@ try{
  await plugin.dispose();plugin=null;
  if(releaseStage>=34){const {verifyReadingPlan}=await import('./verify-reading-plan.mjs');readingPlan=await verifyReadingPlan(root,dataHome+'-reading');}
  if(releaseStage>=35){const {verifyBackupHistory}=await import('./verify-backup-history.mjs');backupHistory=await verifyBackupHistory(root,dataHome+'-backup-history');}
- if(releaseStage>=36){const {verifyLearningReceipts}=await import('./verify-learning-receipts.mjs');learningReceipts=await verifyLearningReceipts(root,dataHome+'-receipts');}
+ if(releaseStage>=36){const {verifyLearningReceipts}=await import('./verify-learning-receipts.mjs');learningReceipts=await verifyLearningReceipts(root,dataHome+'-receipts',{lateUsage:releaseStage>=68});}
  if(releaseStage>=37){const {verifyBackupDifferences}=await import('./verify-backup-differences.mjs');backupDifferences=await verifyBackupDifferences(root,dataHome+'-differences');}
  if(releaseStage>=38){const {verifyWordBook}=await import('./verify-word-book.mjs');wordBook=await verifyWordBook(root,dataHome+'-words');}
  if(releaseStage>=39){const {verifyChannelDirectory}=await import('./verify-channel-directory.mjs');channelDirectory=await verifyChannelDirectory(root,dataHome+'-channels');}

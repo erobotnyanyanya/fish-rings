@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-67-2026-11-20",
-  "previousCommit": "5619fc5c2253cdaefdf0741dd44368114c7c26e8",
+  "exportId": "FISH-RINGS-P0-68-R1-2026-11-20",
+  "previousCommit": "434168be3d149d68542be7872488e6de5eedcc29",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "7fa138f0a999080131f9351710f1c446622810f822ed16d0a9b2bf2961bef2c1",
+  "previousManifestSha256": "9994a4dd85134afa7327d28883ccbe2c32031ce0035d81d2c10be4391b6db48c",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "2218acc2d37ca622ff2a3537cad35ceee2e034f5407f8c87c703d19b428198a4"
+      "sha256": "f3317c52bd988ee077f34a5a11174c0faedff8b6a52d0e1c9851f4c0ec9d29b1"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -324,6 +324,10 @@
       "sha256": "7fa138f0a999080131f9351710f1c446622810f822ed16d0a9b2bf2961bef2c1"
     },
     {
+      "path": "baseline/source-release-P0-67.json",
+      "sha256": "9994a4dd85134afa7327d28883ccbe2c32031ce0035d81d2c10be4391b6db48c"
+    },
+    {
       "path": "claude-code/acceptance-entry.ts",
       "sha256": "b39754802875ff13eabca5dd43b44076c554fdea65e8af6ff822c1763455193a"
     },
@@ -365,7 +369,7 @@
     },
     {
       "path": "claude-code/product/companion-state/conversation-timing.ts",
-      "sha256": "62a57c30998925ae44700217e662ff72764e459a32ed774cf115a0a9d7446415"
+      "sha256": "0b509c4019e251db44dd27eb9b22a4ffafb0b99f01c83d011844a72b88fd92cd"
     },
     {
       "path": "claude-code/product/companion-state/diary.ts",
@@ -373,7 +377,7 @@
     },
     {
       "path": "claude-code/product/companion-state/index.mjs",
-      "sha256": "dbebd6254241736a7f8bc089629acee146fa2543f3a38b8c784f600fdfdb2a11"
+      "sha256": "9899b00bb8c3d27d48099a427b96d4637bceb97bbd8d040acc421d219863e90a"
     },
     {
       "path": "claude-code/product/companion-state/interests.mjs",
@@ -421,7 +425,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
-      "sha256": "0122ee61aa69eee5a632c3c8310e665f8467aaacdb839751fe67159947b26b8f"
+      "sha256": "0f330e5224d704ca128b98cc8bbf1f8fb3c344eb2b24ce28b60026c5c6c64b20"
     },
     {
       "path": "claude-code/product/memory-tree/boundary-demo.mjs",
@@ -481,7 +485,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/conversation-change.mjs",
-      "sha256": "1bfa5b2038a212a316ba39f1ad537d229c207b2638d8507a14913a8b382961be"
+      "sha256": "5d23cb99d21660075eb94d214a872345b44e607cba244201813be8d7d9807f1c"
     },
     {
       "path": "claude-code/product/memory-tree/conversation-timing.test.mjs",
@@ -493,7 +497,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/daily-backup.mjs",
-      "sha256": "ae5da20e9e624a4857c7e15e30a91ed54eab9cf90434c356120500ceb8f0ac4f"
+      "sha256": "88805c897c71c4b9f356fa13314f1810c0f235b4b6abdb643162141491ba9685"
     },
     {
       "path": "claude-code/product/memory-tree/demand-work.test.mjs",
@@ -605,7 +609,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
-      "sha256": "5476a31ff832f6ce6c00ed1660f1dc53153a16e87f4610c9990ad0ee8f73e2b9"
+      "sha256": "2b53809299792302d64a53cabc957fc617ff8c3dad6f5d41f7ed1748b646c04f"
     },
     {
       "path": "claude-code/product/memory-tree/language-discovery.mjs",
@@ -621,15 +625,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/learning-jobs.mjs",
-      "sha256": "11d414dd3068b81d2fb108446909c3555abf8bc30d5620bd4e831aa4fd6302d8"
+      "sha256": "5e239a670197802517915410443c52508195b7b11f3732a4c3afd4670c8d7389"
     },
     {
       "path": "claude-code/product/memory-tree/library-services.test.mjs",
-      "sha256": "3bbdf33420f40bd0abafc06c08b2910b1d078c96d68703213c495ae3a4c34e2f"
+      "sha256": "4c6203a34f520f026abc930fd26bb3a560218685b659c69bc5b739bba8f45fd8"
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "fb89f002eac90f97ba851b3e1bc6f52bf41d2e336f589d41fa2e26f5ff8a2dae"
+      "sha256": "95b9a731eeccd77592e06996004ccf44de16c3a3306819ed549d4590baf4ed5d"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
@@ -637,23 +641,23 @@
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
-      "sha256": "6fae3a23a30bd777c8d68c0cd3dd5a79020a2b26da9a72ca8d97a93d819f9c17"
+      "sha256": "c07a142f64e628e01f470b5985c1c9a99e6ee36ad3b5858056bdfb5f634bfbd2"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.html",
-      "sha256": "a612de2a1d0be3645432622ac343e9b848bbd5893764d004ecb86f1772c65677"
+      "sha256": "9bd37e2b112445750b6bdbe492ad27f05f03d072e46c61ada26e5e3bdd6188d5"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.mjs",
-      "sha256": "8b539c07918c95cfa6ed9835429e5247c19816a83bd3cfc35d3c3449f7136d38"
+      "sha256": "c41bee574f70ebf2871d09379521167d669e5a784a821cf11f603e7e8cfa6d54"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.test.mjs",
-      "sha256": "e5645c0ead249569621dcad410b451cc0cc8dc643ac8bc66aa84a2a01ac03f0a"
+      "sha256": "b5ad0cc26c9b4d2a57afebccc91ddbe43a8e6843c82f1c9288c23ab7d040ea4e"
     },
     {
       "path": "claude-code/product/memory-tree/media-foundations.test.mjs",
-      "sha256": "14307dc93b0164465fdb949b4b8736ae7082dbac0706aa85afa8cf925cf4e3e2"
+      "sha256": "18156f6631d1a1cdcd6227f166fd02a44b84be05a68c3686e98c178f8a7a019e"
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.js",
@@ -697,7 +701,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/observed-original.mjs",
-      "sha256": "b88c1582f4571184b376f8723b937359ed21769e0b35b587dabcc4e283ea979e"
+      "sha256": "3c61e76d5f8d9046a9bf4ab97687a1025c25040a6d578304ac8dbf5025e780b5"
     },
     {
       "path": "claude-code/product/memory-tree/offline-example.mjs",
@@ -729,7 +733,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/ordinary-ui.js",
-      "sha256": "dea6ff490428410babefe54a55a55b4a53a568f9d0d441b015d500d20d8d675e"
+      "sha256": "c7929769d26705130197646de07e9bfe7772191b710dfecfc769f94dae13d7de"
     },
     {
       "path": "claude-code/product/memory-tree/ordinary.html",
@@ -737,7 +741,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/organization-model.mjs",
-      "sha256": "918e2debd907f8c9fbfced9084f7d1ed59eeb309ca1e1e554eb5630b799cca03"
+      "sha256": "169b85d0ca310e0b058735d698e9a43ff15a56df29807e659ddcd44e292c9ade"
     },
     {
       "path": "claude-code/product/memory-tree/organization.test.mjs",
@@ -757,7 +761,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/portable-backup.mjs",
-      "sha256": "3ceabb284850790a878dd3fa6cd448e572cd0802fafcd58be1cf55fc8a230156"
+      "sha256": "7449e20273cfd3e4804bcb5bec06ce676e26525f02db87ed08a737b129b1f63d"
     },
     {
       "path": "claude-code/product/memory-tree/post-turn.test.mjs",
@@ -781,7 +785,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/recall-reading.ts",
-      "sha256": "70e386d1c7733ad65c7009e4fab49a8e154c78cd978d4a799ee52394a4240baf"
+      "sha256": "e61e3e7fae563568920737544fa90e71eab0ee8f4991bbdc75df1afc23a64022"
     },
     {
       "path": "claude-code/product/memory-tree/recall-work.test.mjs",
@@ -821,7 +825,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "4f15b82a179eb4cf64dad49912881ebe5db57760a26cb1f17e3cda803f9fa0c8"
+      "sha256": "5e407c218ce0aba4021f24281bbfe19a5f07c7bb669fe8b99f0736d6becd4a85"
     },
     {
       "path": "claude-code/product/memory-tree/speech-ui.js",
@@ -1321,7 +1325,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "9fddacd4fd00a6d26282103139de352467d4d7b03d59c7c48e4895d95d58e057"
+      "sha256": "14897a2eb900882140fb906867d9551130ad47ca3d7245881ea13fb9ed29b46f"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1549,7 +1553,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "ba0ef9c7522180ab45a488a6db79e2de27ba1dd427797726c148b9883ca92cc0"
+      "sha256": "600fca0877250c29eceb76d888e5c3718f541db608197e77ff7ff52cdfb8eb1d"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1577,7 +1581,7 @@
     },
     {
       "path": "integrations/dsh-cognition-plugin/index.mjs",
-      "sha256": "0b5d9c36a30d8dda68bb2354a43cf8264855e47d771ea119dec7c57925632062"
+      "sha256": "52242559e3e3e899fb896ca64d1f43616406ad666ef2bb3df247f69cffabfa80"
     },
     {
       "path": "integrations/dsh-cognition-plugin/package.json",
@@ -1585,7 +1589,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "451252d58dd976c2574c2a3ac74ff202441eaf814198483618c97509556fb896"
+      "sha256": "83a9c6c582128ada30ec999974217173c4d80b228031e105a7a11c7f07682d9d"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -1597,15 +1601,15 @@
     },
     {
       "path": "integrations/dsh-plugin/index.mjs",
-      "sha256": "c36a35e025d70430d17b9562f7c3b7544c75bf264b4f5442fb56729060f6341d"
+      "sha256": "99bf14f4d8cd53d5b20b792cbde3c8537ceecf4bd64db00e8b1c695e3d8245cb"
     },
     {
       "path": "integrations/dsh-plugin/libraries.mjs",
-      "sha256": "3e5a800402df2e79c077b0e91c4370fff78f37e517047ae92ac18468fe90f0c9"
+      "sha256": "0b740efea9c0e1b0d5d1b0b32c333c26ff4a66026bded064383419c525da39e7"
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "c6a51c804399ff2cc539a471a98992b603dbf780e9336a1ee10e79c48af9fac3"
+      "sha256": "343e78321928fef4981aca2eeae7cd6c7610d60e1343c2f7bbf0fc854ee94476"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1617,7 +1621,7 @@
     },
     {
       "path": "integrations/dsh/bridge.test.mjs",
-      "sha256": "db1b32ceda782705f3d14bdc49e93f3bd271492a75d8428d9f04f3552bb7fbf7"
+      "sha256": "a50611472df50b328b75e99ab7c3bd5ff721ec43a6b6f9691e255e03fb1b8e8e"
     },
     {
       "path": "integrations/dsh/client.mjs",
@@ -1653,15 +1657,15 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "41be25b0929e3b685bb97f4fe0e977084adb845e5a98c05373a1f794bfc89e90"
+      "sha256": "b8a9b3fe33f4ad415314f4f9c3614ac72fffdf4f588742212730093d9bafb70a"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "b4827d5a0bc57d6fef4ab02d039e644544fabf749564d22174c4f952bf2b4ecc"
+      "sha256": "ecec0212aefeef852d63ee601ab374c9391adca646fe9c880e7ab5813761072f"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "6ac8913b043e303dd19a3428f9a4cad4d315b0f934692dc9ab4867e50fcf714f"
+      "sha256": "9dacfe0e3c8c6e95347fc9de24582b35174b5295143d88086f25044063e2aece"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1745,7 +1749,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "7847ffcfbeb03630a0bff58be99de2ba395691bb7870485da6159d5c843cda9b"
+      "sha256": "45798868f470d674b991c9c65cd4271dfee9dfe5536a9db8fb15ed1ca185cfa1"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1753,7 +1757,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "34335b033f36ab2f804e8edd02e314b123aad02eb36f8a708c901c57292df5ca"
+      "sha256": "4b998a50c6b6e4cc73df276d5d018acd055e87938ae6940993edb6e71ab03e34"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -1797,7 +1801,7 @@
     },
     {
       "path": "scripts/verify-conversation-timing.mjs",
-      "sha256": "8cf05b3bc1c461a7b863e9f2496cda76f13c670bccc8cf8f71d366f01fa9df43"
+      "sha256": "5d91e513bbcce8e7cfa8d00401d5e3968e173772ce1a58c2fc04d1e6ecb035d4"
     },
     {
       "path": "scripts/verify-cross-chat-plans.mjs",
@@ -1813,7 +1817,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "2db3ebed8fcd7f5d65f8d5c065b2ac9533bd8b1beaf50b4b5359840888990ef9"
+      "sha256": "d2b8e0a4b7af78dc74c9d89824a47159fdf4fecc48275cbd7bac6c10ecc1cabf"
     },
     {
       "path": "scripts/verify-experience.mjs",
@@ -1829,7 +1833,7 @@
     },
     {
       "path": "scripts/verify-learning-receipts.mjs",
-      "sha256": "f3107e683cd60fa0ead94477649d264b2d7330cf851a85696fb5812c6f474f24"
+      "sha256": "46437293299b281a5eb573b419aa3840fe904d281321f4e619ae0ac6debd820b"
     },
     {
       "path": "scripts/verify-memory-revisions.mjs",
@@ -1845,7 +1849,7 @@
     },
     {
       "path": "scripts/verify-portable-backup.mjs",
-      "sha256": "313fa7ec83a21c4867fc5c45b4ca98ba49f2ca386cfc8818c89c9c593ca87271"
+      "sha256": "e44e3d44216b195d0fc9082de4e6453efe2e5002989460e78349e08a1b82b602"
     },
     {
       "path": "scripts/verify-portable-host.mjs",
@@ -1891,16 +1895,18 @@
   "verification": {
     "core": 136,
     "runner": 22,
-    "product": 247,
-    "dsh": 50,
-    "packageVersion": "0.54.0",
+    "product": 249,
+    "dsh": 52,
+    "productSuite": 248,
+    "mediaRestoreCasesIncludedInProduct": true,
+    "packageVersion": "0.55.1",
     "packageFiles": 139,
-    "packageSha256": "174192a2526235f62466d36f1e208ccc56842ec705c94002692dde0df15de628",
-    "browser": "849 条副本验证分类与出处。合成库实点双端依据、五档热力、红绿差异及可调宽度。",
-    "engcore": "隔离 DSH 安装核对 139 个文件，使用本地记录器验证普通聊天、暂缓、歧义及恢复后切库。RSS 和 Atom 各打开一篇真实公开文章并核对摘录。",
-    "liveGoogleAccount": "not_run",
+    "packageSha256": "b9ed60810a26059c71c83ad49df3fab86f5bb7026797dde93efc1b84283fc983",
+    "browser": "合成私聊：两篇记忆指向同一份发言；在页面核对引文与说话人。",
+    "engcore": "独立 DSH 配置安装后逐项核验 139 个文件，用本地记录器查跨库停用、取消刚提起的回访与迟到用量。",
     "provider": "not_run",
-    "qq": "not_run"
+    "qq": "not_run",
+    "liveGoogleAccount": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
 }

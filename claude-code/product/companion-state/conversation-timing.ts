@@ -20,6 +20,26 @@ const invitations = [
   /^(?:你(?:呢|那边呢)|你那边(?:有什么新鲜事|有什么新发现)|说说你那边的事|听听你的(?:事|新发现)|你想分享什么)$/u,
 ];
 const reported = /[“”「」『』"'‘’]|(?:如果|要是|假如|等到|比如|例如|举例|原话|转述|意思是|[他她]说|朋友说|机器人说)/u;
+// Only a complete, directly addressed instruction can change a named reminder.
+export function namedTopicInstruction(input: string) {
+  const line = input.trim().replace(/[。！!]$/u,'').trim();
+  if (!line || line.length > 130 || /[，,。.!！?？；;：:\n“”「」『』"'‘’]/u.test(line) || reported.test(line)) return null;
+  const hold = /^(?:请)?(?:别再|不用再|不要再)(?:主动)?(?:问|提|提醒)(?:我)?(?:关于)?(.+?)了?$/u.exec(line)
+    ?? /^(.+?)(?:这件事|这事)?(?:先放一放|先放着|晚点再聊|回头再聊|不用再问了)$/u.exec(line);
+  const resume = /^(?:现在)?(?:可以再聊|可以再提|恢复提醒)(.+?)了?$/u.exec(line);
+  const cancel = /^(?:请)?取消(?:提醒|待办)(.+)$/u.exec(line);
+  const title = (hold ?? resume ?? cancel)?.[1]?.trim();
+  if (!title || title.length > 100 || /^(?:我|这|那|这个|那个|这件事|那件事|这个话题|你的事)$/u.test(title)) return null;
+  return {title, action:hold ? 'hold' as const : resume ? 'resume' as const : 'cancel' as const};
+}
+
+export function lastReminderInstruction(line:string) {
+  const s=line.trim().replace(/[。！!]$/u,'');
+  if(/^(?:请)?取消(?:刚才|上面)(?:那|这)(?:一)?(?:项|个)提醒$/u.test(s))return 'cancel' as const;
+  if(/^(?:刚才那件事|这个提醒|这件事)(?:就)?(?:先别再问了|不用再问了|别再提了)$/u.test(s))return 'hold' as const;
+  return null;
+}
+
 const deferred: Timing = {floor:'later',action:'defer',reason:'你说晚点再聊，等你明确愿意听再提。'};
 
 export function conversationTiming(input: string | undefined, previous: Floor = 'neutral'): Timing {

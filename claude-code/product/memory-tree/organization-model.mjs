@@ -18,7 +18,7 @@ function sourceParts(source, fishExport = false) {
   if (turn.format === 'dsh-observed-turn-v1' && Array.isArray(turn.dialogue) &&
       turn.dialogue.every(m => ['user','assistant'].includes(m.role) && typeof m.text === 'string')) {
    return turn.dialogue.filter(m => m.role === 'user' || turn.assistantKind !== 'recorder_ack')
-    .map(m => ({speaker:m.role, text:m.text}));
+    .map(m => ({speaker:source.reportedDialogue?'source':m.role, text:m.text}));
   }
  } catch {}
  return (fishExport && exportedParts(source.text)) || [{speaker:'source', text:source.text}];

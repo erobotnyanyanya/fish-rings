@@ -13,6 +13,70 @@ import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 
+test('普通聊天核对跨会话近况和原话归属，旧备份启用时仍尊重点名暂停及取消',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ const handler=ctx.connection.createSharedFetchHandler('/api');
+ async function invoke(path,body={}){
+  const request=new Request('http://localhost/api/fish-rings/invoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'client-request',rpcId:randomUUID(),method:'fish-rings/invoke',payload:{path,body}})});
+  const result=(await (await handler.fetch(request,ctx.connection.browserPeer)).json()).result;
+  assert.ok(result.ok,path+' '+JSON.stringify(result));return result.value;
+ }
+ const start=async()=>(await invoke('/api/ordinary/start',{workspace:'own'})).sessionId;
+ async function turn(id,line){
+  await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);
+  assert.equal(r.status,'recorded',r.error);await plugin.ordinary.waitEvaluations({sessionId:id});return r;
+ }
+ const offer=(channel,title)=>invoke('/api/agency/offer',{workspace:'own',channel,title,note:'合成的回访事项',dueAt:Date.now()+3600000,kind:'interest',motives:{importance:.9},sourceIds:[],operationId:randomUUID()});
+ const info=async(channel,id)=>(await invoke('/api/agency/inspect',{workspace:'own',channel,id,type:'intent'})).item.status;
+ try{
+  await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'session-store'),compression:'none'});
+  plugin=await activate(ctx,{dataHome});
+  const channel=await start(),other=await start();
+  const a='昨天我嗓子有点疼。',b='今天我的嗓子已经好了。';
+  const correction='不对，当时其实是咳嗽。';
+  await turn(channel,a);await turn(channel,correction);await turn(other,b);
+  const history=await turn(other,'我的嗓子后来怎么样了？');
+  assert.deepEqual(history.ownerTimeline.items.map(i=>i.quote),[a,correction,b]);assert.equal(history.ownerTimeline.items[1].nearby,true);assert.equal(history.ownerTimeline.items[0].otherChat,true);
+  const source=history.ownerTimeline.items[0].sourceId,paths=['notes/morning.md','notes/evening.md'];
+  for(const path of paths){
+   const {snapshotId}=await invoke('/api/library/catalog');
+   const draft=await invoke('/api/draft',{baseSnapshotId:snapshotId,path,title:path,text:'这两篇使用同一句话。',topic:'合成近况',sourceIds:[source]});
+   await invoke('/api/check',{candidateId:draft.candidateId});await invoke('/api/publish',{candidateId:draft.candidateId});
+  }
+  const originals=await invoke('/api/library/originals');
+  const captured=originals.items.find(s=>s.eventId===source);
+  assert.equal(captured.evidence[0].speaker,'user');
+  const pasted=await invoke('/api/original',{text:captured.text,operationId:randomUUID()});
+  const again=await invoke('/api/library/originals');
+  assert.equal(again.items.find(s=>s.eventId===pasted.eventId).evidence[0].speaker,'source');
+  const files=await invoke('/api/manage/files');
+  const compared=await invoke('/api/manage/compare',{snapshotId:files.snapshotId,controlHead:files.controlHead,left:paths[0],right:paths[1],quote:a,claimedRole:'assistant'});
+  assert.equal(compared.quoteProof.length,1);assert.equal(compared.quoteProof[0].speaker,'mismatch');assert.equal(compared.quoteProof[0].matches[0].role,'user');
+  const x=await offer(channel,'嗓子回访'),y=await offer(channel,'嗓子回访记录'),z=await offer(other,'嗓子回访');
+  assert.match((await turn(other,'取消刚才那项提醒')).reminderReply,/哪项/);
+  const old=await invoke('/api/library/backup');
+  assert.match((await turn(channel,'别再主动问我嗓子回访了。')).reminderReply,/先放着/);
+  assert.equal(await info(channel,x.id),'on_hold');assert.equal(await info(channel,y.id),'waiting');assert.equal(await info(other,z.id),'waiting');
+  assert.match((await turn(other,'取消提醒嗓子回访')).reminderReply,/已经取消/);
+  const restored=await invoke('/api/library/restore',{id:old.id,manifestSha256:old.manifestSha256,confirm:true});
+  const swap=(expected,target)=>invoke('/api/library/switch',{expected,target,confirm:true});
+  await swap('original',restored.libraryId);
+  assert.equal(await info(channel,x.id),'on_hold');assert.equal(await info(other,z.id),'cancelled');assert.equal(await info(channel,y.id),'waiting');
+  const fresh=await start();assert.ok(!(await turn(fresh,'换你说吧。')).timing.offer);
+  await swap(restored.libraryId,'original');await invoke('/api/ordinary/open',{sessionId:channel});
+  assert.equal(await info(channel,x.id),'on_hold');assert.equal(await info(other,z.id),'cancelled');
+  assert.match((await turn(channel,'恢复提醒嗓子回访')).reminderReply,/重新安排/);
+  await offer(channel,'嗓子回访');
+  assert.match((await turn(channel,'别再主动问我嗓子回访了。')).reminderReply,/同名/);
+  assert.equal(await info(channel,x.id),'waiting');
+  assert.equal((await turn(channel,'她说“别再主动问我嗓子回访了”。')).reminderReply,undefined);
+  await invoke('/api/ordinary/enable',{sessionId:channel,enabled:false});
+  await invoke('/api/ordinary/open',{sessionId:other});
+  const after=await turn(other,'回顾近况：嗓子');
+  assert.ok(!after.ownerTimeline.items.some(i=>i.sourceId===source));
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyExplorationShare} from '../../scripts/verify-exploration-share.mjs';
 test('普通聊天转述读过的网页及视频，保留原文、时间点、自己的想法和暂缓决定',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
@@ -31,7 +95,7 @@ test('普通聊天先听、推迟、重开后择机分享一次；沉默与另�
  try{
   await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'timing-store'),compression:'none'});
   const open=()=>activate(ctx,{dataHome});plugin=await open();
-  await verifyConversationTiming({invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
+  await verifyConversationTiming({relativeControl:true,invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
    await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);await plugin.ordinary.waitEvaluations({sessionId:id});return r;
   },restart:async()=>{await ctx.sessionPersistence.flush();await plugin.close();plugin=await open();}});
  }finally{await plugin?.close();await ctx.fiber.dispose();}
@@ -266,7 +330,7 @@ test('an omitted plan is linked only across directly witnessed private turns, wi
   const nodes=[prior.sourceId,later.sourceId,other.sourceId,fake.eventId].map((id,i)=>({path:paths[i],topic:'合成/安排',title:['原安排','新时间','另一会话','导入文本'][i],text:i?reply:first,sourceIds:[id]}));
   const start=tree.latest();const draft=await tree.draft(nodes,start?.snapshot_id??null),review=await tree.review(draft.candidateId);await tree.publish(review.reviewId,start?.generation??0);
   const k=createKnowledge(tree,db),req=await k.request({paths});assert.deepEqual(req.observedPairs,[{from:prior.sourceId,to:later.sourceId}]);
-  const proposals=nodes.slice(1).map(n=>({from:paths[0],to:n.path,kind:'rescheduled',reason:'改期',detail:{actor:'我',anchor:'南窗测量',oldTime:'周二',newTime:'周五'},basis:[prior.sourceId,n.sourceIds[0]].map(id=>{const u=req.evidence.units.find(x=>x.sourceId===id&&x.speaker==='user');return {ref:u.ref,quote:u.text};})}));
+  const proposals=nodes.slice(1).map(n=>({from:paths[0],to:n.path,kind:'rescheduled',reason:'改期',detail:{actor:'我',anchor:'南窗测量',oldTime:'周二',newTime:'周五'},basis:[prior.sourceId,n.sourceIds[0]].map(id=>{const u=req.evidence.units.find(x=>x.sourceId===id&&x.speaker===(id===fake.eventId?'source':'user'));assert.ok(u,'copied file must retain a quote without inheriting the original speaker');return {ref:u.ref,quote:u.text};})}));
   const staged=await k.stage({id:req.id,requestHash:req.requestHash,output:{version:1,relations:proposals,categories:[],questions:[]}});assert.equal(staged.proposal.questions.length,2);assert.deepEqual(staged.proposal.relations.map(r=>r.to),[paths[1]]);
   await k.apply({id:req.id,previewHash:staged.previewHash,confirm:true});
   const {view,entries}=await tree.openEntries();try{const edge=evidencedLinks(entries).find(e=>e.kind==='reviewed_relation');assert.ok(edge);const sides=explainEdge(edge,...[edge.from,edge.to].map(p=>entries.find(n=>n.path===p))).sides;assert.deepEqual(new Set(sides.map(s=>s.quote)),new Set([first,reply]));}finally{await tree.release(view.viewId);}

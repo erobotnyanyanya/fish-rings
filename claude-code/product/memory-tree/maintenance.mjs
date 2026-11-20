@@ -3,6 +3,7 @@ import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {interpretation,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {catalogSection,compareSources,exposureComparison} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
+import {attributeDialogue} from './observed-original.mjs';
 import {organizationRequest,reviewOrganization,duplicateCandidates} from './organization-model.mjs';
 
 const json=JSON.stringify;
@@ -31,6 +32,7 @@ export function resolveCommand(input){
 // SQLite commits cannot silently publish twice or advance a processed watermark.
 export function displayOriginal(o){
  // Presentation only: keep the sealed original's exact bytes in `text`.
+ if(o.reportedDialogue)return {...o,displayText:o.text};
  try{const v=JSON.parse(o.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.length&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))return {...o,displayText:v.dialogue.map(m=>(m.role==='user'?'你：':v.assistantKind==='recorder_ack'?'记录器回执：':'伙伴：')+m.text).join('\n'),suggestedText:v.dialogue.filter(m=>m.role==='user'||v.assistantKind!=='recorder_ack').map(m=>(m.role==='user'?'用户原话：':'伙伴当时的回应（不作为事实证明）：')+m.text).join('\n')};}catch{}
  return {...o,displayText:o.text};
 }
@@ -66,7 +68,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    pending:originals.filter(o=>!o.corrected&&!covered.has(o.eventId)&&!identitySources.has(o.eventId))};
  }
  async function state(){const s=await snapshot(),cfg=settings();return {snapshotId:s.snapshotId,generation:s.generation,complete:s.complete,
-  originals:s.originals.map(o=>({...displayOriginal(o),organized:!s.pending.some(p=>p.eventId===o.eventId),organizable:!s.identitySources.has(o.eventId)})),pending:s.pending.length,
+  originals:s.originals.map(o=>({...displayOriginal(attributeDialogue(db,o)),organized:!s.pending.some(p=>p.eventId===o.eventId),organizable:!s.identitySources.has(o.eventId)})),pending:s.pending.length,
   reminder:cfg.remind&&s.pending.length>=cfg.threshold,settings:cfg,
   jobs:db.prepare('SELECT id,data FROM maintenance_jobs ORDER BY rowid DESC LIMIT 20').all().map(r=>{const j=JSON.parse(r.data);return {id:j.id,createdAt:j.createdAt,status:j.status,mode:j.mode};}),
   commands:Object.entries(COMMANDS).map(([command,v])=>({command,...v})),
@@ -95,7 +97,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    bounded(b.operationId,100);const prior=db.prepare("SELECT data FROM maintenance_jobs WHERE json_extract(data,'$.operationId')=?").get(b.operationId);
    if(prior){const j=JSON.parse(prior.data);if(j.mode!==mode||j.sectionIndex!==b.sectionIndex||json(j.sourceIds)!==json(b.sourceIds))fail('maintenance_invalid');return inspect(j.id);}
   }
-  const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return o;});
+  const s=await snapshot();const sources=b.sourceIds.map(id=>{const o=s.originals.find(o=>o.eventId===id);if(!o||o.corrected)fail('source_unavailable');if(s.identitySources.has(id))fail('maintenance_identity_source');return attributeDialogue(db,o);});
   const fishSourceIds=b.sectionIndex===undefined?new Set():await importedFishSources(b.sourceIds);
   if(b.sectionIndex!==undefined)organizationRequest(sources,b.sectionIndex,fishSourceIds);
   const id=randomUUID();const j={id,status:'prepared',mode,sectionIndex:b.sectionIndex,...(fishSourceIds.size?{fishSourceIds:[...fishSourceIds]}:{}),createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
@@ -103,8 +105,8 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   if(b.operationId!==undefined)j.operationId=b.operationId;
   await guard(j);save(j);return {...j,sources};
  }
- async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(displayOriginal)};}
- async function modelRequest(id){const j=job(id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');const request=organizationRequest(await Promise.all(j.sourceIds.map(id=>tree.original(id))),j.sectionIndex,new Set(j.fishSourceIds));request.requestHash=hash([j.id,j.editRevision??0,request.requestHash]);request.jobRevision=j.editRevision??0;await guard(j);return request;}
+ async function inspect(id){const j=job(id),p=await receipt(j);if(p)return {id:j.id,status:'published',publication:p};await guard(j);return {...j,sources:(await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(s=>displayOriginal(attributeDialogue(db,s)))};}
+ async function modelRequest(id){const j=job(id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');const request=organizationRequest((await Promise.all(j.sourceIds.map(id=>tree.original(id)))).map(s=>attributeDialogue(db,s)),j.sectionIndex,new Set(j.fishSourceIds));request.requestHash=hash([j.id,j.editRevision??0,request.requestHash]);request.jobRevision=j.editRevision??0;await guard(j);return request;}
  async function stageProposal(b){
   const j=job(b.id);await guard(j);if(await receipt(j)||j.status==='publishing')fail('maintenance_locked');
   bounded(b.operationId,100);const raw=typeof b.output==='string'?b.output:json(b.output);bounded(raw,100000);const signature=hash({jobId:j.id,requestHash:b.requestHash,raw}),key=j.id+':'+b.operationId;

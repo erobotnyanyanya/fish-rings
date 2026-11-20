@@ -19,7 +19,7 @@ function preparedInput(messages,attemptId){
 }
 function usageOf(x){
  if(!x||typeof x!=='object')return null;
- const result={};for(const k of ['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'])if(Number.isFinite(x[k])&&x[k]>=0)result[k]=x[k];
+ const result={};for(const k of ['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'])if(Number.isSafeInteger(x[k])&&x[k]>=0)result[k]=x[k];
  return Object.keys(result).length?result:null;
 }
 // Only this bridge calls the selected DSH adapter. It does not register tools,
@@ -51,13 +51,19 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     const prepared=await llm.prepareCall(cfg,controller.signal);route=prepared.config;
     controller.signal.throwIfAborted();dispatched=true;
     for await(const chunk of prepared.stream({...prepared.config,...input,tools:[],signal:controller.signal})){
-     controller.signal.throwIfAborted();
+     if(chunk.type==='usage'){
+      const reported=usageOf(chunk.usage);
+      if(reported)usage={...usage,...reported};
+      continue;
+     }
+     // Some adapters finish reporting usage after cancellation. Drain only accounting.
+     if(controller.signal.aborted)continue;
      if(chunk.type==='text-delta'){if(chunk.text&&firstTextMs===null)firstTextMs=Math.round(performance.now()-started);text+=chunk.text;if(text.length>24000)throw Error('output_limit');}
-     if(chunk.type==='usage')usage=usageOf(chunk.usage);
      if(chunk.type==='tool-call-delta'||(chunk.type==='block-start'&&chunk.blockType==='tool-call'))throw Error('unexpected_tool');
      if(chunk.type==='finish')finish=chunk.reason;
      // Reasoning deltas and provider error payloads are deliberately not logged.
     }
+    controller.signal.throwIfAborted();
     const kind=typeof finish==='string'?finish:finish?.kind;
     if(!['stop','completed'].includes(kind))return {ok:false,code:'incomplete_output',dispatched,usage,route,timing:timing()};
     return {ok:true,text,usage,route,dispatched,timing:timing(),requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
@@ -67,7 +73,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   // A non-cooperative adapter cannot hang the HTTP caller. It keeps the busy
   // slot until it really stops, so timing out cannot open overlapping dispatches.
   const promise=Promise.race([work,aborted]).finally(()=>clearTimeout(timer));
-  const entry={signature,promise,controller,receiptKey:b.receiptKey};
+  const entry={signature,promise,controller,receiptKey:b.receiptKey,usage:()=>usage};
   attempts.set(b.attemptId,entry);
   promise.then(result=>{entry.result=result;},()=>{});
   return promise;
@@ -76,7 +82,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
   const entry=attempts.get(attemptId);
   if(!entry?.receiptKey||typeof receiptKey!=='string'||!/^[a-f0-9]{64}$/.test(receiptKey)||
    !timingSafeEqual(Buffer.from(receiptKey),Buffer.from(entry.receiptKey)))return {state:'unavailable'};
-  return entry.result?{state:'received',response:entry.result}:{state:'pending'};
+  return entry.result?{state:'received',response:{...entry.result,usage:entry.usage()}}:{state:'pending'};
  }
  async function models(){const providers=llm.listProviders(),routes=[];for(const p of providers.slice(0,30)){const provider=p.id??p.name;try{for(const m of (await llm.listModels(provider)).slice(0,100))routes.push({provider,model:m.id??m.name,label:m.name??m.id});}catch{}}return {ok:true,routes};}
  const server=createServer(async(req,res)=>{

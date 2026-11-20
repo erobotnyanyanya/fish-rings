@@ -425,7 +425,7 @@ test('long originals are read in full, without splitting speakers or sending the
  await jobs.tick();await jobs.tick();
  const units=pages.flatMap(p=>p.units);
  assert.equal(units.map(u=>u.text).join(''),user);
- assert.ok(units.every(u=>u.text.isWellFormed()&&u.speaker==='user'&&u.text.length<=3000));
+ assert.ok(units.every(u=>u.text.isWellFormed()&&u.speaker==='source'&&u.text.length<=3000));
  assert.ok(pages.every(p=>p.characters<=6000&&p.section.total===2));
  for(const u of units)assert.equal(user.slice(u.partOffset,u.partOffset+u.text.length),u.text);
  const jobsAfter=await Promise.all(tasks.map(({id})=>jobs.inspect(id)));

@@ -84,6 +84,22 @@ function receiptRows(j,out){
   item.append(el('p',new Date(a.startedAt).toLocaleString()+' · '+a.effort+' · '+(a.model??'未登记模型')+' · '+state));
   const use=a.usage;
   item.append(el('p',use?'输入 '+(use.inputTokens??'未知')+'，输出 '+(use.outputTokens??'未知')+' tokens。':'没有收到用量数字。'));
+  if(a.state==='received'&&a.dispatched!==false)item.append(button('核对这次用量',async()=>{
+   const r=await api('library/reconcile-usage',{id:j.id,attemptId:a.id});
+   await inspectJob(j.id);$('jobDetail').append(el('p',({updated:'已按这次调用的回执更新用量。',unchanged:'用量和原记录一致。',unavailable:'暂时查不到新的用量，原记录已保留。'})[r.state]));
+  }));
+  if(a.estimate&&(a.estimate.inputTokens!=null||a.estimate.outputTokens!=null))item.append(el('p','先前手记的估算：输入 '+(a.estimate.inputTokens??'未知')+'、输出 '+(a.estimate.outputTokens??'未知')+'。收到回执的部分以回执为准。'));
+  if(a.dispatched!==false&&(a.state==='received'||['failed','interrupted'].includes(j.status))&&(use?.inputTokens==null||use?.outputTokens==null)){
+   const editor=el('details');editor.append(el('summary','为缺少的用量记个估算'));
+   const fields={};
+   for(const [key,label] of [['inputTokens','输入 tokens'],['outputTokens','输出 tokens']]){
+    if(use?.[key]!=null)continue;
+    const wrap=el('label',label),field=el('input');field.type='number';field.min=0;field.step=1;field.placeholder='未知可留空';field.value=a.estimate?.[key]??'';wrap.append(field);editor.append(wrap);fields[key]=field;
+   }
+   const value=key=>fields[key]?.value?fields[key].valueAsNumber:null;
+   editor.append(button('保存估算',async()=>{await api('library/estimate-usage',{id:j.id,attemptId:a.id,expectedRevision:a.estimate?.revision??0,inputTokens:value('inputTokens'),outputTokens:value('outputTokens')});await inspectJob(j.id);}));
+   item.append(editor);
+  }
   if(a.recovered)item.append(el('p','这份回答是从 DSH 取回的。'));
   if(a.id===j.callId&&a.state==='dispatched'&&['failed','interrupted'].includes(j.status)){
    if(a.lastCheck)item.append(el('p',a.lastCheck.state==='pending'?'上次查询时 DSH 仍在处理。':'上次查询时 DSH 没有可以取回的回答。是否计费仍未知。'));
@@ -262,6 +278,7 @@ $('loadUsage').onclick=()=>act(async()=>{
   out.append(el('h3',g.effort+' · '+g.calls+' 次尝试'),
    el('p','有数字的部分共输入 '+g.input+'、输出 '+g.output+' tokens。另有 '+g.unknownInput+' 次输入、'+g.unknownOutput+' 次输出缺少数字。'),
    el('p',g.notDispatched+' 次明确未送出，'+g.pending+' 次仍等结果，'+g.recovered+' 次后来找回回答。'));
+  if(g.estimated)out.append(el('p','缺少回执的部分，手记估算共输入 '+g.estimated.input+'、输出 '+g.estimated.output+' tokens，另列供参考。'));
  }
 });
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value),dailyCallLimit:$('dailyCallLimit').value===''?null:Number($('dailyCallLimit').value)});await refresh();});

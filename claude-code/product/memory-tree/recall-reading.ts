@@ -7,6 +7,14 @@ type Memory = {
 export type Quote = {text:string; speaker:'owner'|'document'};
 type QuoteReader = (id:string)=>Promise<Quote|null>;
 
+export function historySubject(line:string):string|null {
+ const m=/^(?:回顾近况|回顾经过|翻一下以前的原话)\s*[：:]\s*([^\r\n]{1,100})$/u.exec(line.trim())
+   ?? /^我(?:之前|以前)怎么说(?:过)?的?[「“]([^」”\r\n]{1,100})[」”][？?。]?$/u.exec(line.trim());
+ if(m)return m[1].trim()||null;
+ const natural=/^(?:我(?:的)?|咱们(?:的)?)?([^，,。？?!！「」“”\s]{1,32}?)(?:后来怎么样了|后来有啥变化|之前什么情况)(?:来着)?[？?。]?$/u.exec(line.trim());
+ return natural?.[1]??null;
+}
+
 export function readingRequest(line:string):{mode:Reading; query:string} {
  // Only an explicit user shortcut selects a reading before the model sees the turn.
  const command = /^\s*(?:\/核对(?:原话)?|(?:请)?(?:帮我)?核对(?:一下)?原话|核实原话)(?:\s*[：:，,]\s*|\s+|\s*[。！!]?\s*$)/u;

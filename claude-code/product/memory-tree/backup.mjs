@@ -114,7 +114,7 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
    const snapshot=await tree.run(()=>{
     if(!canStart())throw Error('backup_busy');
     const manifest=capture(target,null,{temporary:true});
-    return {manifest,stops:transfer.collect(),asOf:new Date().toISOString()};
+    return {manifest,stops:transfer.collect(),reminders:transfer.reminders?.()??[],asOf:new Date().toISOString()};
    });
    return await consume(target,snapshot);
   }finally{if(dirname(scratch)===home)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
@@ -227,6 +227,11 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
      const local=new Database(join(owner,'workbench.sqlite'),{fileMustExist:true});
      try{
       local.exec('CREATE TABLE IF NOT EXISTS carried_stops(source_id TEXT PRIMARY KEY,operation_id TEXT NOT NULL)');
+      if(b.manifest.handoff.reminders?.length&&local.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_intents'").get()){
+       local.exec('CREATE TABLE IF NOT EXISTS carried_reminders(intent TEXT PRIMARY KEY,data TEXT NOT NULL)');
+       const insert=local.prepare('INSERT OR REPLACE INTO carried_reminders SELECT id,? FROM agency_intents WHERE id=?');
+       local.transaction(()=>{for(const r of b.manifest.handoff.reminders)insert.run(JSON.stringify(r),r.intent);})();
+      }
       const add=local.prepare('INSERT OR IGNORE INTO carried_stops VALUES(?,?)');
       local.transaction(()=>{for(const {source,operation} of stops)add.run(source,operation);})();
      }finally{local.close();}

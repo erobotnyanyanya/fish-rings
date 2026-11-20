@@ -36,6 +36,15 @@ function manifestDetails(m){
  const h=m.handoff;
  if(m.format!=='fish-rings-full-backup-v1'||h?.version!==1||!uuid.test(h.id)||!isDigest(h.archiveHash)||m.owner!=='owner'||typeof m.sourceRoot!=='string'||!m.sourceRoot||!Number.isFinite(Date.parse(m.createdAt))||!Number.isFinite(Date.parse(h.asOf))||!Array.isArray(m.files))invalid();
  validateStops(h.stops);
+ if(h.reminders!==undefined){
+  if(!Array.isArray(h.reminders))invalid();
+  const ids=new Set();
+  for(const r of h.reminders){
+   if(!r||typeof r.intent!=='string'||!uuid.test(r.intent)||ids.has(r.intent)||!Number.isSafeInteger(r.seq)||r.seq<1||
+      typeof r.profile!=='string'||!/^[a-f0-9]{16}$/.test(r.profile)||!['hold','resume','dismiss','cancel','complete'].includes(r.action))invalid();
+   ids.add(r.intent);
+  }
+ }
  const paths=new Set();let bytes=0;
  for(const f of m.files){
   segments(f.path);
@@ -86,7 +95,9 @@ export function portableBackup({transfer,archiveHome,readBackup,sourceFile,hashF
   if(backup.manifestSha256!==manifestSha256)throw Error('backup_manifest');
   const stops=new Map();
   for(const row of [...backup.manifest.handoff?.stops??[],...transfer.collect()])stops.set(row.source,row);
-  const {brief,raw,code}=transferManifest(backup.manifest,manifestSha256,[...stops.values()],new Date().toISOString());
+  const reminders=new Map((backup.manifest.handoff?.reminders??[]).map(r=>[r.intent,r]));
+  for(const decision of transfer.reminders?.()??[])reminders.set(decision.intent,decision);
+  const {brief,raw,code}=transferManifest(backup.manifest,manifestSha256,[...stops.values()],new Date().toISOString(),{reminders:[...reminders.values()]});
   const staging=mkdtempSync(join(outbox,'.preparing-'));
   try{
    for(const f of backup.manifest.files)copyChecked(sourceFile(backup,f),join(staging,'data',f.path),f,hashFile);

@@ -76,7 +76,7 @@ async function comparison(dream){
  const condition=$('dreamCondition').value.trim();
  if(dream&&!condition)throw Error('先写下你想改变的条件。');
  const result=await api('manage/compare',{left:$('compareLeft').value,right:$('compareRight').value,
-  snapshotId:catalog.snapshotId,controlHead:catalog.controlHead,...(dream?{condition}:{})});
+  snapshotId:catalog.snapshotId,controlHead:catalog.controlHead,...(dream?{condition}:{quote:$('compareQuote').value,claimedRole:$('compareRole').value})});
  const evidence=dream?result.evidence:result;
  out.append(node('p',evidence.explanation));
  for(const entry of [evidence.left,evidence.right]){
@@ -88,11 +88,24 @@ async function comparison(dream){
    else if(s.located)addPages(details,catalog,entry.path,i,0,'查看完整原件');
   });out.append(details);
  }
+ if(evidence.quoteProof){
+  const found=evidence.quoteProof.filter(s=>s.matches.length);
+  out.append(node('h3','这句话的出处'),node('p','查了 '+evidence.distinct+' 份不同原件，'+found.length+' 份有这句话。同一份原件只数一次。'));
+  for(const source of evidence.quoteProof){
+   const titles=[evidence.left,evidence.right].filter(e=>e.sources.some(s=>s.id===source.sourceId)).map(e=>e.title);
+   const detail=node('details');detail.open=true;detail.append(node('summary',titles.join('、')+' · '+source.sourceId.slice(0,8)));
+   if(!source.matches.length)detail.append(node('p',source.source==='unverified'?'此资料无法核实发言人。':'这份原件没有找到这句原话。'));
+   for(const m of source.matches)detail.append(node('p',({user:'对话者',assistant:'伙伴当时的回应',document:'资料中的文字'})[m.role]),node('blockquote',m.excerpt,'prose'));
+   if(source.speaker==='mismatch')detail.append(node('p','与所选说话人不符。','notice'));
+   if(source.speaker==='both')detail.append(node('p','双方都说过这句话。'));
+   out.append(detail);
+  }
+ }
  if(dream){out.append(node('h3','假设 · '+result.condition));for(const question of result.questions)out.append(node('p',question));}
 }
 $('compareSources').onclick=()=>action(()=>comparison(false));
 $('tryDream').onclick=()=>action(()=>comparison(true));
-for(const id of ['compareLeft','compareRight','dreamCondition'])$(id).oninput=()=>$('compareResult').replaceChildren();
+for(const id of ['compareLeft','compareRight','dreamCondition','compareQuote','compareRole'])$(id).oninput=()=>$('compareResult').replaceChildren();
 async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 DSH 输入检查试一轮',''));compact=null;$('compactResult').replaceChildren();}
 async function command(value){const r=await api('manage/command',{command:value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=r.label+'。请在页面核对后操作。';}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>action(async()=>{await openTab(b.dataset.tab);$('status').textContent='';});

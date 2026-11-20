@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
-export async function verifyConversationTiming({invoke,send,restart,repair=true}){
+export async function verifyConversationTiming({invoke,send,restart,repair=true,relativeControl=false}){
  const workspace='own',start=()=>invoke('/api/ordinary/start',{workspace});
  const {sessionId:channel}=await start();
  const settings=(await invoke('/api/agency/state',{workspace,channel})).settings;
@@ -27,6 +27,12 @@ export async function verifyConversationTiming({invoke,send,restart,repair=true}
  noTopic(await turn('嗯。','defer'));noTopic(await turn('刚才那件事聊完了。','defer'));
  const {sessionId:other}=await start();await offer(other,otherTitle);
  const foreign=await turn('这件事聊完了。','consider',other);assert.equal(foreign.timing.offer?.title,otherTitle);assert.ok(!wire(foreign).includes(title));
+ if(relativeControl){
+  const answer=await turn('取消刚才那项提醒','respond',other);
+  assert.match(answer.reminderReply,/已经取消/);
+  const item=await invoke('/api/agency/inspect',{workspace,channel:other,id:foreign.timing.offer.id,type:'intent'});
+  assert.equal(item.item.status,'cancelled');
+ }
  const opened=await turn(repair?'晚点再聊。算了，现在可以听你说了，你想分享什么？':'现在可以听你说了，你想分享什么？','consider');
  assert.equal(opened.timing.offer?.id,planned.id,JSON.stringify(opened.timing));assert.equal(wire(opened).split(title).length,2);assert.ok(!wire(opened).includes(otherTitle));assert.ok(!wire(opened).includes('纸桥折法的备选想法'));assert.match(opened.timing.choiceReason,/更重要/);
  const repeat=await turn('我说完了。','consider');noTopic(repeat);

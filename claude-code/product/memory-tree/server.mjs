@@ -26,7 +26,7 @@ import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
 import {createBackup} from './backup.mjs';
 import {quoteOrigin} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
-import {observedOriginal} from './observed-original.mjs';
+import {observedOriginal,attributeDialogue} from './observed-original.mjs';
 import {matchingOwner} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {projectReadings,quotePage,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {createConversationChanges} from './conversation-change.mjs';
@@ -102,7 +102,7 @@ export async function startWorkbench(options={}){
   return app;
  }catch(error){if(!options.libraryLease)lease.close();throw error;}
 }
-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,stoppedSources=[],transfer,dailyPlan}={}){
+async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
@@ -118,7 +118,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const work=createCompanionWork(tree,db,maintenance);let exampleWork;
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
- const agency=createAgency(tree,db,{diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
+ const agency=createAgency(tree,db,{reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency});let examplePostTurn;
  async function activeRepair(workspace,channel,id=null){
   if(!diaryEnabled(channel,workspace))return null;
@@ -183,6 +183,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
   const relevant=f.memories?.filter(m=>m.reading);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
+  for(const x of f.ownerTimeline?.items??[])sources.add(x.sourceId);
   if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
   for(const id of sources)if(!await read(id))throw Error('source_unavailable');
@@ -251,7 +252,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),dailyBackup:daily?.state()??null,proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
    }
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
-   case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([s]).units}))};}
+   case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([attributeDialogue(db,s)]).units}))};}
    case '/api/library/enqueue':return learning.enqueue(b);
    case '/api/library/intake-preview':return intake.preview(b);
    case '/api/library/intake-submit':return intake.submit(b);
@@ -262,6 +263,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/section-preview':return learning.refreshSection(b.id);
    case '/api/library/settings':return learning.configure(b);
    case '/api/library/job':{const j=await learning.inspect(b.id);return {...j,...(j.error?{errorMessage:messages[j.error]??'这次处理未完成。结果和原话已保留，请核对后重试。'}:{})};}
+   case '/api/library/estimate-usage':return learning.estimateUsage(b);
+   case '/api/library/reconcile-usage':return learning.reconcileUsage(b.id,b.attemptId);
    case '/api/library/recover-receipt':return learning.recoverReceipt(b.id);
    case '/api/library/retry':return learning.retry(b.id,{replaceUnknownCall:b.replaceUnknownCall});
    case '/api/library/cancel':return learning.cancel(b.id);
@@ -440,7 +443,20 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    }
    case '/api/manage/doctor':return (await maintenanceFor(b)).doctor(b);
    case '/api/manage/source':return (await maintenanceFor(b)).sourcePage(b);
-   case '/api/manage/compare':return (await maintenanceFor(b)).compare(b);
+   case '/api/manage/compare':{
+    const comparison=await (await maintenanceFor(b)).compare(b);
+    if(b.quote===undefined||b.quote==='')return comparison;
+    if(typeof b.quote!=='string'||!b.quote.trim())throw Error('maintenance_invalid');
+    if(b.condition!==undefined)throw Error('maintenance_invalid');
+    const sourceIds=[...new Set([comparison.left,comparison.right].flatMap(entry=>entry.sources.map(s=>s.id)))];
+    const t=await selectedTree(b),proof=[];
+    for(const sourceId of sourceIds){
+     const checked=await action('/api/manage/quote-origin',{workspace:b.workspace,sourceId,quote:b.quote,claimedRole:b.claimedRole});
+     proof.push({sourceId,...checked});
+    }
+    if(await t.head()!==b.controlHead||(await t.current())?.snapshotId!==b.snapshotId)throw Error('maintenance_stale');
+    return {...comparison,quoteProof:proof};
+   }
    case '/api/manage/files':return (await maintenanceFor(b)).files(b.rebuild===true);
    case '/api/manage/settings':return (await maintenanceFor(b)).configure(b);
    case '/api/manage/command':return resolveCommand(b.command);
@@ -572,6 +588,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
+  async directReminder(workspace,request){return (await agencyFor({workspace})).directReminder(request);},
   async chatShare(workspace,view,claim){
    const a=await agencyFor({workspace});
    const readings=workspace==='own'&&!view.paused?await exploration.shareCandidates(view.channel):[];

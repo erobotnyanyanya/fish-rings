@@ -5,7 +5,55 @@ import {createExploration} from './exploration.mjs';
 import {observeFrames} from '../../../dist/plugin/claude-code/product/memory-tree/frame-observation.js';
 import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree/video-catalog.js';
 import {speechPreview} from './offline-speech.mjs';
+import {createHash} from 'node:crypto';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {MemoryTree} from './index.mjs';
+import {createBackup} from './backup.mjs';
+import {libraryRegister} from '../../../integrations/dsh-plugin/libraries.mjs';
+import {recorderSubtitles} from './recorder-film.mjs';
 
+test('已归档原片和字幕随完整、差量及换机备份恢复，字幕时间点能核对，损坏的原片不能接收',async t=>{
+ const run=mkdtempSync(join(tmpdir(),'fish-rings-media-'));
+ async function profile(name){
+  const home=join(run,name),tree=await MemoryTree.create(join(home,'owner'),{dataHome:home});
+  const db=new Database(join(home,'owner','workbench.sqlite')),registry=libraryRegister(home);
+  t.after(async()=>{registry.close();db.close();await tree.close();});
+  return {home,tree,backup:createBackup(tree,db,{dataHome:home,transfer:registry.transfer})};
+ }
+ const sender=await profile('sender'),receiver=await profile('receiver');
+ const movie=readFileSync(new URL('./studio-light-v1.webm',import.meta.url));
+ const captions=Buffer.from(recorderSubtitles),digest=b=>createHash('sha256').update(b).digest('hex');
+ const entries=[['media/studio.webm',movie],['media/studio.vtt',captions]];
+ mkdirSync(join(sender.home,'media'));
+ const manifest=entries.map(([path,bytes])=>{
+  writeFileSync(join(sender.home,path),bytes);return {path,bytes:bytes.length,sha256:digest(bytes)};
+ });
+ const quote='摄影练习：把同一块侧光从左移到右，再对照构图。';
+ const reference=JSON.stringify({media:manifest,startSeconds:27,endSeconds:31,quote});
+ const source=await sender.tree.appendOriginal(reference);
+ async function check(backup,item){
+  const r=await backup.restore({...item,confirm:true});
+  const reader=await MemoryTree.open(join(r.destination,'owner'),{dataHome:r.destination});
+  try{assert.equal((await reader.original(source.eventId)).text,reference);}finally{await reader.close();}
+  for(const [path,bytes] of entries)assert.deepEqual(readFileSync(join(r.destination,path)),bytes);
+  assert.ok(readFileSync(join(r.destination,'media/studio.vtt'),'utf8').includes('00:00:27.000 --> 00:00:31.000\n'+quote));
+ }
+ const full=await sender.backup.create();await check(sender.backup,full);
+ const delta=await sender.backup.create({baseId:full.id,baseManifestSha256:full.manifestSha256});
+ await check(sender.backup,delta);
+ const pack=sender.backup.portable.prepare({...delta,confirm:true}),inbox=join(receiver.backup.portable.locations().inbox,pack.code);
+ cpSync(pack.folder,inbox,{recursive:true,errorOnExist:true,force:false});
+ const file=join(inbox,'data','media','studio.webm'),corrupt=Buffer.from(movie);corrupt[40]^=1;
+ writeFileSync(file,corrupt);
+ assert.throws(()=>receiver.backup.portable.accept({code:pack.code,confirm:true}));
+ assert.equal(receiver.backup.history().backups.length,0);
+ writeFileSync(file,movie);
+ const received=receiver.backup.portable.accept({code:pack.code,confirm:true});
+ await check(receiver.backup,received);
+ assert.deepEqual(readFileSync(join(sender.home,entries[0][0])),movie);
+});
 const rgb=(r,g,b)=>Buffer.from(Array.from({length:32*18},()=>[r,g,b]).flat()).toString('base64');
 test('sampled pixels preserve times and compare adjacent frames independently of titles',()=>{
  const red=rgb(255,0,0),blue=rgb(0,0,255),frames=[{time:0,rgb:red},{time:.5,rgb:red},{time:1.2,rgb:blue}];

@@ -6,9 +6,9 @@ import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
-import {readingRequest} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
+import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
-import {conversationTiming} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
+import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
@@ -65,9 +65,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
    UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.changeSources') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))
+   UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.ownerTimeline.items') h
+   WHERE b.workspace='own' AND json_extract(h.value,'$.sourceId') IN (SELECT value FROM json_each(?))
    UNION SELECT DISTINCT r.session_id FROM receipts r JOIN bindings b ON b.id=r.session_id,json_each(r.data,'$.timing.offer.sourceIds') s
    WHERE b.workspace='own' AND s.value IN (SELECT value FROM json_each(?))`;
-  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list,list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list,list,list);})();
+  db.transaction(()=>{const list=JSON.stringify(ids);db.prepare('INSERT OR IGNORE INTO stopped_chat_sessions '+affected).run(list,list,list,list,list);db.prepare('DELETE FROM cleaned_chat_diaries WHERE id IN ('+affected+')').run(list,list,list,list,list);})();
  }
  stopUsingSources(stoppedSources.map(r=>r.source));
  const checkSession=id=>{if(db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id))throw Error('ordinary_stopped_history');};
@@ -197,13 +199,30 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       // Only accept user's original text that also survived the pre-step chain.
       const inbox=payload.messages.filter(isHuman);
       const fresh=inbox.length>0&&inbox.length===human.length&&inbox.every((m,i)=>m.id===human[i].id&&text(m)===text(human[i]));
-      if(!fresh&&!inbox.length&&continuing&&previous.timing?.binding===bound){frame.timing=previous.timing;frame.addressedGoals=previous.addressedGoals;}
+      if(binding.workspace==='own'&&app.conversationChange){
+       const subject=fresh&&inbox.length===1&&historySubject(text(inbox[0]));
+       if(subject)frame.ownerTimeline=await app.conversationChange('own','ownerTimeline',{channel:agent.id,query:subject});
+       else if(continuing&&!inbox.length)frame.ownerTimeline=previous.ownerTimeline;
+      }
+      if(!fresh&&!inbox.length&&continuing&&previous.timing?.binding===bound){frame.timing=previous.timing;frame.addressedGoals=previous.addressedGoals;frame.reminderReply=previous.reminderReply;}
       else{
        const utterance=fresh?inbox.map(text).join('\n'):undefined;
        frame.addressedGoals=fresh?(view.goals??[]).filter(g=>g.title&&utterance.includes(g.title)).map(g=>g.id):[];
        const prior=lastFloor.get(agent.id,bound)?.floor??'neutral';
        frame.timing={...conversationTiming(utterance,prior),binding:bound,fresh};
-       if(frame.timing.action==='consider'){
+       const direct=fresh&&inbox.length===1&&app.directReminder;
+       const command=direct&&namedTopicInstruction(utterance),relative=direct&&lastReminderInstruction(utterance);
+       if(command||relative){
+        const offered=previous?.timing?.offer;
+        const adjacent=relative&&previous?.turn+1===turn&&previous.recorded&&previous.timing?.binding===bound&&
+         previousPrivateTurn.get(agent.session)?.messageId===previous.userIds.at(-1)&&!previous.timing?.withheld&&offered&&!offered.story;
+        const request=command||(adjacent?{title:offered.title,action:relative,target:{id:offered.id,revision:offered.revision}}:null);
+        const result=request?await app.directReminder(binding.workspace,{...request,channel:agent.id,messageId:inbox[0].id}):{status:'unclear'};
+        frame.reminderReply={cancelled:'这项提醒已经取消。',unclear:'你指的是哪项提醒？告诉我它的名称就可以。',held:'这件事先放着。你可以点名说“恢复提醒”再提起。',resumed:'这件事可以重新安排提醒了。',missing:'这段聊天里没有找到这个名称的待办。请核对事项的完整名称。',ambiguous:'这段聊天里有同名事项。请到“心情与主动安排”核对后选择。'}[result.status];
+        frame.companionState=await app.companionContext(binding.workspace,agent.id,input);
+        frame.addressedGoals=[];
+        frame.timing={floor:prior,action:'respond',reason:frame.reminderReply,binding:bound,fresh};
+       }else if(frame.timing.action==='consider'){
         const selected=await app.chatShare(binding.workspace,view);
         frame.timing.choiceReason=selected.reason;
         if(selected.offer)frame.timing.offer=selected.offer;
@@ -262,10 +281,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}};
       yield {type:'finish',reason:{kind:'tool-calls'}};return;
      }
-     let question='';
+     let question=frame.reminderReply?'\n'+frame.reminderReply:'';
      const current=humans.at(-1),line=current&&text(current);
      const personal=frame.enabled&&['own','example'].includes(frame.workspace)&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&app.conversationChange;
-     if(personal&&changeKind(line)){
+     if(personal&&!frame.reminderReply&&changeKind(line)){
       const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
       await awaitCapture(last);
       const proposal=await app.conversationChange(frame.workspace,'propose',{channel:agent.id,line});
@@ -292,6 +311,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
       }
      }
+     if(frame.ownerTimeline)question+='\n本轮找到 '+frame.ownerTimeline.items.length+' 段当时的原话，可以打开回执按时间核对。'+(frame.ownerTimeline.more?'较早的记录还可以继续查找。':'');
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
      if(!question&&frame.reading&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&!['defer','listen'].includes(frame.timing?.action)){
       const ask=meaningQuestion(frame.language??[]);

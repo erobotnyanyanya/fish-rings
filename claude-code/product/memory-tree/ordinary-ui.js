@@ -48,6 +48,12 @@ async function showShareSource(id,where){
 }
 async function inspect(id,openSource=false){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ if(r.ownerTimeline){
+  const detail=node('details');detail.append(node('summary','按时间核对本人原话（'+r.ownerTimeline.items.length+' 段）'));
+  for(const item of r.ownerTimeline.items)detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));
+  if(r.ownerTimeline.more)detail.append(node('p','这里只显示部分原话，可在本人旧话中继续翻阅。'));
+  $('recall').append(detail);
+ }
  if(r.timing){const detail=node('details');detail.append(node('summary','她这轮为什么开口或先听'),node('p',r.timing.reason));if(r.timing.choiceReason)detail.append(node('p',r.timing.choiceReason));if(r.timing.offer)detail.append(node('p','选中的事：'+r.timing.offer.title));if(r.timing.withheld)detail.append(node('p','这轮没有说出来。'+r.timing.withheld));$('recall').append(detail);}
  if(r.status==='recorded'&&r.timing?.offer?.story&&!r.timing.withheld){
   const s=r.timing.offer.story,section=node('section'),button=node('button','核对分享出处'),where=node('div');

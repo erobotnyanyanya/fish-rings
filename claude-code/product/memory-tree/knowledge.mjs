@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {categoryGuide,corroboratedCategory,planGuide,planEvidence,continuedPlanEvidence,planContext,topics as reviewTopics} from './semantic-review.mjs';
 import {normalizeTopic} from './retrieval.mjs';
 import {evidencedLinks} from './visual-links.mjs';
+import {attributeDialogue} from './observed-original.mjs';
 import {organizationEvidence,organizationPages} from './organization-model.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n=200)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('knowledge_invalid');return x.trim();};
@@ -40,7 +41,7 @@ export function createKnowledge(tree,db){
  async function request({paths}){
   ids(paths);const b=await base(),{view,entries}=await tree.openEntries();if(view.status!=='ready')throw Error('knowledge_empty');const selected=[],visible=entries.filter(n=>n.status==='ready'&&!n.identityProfile&&n.provenance?.kind!=='role_card');
   try{for(const path of paths){const r=visible.find(n=>n.path===path);if(!r)throw Error('source_unavailable');const sourceIds=r.originals.map(o=>o.eventId);selected.push({path,title:r.title,text:r.body.slice(0,3000),topic:r.topic,sourceIds,contentHash:hash({title:r.title,text:r.body,topic:r.topic,sourceIds,provenance:r.provenance??null})});}}finally{await tree.release(view.viewId);}
-  const sourceIds=[...new Set(selected.flatMap(n=>n.sourceIds))];if(sourceIds.length>20)throw Error('knowledge_batch_limit');const sources=await Promise.all(sourceIds.map(id=>tree.original(id))),fishSourceIds=new Set(sourceIds.filter(id=>visible.filter(n=>n.originals?.some(o=>o.eventId===id)).every(n=>n.provenance?.dataset==='fish-memory'))),evidence=organizationEvidence(sources,{fishSourceIds});
+  const sourceIds=[...new Set(selected.flatMap(n=>n.sourceIds))];if(sourceIds.length>20)throw Error('knowledge_batch_limit');const sources=await Promise.all(sourceIds.map(id=>tree.original(id))),fishSourceIds=new Set(sourceIds.filter(id=>visible.filter(n=>n.originals?.some(o=>o.eventId===id)).every(n=>n.provenance?.dataset==='fish-memory'))),evidence=organizationEvidence(sources.map(s=>attributeDialogue(db,s)),{fishSourceIds});
   const topicCounts=new Map();for(const n of visible)topicCounts.set(n.topic,(topicCounts.get(n.topic)??0)+1);
   const topics=[...topicCounts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,60).map(([topic,count])=>({topic,count}));
   const touched=new Set(sourceIds);
@@ -152,7 +153,7 @@ export function createKnowledge(tree,db){
  }
  async function checkedWord(channel,term,meaning,sourceIds,basis){
   ids(sourceIds);
-  const originals=await Promise.all(sourceIds.map(id=>tree.original(id)));
+  const originals=(await Promise.all(sourceIds.map(id=>tree.original(id)))).map(s=>attributeDialogue(db,s));
   if(originals.some(o=>o.corrected))throw Error('source_unavailable');
   const evidence=originals.length===1&&Array.isArray(basis)&&basis.some(b=>typeof b?.ref==='string'&&b.ref.includes('@'))
    ?{units:organizationPages(originals[0]).flatMap(p=>p.units)}:organizationEvidence(originals);

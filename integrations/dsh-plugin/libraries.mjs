@@ -29,6 +29,15 @@ export function libraryRegister(home) {
    db.transaction(()=>{for(const item of rows.iterate())insert.run(item.source,item.id+'-'+item.position);})();
   }finally{from.close();}
  }
+ // Retain only opaque task IDs and owner decisions outside restorable snapshots.
+ db.exec("CREATE TABLE IF NOT EXISTS reminder_decisions(seq INTEGER PRIMARY KEY AUTOINCREMENT, intent TEXT UNIQUE NOT NULL, action TEXT NOT NULL CHECK(action IN ('hold','resume','dismiss','complete','cancel')))");
+ const reminders={
+  all:()=>db.prepare('SELECT seq,intent,action,? AS profile FROM reminder_decisions ORDER BY seq').all(tag),
+  set(intent,action){
+   const result=db.prepare('INSERT OR REPLACE INTO reminder_decisions(intent,action) VALUES(?,?)').run(intent,action);
+   return {seq:Number(result.lastInsertRowid),intent,action,profile:tag};
+  }
+ };
  const active=()=>db.prepare('SELECT id FROM choice WHERE slot=1').get().id;
  const state=()=>({active:active(),libraries:[{id:'original',label:'原库'},...db.prepare('SELECT id,created FROM libraries ORDER BY rowid DESC').all().map(r=>({...r,label:'恢复副本 · '+r.created}))]});
  const pathFor=id=>{
@@ -46,13 +55,13 @@ export function libraryRegister(home) {
    protectedFolders:()=>[transfer.root,...state().libraries.map(({id})=>id==='original'?home:join(parent,id))]
   };
  }
- const transfer={root:join(parent,'.fish-rings-transfer-'+tag),collect(){
+ const transfer={root:join(parent,'.fish-rings-transfer-'+tag),reminders:reminders.all,collect(){
   for(const {id} of state().libraries){
    if(id==='original'||existsSync(join(parent,id)))collectStops(pathFor(id));
   }
   return stops();
  }};
- return {active,state,pathFor,collectStops,stops,transfer,dailyPlan,record(receipt){
+ return {active,state,pathFor,collectStops,stops,transfer,dailyPlan,reminders,record(receipt){
   const id=basename(receipt.destination);
   if(!receipt.verified||resolve(parent,id)!==resolve(receipt.destination)||!/^fish-rings-restored-[a-f0-9-]{36}$/.test(id))throw Error('library_missing');
   const r=JSON.parse(readFileSync(join(receipt.destination,'RESTORE-RECEIPT.json'),'utf8'));if(r.id!==receipt.id||!r.verified)throw Error('library_missing');

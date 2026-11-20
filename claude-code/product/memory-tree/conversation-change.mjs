@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {observedOriginal} from './observed-original.mjs';
+import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
 import {organizationPages} from './organization-model.mjs';
 import {factStatus} from './fact-window.mjs';
@@ -149,10 +150,49 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
    if(!checked||checked.turn.synthetic||checked.turn.participant)continue;
    const line=checked.turn.dialogue[0].text,offset=line.indexOf(query.trim());
    if(offset<0)continue;
-   items.push({id:jobId,quote:line,observedAt:job.createdAt,otherChat:hit.channel!==channel});
+   items.push({id:jobId,sourceId:checked.source.eventId,quote:line,observedAt:job.createdAt,otherChat:hit.channel!==channel});
   }
   if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
   return {items,next:page.next};
  }
- return {propose,review,searchOwnerWords};
+ async function ownerTimeline({channel,query}){
+  const items=[],head=await tree.head(),seen=new Set();
+  const anchor=db.prepare('SELECT data FROM companion_evaluations WHERE id=?');
+  const following=db.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.previousPrivateTurnKey')=? LIMIT 2");
+  let before,omittedContext=false;
+  for(let page=0;page<4;page++){
+   const result=await searchOwnerWords({channel,query,before});
+   for(const line of result.items){
+    if(seen.has(line.sourceId)||historySubject(line.quote))continue;
+    const prior=JSON.parse(anchor.get(line.id).data);
+    const next=following.all(prior.channel,prior.turnKey);
+    if(next.length===1){
+     const job=JSON.parse(next[0].data);
+     if(!seen.has(job.sourceId)&&await sameOwner(channel,job.channel)&&ownerPlans.attests(job.channel,job.turnKey,next[0].id)){
+      const checked=await observedOriginal(tree,binding,job.channel,next[0].id,job);
+      const words=checked?.turn.dialogue[0]?.text;
+      if(!checked?.turn.synthetic&&!checked?.turn.participant&&typeof words==='string'&&!words.includes(query)&&/^(?:不对|说错了|其实|后来|现在|已经|好多了|好些了)/u.test(words)){
+       if(items.length>=3)omittedContext=true;
+       else{
+        items.push({sourceId:job.sourceId,observedAt:job.createdAt,otherChat:line.otherChat,start:0,quote:words.slice(0,300),nearby:true,after:line.sourceId});
+        seen.add(job.sourceId);
+       }
+      }
+     }
+    }
+    if(items.length===4)return finish(true);
+    seen.add(line.sourceId);
+    const offset=line.quote.indexOf(query),start=Math.max(0,offset-65);
+    items.push({sourceId:line.sourceId,observedAt:line.observedAt,otherChat:line.otherChat,start,quote:line.quote.slice(start,start+300)});
+   }
+   before=result.next;
+   if(!before)break;
+  }
+  return finish(!!before);
+  async function finish(more){
+   if(head!==await tree.head()||!ownerPlans.active(channel))need();
+   return {items:items.reverse().sort((a,b)=>a.observedAt-b.observedAt),more:more||omittedContext};
+  }
+ }
+ return {propose,review,searchOwnerWords,ownerTimeline};
 }

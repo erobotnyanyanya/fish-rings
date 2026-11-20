@@ -18,6 +18,18 @@ test('read-only receipt polling distinguishes absent and in-flight work and neve
   assert.equal(bridge.lookup(key).response.text,'recorded');assert.equal(bridge.lookup(key).state,'received');assert.equal(count,1);
  }finally{finish();await bridge.close();}
 });
+test('超时后只补回用量，两次查询都保持原来的失败结果',async()=>{
+ let release,drained,calls=0;const gate=new Promise(r=>release=r),done=new Promise(r=>drained=r);
+ const llm={prepareCall:async config=>({config,async *stream(){try{calls++;yield {type:'usage',usage:{inputTokens:13}};await gate;yield {type:'text-delta',text:'late text'};yield {type:'usage',usage:{outputTokens:3,cacheReadTokens:-1}};}finally{drained();}}})};
+ const bridge=await startBridge(llm,{listen:false,pairCode:'a'.repeat(64),timeoutMs:100});
+ const key={attemptId:randomUUID(),receiptKey:'1'.repeat(64)};
+ try{
+  const result=await bridge.call({...key,provider:'local',model:'receipt',maxTokens:128,messages:[{role:'user',content:[{type:'text',text:'本地验收'}]}]});
+  assert.equal(result.code,'model_timeout');assert.deepEqual(result.usage,{inputTokens:13});release();await done;
+  for(let i=0;i<2;i++){const r=bridge.lookup(key).response;assert.deepEqual(r.usage,{inputTokens:13,outputTokens:3});assert.equal(r.code,'model_timeout');assert.ok(!JSON.stringify(r).includes('late text'));}
+  assert.equal(calls,1);
+ }finally{release();await bridge.close();}
+});
 test('high-output allowance is explicit and bounded; ordinary bridge keeps its smaller default',async()=>{
  let calls=0;const llm={prepareCall:async config=>({config,async *stream(){calls++;yield {type:'text-delta',text:'done'};yield {type:'finish',reason:'stop'};}})},args={port:0,pairCode:'d'.repeat(64),listen:false};
  const normal=await startBridge(llm,args),high=await startBridge(llm,{...args,maxOutputTokens:8192});

@@ -19,7 +19,7 @@ const defaults={revision:0,style:'lively',paused:false,localActivities:false,qui
 // An inspectable product state, not a claim of subjective experience. Each
 // conversation has its own state; user silence is never a negative event.
 // The module has no model transport or outbound delivery capability.
-export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint,diaryEnabled=()=>true}){
+export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activityExecutor,activityTimeoutMs,activityCheckpoint,reminderRegister,diaryEnabled=()=>true}){
  db.exec(`CREATE TABLE IF NOT EXISTS agency_settings(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS agency_channels(id TEXT PRIMARY KEY,revision INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS agency_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,channel TEXT NOT NULL,data TEXT NOT NULL);
@@ -48,6 +48,28 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function originals(ids){const out=[];for(const id of ids){const o=await tree.original(id);if(o.corrected)fail('agency_stale');out.push(o);}return out;}
  async function verifiedSources(ids){const head=await tree.head(),out=await originals(ids);if(head!==await tree.head())fail('agency_stale');return out;}
  async function usable(j){try{await originals(j.sourceIds);return true;}catch{return false;}}
+ // Apply later owner choices before a restored library can prepare a reminder.
+ function applyReminderDecision(j,decision){
+  if(j.reminderProfile===decision.profile&&(j.reminderDecisionSeq??0)>=decision.seq)return;
+  if(['waiting','ready','on_hold'].includes(j.status)){
+   if(decision.action==='hold'&&j.status!=='on_hold')adjustTopic(j,'change',clock());
+   if(decision.action==='resume'&&(j.status==='on_hold'||j.topicHoldUntil>clock()))adjustTopic(j,'continue',clock());
+   const terminal={cancel:'cancelled',complete:'completed',dismiss:'dismissed'}[decision.action];
+   if(terminal){j.status=terminal;j.draft=null;j.preparedAt=null;j.topicRevision=(j.topicRevision??0)+1;}
+  }
+  j.reminderProfile=decision.profile;j.reminderDecisionSeq=decision.seq;put(j);bump(j.channel);
+  db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),j.channel,JSON.stringify({kind:'intent_action',intentId:j.id,action:decision.action,createdAt:clock(),sourceIds:j.sourceIds,channel:j.channel}));
+ }
+ if(reminderRegister)db.transaction(()=>{
+  const lookup=db.prepare('SELECT data FROM agency_intents WHERE id=?');
+  const replay=decision=>{const row=lookup.get(decision.intent);if(row)applyReminderDecision(JSON.parse(row.data),decision);};
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='carried_reminders'").get()){
+   for(const row of db.prepare('SELECT data FROM carried_reminders').all())replay(JSON.parse(row.data));
+   db.exec('DELETE FROM carried_reminders');
+  }
+  // Local owner choices are applied after the transferred copy.
+  for(const decision of reminderRegister.all())replay(decision);
+ })();
  const continuity=createContinuity(db),interests=createInterests(db,{usable,clock});
  const binding=c=>continuity.binding(channel(c)),resolve=c=>binding(c).stateChannel;
  function checkBinding(c,expected){if(expected!==undefined&&hash(binding(c))!==expected)fail('continuity_stale');}
@@ -217,6 +239,13 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  function change(b){const row=db.prepare('SELECT data FROM agency_intents WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const j=JSON.parse(row.data);
   if(!['dismiss','complete','cancel','snooze','confirm','hold','resume'].includes(b.action))fail('agency_invalid');
   if(['completed','cancelled','dismissed'].includes(j.status))return {id:j.id,status:j.status};
+  if(reminderRegister&&['hold','resume','dismiss','complete','cancel'].includes(b.action)){
+   if(b.action==='resume'&&j.status!=='on_hold'&&!(j.topicHoldUntil>clock()))fail('agency_invalid');
+   // The register commits first. Opening the library replays it after an interruption.
+   const decision=reminderRegister.set(j.id,b.action);
+   db.transaction(()=>applyReminderDecision(j,decision))();
+   return {id:j.id,status:j.status};
+  }
   if(b.action==='confirm'){if(j.kind!=='promise')fail('agency_invalid');j.confirmed=true;}
   else if(b.action==='snooze'){if(![30,120,480,1440].includes(b.minutes))fail('agency_invalid');adjustTopic(j,'later',clock(),b.minutes);}
   else if(b.action==='hold')adjustTopic(j,'change',clock());
@@ -227,6 +256,28 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   else j.status={dismiss:'dismissed',complete:'completed',cancel:'cancelled'}[b.action];
   if(!['hold','resume','snooze'].includes(b.action))j.topicRevision=(j.topicRevision??0)+1;
   db.transaction(()=>{db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),j.channel,JSON.stringify({kind:'intent_action',intentId:j.id,action:b.action,createdAt:clock(),sourceIds:[],channel:j.channel}));put(j);bump(j.channel);})();return {id:j.id,status:j.status};
+ }
+ async function directReminder({channel:c,title,action,messageId,target}){
+  const bound=binding(c);
+  if(bound.audience?.kind!=='private'||!['hold','resume','cancel'].includes(action))fail('agency_invalid');
+  const op=operation({operationId:'direct:'+hash([c,text(messageId,200)]),title:text(title,100),action,target:target??null,binding:hash(bound)});
+  if(op.result)return op.result;
+  const rows=db.prepare(`SELECT data FROM agency_intents WHERE channel=? AND json_extract(data,'$.originChannel')=?
+    AND json_extract(data,'$.title')=? AND json_extract(data,'$.status') IN ('waiting','ready','on_hold')
+    AND json_extract(data,'$.expiresAt')>? AND json_extract(data,'$.confirmed') IS NOT 0`).iterate(bound.stateChannel,c,title,clock());
+  const matches=[];
+  for(const row of rows){const j=JSON.parse(row.data);if(target&&(target.id!==j.id||target.revision!==(j.topicRevision??0)))continue;if(await usable(j))matches.push(j);if(matches.length===2)break;}
+  checkBinding(c,hash(bound));
+  return db.transaction(()=>{
+   let status;
+   if(matches.length!==1)status=matches.length?'ambiguous':'missing';
+   else{
+    const j=matches[0];
+    if(action==='cancel'||(action==='hold'&&j.status!=='on_hold')||(action==='resume'&&(j.status==='on_hold'||j.topicHoldUntil>clock())))change({id:j.id,channel:c,action});
+    status={hold:'held',resume:'resumed',cancel:'cancelled'}[action];
+   }
+   const result={status};remember(op,result);return result;
+  })();
  }
  async function page(b){
   const c=resolve(b.channel),type=b.type,before=b.before??Number.MAX_SAFE_INTEGER,limit=b.limit??30;
@@ -269,5 +320,5 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
  activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
- alreadyShared,chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
+ alreadyShared,directReminder:serial(directReminder),chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

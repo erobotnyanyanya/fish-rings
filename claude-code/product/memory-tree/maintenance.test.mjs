@@ -22,6 +22,37 @@ test('sleep binds selected originals, preserves all leaves and identity, publish
  const a=await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true}),b=await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true});assert.deepEqual(a.publication,b.publication);assert.equal(b.repeated,true);
  assert.equal((await x.tree.original(s.eventId)).text,j.nodes[0].text);assert.equal((await x.tree.publishedProfile()).status,'ready');assert.equal((await x.manager.state()).pending,0);assert.equal((await x.manager.doctor({query:'旧书店',expectedSourceId:s.eventId})).replay.status,'found');proof(x,'sleep',{j,p,a,b});
 });
+test('同一段经历经两次整理、收起旧对话并重开，仍能翻完整原件并核对末页细节',async t=>{
+ let x=await createOfflineExample();t.after(()=>x.close());
+ x.manager=createMaintenance(x.tree,x.db);
+ const ending='还伞时发现蓝布套里夹着一枚木扣。';
+ const original='旧书店的雨伞。'+'窗边放着一本图册。'.repeat(145)+ending;
+ const {s,j}=await candidate(x,original);
+ async function publish(job,body){
+  const p=await x.manager.preview({id:job.id,nodes:job.nodes.map(n=>({...n,title:'旧书店的雨伞',text:body}))});
+  await x.manager.publish({id:job.id,previewHash:p.previewHash,confirm:true});
+ }
+ await publish(j,'在旧书店借过雨伞。');
+ const second=await x.manager.prepare({sourceIds:[s.eventId]});await publish(second,'旧书店归还雨伞的经过。');
+ const recorder=createOfflineRecorder(x.tree,x.db,{engine:'dsh',receive:receiveDsh});
+ const session=recorder.create('两次整理后的回看');
+ for(const [seq,line] of ['旧书店的那天','第二天了','换个话题','今天'].entries()){
+  await recorder.run({sessionId:session.id,expectedSequence:seq,operationId:randomUUID(),message:line,query:'无匹配'});
+ }
+ const window=recorder.compactPreview({sessionId:session.id,keep:2});
+ assert.equal(recorder.compactApply({...window,confirm:true}).originalsDeleted,0);
+ const root=x.root;await x.close();x=await openOfflineExample(root);
+ const current=createOfflineRecorder(x.tree,x.db,{engine:'dsh',receive:receiveDsh});
+ const replay=await current.run({sessionId:session.id,expectedSequence:4,operationId:randomUUID(),message:'旧书店还伞时发生了什么？',query:'旧书店'});
+ assert.ok(replay.historyOmitted>=2);assert.ok(JSON.stringify(replay.receipt.wire).includes('在旧书店借过雨伞'));
+ x.manager=createMaintenance(x.tree,x.db);
+ const check=await x.manager.doctor({query:'旧书店',expectedSourceId:s.eventId,expectedQuote:ending});
+ assert.equal(check.replay.status,'found');assert.equal(check.replay.quoteCheck.status,'in_original');
+ const files=await x.manager.files(),parts=[];
+ let offset=0;
+ do{const page=await x.manager.sourcePage({path:second.nodes[0].path,source:0,offset,snapshotId:files.snapshotId,controlHead:files.controlHead});parts.push(page.text);offset=page.nextOffset;}while(offset!==null);
+ assert.ok(parts.length>1);assert.equal(parts.join(''),original);
+});
 test('recovery locates publication after job receipt is lost; prepared work survives reopen',async t=>{
  let x=await createOfflineExample();t.after(()=>x.close());x.manager=createMaintenance(x.tree,x.db);const {j}=await candidate(x);const p=await x.manager.preview({id:j.id,nodes:j.nodes});const a=await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true});
  const durable=JSON.parse(x.db.prepare('SELECT data FROM maintenance_jobs WHERE id=?').get(j.id).data);durable.status='publishing';x.db.prepare('UPDATE maintenance_jobs SET data=? WHERE id=?').run(JSON.stringify(durable),j.id);

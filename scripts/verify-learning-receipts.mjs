@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-export async function verifyLearningReceipts(root,home){
+export async function verifyLearningReceipts(root,home,{lateUsage=true}={}){
  const module=p=>import(pathToFileURL(join(root,p)).href);
  const product='claude-code/product/memory-tree/';
  const {MemoryTree}=await module(product+'index.mjs'),{createMaintenance}=await module(product+'maintenance.mjs');
@@ -33,10 +33,30 @@ export async function verifyLearningReceipts(root,home){
   await jobs.tick();assert.equal(modelCalls,1);const j=await jobs.inspect(first.id);
   assert.equal(j.status,'ready');assert.equal(j.callReceipts.length,1);assert.equal(j.callReceipts[0].usage.outputTokens,8);
   assert.ok(j.callReceipts[0].recovered);assert.ok(!JSON.stringify(j.callReceipts).includes('receiptKey'));
-  const second=await enqueue();await jobs.tick();assert.equal(modelCalls,2);
+  const attempt=j.callReceipts[0].id;
+  if(lateUsage){
+  link.lookupBackground=async key=>{const r=await native.lookupBackground(key);return {...r,response:{...r.response,usage:{inputTokens:42}}};};
+  assert.equal((await jobs.reconcileUsage(first.id,attempt)).state,'updated');
+  assert.equal((await jobs.reconcileUsage(first.id,attempt)).state,'unchanged');
+  assert.deepEqual((await jobs.inspect(first.id)).callReceipts[0].usage,{inputTokens:42,outputTokens:8});
+  const [day]=(await jobs.dayUsage()).groups;assert.deepEqual([day.calls,day.input,day.output],[1,42,8]);
+  }
+  const second=await enqueue();
+  if(lateUsage)await assert.rejects(jobs.reconcileUsage(second.id,attempt),/learning_missing/);
+  await jobs.tick();assert.equal(modelCalls,2);
   assert.equal((await jobs.inspect(second.id)).callReceipts[0].usage,null);
+  if(lateUsage){
+   const next=(await jobs.inspect(second.id)).callReceipts[0].id;
+   const estimate={id:second.id,attemptId:next,inputTokens:43,outputTokens:9,expectedRevision:0};
+   await jobs.estimateUsage(estimate);await assert.rejects(jobs.estimateUsage(estimate),/learning_stale/);
+   const [before]=(await jobs.dayUsage()).groups;
+   assert.deepEqual([before.calls,before.input,before.output,before.estimated],[2,42,8,{input:43,output:9}]);
+   link.lookupBackground=native.lookupBackground;
+   await jobs.recoverReceipt(second.id);
+   const [after]=(await jobs.dayUsage()).groups;assert.deepEqual([after.calls,after.input,after.output,after.estimated],[2,82,16,undefined]);assert.equal(modelCalls,2);
+  }
   jobs.configure({enabled:false,effort:'max',startHour:0,endHour:24});
   assert.ok(!await tree.current());
-  return {droppedAfterReturn:true,recoveredWithoutResend:true,oneKnownUsage:true,otherUsageUnknown:true,localCalls:2,providerCalls:0};
+  return {droppedAfterReturn:true,recoveredWithoutResend:true,oneKnownUsage:true,otherUsageInitiallyUnknown:true,manualEstimateReconciled:lateUsage,otherUsageUnknown:!lateUsage,localCalls:2,providerCalls:0};
  }finally{await jobs.close();await bridge.close();db.close();await tree.close();}
 }
