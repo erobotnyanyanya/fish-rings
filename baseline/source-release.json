@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-69-2026-11-20",
-  "previousCommit": "b4163a2fac9ad5e71af3861bf069bf310489c744",
+  "exportId": "FISH-RINGS-P0-69-R1-2026-11-20",
+  "previousCommit": "b1334ba177b6b95cd304d85102c561cf92ecb975",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "bf3a6cf79983effdbe07441a16ed3f7461ee513aec1248aacf1d15a0b2e4991c",
+  "previousManifestSha256": "45b09913806b47e6b4d6b3604d2e8dda3054ac396da72b3094107d9c104dc6e7",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -330,6 +330,10 @@
     {
       "path": "baseline/source-release-P0-68-R1.json",
       "sha256": "bf3a6cf79983effdbe07441a16ed3f7461ee513aec1248aacf1d15a0b2e4991c"
+    },
+    {
+      "path": "baseline/source-release-P0-69.json",
+      "sha256": "45b09913806b47e6b4d6b3604d2e8dda3054ac396da72b3094107d9c104dc6e7"
     },
     {
       "path": "claude-code/acceptance-entry.ts",
@@ -661,7 +665,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/media-foundations.test.mjs",
-      "sha256": "f64dbcf52ca070e91e7024756b3ef9040a520c10d5f91960641a79e128057c92"
+      "sha256": "953ca7c55ce91d9cfc26015eff3cdcb59df1fadd2f5a2157df7186183bd19f63"
     },
     {
       "path": "claude-code/product/memory-tree/memory-diff.js",
@@ -829,7 +833,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "430e984f6483fc3cdb9859868dc553ac79cb377cf1cc5df23f7a418ad4c890fe"
+      "sha256": "10a0a1dc44d6b608c1c36041c17b8f3c3c2770fca3e9c7a514e512d202a65f79"
     },
     {
       "path": "claude-code/product/memory-tree/source-media.ts",
@@ -1333,7 +1337,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "0801c054712d5aa07e6ce30b93f6c8d8320bd1bc92debe13f184f9083f87d048"
+      "sha256": "83522c7599e6b92e001c61a460af9efcba6d37eee1696ddfb84e8a09c3d2e338"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1617,7 +1621,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "f5842c7e8337948be4ec01a16cfab30551026a7cfb6408d66c476a8211cd0d93"
+      "sha256": "89381b7aae6f5472d9aa47f02523e1823f45816e6cdf700a2874bb2d57d1a2aa"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1673,7 +1677,7 @@
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "9dacfe0e3c8c6e95347fc9de24582b35174b5295143d88086f25044063e2aece"
+      "sha256": "bf5438a14a25da3a509974ff7239a87b72ae87c56d24f402a8a0d43d60de8526"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1757,7 +1761,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "9ad17508df0daf96c93d3c480584bb0ca41376eda2b01cd4134c608ce3f2c912"
+      "sha256": "147f0e216c384f3c6d2c4f24c5953b1bed4521466e6ffdf33ee1f8068a5896f4"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1765,7 +1769,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "f6d0d00d7b6456f639ea2173bca1810e07c0b7db0669729a6814f15de3d4b226"
+      "sha256": "82a051024e44192bd344f548034380116cc568f81a82bb6d5916add4956f24eb"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -1825,7 +1829,7 @@
     },
     {
       "path": "scripts/verify-dsh-package.mjs",
-      "sha256": "142aebb2966b4292588a1f6068921994a8d97e6444f7e7bbf5cf3272edb75bc7"
+      "sha256": "2ac7cf7a65e77beefb9120d283eb1c95803f0a23a15a9602ca50604c08ca693d"
     },
     {
       "path": "scripts/verify-experience.mjs",
@@ -1833,7 +1837,7 @@
     },
     {
       "path": "scripts/verify-exploration-share.mjs",
-      "sha256": "99dca1636f120153dabc108a012b258c764d70ba97c41a6429aec937f4f521ff"
+      "sha256": "cf11a3b4fdc125fb8159da16c2859b323455fa6a51a0b285f9d784a379e453cd"
     },
     {
       "path": "scripts/verify-learning-intake.mjs",
@@ -1907,14 +1911,14 @@
   "verification": {
     "core": 136,
     "runner": 22,
-    "product": 250,
+    "product": 251,
     "dsh": 52,
-    "coreRunner": "沿用本轮上一版的全量核验，内核和共同运行器源码逐项相同。",
-    "packageVersion": "0.56.0",
+    "coreRunner": "本轮内核与运行器原校验，源码逐项相同。",
+    "packageVersion": "0.56.1",
     "packageFiles": 140,
-    "packageSha256": "806084ecf15b91fc7998031e694cda0ab695fea2790fdd7a97d47445212e306f",
-    "browser": "Chrome 插件面板从记忆树选原话、保存并解码合成图片、换一段原话后核对附件隔离。",
-    "engcore": "隔离 DSH 安装核验 140 个文件，合成录音中断、重开、续传、重复确认及错误摘要均有回执。",
+    "packageSha256": "e2f47d06bcc4302fd6a554febec65db99f88edbec9a1a9b8f3845919ba4a4581",
+    "browser": "附件入口沿用 0.56.0 的浏览器实点；本修订未改面板。",
+    "engcore": "隔离 DSH 安装核验 140 个文件。语音预览同时允许普通聊天，已推迟的分享与整理任务各自留痕；同一录音在本机和 ENGCORE 各附一组十轮合成聊天。",
     "provider": "not_run",
     "qq": "not_run",
     "liveGoogleAccount": "not_run"

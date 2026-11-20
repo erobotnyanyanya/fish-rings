@@ -83,7 +83,7 @@ test('普通聊天转述读过的网页及视频，保留原文、时间点、�
  try{
   await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'reading-store'),compression:'none'});
   const open=()=>activate(ctx,{dataHome});plugin=await open();
-  await verifyExplorationShare({root:join(import.meta.dirname,'../..'),home:dataHome,invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
+  await verifyExplorationShare({root:join(import.meta.dirname,'../..'),home:dataHome,combined:true,invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
    await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);await plugin.ordinary.waitEvaluations({sessionId:id});return r;
   },whileClosed:async fn=>{await ctx.sessionPersistence.flush();await plugin.close();await fn();plugin=await open();}});
  }finally{await plugin?.close();await ctx.fiber.dispose();}

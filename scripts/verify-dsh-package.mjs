@@ -147,7 +147,7 @@ try{
    const home=dataHome+'-read-share',open=async()=>{plugin=ctx.plugin(pluginModule,{dataHome:home});await plugin;};
    await plugin.dispose();await open();
    const {verifyExplorationShare}=await import('./verify-exploration-share.mjs');
-   explorationShare=await verifyExplorationShare({root,home,invoke,send,whileClosed:async fn=>{await ctx.sessionPersistence.flush();await plugin.dispose();await fn();await open();}});
+   explorationShare=await verifyExplorationShare({root,home,invoke,send,combined:releaseStage>=69,whileClosed:async fn=>{await ctx.sessionPersistence.flush();await plugin.dispose();await fn();await open();}});
   }
   if(releaseStage>=65){
    const isolate=async()=>{await ctx.sessionPersistence.flush();await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome:dataHome+'-share-timing'});await plugin;};

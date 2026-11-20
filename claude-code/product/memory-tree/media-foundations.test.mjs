@@ -123,6 +123,28 @@ test('both recorded platform formats rank an adopted interest, reject wrong IDs,
  adopted=false;await assert.rejects(ex.inspect(j.id),/interest_changed/);await assert.rejects(ex.catalog(request),/interest_changed/);assert.equal(networkCalls,0);
  assert.equal(videoCatalog('youtube',null,'蝴蝶').items.length,0);assert.throws(()=>videoCatalog('bilibili',{},'兴趣'),/catalog_invalid/);
 });
+test('本机听写较慢时仍能查看普通聊天，同一资料库只开一个语音识别任务',async()=>{
+ const {startWorkbench}=await import('./server.mjs');
+ const home=mkdtempSync(join(tmpdir(),'fish-speech-queue-'));
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ const app=await startWorkbench({dataHome:home,root:join(home,'owner'),listen:false,
+  recognizeSpeech:async()=>{started.resolve();await release.promise;return {text:'纸风车'};}});
+ const body={workspace:'own',audio:wave(true).toString('base64')};
+ const hearing=app.invoke('/api/talk/speech-preview',body);
+ let timer;
+ try{
+  await started.promise;
+  const beforeSpeechEnds=await Promise.race([
+   app.invoke('/api/ordinary/state',{}),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('普通聊天在等听写')),3000);})
+  ]);
+  assert.deepEqual(beforeSpeechEnds.recent,[]);
+  await assert.rejects(async()=>app.invoke('/api/talk/speech-preview',body),/speech_busy/);
+  release.resolve();assert.equal((await hearing).text,'纸风车');
+  assert.equal((await app.invoke('/api/talk/speech-preview',body)).status,'preview');
+ }finally{clearTimeout(timer);release.resolve();await hearing;await app.close();}
+});
+
 function wave(loud){
  const b=Buffer.alloc(44+16000);b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);
  b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(8000,24);b.writeUInt32LE(16000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(16000,40);
