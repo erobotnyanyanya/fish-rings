@@ -1,4 +1,5 @@
 // A browsing aid for old exports whose saved topic only names the source.
+import {catalogSection} from '../../../dist/plugin/claude-code/product/memory-tree/memory-lenses.js';
 const rules=[
  ['项目与工具','记忆与助手',/记忆系统|记忆树|记忆插件|鱼的年轮|\b(?:letta|memfs|fish-memory)\b/gi],
  ['项目与工具','模型与推理',/思维链|大模型|模型推理|模型部署|推理速度|本地模型|\b(?:deepseek|gemini|claude|gpt|llama)\b/gi],
@@ -18,14 +19,17 @@ const rules=[
 export function browseGroup(entry){
  const topic=entry.topic||'未分类',parts=topic.split('/');
  if(entry.identityProfile)return {family:'身份',name:'伙伴身份',method:'保存的分类'};
+ const section=catalogSection(entry);
+ if(section!=='其他已存主题')return {family:section,name:parts.at(-1),method:'保存的分类'};
  if(!/^(fish-memory|xingxi)(\/|$)/i.test(topic)&&topic!=='未分类'&&topic!=='待分类')return {family:parts.length>1?parts.slice(0,-1).join(' / '):'已保存主题',name:parts.at(-1),method:'保存的分类'};
  const title=entry.title||'',body=entry.status==='ready'?(entry.body||'').slice(0,1800):'';
- let best=null,score=0;
+ let best=null,score=0,tied=false;
  for(const [family,name,pattern] of rules){
   const hits=new Set([...body.matchAll(pattern)].map(m=>m[0].toLowerCase())),titles=new Set([...title.matchAll(pattern)].map(m=>m[0].toLowerCase()));
-  const points=hits.size+2*titles.size;if(points>score){score=points;best={family,name,method:'按原文用词浏览'};}
+  const points=hits.size+2*titles.size;if(points>score){score=points;tied=false;best={family,name,method:'按原文用词浏览'};}
+  else if(points>0&&points===score)tied=true;
  }
- if(best)return best;
+ if(best&&!tied)return best;
  const origin=parts.at(-1),labels={owner:'主人私聊',qq:'群内交流',emotion:'感受记录'};
  return {family:'待细分',name:labels[origin]??origin,method:'沿用来源分类'};
 }

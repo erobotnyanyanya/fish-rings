@@ -31,7 +31,7 @@ export async function verifyRepairFollowup({invoke,send,restart}){
  return {fourSteps:true,otherChatIsolated:true,pausedTopicHidden:true,closed:true,restarted:!!restart};
 }
 
-export async function verifyTopicFeedback({invoke,send}){
+export async function verifyTopicFeedback({invoke,send,explicitQuestion=true}){
  const {sessionId:channel}=await invoke('/api/ordinary/start',{workspace:'own'});
  const options={channel,workspace:'own'};
  const offer=title=>invoke('/api/agency/offer',{...options,title,note:'核对本地演练中的两个安排',kind:'followup',sourceIds:[],operationId:randomUUID()});
@@ -57,7 +57,10 @@ export async function verifyTopicFeedback({invoke,send}){
  const source=await invoke('/api/original',{text:'合成小堤可以指码头集合，也可以指镜头校准。',operationId:randomUUID()});
  for(const meaning of ['码头集合','镜头校准'])await invoke('/api/library/learn',{channel,term:'合成小堤',meaning,sourceIds:[source.eventId],basis:[{ref:'S1-0',quote:meaning}],confirm:true});
  const ambiguous=await send(channel,'说说合成小堤');assert.equal(ambiguous.language.find(w=>w.term==='合成小堤')?.ambiguous,true);
- const picked=await send(channel,'我指的是镜头校准。');assert.deepEqual(picked.language.find(w=>w.selectedForTurn)?.meanings,['镜头校准']);
+ if(explicitQuestion)assert.equal(ambiguous.askedWord.term,'合成小堤');
+ const chosen=explicitQuestion?ambiguous.askedWord.meanings[1]:'镜头校准';
+ const picked=await send(channel,explicitQuestion?'第二个。':'我指的是镜头校准。');assert.deepEqual(picked.language.find(w=>w.selectedForTurn)?.meanings,[chosen]);
+ if(explicitQuestion)assert.ok(picked.parts.some(p=>p.role==='assistant'&&p.text.includes('是哪种意思')&&p.text.includes(chosen)));
  const reset=await send(channel,'再说说合成小堤');assert.equal(reset.language.find(w=>w.term==='合成小堤')?.ambiguous,true);
  const {sessionId:second}=await invoke('/api/ordinary/start',{workspace:'own'});
  const isolated=await send(second,'我指的是镜头校准。');assert.ok(!isolated.language.some(w=>w.selectedForTurn));

@@ -1,7 +1,20 @@
 type Hint = {term:string; meanings:string[]; ambiguous:boolean};
 export type WordChoice = {term:string; meaning:string; revision:string};
 
-export function chooseMeaning(line:string, previous:Hint[], revision:string):WordChoice|null {
+export function meaningQuestion(hints:Hint[]) {
+  const hint=hints.find(h=>h.ambiguous && h.meanings.length>1);
+  if (!hint) return null;
+  return {term:hint.term, meanings:[...hint.meanings]};
+}
+
+export function chooseMeaning(line:string, previous:Hint[], revision:string, asked?:Pick<Hint,'term'|'meanings'>):WordChoice|null {
+  const ordinal=/^(?:我选|选)?第([一二三123])(?:个|种|项)(?:意思)?[。！!]?$/u.exec(line.trim());
+  if (ordinal && asked) {
+    const n=({'一':1,'二':2,'三':3} as Record<string,number>)[ordinal[1]]??Number(ordinal[1]);
+    const hint=previous.find(h=>h.ambiguous && h.term===asked.term);
+    const meaning=asked.meanings[n-1];
+    if (meaning && hint?.meanings.includes(meaning)) return {term:asked.term,meaning,revision};
+  }
   // Accept an explicit selection. Negations, paraphrases and multiple matches stay open.
   const explicit=/^[“「]?([^「」“”：:，,。？?！!]{1,40}?)[”」]?(?:在这里|在这儿|这次)(?:是指|指的是|指|是)[：:\s]*(.+?)[。！!]?$/u.exec(line.trim());
   if(explicit){

@@ -1,3 +1,5 @@
+import {parseFeed,feedTypes} from './feed-catalog.js';
+export {feedTypes};
 type Item=Record<string,unknown>;
 const line=(v:unknown,max:number)=>typeof v==='string'?v.replace(/\s+/gu,' ').trim().slice(0,max):'';
 const object=(v:unknown):v is Item=>!!v && typeof v==='object' && !Array.isArray(v);
@@ -36,7 +38,11 @@ export function publicCatalog(raw:string,mediaType:string,base:string,check:(url
     }catch{return;}
   }
   let title='',matched=false;
-  if(mediaType==='application/json'||mediaType==='application/feed+json'){
+  if(feedTypes.has(mediaType)){
+    const name=parseFeed(raw,base,(url,label)=>add(url,label,'post'));
+    if(name===null)return null;
+    title=line(name,200);matched=true;
+  }else if(mediaType==='application/json'||mediaType==='application/feed+json'){
     let feed:unknown;
     try{feed=JSON.parse(raw);}catch{return null;}
     if(!object(feed)||!['https://jsonfeed.org/version/1','https://jsonfeed.org/version/1.1'].includes(String(feed.version))||!Array.isArray(feed.items))return null;

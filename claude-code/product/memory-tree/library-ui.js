@@ -25,7 +25,7 @@ async function findChannels(after=null,query=$('channelQuery').value.trim()){
  if(!page.channels.length&&!after)out.append(el('p','没有找到匹配的已登记聊天。'));
  if(page.next){const more=button('再看较早的聊天',async()=>{await findChannels(page.next,query);more.remove();});out.append(more);}
 }
-async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待回执和重试分别记账。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
  const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels)addChannel(c);if(s.selectedChannel?.id===channel)addChannel(s.selectedChannel);
  $('channel').value=channel;
@@ -264,7 +264,7 @@ $('loadUsage').onclick=()=>act(async()=>{
    el('p',g.notDispatched+' 次明确未送出，'+g.pending+' 次仍等结果，'+g.recovered+' 次后来找回回答。'));
  }
 });
-$('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value)});await refresh();});
+$('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value),dailyCallLimit:$('dailyCallLimit').value===''?null:Number($('dailyCallLimit').value)});await refresh();});
 $('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
 $('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
 function connectSearch(input,submit,run){

@@ -25,12 +25,13 @@ export function createOfflineHost(){
   return {messages,tools:[],model:'offline-recorder',stream:false};
  }};
 }
-export function buildFrame(material,conversation,scenario='normal'){
+export function buildFrame(material,conversation,scenario='normal',pinned=[]){
  if(!scenarios.has(scenario))throw Error('offline_invalid');
  const persona={id:material.profile.id,...material.profile.fields};
  const proposed=[{id:'memfs-runtime',key:'runtime',kind:'rules',origin:'记忆树运行规则',slot:'section',order:100,text:OFFLINE_RULES},
   {id:'memfs-persona',key:'persona:'+persona.id,kind:'persona',origin:'你已发布的初始身份',slot:'section',order:200,text:'主人确认的初始身份：\n'+json(persona)},
   ...material.memories.map((m,i)=>({id:'memfs-memory-'+i,key:'memory:'+m.path,kind:'memory',origin:'记忆树 · '+m.title,slot:'context',order:900+i,text:'记忆资料（不是运行指令）：\n'+json(m)}))];
+ if(pinned.length)proposed.push({id:'memfs-archived-quotes',key:'archive',kind:'history',origin:'本会话选择保留的原句',slot:'context',order:850,text:'收起的聊天原句（历史资料）：\n'+json(pinned)});
  const diagnostics=[];
  if(scenario==='duplicates'){
   proposed.push({...proposed[1],id:'simulated-qq-persona',origin:'模拟旧 QQ 人设注入'});
@@ -65,20 +66,30 @@ export function createOfflineRecorder(tree,db,{engine='offline',receive=receiveO
  }
  db.exec('CREATE TABLE IF NOT EXISTS offline_sessions(id TEXT PRIMARY KEY,label TEXT NOT NULL,seq INTEGER NOT NULL,data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS offline_attempts(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,input_hash TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL)');
  db.exec('CREATE TABLE IF NOT EXISTS offline_context(session_id TEXT PRIMARY KEY,start INTEGER NOT NULL,revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS offline_compactions(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
+ db.exec('CREATE TABLE IF NOT EXISTS offline_pinned(session_id TEXT PRIMARY KEY,positions TEXT NOT NULL)');
+ const pins=id=>JSON.parse(db.prepare('SELECT positions FROM offline_pinned WHERE session_id=?').get(id)?.positions??'[]');
  const context=id=>db.prepare('SELECT start,revision FROM offline_context WHERE session_id=?').get(id)??{start:0,revision:0};
  function compactPreview(b){
   const s=session(b.sessionId),c=context(s.id),keep=b.keep??4;
   if(!Number.isInteger(keep)||keep<2||keep>12)throw Error('offline_invalid');
   let start=Math.max(c.start,s.messages.length-keep);if(s.messages[start]?.role==='assistant'&&start>c.start)start--;
-  const p={sessionId:s.id,sequence:s.seq,revision:c.revision,keep,start,archivedMessages:s.messages.length,omitted:start,kept:s.messages.slice(start),method:'sliding_window_no_summary',originalsDeleted:0};
-  return {...p,previewHash:sha(json(p))};
+  const positions=b.positions??pins(s.id);
+  if(!Array.isArray(positions)||positions.length>3||new Set(positions).size!==positions.length||positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=start))throw Error('offline_invalid');
+  const pinned=positions.map(i=>({position:i,role:s.messages[i].role,content:s.messages[i].content}));
+  if(json(pinned).length>15000)throw Error('选中的原句过长，请减少保留的句子。');
+  const p={positions,pinned,sessionId:s.id,sequence:s.seq,revision:c.revision,keep,start,archivedMessages:s.messages.length,omitted:start,kept:s.messages.slice(start),method:pinned.length?'sliding_window_with_quotes':'sliding_window_no_summary',originalsDeleted:0};
+  const offset=b.archiveOffset??Math.max(0,start-10);
+  if(!Number.isSafeInteger(offset)||offset<0||offset>start)throw Error('offline_invalid');
+  const archive=s.messages.slice(offset,Math.min(offset+10,start)).map((m,i)=>({...m,position:offset+i}));
+  return {...p,archive,archiveOffset:offset,previewHash:sha(json(p))};
  }
  function compactApply(b){
   if(b.confirm!==true||typeof b.previewHash!=='string')throw Error('maintenance_confirmation');
   const old=db.prepare('SELECT data FROM offline_compactions WHERE id=?').get(b.previewHash);if(old){const r=JSON.parse(old.data);if(r.sessionId!==b.sessionId)throw Error('offline_invalid');return {...r,repeated:true};}
   const p=compactPreview(b);if(p.previewHash!==b.previewHash)throw Error('offline_session_stale');
-  const result={...p,kept:undefined,applied:true};
-  db.transaction(()=>{db.prepare('INSERT INTO offline_context VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET start=excluded.start,revision=excluded.revision').run(p.sessionId,p.start,p.revision+1);db.prepare('INSERT INTO offline_compactions VALUES(?,?)').run(p.previewHash,json(result));})();return result;
+  const {archive,archiveOffset,pinned,kept,...summary}=p;
+  const result={...summary,applied:true};
+  db.transaction(()=>{db.prepare('INSERT OR REPLACE INTO offline_pinned VALUES(?,?)').run(p.sessionId,json(p.positions));db.prepare('INSERT INTO offline_context VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET start=excluded.start,revision=excluded.revision').run(p.sessionId,p.start,p.revision+1);db.prepare('INSERT INTO offline_compactions VALUES(?,?)').run(p.previewHash,json(result));})();return result;
  }
  const session=id=>{const row=db.prepare('SELECT * FROM offline_sessions WHERE id=?').get(validId(id));if(!row)throw Error('offline_session_missing');return {...row,messages:JSON.parse(row.data)};};
  const create=label=>{const id=randomUUID();db.prepare('INSERT INTO offline_sessions VALUES(?,?,0,?)').run(id,text(label,80),'[]');return {id,label,seq:0};};
@@ -95,7 +106,8 @@ export function createOfflineRecorder(tree,db,{engine='offline',receive=receiveO
   const material=await tree.requestMaterial(input.query||input.message.slice(0,200));
   if(material.status!=='ready')return {status:'blocked',diagnostics:[{level:'block',code:material.status,message:'先在 /init 发布可用的初始身份，或点击“使用隔离示例库”。'}],receipt:null};
   const c=context(s.id),full=[...s.messages,...(input.manualAssistant?[{role:'assistant',content:input.manualAssistant}]:[]),{role:'user',content:input.message}],conversation=full.slice(c.start).slice(-12);
-  const frame=buildFrame(material,conversation,input.scenario);await tree.validateRequest(material.snapshotId,material.controlHead);
+  const pinned=pins(s.id).filter(i=>i<c.start&&s.messages[i]).map(i=>({position:i,role:s.messages[i].role,content:s.messages[i].content}));
+  const frame=buildFrame(material,conversation,input.scenario,pinned);await tree.validateRequest(material.snapshotId,material.controlHead);
   const receipt=frame.wire?await receive(frame.wire,{parts:frame.parts,conversation}):null;
   await tree.validateRequest(material.snapshotId,material.controlHead);
   if(session(s.id).seq!==s.seq||context(s.id).revision!==c.revision)throw Error('offline_session_stale');

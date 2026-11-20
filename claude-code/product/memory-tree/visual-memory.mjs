@@ -29,9 +29,9 @@ export async function visualOverview(tree,options={}){
   const paths=new Set(browse.items.map(e=>e.path)),selected=entries.filter(e=>paths.has(e.path));
   // Common export boilerplate stays common even when a search narrows the screen.
   const linkedPool=entries;
-  const links=paths.size?evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true}).filter(e=>paths.has(e.from)||paths.has(e.to)):[];
+  const links=paths.size?evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true,incident:paths}):[];
   const titles=new Map(linkedPool.map(e=>[e.path,e.title]));
-  for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);}
+  for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);edge.fromGroup=lookup.get(edge.from);edge.toGroup=lookup.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
   const selectedByPath=new Map(selected.map(e=>[e.path,e]));
   return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',

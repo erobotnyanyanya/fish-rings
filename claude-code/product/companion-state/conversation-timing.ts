@@ -17,7 +17,7 @@ const invitations = [
   /^(?:现在)?(?:轮到你(?:说)?了?|换你说|你(?:可以)?(?:说说看|说|接着说))$/u,
   /^(?:你|你现在)(?:有什么|有啥|有没有什么|想)(?:想)?(?:跟我|和我)?分享(?:的(?:事|事情|东西|话题)?)?(?:吗)?$/u,
   /^(?:现在)?(?:说说|聊聊|讲讲)你(?:想分享的(?:事)?|的事)$/u,
-  /^你想分享什么$/u,
+  /^(?:你(?:呢|那边呢)|你那边(?:有什么新鲜事|有什么新发现)|说说你那边的事|听听你的(?:事|新发现)|你想分享什么)$/u,
 ];
 const reported = /[“”「」『』"'‘’]|(?:如果|要是|假如|等到|比如|例如|举例|原话|转述|意思是|[他她]说|朋友说|机器人说)/u;
 const deferred: Timing = {floor:'later',action:'defer',reason:'你说晚点再聊，等你明确愿意听再提。'};
@@ -25,15 +25,24 @@ const deferred: Timing = {floor:'later',action:'defer',reason:'你说晚点再�
 export function conversationTiming(input: string | undefined, previous: Floor = 'neutral'): Timing {
   if (!input?.trim()) return {floor:previous,action:'respond',reason:'这轮没有新的本人发言。'};
   const line = input.normalize('NFKC').trim();
-  const phrases = line.split(/[，,。.!！?？；;：:\n]+/u).map(s => s.trim().replace(/[吧呢呀啊]$/u,'')).filter(Boolean);
-  const last = phrases.at(-1) ?? '';
+  const phrases = line.split(/[，,。.!！?？；;：:\n]+/u).map(s => s.trim().replace(/(?<!你)(?<!那边)[吧呢呀啊]$/u,'')).filter(Boolean);
+  const rawLast = phrases.at(-1) ?? '';
+  const last = rawLast.replace(/^(?:不过|但是|算了|改主意了)[，,\s]*/u,'');
   const direct = !reported.test(line);
   const question = /[?？]\s*$/u.test(line);
+  // A direct final handoff can revise an earlier instruction in the same message.
+  // A bare 你呢 can ask for an opinion on the current subject. It needs a clear close.
+  const invites = (s:string) => invitations.some(rule => rule.test(s));
+  const indirect = /^(?:你呢|你那边呢)$/u.test(last);
+  const handingOver = invites(last) && (!indirect || phrases.slice(0,-1).some(s=>closedTopic.test(s)));
+  if (direct && handingOver && (!phrases.some(s=>unfinished.test(s)) || /^(?:不过|但是|算了|改主意了)/u.test(rawLast)))
+    return {floor:'neutral',action:'consider',reason:'你最后把话交给了我。'};
   if (direct && phrases.some(s => postpones.some(rule => rule.test(s)))) return deferred;
   if (direct && phrases.some(s => unfinished.test(s)) && !question)
     return {floor:previous==='later'?'later':'listening',action:'listen',reason:'你还有话要说，先听你讲完。'};
-  if (direct && invitations.some(rule => rule.test(last)) && !phrases.some(s=>unfinished.test(s)))
-    return {floor:'neutral',action:'consider',reason:'你明确把话交给了我。'};
+  // An ordinary change of subject is still the user's turn, even after a close.
+  if (direct && previous !== 'later' && phrases.slice(0,-1).some(s=>closedTopic.test(s)) && !closedTopic.test(last))
+    return {floor:'neutral',action:'respond',reason:'你收住了上一件事，接着说了新的话题。'};
   if (previous === 'later') return deferred;
   if (direct && !question && closedTopic.test(last))
     return {floor:'neutral',action:'consider',reason:'你明确说这件事已经聊完。'};

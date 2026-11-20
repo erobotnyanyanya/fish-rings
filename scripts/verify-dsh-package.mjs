@@ -131,7 +131,7 @@ try{
   if(releaseStage>=49){const {verifyActivityChoice}=await import('./verify-activity-choice.mjs');activityChoice=await verifyActivityChoice({invoke,send});}
   if(releaseStage>=48){const {verifyDiaryActivity}=await import('./verify-diary-activity.mjs');diaryActivity=await verifyDiaryActivity({invoke,send});}
   if(releaseStage>=62){const {verifyRepairFollowup}=await import('./verify-topic-feedback.mjs');repairFollowup=await verifyRepairFollowup({invoke,send,restart:async()=>{await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome});await plugin;}});}
-  if(releaseStage>=47){const {verifyTopicFeedback}=await import('./verify-topic-feedback.mjs');topicFeedback=await verifyTopicFeedback({invoke,send});}
+  if(releaseStage>=47){const {verifyTopicFeedback}=await import('./verify-topic-feedback.mjs');topicFeedback=await verifyTopicFeedback({invoke,send,explicitQuestion:releaseStage>=67});}
   if(releaseStage>=45){const {verifyRecallReading}=await import('./verify-recall-reading.mjs');recallReading=await verifyRecallReading({invoke,send,modelChoice:releaseStage>=46});}
   if(releaseStage>=44){const {verifyCrossChatPlans}=await import('./verify-cross-chat-plans.mjs');crossChatPlans=await verifyCrossChatPlans({invoke,send});}
   if(releaseStage>=43){const {verifyConversationChange}=await import('./verify-conversation-change.mjs');conversationChange=await verifyConversationChange({invoke,send});}
@@ -146,7 +146,7 @@ try{
   }
   if(releaseStage>=65){
    const isolate=async()=>{await ctx.sessionPersistence.flush();await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome:dataHome+'-share-timing'});await plugin;};
-   await isolate();const {verifyConversationTiming}=await import('./verify-conversation-timing.mjs');conversationTiming=await verifyConversationTiming({invoke,send,restart:isolate});
+   await isolate();const {verifyConversationTiming}=await import('./verify-conversation-timing.mjs');conversationTiming=await verifyConversationTiming({invoke,send,restart:isolate,repair:releaseStage>=67});
  }
  if(releaseStage>=63){
    await plugin.dispose();plugin=ctx.plugin(pluginModule,{dataHome:dataHome+'-chat-trail'});await plugin;

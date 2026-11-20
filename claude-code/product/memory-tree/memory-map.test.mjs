@@ -43,6 +43,14 @@ test('selecting a memory retains the user viewport and keyboard focus (DOM contr
  }finally{globalThis.document=oldDocument;}
 });
 
+test('总图以实际分类为节点，同一对分类只展示一条可回查的原始连线',()=>{
+ const groups=['甲','乙','丙'].map(key=>({key,name:key,family:'主题',count:3}));
+ const link={from:'a.md',to:'b.md',fromGroup:'甲',toGroup:'乙',kind:'shared_source'};
+ const view=FishMemoryMap.groupOverview({viewId:'test',groups,links:[link,{...link,from:'c.md'}, {...link,toGroup:'甲'}, {...link,toGroup:'丙',kind:'similar_words'}]});
+ assert.deepEqual(view.items.map(n=>n.path),['甲','乙','丙']);assert.equal(view.links.length,1);
+ assert.deepEqual([view.links[0].from,view.links[0].to],['甲','乙']);assert.deepEqual(view.links[0].proof,link);
+ assert.deepEqual(FishMemoryMap.groupOverview({viewId:'empty',groups:[],links:[]}).items,[]);
+});
 test('radial map retains all real topics and memories, including collapsed branches',()=>{const entries=Array.from({length:50},(_,i)=>({path:String(i),title:'合成 '+i,topic:'主题/'+i%5,kind:'memory',characterCount:i*50}));const m=FishMemoryMap.radial(entries);assert.equal(m.nodes.filter(n=>n.path).length,50);assert.equal(m.edges.length,m.nodes.length-1);assert.ok(m.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)&&n.x>=0&&n.x<=m.width&&n.y>=0&&n.y<=m.height));const hidden=FishMemoryMap.radial(entries,new Set(['topic:主题/0']));assert.equal(hidden.nodes.filter(n=>n.path).length,40);});
 
 test('grouped map keeps true topic frames separate from readable-source edges and settles inside bounds',()=>{

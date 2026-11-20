@@ -34,7 +34,10 @@ function render(){const items=view.items;$('linkSummary').textContent=`${view.li
  renderGraph();setMode(mode);historyNext=0;historyLoaded=false;$('olderHistory').classList.add('hidden');}
 
 function renderAtlas(parent){
- parent.fishCluster?.stop();parent.fishCluster=null;parent.fishMapObserver?.disconnect();parent.replaceChildren();
+ const openGroup=key=>{overviewOffset=offset;group=key;offset=0;load();};
+ FishMemoryMap.render(parent,FishMemoryMap.groupOverview(view),{select:openGroup,selectEdge:showEdge,shape:'radial',motion:motionEnabled});
+ parent.querySelector('.atlas-directory')?.remove();
+ const directory=el('details',undefined,'atlas-directory');directory.append(el('summary','按名字找分类'));
  const atlas=el('div',undefined,'topic-atlas'),families=new Map();
  for(const g of view.groups){
   if(!families.has(g.family)){const section=el('section'),grid=el('div',undefined,'atlas-grid');section.append(el('h3',g.family),grid);atlas.append(section);families.set(g.family,grid);}
@@ -42,9 +45,9 @@ function renderAtlas(parent){
   b.append(el('strong',g.name),el('span',String(g.count),'atlas-count'),el('small',(g.samples??[]).slice(0,2).map(t=>shortTitle(t).slice(0,14)).join(' · ')));
   b.onclick=()=>{overviewOffset=offset;group=g.key;offset=0;load();};families.get(g.family).append(b);
  }
- parent.append(atlas);
+ directory.append(atlas);parent.append(directory);
 }
-$('groupBack').onclick=async()=>{const previous=group;group='';offset=overviewOffset;await load();[...$('graph').querySelectorAll('[data-group]')].find(b=>b.dataset.group===previous)?.focus({preventScroll:true});};
+$('groupBack').onclick=async()=>{const previous=group;group='';offset=overviewOffset;await load();[...$('graph').querySelectorAll('[data-atlas-group]')].find(b=>b.dataset.atlasGroup===previous)?.focus({preventScroll:true});};
 async function showTrail(paths,offset=0){
  const v=view,ticket=++detailTicket,p=$('detail');
  reader('detail');p.replaceChildren(el('p','正在核对沿途的原话…'));

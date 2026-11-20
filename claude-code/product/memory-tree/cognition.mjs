@@ -67,7 +67,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
      const n={...m,ref:'M'+(memories.length+1),originals};if(used+json(n).length>12000)continue;used+=json(n).length;memories.push(n);
     }
    }
-   await guard(j);j.memories=memories;j.retrieval={queries:retrieval,method:'model keywords + related-lexical-v1; max 4 separate memories / 12000 characters',notFoundIsNotAbsent:true};save(j);
+   await guard(j);j.memories=memories;j.retrieval={queries:retrieval,method:'model keywords + related-lexical-v2; max 4 separate memories / 12000 characters',notFoundIsNotAbsent:true};save(j);
    j.status='respond';j.stage='respond';save(j);j.result=await stageCall(j,'respond',signal);await guard(j);signal.throwIfAborted();
    if(agency&&(j.result.appraisal||j.result.initiative)){
     const refs=[...new Set([...(j.result.appraisal?.sourceRefs??[]),...(j.result.initiative?.sourceRefs??[])])];

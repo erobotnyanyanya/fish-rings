@@ -72,6 +72,7 @@ export function visibleLinks(entries,{similar=false}={}){
 export function evidencedLinks(entries,options){
  const byPath=new Map(entries.map(e=>[e.path,e])),visible=[];
  for(const edge of visibleLinks(entries,options)){
+  if(options?.incident && !options.incident.has(edge.from) && !options.incident.has(edge.to))continue;
   const left=byPath.get(edge.from),right=byPath.get(edge.to);
   for(const kind of [edge.kind,...edge.evidenceKinds.filter(k=>k!==edge.kind)]){
    if(kind==='imported_reference')continue;

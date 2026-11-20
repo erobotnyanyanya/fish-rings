@@ -7,6 +7,7 @@ import {createExploration} from './exploration.mjs';
 test('分享只转述看得到的东西，目录、字幕和自己的猜想各有出处',()=>{
  const page={url:'https://example.org/paper',title:'示例',text:'目录。摄影时改变灯的方向。',retrievedAt:'2026-11-20'};
  assert.equal(pageStory(page,'摄影').observation,'摄影时改变灯的方向。');
+ assert.equal(pageStory({...page,scope:'public-reading-catalog'},'摄影'),null);
  assert.equal(pageStory({...page,medium:'video-catalog'},'摄影'),null);
  assert.equal(pageStory({...page,medium:'video-description'},'摄影').sourceLabel,'视频简介');
  const sample={time:26.5,text:'一块暗色区域向右移动',caption:{time:25,end:29,text:'我在骑车'},interestNote:'我想回看片段，看看影子是怎么变的。',subject:{status:'unavailable',text:'无法判定主体'}};

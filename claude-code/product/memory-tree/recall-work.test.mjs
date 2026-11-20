@@ -16,6 +16,16 @@ test('related recall finds paraphrases but preserves distinct dates and people; 
  assert.ok(r.items.every(x=>x.recall.caution.includes('分别')));
  assert.equal(relatedEntries(entries,'购买火车票').total,0);
 });
+test('高频背景词让位给能定位事件的线索，权限范围外的资料不参与排序',()=>{
+ const entries=[entry('a','旅程 行程'),entry('b','旅程 赤槭'),entry('c','旅程'),entry('d','旅程')];
+ for(const e of entries)e.title='回顾';
+ const matches=relatedEntries([...entries,{...entry('hidden','赤槭 行程'),status:'restricted'}],'旅程 行程 赤槭').items;
+ assert.ok(matches.every(x=>x.path!=='hidden'));assert.equal(relatedEntries(entries,'what are they doing').total,0);
+ const english=[entry('common','they are here today'),entry('rare','lapis was visible')];
+ assert.deepEqual(relatedEntries(english,'what was the lapis').items.map(x=>x.path),['rare']);
+ const clues=[entry('01','活动 讨论'),entry('02','活动 飞船'),entry('03','讨论 活动'),entry('04','活动')];
+ assert.equal(relatedEntries(clues,'活动 讨论 飞船').items[0].path,'02');
+});
 test('related material uses current source controls and discloses its matching basis',async t=>{
  const x=await createOfflineExample();t.after(()=>x.close());
  assert.equal((await x.tree.requestMaterial('海边拍照')).memories.length,0);

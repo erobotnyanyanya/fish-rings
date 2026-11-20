@@ -9,7 +9,7 @@ import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/me
 import {readingRequest} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
-import {chooseMeaning} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
+import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
@@ -171,7 +171,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(localReading&&binding.workspace==='own'&&binding.enabled&&previous?.enabled&&previous.recorded&&previous.workspace===binding.workspace){
      if(continuing)frame.wordChoice=previous.wordChoice;
      else if(previous.turn+1===turn&&previous.languageRevision&&previousPrivateTurn.get(agent.session)?.messageId===previous.userIds.at(-1)&&previous.userIds.length)
-      frame.wordChoice=chooseMeaning(input,previous.language??[],previous.languageRevision);
+      frame.wordChoice=chooseMeaning(input,previous.language??[],previous.languageRevision,previous.askedWord);
     }
     if(human.length){
      const followUp=localReading&&reading.mode==='verify'&&!reading.query;
@@ -293,6 +293,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
      }
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
+     if(!question&&frame.reading&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&!['defer','listen'].includes(frame.timing?.action)){
+      const ask=meaningQuestion(frame.language??[]);
+      if(ask && !frame.timing?.offer){
+       frame.askedWord=ask;
+       const literal=value=>value.replace(/[\\\x60*_[\]<>|~]/gu, character=>'\\'+character).replace(/[\r\n]+/gu,' ');
+       question+='\n你说的「'+literal(ask.term)+'」是哪种意思？'+ask.meanings.map((m,i)=>(i+1)+'、'+literal(m)).join('；')+'。也可以都不选。';
+       save(frame,'recorded',{...receipt,askedWord:ask});
+      }
+     }
      if(frame.timing?.offer){
       const offer=frame.timing.offer;
       const result=await app.chatShare(frame.workspace,frame.companionState.agency,{id:offer.id,revision:offer.revision,receipt:frame.id});

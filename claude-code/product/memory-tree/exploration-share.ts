@@ -12,7 +12,7 @@ export function focusFrame<T extends Sample>(frames:T[]):T {
 }
 
 export function pageStory(page:Page,interest:string):Story|null {
-  if(page.synthetic||page.medium==='video-catalog'||page.scope==='recorded-video-catalog'||!page.text?.trim())return null;
+  if(page.synthetic||page.medium==='video-catalog'||page.scope==='recorded-video-catalog'||page.scope==='public-reading-catalog'||!page.text?.trim())return null;
   const text=page.text.trim();
   const sentences=text.match(/[^。！？\n]+[。！？]?/gu)??[text];
   const matched=sentences.find(s=>s.includes(interest));

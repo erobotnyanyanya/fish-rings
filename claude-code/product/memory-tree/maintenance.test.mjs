@@ -65,6 +65,15 @@ test('compaction preview changes nothing, apply retains history and real DSH nex
  const applied=dsh.compactApply({...p,confirm:true});assert.equal(applied.originalsDeleted,0);assert.equal(dsh.compactApply({...p,confirm:true}).repeated,true);
  const next=await dsh.run({sessionId:s.id,operationId:randomUUID(),expectedSequence:5,message:'收起后的新一轮',query:'绝无命中'});assert.equal(next.historyOmitted,3);assert.ok(!JSON.stringify(next.receipt.wire).includes('编号 0'));assert.ok(JSON.stringify(next.receipt.wire).includes('编号 3'));assert.equal(JSON.parse(x.db.prepare('SELECT data FROM dsh_sessions WHERE id=?').get(s.id).data).length,6);assert.equal((await dsh.inspect(responses[0].id)).id,responses[0].id);proof(x,'compact',{p,applied,next});
 });
+test('收起前选中的旧原句逐字进入下轮，本人和助手分开；翻页和反复确认不复制原句',async t=>{
+ const x=await fixture(t),r=createOfflineRecorder(x.tree,x.db,{engine:'dsh',receive:receiveDsh}),s=r.create('合成');
+ for(let i=0;i<8;i++)await r.run({sessionId:s.id,operationId:randomUUID(),expectedSequence:i,message:'第'+i+'次观察',manualAssistant:i?'第'+i+'次猜测':'',query:'无命中'});
+ const p=r.compactPreview({sessionId:s.id,keep:2,positions:[0,1],archiveOffset:0});assert.equal(p.archive.length,10);assert.equal(p.pinned[1].role,'assistant');
+ assert.equal(r.compactPreview({...p,archiveOffset:10}).previewHash,p.previewHash);assert.throws(()=>r.compactPreview({...p,positions:[0,0]}),/offline_invalid/);
+ r.compactApply({...p,confirm:true});const q=await r.run({sessionId:s.id,operationId:randomUUID(),expectedSequence:8,message:'继续',query:'无命中'});
+ const wire=q.receipt.wire.messages.flatMap(m=>m.content.map(b=>b.text??'')).join('\n');assert.equal(wire.split('第0次观察').length,2);assert.equal(wire.split('第1次猜测').length,2);assert.ok(!wire.includes('第2次猜测'));assert.equal(q.parts.filter(p=>p.kind==='history').length,1);
+ const clear=r.compactPreview({sessionId:s.id,keep:2,positions:[]});r.compactApply({...clear,confirm:true});assert.equal(r.compactPreview({sessionId:s.id,keep:2}).pinned.length,0);
+});
 test('stale compaction and in-flight dispatch with changed context are rejected, retry after change works',async t=>{
  const x=await fixture(t),r=x.recorder,s=r.create('过期窗口');const run=(seq,message)=>({sessionId:s.id,operationId:randomUUID(),expectedSequence:seq,message,query:'绝无命中'});
  await r.run(run(0,'第一句'));const p=r.compactPreview({sessionId:s.id,keep:2});await r.run(run(1,'第二句'));assert.throws(()=>r.compactApply({...p,confirm:true}),/offline_session_stale/);

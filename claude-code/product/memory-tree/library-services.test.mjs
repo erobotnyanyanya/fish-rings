@@ -44,6 +44,24 @@ test('background work yields to chat, resumes the next worker and survives a fai
  cycle.stop();idle=true;await cycle.tick();assert.equal(cycle.busy(),false);assert.equal(order.length,3);
 });
 async function fixture(t){const dataHome=mkdtempSync(join(RUNS,'library-services-')),root=join(dataHome,'owner'),tree=await MemoryTree.create(root,{dataHome}),db=new Database(join(root,'workbench.sqlite'));t.after(async()=>{db.close();await tree.close();});const a=await tree.appendOriginal('周日去海边拍照，带三脚架。'),b=await tree.appendOriginal('周日去海边观察潮汐，与拍照是两件事。');const nodes=[{path:'memories/photo.md',title:'海边摄影',text:'周日去海边拍照，带三脚架。',topic:'待分类',sourceIds:[a.eventId]},{path:'memories/tide.md',title:'潮汐观察',text:'周日去海边观察潮汐，与拍照是两件事。',topic:'待分类',sourceIds:[b.eventId]}];const d=await tree.draft(nodes,null),r=await tree.review(d.candidateId);await tree.publish(r.reviewId,0);return {tree,db,dataHome,root,a,b,nodes,knowledge:createKnowledge(tree,db)};}
+test('后台 high 和 max 共用北京时间自然日限额，重启后排队并在次日继续',async t=>{
+ const f=await fixture(t),efforts=[];
+ let now=Date.UTC(2026,8,1,15,59);
+ const link={state:()=>({route:{provider:'recorder',model:'local'}}),callBackground:async ({effort})=>{
+  efforts.push(effort);return {ok:true,text:JSON.stringify({version:1,candidates:[],questions:[]})};
+ }};
+ const make=()=>createLearningJobs(f.tree,f.db,{knowledge:f.knowledge,maintenance:createMaintenance(f.tree,f.db),link,clock:()=>now});
+ let jobs=make();t.after(()=>jobs.close());
+ const settings={enabled:true,effort:'high',startHour:0,endHour:24};
+ assert.equal(jobs.state().dispatchBudget.remaining,null);jobs.configure({...settings,dailyCallLimit:0});
+ const first=await jobs.enqueue({operationId:randomUUID(),sourceIds:[f.a.eventId],effort:'high'});
+ const second=await jobs.enqueue({operationId:randomUUID(),sourceIds:[f.b.eventId],effort:'max'});
+ await jobs.tick();assert.deepEqual(efforts,[]);
+ jobs.configure({...settings,dailyCallLimit:1});await jobs.tick();assert.equal((await jobs.inspect(first.id)).status,'ready');
+ await jobs.close();jobs=make();jobs.configure(settings);await jobs.tick();
+ assert.equal(jobs.state().dispatchBudget.remaining,0);assert.equal((await jobs.inspect(second.id)).status,'queued');
+ now+=120000;await jobs.tick();assert.deepEqual(efforts,['high','max']);assert.equal((await jobs.inspect(second.id)).status,'ready');
+});
 test('a confirmed word correction replaces one meaning atomically and preserves only readable history',async t=>{
  const f=await fixture(t),k=f.knowledge,c=createContinuity(f.db);
  for(const id of ['owner','group'])c.register({channel:id,audience:{kind:id==='owner'?'private':'group',key:id},identityKey:'whale'});

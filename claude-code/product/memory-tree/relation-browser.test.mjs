@@ -38,6 +38,7 @@ test('explicit subtopics take priority and broad imports can be browsed by concr
  assert.equal(browseGroup({...entry('一','记忆系统'),topic:'偏好/沟通方式'}).name,'沟通方式');
  assert.equal(browseGroup(entry('主板','今天更换主板芯片')).name,'硬件与电路');
  assert.equal(browseGroup(entry('作息','今晚睡觉前吃饭')).name,'饮食与作息');
+ assert.equal(browseGroup(entry('两种线索','摄影和路由器')).family,'待细分');
  assert.equal(browseGroup(entry('碎片','单条无可辨主题')).family,'待细分');
  assert.deepEqual([0,1,2,4,5,12,13,1000].map(FishHistoryCalendar.intensity),[0,1,2,2,3,3,4,4]);
 });

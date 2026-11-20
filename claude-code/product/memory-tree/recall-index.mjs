@@ -1,4 +1,4 @@
-import {recallTerms} from './recall.mjs';
+import {recallTerms,recallQueryTerms} from './recall.mjs';
 import {createHash} from 'node:crypto';
 // Compute this in the publisher from verified leaves, never from a caller's list of edits.
 export function recallDelta(previousId,before,after){
@@ -58,7 +58,7 @@ export function indexedCandidates(db,snapshot,manifest,query,{limit=128}={}){
    db.prepare('INSERT INTO recall_version VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET snapshot=excluded.snapshot').run(snapshot);
   })();
  }
- const terms=[...recallTerms(query)].slice(0,40);if(!query.trim())return [];
+ const terms=[...recallQueryTerms(query)].slice(0,40);if(!query.trim())return [];
  const ranked=terms.length?db.prepare('SELECT path,count(*) AS score FROM recall_terms WHERE term IN ('+terms.map(()=>'?').join(',')+') GROUP BY path ORDER BY score DESC,path LIMIT ?').all(...terms,limit):[];
  // Literal fallback includes short words. It is bounded in output; broad or
  // tokenless substring queries still scan the derived text index.

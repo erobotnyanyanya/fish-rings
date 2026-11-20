@@ -6,9 +6,17 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
  db.exec(`CREATE TABLE IF NOT EXISTS learning_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS learning_batches(operation TEXT PRIMARY KEY,signature TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS learning_calls(id TEXT PRIMARY KEY,job TEXT NOT NULL,data TEXT NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS learning_calls(id TEXT PRIMARY KEY,job TEXT NOT NULL,data TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS learning_call_started ON learning_calls(json_extract(data,'$.startedAt'));`);
  db.exec("UPDATE learning_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running'");
  const settings=()=>{const r=db.prepare('SELECT data FROM learning_settings WHERE slot=1').get();return {timeZone:'Asia/Shanghai',...(r?JSON.parse(r.data):{enabled:false,effort:'high',startHour:0,endHour:24})};};
+ function dispatchBudget(at=clock()){
+  const limit=settings().dailyCallLimit??null;
+  if(limit===null)return {limit,remaining:null};
+  const day=86400000,start=Math.floor((at+8*3600000)/day)*day-8*3600000;
+  const {n}=db.prepare("SELECT count(*) n FROM learning_calls WHERE json_extract(data,'$.startedAt')>=? AND json_extract(data,'$.startedAt')<?").get(start,start+day);
+  return {limit,remaining:Math.max(0,limit-n)};
+ }
  const save=j=>{const old=db.prepare('SELECT data FROM learning_jobs WHERE id=?').get(j.id);if(old){const prior=JSON.parse(old.data);if(prior.status==='cancelled'){j.status='cancelled';j.cancelledAt=prior.cancelledAt;}}return db.prepare('INSERT INTO learning_jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.operationId,JSON.stringify(j));};
  const get=id=>{const r=db.prepare('SELECT data FROM learning_jobs WHERE id=?').get(id);if(!r)fail('learning_missing');return JSON.parse(r.data);};
  const saveCall=a=>db.prepare('INSERT INTO learning_calls VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id,a.job,JSON.stringify(a));
@@ -122,14 +130,21 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   // Preparation reads can yield while someone starts chatting or pauses the schedule.
   if(!allowed()){j.status='queued';save(j);return;}
   if(typeof link.callBackground!=='function'||!link.state().route)fail('link_route_missing');
-  j.attempts++;a={id:randomUUID(),receiptKey:randomBytes(32).toString('hex'),job:j.id,status:'dispatched',effort:j.effort,requestHash:hash(j.request),startedAt:clock(),route:link.state().route};j.callId=a.id;saveCall(a);save(j);fault('after-dispatch-record');abort=new AbortController();
+  const reserved=db.transaction(()=>{
+   const at=clock();
+   if(dispatchBudget(at).remaining===0){j.status='queued';save(j);return false;}
+   j.attempts++;a={id:randomUUID(),receiptKey:randomBytes(32).toString('hex'),job:j.id,status:'dispatched',effort:j.effort,requestHash:hash(j.request),startedAt:at,route:link.state().route};
+   j.callId=a.id;saveCall(a);save(j);return true;
+  }).immediate();
+  if(!reserved)return;
+  fault('after-dispatch-record');abort=new AbortController();
   const repair=j.repair?' 上次候选未通过引用或格式检查。请使用来源中唯一出现的完整引用；如果原句重复，basis.start 必须是它在该 ref 文本中的准确字符位置。只返回完整 JSON，避免省略字段。':'';
   const wire={messages:[{role:'system',content:[{type:'text',text:j.request.instructions+repair+(j.shortReply?' 上次输出提前结束。只列最有依据的一项，给出足以核对的短引用，返回完整 JSON。':'')}]},{role:'user',content:[{type:'text',text:JSON.stringify({...j.request,instructions:undefined})}]}]};
   const response=await link.callBackground({id:a.id,receiptKey:a.receiptKey,effort:j.effort,wire},abort.signal);a.response=response;a.status='received';a.finishedAt=clock();saveCall(a);fault('after-response-record');
   active(j);if(!response.ok)fail(response.code??'model_failed');await applyResponse(j,a);
  }catch(e){if(get(j.id).status==='cancelled')return;j.status=closing?'interrupted':'failed';j.error=e.message;if(j.callId&&(/^(organization_|knowledge_)/.test(e.message)||e instanceof SyntaxError)){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);a.validationError=e.message;saveCall(a);}save(j);}finally{abort=null;}}
  function allowed(){const s=settings(),hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:s.timeZone,hour:'2-digit',hourCycle:'h23'}).format(clock()));return s.enabled&&idle()&&(s.startHour<s.endHour?hour>=s.startHour&&hour<s.endHour:hour>=s.startHour||hour<s.endHour);}
- async function tick(){if(closing||running||!allowed())return;const row=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock());if(!row)return;running=execute(JSON.parse(row.data));try{await running;}finally{running=null;}}
+ async function tick(){if(closing||running||!allowed())return;const row=db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.dueAt')<=? AND (?=0 OR json_extract(data,'$.callId') IS NOT NULL) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 1").get(clock(),Number(dispatchBudget().remaining===0));if(!row)return;running=execute(JSON.parse(row.data));try{await running;}finally{running=null;}}
  function history(before=null){
   if(before!==null&&(!Number.isSafeInteger(before)||before<1))fail('learning_invalid');
   const rows=db.prepare('SELECT rowid,data FROM learning_jobs WHERE rowid < ? ORDER BY rowid DESC LIMIT 101')
@@ -206,8 +221,8 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   return cancelled;
  }
  return {enqueue,batch,tick,refreshSection,history,dayUsage,stopWatching,settings,recoverReceipt,
-  configure(b){if(typeof b.enabled!=='boolean'||!['high','max'].includes(b.effort)||!Number.isInteger(b.startHour)||b.startHour<0||b.startHour>23||!Number.isInteger(b.endHour)||b.endHour<1||b.endHour>24||b.startHour===b.endHour||b.timeZone!==undefined&&b.timeZone!=='Asia/Shanghai')fail('learning_invalid');const s={enabled:b.enabled,effort:b.effort,startHour:b.startHour,endHour:b.endHour,timeZone:'Asia/Shanghai'};db.prepare('INSERT INTO learning_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(s));return s;},
-  state(){return {settings:settings(),running:!!running,route:link.state().route??null,automaticPublish:false,...history()};},
+  configure(b){if(typeof b.enabled!=='boolean'||!['high','max'].includes(b.effort)||!Number.isInteger(b.startHour)||b.startHour<0||b.startHour>23||!Number.isInteger(b.endHour)||b.endHour<1||b.endHour>24||b.startHour===b.endHour||b.timeZone!==undefined&&b.timeZone!=='Asia/Shanghai')fail('learning_invalid');const dailyCallLimit=b.dailyCallLimit===undefined?(settings().dailyCallLimit??null):b.dailyCallLimit;if(dailyCallLimit!==null&&(!Number.isSafeInteger(dailyCallLimit)||dailyCallLimit<0||dailyCallLimit>10000))fail('learning_invalid');const s={enabled:b.enabled,effort:b.effort,startHour:b.startHour,endHour:b.endHour,timeZone:'Asia/Shanghai',...(dailyCallLimit!==null?{dailyCallLimit}:{})};db.prepare('INSERT INTO learning_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(s));return s;},
+  state(){return {settings:settings(),dispatchBudget:dispatchBudget(),running:!!running,route:link.state().route??null,automaticPublish:false,...history()};},
   async inspect(id){const j=get(id);await validate(j);return {...j,callReceipts:callReceipts(id)};},
   async retry(id,{replaceUnknownCall}={}){const j=get(id);if(!['failed','interrupted'].includes(j.status)||j.attempts>=3)fail('learning_retry');await validate(j);const current=get(id);if(current.status!==j.status||current.callId!==j.callId)fail('learning_stale');if(j.callId){const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);if(a.status!=='received'&&replaceUnknownCall!==a.id)fail('learning_delivery_unknown');if(a.status!=='received'||!a.response?.ok||a.validationError){j.repair=!!a.validationError;j.shortReply=a.response?.code==='incomplete_output';delete j.callId;}}j.status='queued';delete j.phase;j.dueAt=clock();j.error=null;save(j);return j;},
   cancel(id){const j=get(id);if(j.status==='ready')fail('learning_finished');if(j.status==='running'&&j.phase==='applying')fail('learning_applying');const wasRunning=j.status==='running';j.status='cancelled';j.cancelledAt=clock();save(j);if(wasRunning)abort?.abort();return j;},

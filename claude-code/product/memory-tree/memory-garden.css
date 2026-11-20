@@ -80,6 +80,15 @@
 @media(max-width:500px){.map-settings label{font-size:11px}.map-settings #linkSummary{width:100%}.memory-library .cluster-frame{height:440px}.memory-library .change-drawer{padding-right:0}}
 @media(max-width:900px){.memory-library .change-drawer{max-height:none}}
 
+.atlas-directory {margin-top:10px}
+.atlas-directory>summary {width:fit-content;cursor:pointer;padding:6px 0;font-size:13px;color:#c5d6e7}
+.garden .map-settings input[type=checkbox] {width:16px;height:16px;min-height:0;flex:none;padding:0;margin:0}
+.garden .map-settings label:has(input[type=checkbox]) {display:inline-flex;align-items:center;gap:6px;width:auto;white-space:nowrap}
+.atlas-graph .cluster-node text {display:block;visibility:visible;font-weight:600;paint-order:stroke;stroke:#091322;stroke-width:3px}
+.atlas-graph .memory-group text {pointer-events:none}
+.cluster-frame.atlas-graph .map-legend {position:static;max-width:none;background:none;margin:6px 72px 0 0;padding:0}
+.atlas-graph .cluster-node {pointer-events:bounding-box}
+.atlas-graph :focus-visible {outline:2px solid var(--focus)}
 .topic-atlas {padding:clamp(12px,2vw,28px);border:1px solid #34465d80;border-radius:10px;background:radial-gradient(ellipse at 75% 10%,#172c464f,transparent 55%),#091320a6;}
 .topic-atlas section+section {margin-top:22px}
 .topic-atlas h3 {margin:0 0 9px;font-size:13px;color:#b8ccdf;font-weight:600}
