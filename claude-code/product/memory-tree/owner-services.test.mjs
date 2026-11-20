@@ -57,6 +57,18 @@ test('画面动作须对应多帧可见细节，字幕与移动方向不能单�
   assert.equal(checkedAction({...sample,evidence:[item(0,'subtitle'),item(2,'motion')]},times),null);
  }
 });
+test('动作标签和画面依据相冲突时留待核对，路旁停车不妨碍判断行走',()=>{
+ const frames=[0,0.5,1.25];
+ const walking={action:'walking',continuous:true,evidence:[
+  {frame:0,cue:'person',detail:'画面左侧的行人走下路沿'},
+  {frame:1,cue:'alternating_steps',detail:'右脚离地，另一只脚落在石砖上'}]};
+ const extra=(cue,detail)=>({...walking,evidence:[...walking.evidence,{frame:2,cue,detail}]});
+ assert.equal(checkedAction(walking,frames)?.action,'walking');
+ assert.equal(checkedAction(extra('person','手推车且人步行在车旁'),frames),null);
+ assert.equal(checkedAction(extra('hand_on_cart','双手握住车把'),frames),null);
+ assert.equal(checkedAction(extra('person','男子跨坐在自行车上'),frames),null);
+ assert.equal(checkedAction(extra('person','后方停着一辆自行车'),frames)?.action,'walking');
+});
 test('专用登录逐站逐人授权，过滤站外原话、付款、发帖和已撤回的阅读',async()=>{
  assert.equal(readRequestAllowed('goofish','POST','https://www.goofish.com/item?id=5','document'),false);
  assert.equal(readRequestAllowed('taobao','GET','https://item.taobao.com/order','document'),false);

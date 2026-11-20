@@ -43,8 +43,17 @@ export function checkedAction(result,times){
  if(times.length!==3||times[0]>=times[1]||times[1]>=times[2]||!Object.hasOwn(actions,result?.action)||result.continuous!==true)return null;
  const evidence=result.evidence;
  if(!Array.isArray(evidence)||!evidence.every(x=>x&&[0,1,2].includes(x.frame)&&typeof x.detail==='string'&&x.detail.trim().length>=3&&x.detail.length<=140))return null;
- const details=evidence.map(x=>x.detail.replace(/\\s/g,'').trim());
+ const details=evidence.map(x=>x.detail.replace(/\s+/gu,''));
  if(new Set(details).size<2||details.some(s=>/每帧可见依据|每帧可见|每帧的细节|具体描述/.test(s)))return null;
+ // Walking beside a vehicle can include real footsteps. A conflicting, more specific
+ // observation makes the label uncertain; it cannot establish the alternative action.
+ const narrative=details.join('，');
+ const beside=/(步行|行走|走).{0,6}车(旁|侧)|车(旁|的?一侧).{0,5}(步行|行走|走)/u.test(narrative);
+ const handling=/手.{0,4}(推|扶|握).{0,5}车|扶着车把/u.test(narrative);
+ const pushing=evidence.some(e=>['hand_on_cart','walking_beside'].includes(e.cue))||
+  /推(?:着|行|动)(?:一辆|这辆|那辆)?(?:自行车|单车|手推车|车)/u.test(narrative)||(beside&&handling);
+ const riding=evidence.some(e=>e.cue==='astride')||/跨(?:坐|骑)在|骑着(?:自行车|单车)/u.test(narrative);
+ if((pushing&&result.action!=='pushing')||(riding&&result.action!=='riding'))return null;
  if(new Set(evidence.map(x=>x.frame)).size<2||!cues[result.action].every(c=>evidence.some(x=>x.cue===c)))return null;
  return {status:'observed',kind:'person',action:result.action,start:times[0],end:times[2],modelRead:true,
   text:'本机模型判断有人在'+actions[result.action]+'。'+evidence.map(e=>times[e.frame]+' 秒：'+e.detail).join('；')};
