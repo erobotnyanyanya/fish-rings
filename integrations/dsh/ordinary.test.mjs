@@ -313,6 +313,22 @@ test('同库聊天用完最后一格仍留下原话，轮后评估在补足名�
  }finally{await plugin.close();await ctx.fiber.dispose();}
 });
 
+test('本人多轮补述可回看中间原话，同时按两个话题跟进误会',async()=>{
+ const ctx=await testHost(),plugin=await activate(ctx,{dataHome:data()});
+ try{
+  const o=plugin.ordinary,old=await o.start({workspace:'own'}),agent=ctx.agents.get(old.sessionId);
+  for(const line of ['我们计划去河边写生。','没错。','我之前说的那次，大家都到了。','结果暴雨没去成。','关于排练这件事，我有点介意','关于照片这件事，我们有误会','关于排练这件事，先放一放'])await send(agent,line);
+  await o.waitEvaluations({sessionId:old.sessionId});
+  const cases=await plugin.app.invoke('/api/library/relationship-cases',{channel:old.sessionId});
+  assert.deepEqual(cases.items.map(x=>[x.topic,x.phase]),[['排练','paused'],['照片','open']]);
+  const current=await o.start({workspace:'own'});await send(ctx.agents.get(current.sessionId),'上次雨天没去成的计划还记得吗？');
+  const id=latest(o).id,view=await o.planChange({id});assert.equal(view.options.length,1);
+  assert.equal(view.options[0].quote.quote,'我们计划去河边写生。');assert.deepEqual(view.options[0].trail.map(x=>x.quote),['没错。','我之前说的那次，大家都到了。']);
+  assert.equal(view.options[0].context.quote,'结果暴雨没去成。');await o.setEnabled({sessionId:old.sessionId,enabled:false});await assert.rejects(o.planChange({id}),/stale/);
+  assert.deepEqual((await plugin.app.invoke('/api/library/relationship-cases',{channel:old.sessionId})).items,[]);
+ }finally{await plugin.close();await ctx.fiber.dispose();}
+});
+
 test('远期约定能从雨天线索找回两段原话，隔过分页、补选和停用都尊重原会话',async t=>{
  const start=Date.parse('2026-01-12T12:00:00+08:00');t.mock.timers.enable({apis:['Date'],now:start});
  const ctx=await testHost(),dataHome=data(),plugin=await activate(ctx,{dataHome});

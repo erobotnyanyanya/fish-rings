@@ -16,7 +16,7 @@ const uncertain=/[?？]|要不要|要不然|或许|也许|没定|不确定|如�
 export const looksBack=(line:string)=>/(?:上(?:一)?次|之前|昨天|前天|先前|那天|前几天|原来)(?:[^。！？?！]{0,16})(?:件事|计划|安排|说的|说过|提过|约[的好定]|那次)|还是(?:那件事|原计划)/u.test(line);
 export function changeKind(line: string){
  if(typeof line!=='string'||line.length>400||uncertain.test(line))return null;
- if(/不是(?:说|指)?上次|照旧|原样|按原计划|另约|另外约|取消|不去|不再去|再说吧/.test(line))return null;
+ if(/另起|另开|新的(?:计划|约定|活动)|再约一次|另一次|不是(?:说|指)?上次|照旧|原样|按原计划|另约|另外约|取消|不去|不再去|再说吧/.test(line))return null;
  if(looksBack(line)&&/(?:下下|这|下|本)?(?:周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|明天|后天)(?:上午|下午|晚上)?(?:再去|再来|再做|再出发|再见面|再过去|再一起去)(?:吧|好了)?[。！!\s]*$/u.test(line))return 'reschedule';
  if(/(?:不是)(?:下|这|本)?(?:周|星期|礼拜)[一二三四五六日天][，, ]+(?:而)?是(?:下|这|本)?(?:周|星期|礼拜)[一二三四五六日天]/u.test(line))return 'correct';
  if(/(?:我)?(?:记错了|说错了|弄错了)|更正(?:一下)?[，,:： ]|纠正(?:一下)?[，,:： ]|(?:(?:时间|地点|日子)写错了)/u.test(line)&&/(?:应该|应为|其实|正确|而是|是|改为|改成).{1,100}/u.test(line))return 'correct';
@@ -32,7 +32,7 @@ export function planIntent(line:string){
  return recalled&&/(?:记得|想起|还记|哪件|哪个|那[个件次项]|那场|没去成|约的|约好|计划|约定|安排)/u.test(line)?'recall':null;
 }
 const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
-const aliasGroups=[['下雨','大雨','暴雨','雨天','雨太大','雨停','淋雨'],['拍照','拍摄','摄影','拍相片'],['骑车','骑行','自行车']];
+const aliasGroups=[['观鸟','观察野生鸟类','带望远镜数飞来的鸟','数候鸟'],['天文观测','带天文望远镜看夜空','用望远镜找星星','夜观星空'],['看展','逛博物馆','参观展览','去美术馆看展品'],['划船','湖上泛舟','去湖里摇桨'],['下雨','大雨','暴雨','雨天','雨太大','雨停','淋雨'],['拍照','拍摄','摄影','拍相片','拿相机留影','用镜头记录','带相机取景'],['骑车','骑行','自行车']];
 function normalizeCue(text:string){
  let s=text.normalize('NFKC').toLowerCase();
  for(const group of aliasGroups)for(const word of group)s=s.replaceAll(word,group[0]);
@@ -42,7 +42,7 @@ export function planCues(line:string){
  const raw=normalizeCue(line).replace(/(?:改到|挪到|推迟到|提前到|调整到|改为|改成|延期到).{0,25}$/u,'')
   .replace(/很久以前|几个月前|当时|上次|昨天|前天|那次|以前|之前|上回|那回|当初|去年|很久前|还是|原来|那天|再去吧|再去|还记得吗|还记得|记得|想起来|想起|说过|说的|没去成|那[个件次项场]|件事|一件事|那件|那个|哪个|什么|安排|约好|计划|约定|我们|是不是|怎么|因为|后来|本来|当年|的事|(?:下下|上|下|这|本)?(?:周|星期|礼拜)[一二三四五六日天末]/gu,' ');
  const tokens=Array.from(words.segment(raw)).filter(w=>w.isWordLike).map(w=>w.segment);
- return [...new Set(tokens.filter(t=>t.length>=2&&!['没有','那边','还有','可以','记错','纠正','明天','后天','一起','那件事'].includes(t)))];
+ return [...new Set([...aliasGroups.map(g=>g[0]).filter(t=>raw.includes(t)),...tokens].filter(t=>t.length>=2&&!['没有','那边','还有','可以','记错','纠正','明天','后天','一起','那件事'].includes(t)))];
 }
 export function planMatch(quote:string,cues:string[]){
  const text=normalizeCue(quote);

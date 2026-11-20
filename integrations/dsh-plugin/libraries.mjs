@@ -61,7 +61,7 @@ export function libraryRegister(home) {
   }
   return stops();
  }};
- return {active,state,pathFor,collectStops,stops,transfer,dailyPlan,reminders,record(receipt){
+ return {accountingDb:db,active,state,pathFor,collectStops,stops,transfer,dailyPlan,reminders,record(receipt){
   const id=basename(receipt.destination);
   if(!receipt.verified||resolve(parent,id)!==resolve(receipt.destination)||!/^fish-rings-restored-[a-f0-9-]{36}$/.test(id))throw Error('library_missing');
   const r=JSON.parse(readFileSync(join(receipt.destination,'RESTORE-RECEIPT.json'),'utf8'));if(r.id!==receipt.id||!r.verified)throw Error('library_missing');

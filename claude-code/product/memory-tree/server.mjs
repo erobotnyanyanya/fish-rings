@@ -4,6 +4,10 @@ import {pageShell} from './page-shell.mjs';
 import {createCompanionWork} from './companion-work.mjs';
 import {createAgency} from './companion-agency.mjs';
 import {registeredChannels} from '../companion-state/continuity.mjs';
+import {modelBilling} from './model-billing.mjs';
+import {accountReading} from './account-reading.mjs';
+import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
+import {relationshipCases} from '../companion-state/relationship-cases.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -106,7 +110,11 @@ export async function startWorkbench(options={}){
   return app;
  }catch(error){if(!options.libraryLease)lease.close();throw error;}
 }
-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,linkFactory=createCognitionLink,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
+Object.assign(messages,{
+ billing_limit:'这次请求的最高预估费用超过了今天剩余的额度。',billing_input_limit:'输入超过这个模型登记的单次上限。',billing_rate_missing:'当前启用了金额上限，请先登记所选模型的报价。',billing_receipt_conflict:'账单版本或币种有变化，请刷新后重新核对。',billing_invalid:'请核对币种、报价、请求和金额。',billing_attempt_pending:'这次请求已有费用记录，请核对原回执。',
+ account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
+});
+async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
@@ -130,7 +138,35 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
   return repair?.phase==='close'?null:repair;
  }
- async function companionContext(workspace,c='local',query=''){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);return {...preferences,support,repair,revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ const billing=modelBilling(accountingDb??db),qq=qqDelivery(db,{outbox:accountingDb??db});
+ const accounts=accountReading(join(dataHome,'..','fish-rings-browser-profiles'));
+ async function accountExplore(b){
+  const channel=b.channel??'local',binding=await agency.binding(channel);
+  if(binding.audience?.kind!=='private'||binding.audience.key!=='local-owner'||!binding.identityKey)throw Error('account_scope');
+  const checked=async()=>{if(!diaryEnabled(channel,'own')||(await agency.binding(channel)).hash!==binding.hash)throw Error('account_scope');
+   if(b.op!=='read')return '';
+   const {item}=await agency.interestInspect({channel,key:b.key});
+   if(!item||item.choice.status!=='adopted'||item.contentUnavailable)throw Error('explore_interest_changed');
+   for(const id of item.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');
+   return item.title;
+  };
+  const interest=await checked();
+  return accounts.action({op:b.op,site:b.site,confirm:b.confirm,owner:JSON.stringify([resolve(dataHome),binding.hash]),interest,guard:checked});
+ }
+ const relations=async(channel,participant)=>{
+  const empty={items:[],unassigned:[],waiting:false,invited:false};
+  if(!diaryEnabled(channel,'own'))return empty;
+  const head=await tree.head(),result=await relationshipCases(db,agency,tree,channel,participant);
+  return diaryEnabled(channel,'own')&&head===await tree.head()?result:empty;
+ };
+ async function relationView(channel,participant){
+  const bound=await agency.binding(channel);
+  if(!participant&&(bound.audience?.kind!=='private'||bound.audience.key!=='local-owner'))return null;
+  const result=await relations(channel,participant??'local-owner');
+  const incidents=result.items.filter(x=>x.phase!=='resolved').slice(-5).map(x=>({id:x.id,topic:x.topic,phase:x.phase}));
+  return incidents.length?{participant:participant??null,incidents}:null;
+ }
  const configuredLink=linkFactory(db,root);
  db.exec('CREATE TABLE IF NOT EXISTS recall_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const recallSettings=()=>JSON.parse(db.prepare('SELECT data FROM recall_settings WHERE slot=1').get()?.data??'{"maxCandidates":128,"maxMemories":4,"maxCharacters":1200}');
@@ -197,6 +233,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
    const repair=view.agency.paused?null:await activeRepair(workspace,view.agency.channel,current?null:view.repair?.id);
    if(JSON.stringify(repair)!==JSON.stringify(view.repair))throw Error('agency_stale');
+  }if(view.relationsView){
+   const live=await relationView(view.agency.channel,view.relationsView.participant);
+   if(!live||!view.relationsView.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase)))throw Error('agency_stale');
   }if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing,activeSpeech;
@@ -371,6 +410,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return {base64:readFileSync(join(import.meta.dirname,id+'.webm')).toString('base64'),subtitles:id===streetFilmId?streetSubtitles:recorderSubtitles};
    }
    case '/api/library/video-catalog':return exploration.catalog(b);
+   case '/api/library/account-explore':return accountExplore(b);
+   case '/api/library/model-cost':{
+    if(b.op==='configure')billing.configure(b);else if(b.op==='reconcile')billing.reconcile(b);else if(b.op!=='state')throw Error('billing_invalid');return billing.state();
+   }
+   case '/api/library/qq-delivery':return qq.action(b);
+   case '/api/library/relationship-cases':return relations(b.channel??'local');
    case '/api/library/youtube-list':return exploration.playlistAccount(b);
    case '/api/library/video-visit':return exploration.queueVisit(b);
    case '/api/library/video-select':return exploration.selectVideo(b);
@@ -609,6 +654,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(req.method==='GET'&&req.url==='/ordinary')return send(200,ordinaryPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/library')return send(200,libraryPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/experience-ui.js')return send(200,readFileSync(join(import.meta.dirname,'experience-ui.js'),'utf8'),'text/javascript; charset=utf-8');
+  if(req.method==='GET'&&req.url==='/owner-services.js')return send(200,readFileSync(join(import.meta.dirname,'owner-services.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/library-ui.js')return send(200,readFileSync(join(import.meta.dirname,'library-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/ordinary-ui.js')return send(200,readFileSync(join(import.meta.dirname,'ordinary-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&['/video-evidence.js','/video-ui.js','/speech-ui.js','/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/history-calendar.js','/memory-diff.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
@@ -639,17 +685,22 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   ()=>postTurn.tick(),()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,panelToken:token,
-  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
+  relationshipContext:relations,
   async directReminder(workspace,request){return (await agencyFor({workspace})).directReminder(request);},
   async chatShare(workspace,view,claim){
+   if(workspace==='own'){
+    const cases=await relationView(view.channel);
+    if(cases?.incidents.some(c=>c.phase==='paused'&&!c.topic))return {offer:null,reason:'你希望先缓缓。等你明确表示愿意再聊时，我再参与。'};
+   }
    const a=await agencyFor({workspace});
    const readings=workspace==='own'&&!view.paused?await exploration.shareCandidates(view.channel):[];
    return a.chatShare(view,claim,readings);
@@ -709,7 +760,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   async validateMemory(workspace,snapshotId,controlHead,channel,languageRevision,window){if(window?.budgetKey&&window.budgetKey!==JSON.stringify(recallSettings()))throw Error('request_stale');if(workspace==='own'&&channel&&languageRevision!==undefined&&languageRevision!==null&&knowledge.languageRevision(channel)!==languageRevision)throw Error('request_stale');return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead,window?.validUntil);},
   page(path){if(path==='/library')return libraryPage;if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['video-evidence.js','video-ui.js','speech-ui.js','experience-ui.js','library-ui.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['video-evidence.js','video-ui.js','speech-ui.js','experience-ui.js','library-ui.js','owner-services.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');return dispatch(route,b);}
  };
 }

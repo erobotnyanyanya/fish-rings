@@ -34,9 +34,10 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
    req.input.dialogue[0].role==='user'&&req.input.dialogue[1].role==='assistant'&&
    user.content.every(b=>b.type==='text')&&user.content.map(b=>b.text).join('\n')===req.input.dialogue[0].text;
  }
- async function find(peers:string[],cues:string[]){
-  const sessions=JSON.stringify(peers), matches:{id:string;channel:string;score:number;contextKey?:string}[]=[];
-  const adjacent=new Map<string,{key:string;channel:string;score:number}>();
+ async function find(peers:string[],cues:string[],includeUnmatched=false){
+  const sessions=JSON.stringify(peers), matches:{id:string;channel:string;score:number;contextKey?:string;trail?:string[];weak?:boolean}[]=[];
+  const adjacent=new Map<string,{key:string;channel:string;score:number;trail:string[]}>();
+  let weakCount=0;
   let before=Number.MAX_SAFE_INTEGER;
   while(peers.length){
    const rows=search.all(sessions,before);
@@ -46,9 +47,12 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
     adjacent.delete(row.id);
     if(looksLikePlan(row.line)){
      if(!cues.length||score>0)matches.push({id:row.id,channel:row.channel,score});
-     else if(context?.channel===row.channel)matches.push({id:row.id,channel:row.channel,score:context.score,contextKey:context.key});
-    }else if(score&&row.previous&&/^(?:那次|那一回|那个计划|那天我们|结果|后来因为)/u.test(row.line)&&!/[?？“「]|他说|她说|另外|另一件|不过话说/u.test(row.line)){
-     adjacent.set(row.previous,{key:row.id,channel:row.channel,score});
+     else if(context?.channel===row.channel)matches.push({id:row.id,channel:row.channel,score:context.score,contextKey:context.key,trail:context.trail});
+     else if(includeUnmatched&&weakCount<64){matches.push({id:row.id,channel:row.channel,score:0,weak:true});weakCount++;}
+    }else if(score&&row.previous&&/^(?:那次|那一回|那个计划|那天我们|我记得那次|我之前说的那次|我说的那一回|结果|后来因为)/u.test(row.line)&&!/[?？“「]|他说|她说|另外|另一件|不过话说/u.test(row.line)){
+     adjacent.set(row.previous,{key:row.id,channel:row.channel,score,trail:[]});
+    }else if(context?.channel===row.channel&&row.previous&&context.trail.length<5&&/^(?:嗯[嗯，。！ ]*$|好[的。，！ ]*$|是的[。！ ]*$|没错[。！ ]*$|那次|那个计划|接着刚才|我再补充|我记得那次|我之前说的那次|我说的那一回|我当时|还是那件事)/u.test(row.line)&&!/[?？“「]|另|他说|她说|新计划|新话题|不过/u.test(row.line)){
+     adjacent.set(row.previous,{...context,trail:[row.id,...context.trail]});
     }
    }
    if(rows.length<256)break;

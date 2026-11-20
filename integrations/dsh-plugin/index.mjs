@@ -1,5 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {beginErasure,resumeErasure,erasurePending,libraryLease,completedErasure} from '../../claude-code/product/memory-tree/erasure.mjs';
+import {modelBilling} from '../../claude-code/product/memory-tree/model-billing.mjs';
 import {libraryRegister} from './libraries.mjs';
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -12,7 +13,8 @@ import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 
 export const name='fish-rings';
 export const inject=['connection','llm','agents','sessionProjections','tools'];
-export function nativeLink(db,bridge){
+export function nativeLink(db,bridge,billing=modelBilling(db)){
+ const paid=request=>billing.dispatch(request,r=>bridge.call(r));
  db.exec('CREATE TABLE IF NOT EXISTS dsh_native_route(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL)');
  const route=()=>{const row=db.prepare('SELECT data FROM dsh_native_route WHERE slot=1').get();return row?JSON.parse(row.data):null;};
  const state=()=>({prepared:true,integration:'dsh-native',route:route()});
@@ -22,11 +24,11 @@ export function nativeLink(db,bridge){
    const selected={provider:b.provider,model:b.model,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};
    db.prepare('INSERT INTO dsh_native_route VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(selected));return state();
   },
-  lookupBackground:({id,receiptKey})=>bridge.lookup({attemptId:id,receiptKey}),
-  async callBackground(a,signal){const selected=route();if(!selected||!['high','max'].includes(a.effort))throw Error('link_route_missing');const cancel=()=>bridge.cancel(a.id);signal?.throwIfAborted();signal?.addEventListener('abort',cancel,{once:true});try{return await bridge.call({attemptId:a.id,receiptKey:a.receiptKey,...selected,reasoningEffort:a.effort,maxTokens:8192,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}},
+  async lookupBackground({id,receiptKey}){const receipt=await bridge.lookup({attemptId:id,receiptKey});if(receipt?.state==='received')billing.observe(id,receipt.response);return receipt;},
+  async callBackground(a,signal){const selected=route();if(!selected||!['high','max'].includes(a.effort))throw Error('link_route_missing');const cancel=()=>bridge.cancel(a.id);signal?.throwIfAborted();signal?.addEventListener('abort',cancel,{once:true});try{return await paid({attemptId:a.id,receiptKey:a.receiptKey,...selected,reasoningEffort:a.effort,maxTokens:8192,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}},
   async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');
    signal?.throwIfAborted();const cancel=()=>bridge.cancel(a.id);signal?.addEventListener('abort',cancel,{once:true});
-   try{return await bridge.call({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}
+   try{return await paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}
   }
  };
 }
@@ -42,7 +44,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   await resumeErasure(home);
   registry.collectStops(home);
   const stoppedSources=registry.stops();
-  const next=await startWorkbench({libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge)});
+  const next=await startWorkbench({accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
  async function stopStore(holdLease=false){

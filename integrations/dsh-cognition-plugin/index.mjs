@@ -20,6 +20,8 @@ function preparedInput(messages,attemptId){
 function usageOf(x){
  if(!x||typeof x!=='object')return null;
  const result={};for(const k of ['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'])if(Number.isSafeInteger(x[k])&&x[k]>=0)result[k]=x[k];
+ const charge=x.charge;
+ if(charge&&/^[A-Z]{3}$/.test(charge.currency)&&Number.isSafeInteger(charge.amountMicros)&&charge.amountMicros>=0)result.charge={currency:charge.currency,amountMicros:charge.amountMicros};
  return Object.keys(result).length?result:null;
 }
 // Only this bridge calls the selected DSH adapter. It does not register tools,

@@ -3,6 +3,7 @@ import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
 import {organizationPages} from './organization-model.mjs';
+import {rankLocalPlans} from './local-perception.mjs';
 import {factStatus} from './fact-window.mjs';
 
 import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingOwner,ownerPeers} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
@@ -76,12 +77,23 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   if(across){
    const who=await binding(channel);
    const peers=matchingOwner(who,who)?[channel,...ownerPeers(db,channel,who)]:[];
-   const candidates=await ownerPlans.find(peers,cues);
-   for(const {channel:origin,id:key,contextKey} of candidates){
+   const model=process.env.FISH_RINGS_RECALL_MODEL, candidates=await ownerPlans.find(peers,cues,!!model),weak=[];
+   for(const {channel:origin,id:key,contextKey,trail,weak:isWeak} of candidates){
     await ownerPlans.settle(origin,key);
     const job=digest({channel:origin,turnKey:key}),q=await heard(origin,job,channel);
     if(!q||covered.has(q.sourceId)||cited.has(q.sourceId)||!ownerPlans.attests(origin,key,job)||!ownerPlanLine(q.quote))continue;
     const ref=origin===channel?{job}:{job,origin};let context=null;
+    if(isWeak){weak.push({ref,q});continue;}
+    if(trail?.length){
+     const jobs=[],quotes=[];
+     for(const k of trail){
+      await ownerPlans.settle(origin,k);
+      const j=digest({channel:origin,turnKey:k});
+      const quote=ownerPlans.attests(origin,k,j)&&await heard(origin,j,channel);
+      if(!quote)break;jobs.push(j);quotes.push(quote);
+     }
+     if(jobs.length!==trail.length)continue;ref.trail=jobs;for(const quote of quotes)cited.add(quote.sourceId);
+    }
     if(contextKey){
      await ownerPlans.settle(origin,contextKey);
      ref.contextJob=digest({channel:origin,turnKey:contextKey});
@@ -92,6 +104,17 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
     if(options.length>=limit){overflow=true;break;}
     options.push(ref);labels.push((origin===channel?'':'另一段自己的聊天 · ')+q.quote+(context?'（随后说：'+context.quote+'）':''));
     cited.add(q.sourceId);if(context)cited.add(context.sourceId);
+   }
+   if(weak.length&&options.length<limit){
+    let scores=[];try{scores=await rankLocalPlans(model,cues.length?cues.join(' '):line,weak.map(x=>x.q.quote));}catch{}
+    const floor=model.split(':')[0]==='embeddinggemma'?0.32:0.68;
+    const ranked=weak.map((x,i)=>({...x,score:scores[i]})).filter(x=>x.score>=floor).sort((a,b)=>b.score-a.score);
+    for(const {ref,q} of ranked.filter(x=>x.score>=ranked[0].score-0.07).slice(0,3)){
+     if(options.length===limit){overflow=true;break;}
+     const current=await heard(ref.origin??channel,ref.job,channel);
+     if(!current||current.sourceId!==q.sourceId)continue;
+     options.push({...ref,semantic:true});labels.push('意思可能相近，待核对 · '+q.quote);cited.add(q.sourceId);
+    }
    }
   }
   const leaves=nodes.filter(n=>n.path!=='identity/companion.md'&&n.provenance?.kind!=='role_card'&&(n.experienceSource||planLine(n.text)||planLine(n.title)));
@@ -125,13 +148,14 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
    if(!q)need();
    const context=ref.contextJob?await heard(ref.origin??channel,ref.contextJob,channel):null;
    if(ref.contextJob&&!context)need();
-   options.push({choice:i,title:n?.title??q.quote,quote:q,...(context?{context}:{})});
+   const trail=[];for(const job of ref.trail??[]){const step=await heard(ref.origin??channel,job,channel);if(!step)need();trail.push(step);}
+   options.push({choice:i,title:n?.title??q.quote,quote:q,...(context?{context}:{}),...(trail.length?{trail}:{}),...(ref.semantic?{reason:'意思接近，是否同一件事需要本人确认'}:{})});
   }
   if(hint.head!==await tree.head()||hint.bindingHash!==await bound(channel))need();
   if(choice===undefined&&confirm!==true)return {kind:hint.kind,options,now,overflow:hint.overflow,published:!!saved?.published};
   if(hint.kind==='recall'){
    if(confirm===true||!Number.isInteger(choice)||!options[choice])need();
-   return {kind:'recall',before:options[choice].quote,context:options[choice].context,after:now};
+   return {kind:'recall',before:options[choice].quote,context:options[choice].context,trail:options[choice].trail,after:now};
   }
   if(saved?.published)need();
   if(confirm===true){

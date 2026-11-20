@@ -11,10 +11,10 @@ export function memoryContext(frame){
  const timing=frame.timing;
  const hold=!!timing&&(timing.action!=='respond'||!timing.fresh);
  const goals=timing?a?.goals?.filter(g=>!hold&&frame.addressedGoals?.includes(g.id)).slice(0,2):a?.goals?.slice(0,2);
- const companion=p?{tone:p.tone,note:p.note,...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),interests:hold?undefined:p.interests,explorations:hold?undefined:p.explorations,mood:a?.mood,style:a?.style,paused:a?.paused,
+ const companion=p?{tone:p.tone,note:p.note,...(p?.relationsView?{currentSpeakerConcerns:p.relationsView.incidents.map(({phase,topic})=>({phase,topic}))}:{}),...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),interests:hold?undefined:p.interests,explorations:hold?undefined:p.explorations,mood:a?.mood,style:a?.style,paused:a?.paused,
   basis:a?.basis,signals:a?.signals,ongoingInterests:hold?undefined:a?.interests?.slice(0,3),activities:hold?undefined:a?.activities?.slice?.(0,2),goals}:null;
  const state=JSON.stringify(companion);
- const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),mood:a?.mood,style:a?.style,paused:a?.paused,
+ const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,...(p?.relationsView?{currentSpeakerConcerns:p.relationsView.incidents.map(({phase,topic})=>({phase,topic}))}:{}),...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),mood:a?.mood,style:a?.style,paused:a?.paused,
   goals:goals?.map(g=>({id:g.id,kind:g.kind,title:g.title,topicRevision:g.topicRevision})),
   activities:companion.activities?.filter(j=>j.preferred||j.diaryLinked||j.dailyDecision||j.scheduledDay).slice(0,2).map(j=>({question:j.question,status:j.status,...(j.scheduledDay?{scheduledDay:j.scheduledDay}:{}),...(j.dailyDecision?{dailyDecision:j.dailyDecision}:{}),...(j.preferred?{preferred:true}:{}),localOnly:true})),
   explorations:companion.explorations?.filter(r=>r.citation).slice(0,1),detailsOmitted:true};

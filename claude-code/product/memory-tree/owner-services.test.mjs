@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {modelBilling} from './model-billing.mjs';
+import {projectRelations} from '../companion-state/relationship-cases.mjs';
+import {checkedAction,actionWindow} from './local-perception.mjs';
+import {accountReading,readRequestAllowed} from './account-reading.mjs';
+import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
+import {ownerPlanHistory} from '../../../dist/plugin/integrations/dsh/owner-plan-history.js';
+import {ownerPlanLine,planCues,planIntent} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+
+test('旧约定可以经多轮本人补充找到，另起话题即断开',async()=>{
+ const db=new Database(':memory:');
+ db.exec('CREATE TABLE bindings(id,workspace,enabled); CREATE TABLE archived_bindings(id); CREATE TABLE stopped_chat_sessions(id); CREATE TABLE ordinary_completed_turns(id,session_id,data); CREATE TABLE receipts(id,session_id,data,seq);');
+ const history=ownerPlanHistory(db,ownerPlanLine);db.prepare('INSERT INTO bindings VALUES(?,?,1)').run('self','own');
+ const write=(id,previous,line)=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?)').run(id,'self',JSON.stringify({workspace:'own',status:'accepted',request:{previousPrivateTurnKey:previous,input:{assistantKind:'recorder_ack',dialogue:[{text:line}]}}}));
+ write('a',null,'我们计划周日到公园观鸟');write('b','a','没错。');write('c','b','我之前说的那次，大家都到了。');write('d','c','那次暴雨没去成');
+ write('e','d','我们计划周三学陶艺');write('f','e','换个话题，说说旅行');write('g','f','那次暴雨把衣服淋湿了');
+ assert.deepEqual((await history.find(['self'],['下雨'])).map(x=>[x.id,x.trail,x.contextKey]),[['a',['b','c'],'d']]);
+ assert.equal((await history.find(['self'],planCues('上回数候鸟的那个，还记得吗？')))[0].id,'a');
+ assert.equal(planIntent('另起一个计划，改到周日'),null);db.close();
+});
+test('两个成员和两件误会互不覆盖，模糊的重谈先留待核对',()=>{
+ const rows=['关于排练这件事，我有点介意','关于照片这件事，我们有误会','我想接着谈','关于排练这件事，先放一放','关于照片这件事，我觉得被误解','关于照片这件事，现在可以聊','关于照片这件事，误会解开了'].map((quote,i)=>({id:String(i),quote,participant:i===4?'乙':'甲'}));
+ const r=projectRelations(rows);assert.deepEqual(r.items.map(x=>[x.participant,x.phase]),[['甲','paused'],['甲','resolved'],['乙','open']]);assert.equal(r.unassigned.length,1);assert.equal(r.items[0].steps[1].quote,rows[3].quote);
+});
+test('限额先预留。未知结果保留额度，次日补账回到原日，不重复扣款',async()=>{
+ const db=new Database(':memory:');let now=Date.UTC(2026,0,1,12);const ledger=modelBilling(db,()=>now);
+ const rate={provider:'p',model:'m',currency:'CNY',input:1000000,output:1000000,maxInput:200,cap:210,confirm:true};
+ ledger.configure(rate);const req={attemptId:'1',provider:'p',model:'m',maxTokens:10};
+ let calls=0;const failed=()=>{calls++;throw Error('lost');};await assert.rejects(ledger.dispatch(req,failed),/lost/);
+ await assert.rejects(ledger.dispatch({...req,attemptId:'2'},failed),/billing_limit/);assert.equal(calls,1);
+ await assert.rejects(ledger.dispatch(req,failed),/billing_attempt_pending/);
+ const usd={...rate,provider:'q',currency:'USD'};ledger.configure(usd);await ledger.dispatch({...req,attemptId:'q1',provider:'q'},()=>({usage:{inputTokens:16,outputTokens:4}}));
+ now+=86400000;const bill={id:'1',provider:'p',currency:'CNY',amount:35,revision:1,confirm:true};ledger.reconcile(bill);ledger.reconcile(bill);
+ assert.throws(()=>ledger.reconcile({...bill,amount:36}),/conflict/);assert.equal(ledger.reconcile({...bill,amount:38,revision:2}).actual,38);
+ ledger.observe('1',{usage:{inputTokens:15}});ledger.observe('1',{usage:{outputTokens:4,charge:{currency:'CNY',amountMicros:19}}});
+ assert.equal(ledger.state().calls.find(c=>c.id==='1').actual,38);assert.equal(ledger.state().calls.find(c=>c.id==='1').estimated,19);
+ assert.equal(ledger.state().limits[0].committed,0);assert.equal(ledger.state().calls.find(c=>c.id==='q1').estimated,20);
+ await assert.rejects(ledger.dispatch({...req,attemptId:'3',provider:'unknown'},failed),/rate_missing/);db.close();
+});
+test('核销认供应商的明确金额，普通回执与迟到回执只结同一笔',async()=>{
+ const db=new Database(':memory:'),ledger=modelBilling(db);
+ const req={attemptId:'native-1',provider:'fixture',model:'model',maxTokens:20};
+ await ledger.dispatch(req,async()=>({dispatched:true,usage:{inputTokens:7}}));
+ ledger.observe('native-1',{usage:{outputTokens:9,charge:{currency:'USD',amountMicros:42}}});
+ ledger.observe('native-1',{usage:{charge:{currency:'USD',amountMicros:42}}});
+ const [r]=ledger.state().calls;assert.deepEqual([r.currency,r.actual,r.revision,r.input_tokens,r.output_tokens],['USD',42,1,7,9]);db.close();
+});
+test('画面动作须对应多帧可见细节，字幕与移动方向不能单独定类',()=>{
+ const times=[1,2,3];const item=(frame,cue)=>({frame,cue,detail:['画面左侧的人站在斑马线边','鞋底离地，人向前跨步','车轮与人的位置一同改变'][frame]});
+ const rgb=Buffer.alloc(32*18*3,40).toString('base64');assert.equal(actionWindow(times.map(time=>({time,rgb})),times),false);
+ assert.equal(checkedAction({action:'walking',continuous:true,evidence:[{frame:0,cue:'person',detail:'每帧可见依据'},{frame:1,cue:'alternating_steps',detail:'每帧可见依据'}]},times),null);
+ for(const [action,cues] of Object.entries({walking:['person','alternating_steps'],pushing:['person','hand_on_cart','walking_beside'],riding:['person','astride','wheel_motion']})){
+  const sample={action,continuous:true,evidence:cues.map((c,i)=>item(i,c))};
+  assert.equal(checkedAction(sample,times).action,action);assert.equal(checkedAction({...sample,continuous:false},times),null);
+  assert.equal(checkedAction({...sample,evidence:[item(0,'subtitle'),item(2,'motion')]},times),null);
+ }
+});
+test('专用登录逐站逐人授权，过滤站外原话、付款、发帖和已撤回的阅读',async()=>{
+ assert.equal(readRequestAllowed('goofish','POST','https://www.goofish.com/item?id=5','document'),false);
+ assert.equal(readRequestAllowed('taobao','GET','https://item.taobao.com/order','document'),false);
+ const pages=[{quote:'摄影 镜头样片',url:'https://www.goofish.com/item?id=5&tracking=secret'},{quote:'摄影',url:'https://bad.example.com/test'}];
+ const loc={first(){return this;},async waitFor(){},async evaluateAll(){return pages;}};
+ const page={async goto(){},url:()=>'https://www.goofish.com/search?q=test',locator:()=>loc};
+ const ctx={storageState:async()=>({cookies:[],origins:[]}),pages:()=>[page],cookies:async()=>[{name:'cookie2',value:'synthetic'}],async close(){},async route(){},async routeWebSocket(){}};
+ const reader=accountReading('unused',async()=>ctx),request={site:'goofish',owner:'user1',interest:'摄影',confirm:true};
+ await assert.rejects(reader.action({...request,op:'read'}),/permission/);
+ await reader.action({...request,op:'login'});await reader.action({...request,op:'allow'});
+ assert.deepEqual((await reader.action({...request,op:'read'})).items,[{quote:pages[0].quote,url:'https://www.goofish.com/item?id=5'}]);
+ await assert.rejects(reader.action({...request,owner:'user2',op:'read'}),/permission/);
+ await reader.action({...request,op:'stop'});await assert.rejects(reader.action({...request,op:'read'}),/permission/);await reader.close();
+});
+test('QQ 核验账号成员，明确转交一条原话，失回执和重连都不重复投递',async t=>{
+ const prev=process.env.FISH_RINGS_ONEBOT_TOKEN;process.env.FISH_RINGS_ONEBOT_TOKEN='offline-fixture';
+ t.after(()=>{if(prev===undefined)delete process.env.FISH_RINGS_ONEBOT_TOKEN;else process.env.FISH_RINGS_ONEBOT_TOKEN=prev;});
+ const db=new Database(':memory:');let sent=0,priv=0,bot=111;
+ const msg={post_type:'message',self_id:111,message_type:'group',group_id:8,user_id:23,sender:{user_id:23},message_id:99,message:[{type:'text',data:{text:'合成群消息'}}]};
+ const c={async start(){c.onStatus(true);},async stop(){c.onStatus(false);},async call(action){
+  if(action==='get_login_info')return {user_id:bot};if(action==='get_msg')return msg;
+  if(action==='get_group_member_info')return {user_id:23};if(action==='send_private_msg'){priv++;return {message_id:100};}
+  if(action==='send_group_msg'){sent++;throw Error('lost ack');}throw Error('unexpected');
+ }};
+ const q=qqDelivery(db,{connect:async()=>c}),cfg={op:'start',confirm:true,bot:111,owner:44,rooms:['group:8','private:44'],members:[23,44],port:12345};
+ await q.action(cfg);c.onMessage({...msg,group_id:7});c.onMessage({...msg,user_id:500});c.onMessage(msg);c.onMessage(msg);
+ const items=(await q.action({op:'state'})).items;assert.equal(items.length,1);const id=items[0].id;
+ assert.equal((await q.action({op:'inspect',id})).text,'合成群消息');
+ const reply={op:'reply',id,text:'合成回复',confirm:true};assert.equal((await q.action(reply)).status,'unknown');
+ c.onStatus(false);await assert.rejects(q.action(reply),/disconnected/);c.onStatus(true);await Promise.resolve();assert.equal((await q.action(reply)).status,'unknown');assert.equal(sent,1);
+ await assert.rejects(q.action({op:'share-owner',id}),/confirmation/);await q.action({op:'share-owner',id,confirm:true});assert.equal(priv,1);
+ bot=900;c.onStatus(false);c.onStatus(true);await Promise.resolve();assert.equal((await q.action({op:'state'})).connected,false);
+ await q.close();db.close();
+});

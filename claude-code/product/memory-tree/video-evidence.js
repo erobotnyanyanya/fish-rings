@@ -70,6 +70,7 @@ function renderVideoEvidence(video) {
   ctx.putImageData(pixels,0,0);
   const label=document.createElement('figcaption');
   label.textContent=sample.time.toFixed(2)+' 秒 · '+sample.text;figure.append(canvas,label);
+  if(sample.actionAssessment){const result=document.createElement('p');result.textContent=sample.actionAssessment;figure.append(result);}
   if(sample.subject){
    const note=document.createElement('p');
    note.textContent=(sample.subject.status==='observed'?'连续画面 · ':'待核对 · ')+sample.subject.text;

@@ -192,7 +192,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
-     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,input);
+     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId);
      if(localReading&&frame.rehearsal==='none'&&app.chatShare&&frame.companionState?.agency.bindingRevision){
       const view=frame.companionState.agency,bound=view.bindingRevision;
       // DSH claims inbox messages before pre-step and emits user/message afterwards.
@@ -219,7 +219,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
         const request=command||(adjacent?{title:offered.title,action:relative,target:{id:offered.id,revision:offered.revision}}:null);
         const result=request?await app.directReminder(binding.workspace,{...request,channel:agent.id,messageId:inbox[0].id}):{status:'unclear'};
         frame.reminderReply={cancelled:'这项提醒已经取消。',unclear:'你指的是哪项提醒？告诉我它的名称就可以。',held:'这件事先放着。你可以点名说“恢复提醒”再提起。',resumed:'这件事可以重新安排提醒了。',missing:'这段聊天里没有找到这个名称的待办。请核对事项的完整名称。',ambiguous:'这段聊天里有同名事项。请到“心情与主动安排”核对后选择。'}[result.status];
-        frame.companionState=await app.companionContext(binding.workspace,agent.id,input);
+        frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId);
         frame.addressedGoals=[];
         frame.timing={floor:prior,action:'respond',reason:frame.reminderReply,binding:bound,fresh};
        }else if(frame.timing.action==='consider'){

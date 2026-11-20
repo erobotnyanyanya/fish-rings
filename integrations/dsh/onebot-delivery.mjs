@@ -1,0 +1,90 @@
+import {createRequire} from 'node:module';
+import {dirname,join,relative,isAbsolute,resolve} from 'node:path';
+import {realpath,open} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
+import {speechPreview} from '../../claude-code/product/memory-tree/offline-speech.mjs';
+const supported=s=>s?.type==='text'?typeof s.data?.text==='string':s?.type==='record'&&typeof s.data?.file==='string';
+const segments=message=>message.map(s=>[s.type,s.type==='text'?s.data?.text:s.data?.file]);
+const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const numeric=x=>Number.isSafeInteger(x)&&x>0;
+async function vendor(options){
+ const root=dirname(createRequire(import.meta.url).resolve('dsh-onebot-qq/package.json'));
+ const {OneBotConnection}=await import(pathToFileURL(join(root,'lib/connection.js')).href);return new OneBotConnection(options);
+}
+async function audioFile(file,root){
+ if(!root||!file||!isAbsolute(file))throw Error('qq_voice_unavailable');
+ const real=await realpath(file),prefix=relative(await realpath(root),real);
+ if(!prefix||isAbsolute(prefix)||prefix.startsWith('..'))throw Error('qq_voice_unavailable');
+ const handle=await open(real,'r');
+ try{const st=await handle.stat();if(!st.isFile()||st.size>690000)throw Error('speech_format');
+ const bytes=Buffer.alloc(st.size);const {bytesRead}=await handle.read(bytes);if(bytesRead!==bytes.length)throw Error('speech_format');return bytes.toString('base64');}finally{await handle.close();}
+}
+export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db}={}){
+ db.exec(`CREATE TABLE IF NOT EXISTS qq_received(id TEXT PRIMARY KEY,bot INTEGER,room TEXT,speaker INTEGER,mid INTEGER,signature TEXT)`);
+ outbox.exec(`CREATE TABLE IF NOT EXISTS qq_sent(id TEXT PRIMARY KEY,status TEXT,mid INTEGER)`);
+ let connection,config,epoch=0,ready=false,error=null,connecting=false,closing=false;
+ const state=()=>({connected:ready,error,bot:config?.bot??null});
+ function verify(stamp){if(!ready||stamp!==epoch)throw Error('qq_disconnected');}
+ function speaker(event){const who=onebotIdentity(event,config.bot,new Set([config.owner]));
+  return who&&config.rooms.includes(who.room)&&config.members.includes(event.user_id)?who:null;}
+ function capture(event){
+  if(!ready||!Array.isArray(event.message)||!Number.isSafeInteger(event.message_id))return;
+  const who=speaker(event);if(!who||!event.message.length||event.message.length>32||!event.message.every(supported))return;
+  const id=hash([config.bot,who.room,event.message_id]);
+  db.prepare('INSERT OR IGNORE INTO qq_received VALUES(?,?,?,?,?,?)').run(id,config.bot,who.room,event.user_id,event.message_id,hash(segments(event.message)));
+ }
+ async function stop(){epoch++;ready=false;const old=connection;connection=null;config=null;await old?.stop();return state();}
+ async function start(b){
+  if(connecting||connection||closing||b.confirm!==true||!numeric(b.bot)||!numeric(b.owner)||!Array.isArray(b.rooms)||!Array.isArray(b.members)||!b.rooms.length||b.rooms.length>128||!b.rooms.every(x=>/^(group|private):[1-9]\d{0,15}$/.test(x))||!b.members.length||!b.members.every(numeric))throw Error('qq_configuration');
+  const port=Number(b.port),token=process.env.FISH_RINGS_ONEBOT_TOKEN;
+  if(!Number.isInteger(port)||port<1||port>65535||!token)throw Error('qq_configuration');
+  connecting=true;const opening=++epoch;
+  try{
+   const c=await connect({mode:'forward',host:'127.0.0.1',port,url:'ws://127.0.0.1:'+port,accessToken:token,callTimeoutMs:8000,reconnectMaxAttempts:3,log:()=>{}});
+   if(opening!==epoch){await c.stop();throw Error('qq_disconnected');}
+   config={bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members]};connection=c;
+   c.onStatus=online=>{if(c!==connection)return;const stamp=++epoch;ready=false;error=null;
+    if(online)void c.call('get_login_info',{}).then(x=>{if(c===connection&&stamp===epoch){ready=x.user_id===b.bot;error=ready?null:'qq_account_mismatch';}}).catch(()=>{if(stamp===epoch)error='qq_identity_unverified';});};
+   c.onMessage=event=>{if(connection===c)capture(event);};await c.start();return state();
+  }catch(e){await stop();throw e;}finally{connecting=false;}
+ }
+ const row=id=>db.prepare('SELECT * FROM qq_received WHERE id=?').get(id);
+ async function inspect(id){
+  const stamp=epoch;verify(stamp);const r=row(id);
+  if(!r||r.bot!==config.bot||!config.rooms.includes(r.room)||!config.members.includes(r.speaker))throw Error('qq_scope');
+  const x=await connection.call('get_msg',{message_id:r.mid});verify(stamp);
+  if(x.message_id!==r.mid||(x.self_id!=null&&x.self_id!==config.bot))throw Error('qq_source_changed');
+  const who=speaker({...x,user_id:x.sender?.user_id??x.user_id,post_type:'message',self_id:config.bot});
+  if(!who||who.room!==r.room||!Array.isArray(x.message)||!x.message.every(supported)||hash(segments(x.message))!==r.signature)throw Error('qq_source_changed');
+  const text=x.message.filter(s=>s.type==='text').map(s=>s.data.text).join('').slice(0,8000);
+  return {r,who,text,voice:x.message.find(s=>s.type==='record')?.data?.file};
+ }
+ async function action(b){
+  if(b.op==='start')return start(b);if(b.op==='stop')return stop();
+  if(b.op==='state')return {...state(),items:!ready?[]:db.prepare('SELECT id,room,speaker,mid FROM qq_received WHERE bot=? AND room IN (SELECT value FROM json_each(?)) AND speaker IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 40').all(config.bot,JSON.stringify(config.rooms),JSON.stringify(config.members))};
+  const stamp=epoch,source=await inspect(b.id);verify(stamp);
+  if(b.op==='inspect')return {room:source.r.room,participant:source.who.participantId,text:source.text,hasVoice:!!source.voice};
+  if(b.op==='voice'){
+   if(!source.voice)throw Error('qq_voice_unavailable');const record=await connection.call('get_record',{file:source.voice,out_format:'wav'});verify(stamp);
+   const result=await transcribe(await audioFile(record.file,process.env.FISH_RINGS_ONEBOT_VOICE_DIR));verify(stamp);return result;
+  }
+  const forward=b.op==='share-owner';
+  if((!forward&&b.op!=='reply')||b.confirm!==true)throw Error('qq_confirmation');
+  if(forward&&(source.who.relation!=='group-member'||!config.rooms.includes('private:'+config.owner)||!config.members.includes(config.owner)))throw Error('qq_scope');
+  const text=forward?source.text:b.text;
+  if(typeof text!=='string'||!text.trim()||text.length>4000)throw Error('qq_empty');
+  const [kind,number]=(forward?'private:'+config.owner:source.r.room).split(':');
+  const out=hash([source.r.id,kind,number,forward?'forward':'reply']);
+  const old=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);if(old)return old;
+  if(kind==='group'){const member=await connection.call('get_group_member_info',{group_id:Number(number),user_id:source.r.speaker,no_cache:true});verify(stamp);if(member.user_id!==source.r.speaker)throw Error('qq_scope');}
+  verify(stamp);
+  const claimed=outbox.prepare("INSERT OR IGNORE INTO qq_sent VALUES(?,'unknown',NULL)").run(out);
+  if(!claimed.changes)return outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);
+  try{const response=await connection.call(kind==='group'?'send_group_msg':'send_private_msg',{[kind==='group'?'group_id':'user_id']:Number(number),message:[{type:'text',data:{text}}]});
+   if(Number.isSafeInteger(response.message_id)){outbox.prepare("UPDATE qq_sent SET status='acknowledged',mid=? WHERE id=?").run(response.message_id,out);return {status:'acknowledged',mid:response.message_id};}
+  }catch{}return {status:'unknown',mid:null};
+ }
+ return {action,async close(){closing=true;await stop();}};
+}

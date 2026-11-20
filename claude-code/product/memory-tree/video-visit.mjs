@@ -29,6 +29,7 @@ function command(program,args,{signal,limit=1024*1024,cwd,partialSearch=false,in
   });
  });
 }
+import {installedModel,readAction,actionWindow} from './local-perception.mjs';
 const ytdlp=()=>process.env.FISH_RINGS_YTDLP||'yt-dlp';
 const ffmpeg=()=>process.env.FISH_RINGS_FFMPEG||'ffmpeg';
 const common=['--ignore-config','--no-cache-dir','--encoding','utf-8','--no-plugin-dirs','--no-remote-components','--ignore-no-formats-error','--no-progress','--socket-timeout','10','--retries','0','--extractor-retries','0'];
@@ -119,7 +120,28 @@ export function visitHighlights(timeline,cues,interest){
 }
 
 export async function sampleVideoFile(path,signal,cues=[],interest=''){
- return visitHighlights(await visualTimeline(path,signal,cues,interest),cues,interest);
+ const timeline=await visualTimeline(path,signal,cues,interest);
+ const frames=visitHighlights(timeline,cues,interest);
+ const model=process.env.FISH_RINGS_ACTION_MODEL;
+ if(!model)return frames;
+ try{await installedModel(model,'vision',signal);}catch{signal?.throwIfAborted();return frames.map(f=>({...f,actionAssessment:'本机动作模型未就绪。'}));}
+ for(const frame of frames){
+  const t=frame.time, end=timeline.samples.at(-1).time;
+  const times=[Math.max(0, t-0.75),t,Math.min(end,t+0.75)];
+  if(times[0]>=t||times[2]<=t){frame.actionAssessment='片段边缘没有三个不同时间点。';continue;}
+  if(!actionWindow(timeline.samples,times)){frame.actionAssessment='画面静止、过于单一或有明显切镜，动作待核。';continue;}
+  try{
+   const inputs=times.flatMap(time=>['-protocol_whitelist','file,pipe','-format_whitelist','mov,matroska,webm','-threads','1','-ss',String(time),'-i',path]);
+   const size=process.env.FISH_RINGS_LOCAL_CPU==='1'?'224:144':'384:240';
+   const strips=times.map((_,i)=>'['+i+':v]scale='+size+':force_original_aspect_ratio=decrease,pad='+size+':(ow-iw)/2:(oh-ih)/2,setsar=1[v'+i+']');
+   const filter=[...strips,'[v0][v1][v2]hstack=inputs=3[strip]'].join(';');
+   const {out}=await command(ffmpeg(),['-hide_banner','-loglevel','error','-nostdin',...inputs,'-filter_complex',filter,'-map','[strip]','-an','-sn','-frames:v','1','-c:v','mjpeg','-f','image2pipe','pipe:1'],{signal,limit:500000});
+   if(!out.length)throw Error('visit_no_evidence');
+   const action=await readAction(model,[out.toString('base64')],times,signal,timeline.samples);if(action)frame.subject=action;
+   frame.actionAssessment=action?'已逐帧核对动作线索。':'这三帧不足以判定具体动作。';
+  }catch{signal?.throwIfAborted();frame.actionAssessment='本机未完成动作辨认，可回看原片。';}
+ }
+ return frames;
 }
 
 export const streetFilmId='street-subjects-v1';

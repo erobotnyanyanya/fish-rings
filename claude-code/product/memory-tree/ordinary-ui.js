@@ -29,11 +29,15 @@ async function openPlan(id){
  const options=node('div'),preview=node('div');box.append(options,preview);
  options.append(node('h3',details.options.length?'你指的是哪个计划？':'还缺原来的安排'));
  if(details.overflow)options.append(node('p','还有其他可能的安排。没有你指的那项，可以先留着。'));
+ if(!details.options.length)options.append(node('p','没有找到能追到你原话的计划。可以补充地点、当时遇到的事，或换个线索再找。'));
+ if(details.options.length>1)options.append(node('p','这些话可能指不同安排，请先核对。选择一条后仍可返回。'));
  let choiceEpoch=0;
  for(const item of details.options){
   const row=node('details',undefined,'input-part'),pick=node('button',details.kind==='recall'?'就是这条':'用这条原话预览变化');
   row.append(node('summary',item.title),node('small',originLabel(item.quote,'原来的话')),node('blockquote',item.quote.quote,'source'));
-  if(item.context)row.append(node('small','同一段聊天里，你紧接着说'),node('blockquote',item.context.quote,'source'));
+  if(item.reason)row.append(node('small',item.reason));
+  for(const step of item.trail??[])row.append(node('small','这两句话之间，你说过'),node('blockquote',step.quote,'source'));
+  if(item.context)row.append(node('small',item.trail?.length?'同一段聊天里，后来补充的线索':'同一段聊天里，你紧接着说'),node('blockquote',item.context.quote,'source'));
   row.append(pick);options.append(row);
   pick.onclick=()=>action(pick,async()=>{
    const epoch=++choiceEpoch;preview.replaceChildren();
