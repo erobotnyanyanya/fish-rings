@@ -156,7 +156,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
- async function chatShare(view,claim){
+ const alreadyShared=id=>!!db.prepare('SELECT 1 FROM agency_chat_shares WHERE intent_id=?').get(id);
+ async function chatShare(view,claim,readings=[]){
   const c=view.channel,p=settings(),at=clock();
   const none=reason=>({reason,offer:null});
   if(binding(c).audience?.kind!=='private'||p.paused||p.style==='quiet'||quiet(p))return none('当前是暂停或安静时段。');
@@ -182,18 +183,20 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    }
    if(batch.length<32)break;
   }
+  for(const reading of readings)if(!alreadyShared(reading.id))candidates.push(reading);
   const choice=selectIntent(candidates,{at,affect:view,style:p.style}),item=candidates.find(j=>j.id===choice.selectedId);
   if(!item)return none('当前没有合适的待分享事项。');
   await verifiedSources(item.sourceIds);
-  if(quiet(p)||clock()>=item.expiresAt)return none('这件事当前不适合再提。');
+  if(quiet(p)||(item.expiresAt!=null&&clock()>=item.expiresAt))return none('这件事当前不适合再提。');
   if(claim){
    if(claim.id!==item.id||claim.revision!==(item.topicRevision??0))return none('待分享事项已变化。');
    const saved=db.prepare('INSERT OR IGNORE INTO agency_chat_shares VALUES(?,?,?,?)').run(item.id,view.stateChannel,text(claim.receipt,160),clock());
    if(!saved.changes)return none('这件事已经提过。');
   }
   const reasons=[...choice.reasons];
+  if(item.story)reasons.push(item.story.kind==='web'?'这次阅读和已采纳的兴趣有关，有原文可核对':'这次观影留下了和兴趣有关的采样片段，可以回看');
   if(candidates.some(j=>j.id!==item.id&&j.motives?.importance<item.motives?.importance))reasons.push('它在几件待分享的事中更重要');
-  return {reason:reasons.join('。'),offer:{id:item.id,title:item.title,note:item.note,revision:item.topicRevision??0,sourceIds:item.sourceIds}};
+  return {reason:reasons.join('。'),offer:{id:item.id,title:item.title,note:item.note,revision:item.topicRevision??0,sourceIds:item.sourceIds,...(item.story?{story:item.story,ref:item.ref}:{})}};
  }
  async function validate(view,{current=true,diary=false}={}){if(current && view.activities?.some(j=>j.scheduleAsOf && j.scheduleAsOf!==dayLabel(calendarDay(clock()))))fail('agency_stale');if(view.activities?.some(j=>j.diaryLinked||j.dailyDecision||j.scheduledDay)&&!diaryEnabled(view.channel))fail('agency_stale');if(view.bindingRevision&&view.bindingRevision!==hash(binding(view.channel)))fail('agency_stale');const policyChanged=diary&&!current&&view.diaryPolicyRevision?view.diaryPolicyRevision!==diaryPolicy(settings()):view.policyRevision!==policy(settings());if(policyChanged||view.controlHead!==await tree.head()||(current&&(view.actionRevision!==revision(resolve(view.channel))||view.goals.some(j=>clock()>=j.expiresAt))))fail('agency_stale');await verifiedSources(view.sourceIds);}
  async function inspect(b){const table=b.type==='event'?'agency_events':b.type==='intent'?'agency_intents':fail('agency_invalid'),row=db.prepare('SELECT data FROM '+table+' WHERE id=? AND channel=?').get(text(b.id,100),resolve(b.channel));if(!row)fail('agency_missing');const item=JSON.parse(row.data);if(!await usable(item))return {id:item.id,contentUnavailable:true};return {item,sources:await originals(item.sourceIds)};}
@@ -266,5 +269,5 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
  activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
- chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
+ alreadyShared,chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

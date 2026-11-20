@@ -7,6 +7,7 @@ import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {changeKind,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
+import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
@@ -295,7 +296,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(frame.timing?.offer){
       const offer=frame.timing.offer;
       const result=await app.chatShare(frame.workspace,frame.companionState.agency,{id:offer.id,revision:offer.revision,receipt:frame.id});
-      if(result.offer)question+='\n我想跟你分享一件事：'+offer.title+'。'+offer.note;
+      if(result.offer)question+='\n'+(offer.story?storyReply(offer.story):'我想跟你分享一件事：'+offer.title+'。'+offer.note);
       else{
        // Keep the wire receipt accurate: this offer was in the input but was not spoken.
        frame.timing={...frame.timing,withheld:result.reason};
@@ -313,7 +314,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   }
   disposers.push(ctx.llm.registerAdapter([RECORDER],new Recorder()));
   function setMemoryProbe({sessionId,enabled,verifyTopic}){if(typeof enabled!=='boolean'||!get(sessionId)||(verifyTopic!==undefined&&(typeof verifyTopic!=='string'||!verifyTopic.trim()||verifyTopic.length>200)))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...sessionOptions(sessionId),memoryProbe:enabled,verifyTopic:enabled?verifyTopic:undefined}));return state();}
-  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare(localBindings+' ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:sessionOptions(b.id).rehearsal,memoryProbe:sessionOptions(b.id).memoryProbe===true})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>({...r,time:JSON.parse(data).recordedAt,planChange:!!(JSON.parse(data).changeHint||JSON.parse(data).changeSelection)})),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
+  function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare(localBindings+' ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:sessionOptions(b.id).rehearsal,memoryProbe:sessionOptions(b.id).memoryProbe===true})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>{
+   const frame=JSON.parse(data);
+   return {...r,time:frame.recordedAt,planChange:!!(frame.changeHint||frame.changeSelection),sharedSource:r.status==='recorded'&&!!frame.timing?.offer?.story&&!frame.timing.withheld};
+  }),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
   async function start({workspace='example'}={}){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);

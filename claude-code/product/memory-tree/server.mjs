@@ -179,6 +179,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   };
  }
  async function validateReadings(f){
+  if(f.timing?.offer?.story){if(f.workspace!=='own')throw Error('source_unavailable');await exploration.shareEvidence(f.sessionId,f.timing.offer);}
   if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
   const relevant=f.memories?.filter(m=>m.reading);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
@@ -219,7 +220,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
    const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords'})[route];
-   if(!method)throw Error('invalid_input');
+   if(!method&&route!=='/api/ordinary/share-source')throw Error('invalid_input');
+   if(route==='/api/ordinary/share-source'){
+    const r=await action('/api/ordinary/inspect',{id:b.id});
+    if(!r.timing?.offer?.story||r.workspace!=='own'||r.status!=='recorded'||r.timing.withheld)throw Error('source_unavailable');
+    return exploration.shareEvidence(r.sessionId,r.timing.offer);
+   }
    if(method==='inspect'){
     const r=ordinary.inspect(b);try{await validateReadings(r);if(r.changeHint&&r.changeHint.head!==await (await selectedTree({workspace:r.workspace})).head())throw Error('request_stale');if(r.snapshotId){if(r.workspace==='own'&&r.languageRevision!=null&&knowledge.languageRevision(r.sessionId)!==r.languageRevision)throw Error('request_stale');await (await selectedTree({workspace:r.workspace})).validateRequest(r.snapshotId,r.controlHead,r.window?.validUntil);}if(r.companionState)await validateCompanion(r.workspace,r.companionState,{current:false});}catch{return {id:r.id,status:r.status,recordedAt:r.recordedAt,contentUnavailable:true,memories:[],parts:[],diagnostics:[],note:'来源或设置已经变化，这份旧输入不再展示；原始证据仍保留。'};}return r;
    }return ordinary[method](b);
@@ -566,7 +572,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
-  async chatShare(workspace,view,claim){return (await agencyFor({workspace})).chatShare(view,claim);},
+  async chatShare(workspace,view,claim){
+   const a=await agencyFor({workspace});
+   const readings=workspace==='own'&&!view.paused?await exploration.shareCandidates(view.channel):[];
+   return a.chatShare(view,claim,readings);
+  },
   validateCompanion,
   validateReadings,
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},

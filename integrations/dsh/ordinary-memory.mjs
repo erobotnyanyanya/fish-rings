@@ -24,9 +24,9 @@ export function memoryContext(frame){
  const renderedState=JSON.stringify(compact);
  const timingText=timing?'\n本轮开口时机：'+JSON.stringify({reason:timing.reason,
   guidance:timing.offer?'当前可以分享这一个话题。':'先回应当前发言，暂不主动带出新话题。',
-  ...(timing.offer?{share:{title:timing.offer.title,note:timing.offer.note}}:{})}):'';
+  ...(timing.offer?{share:timing.offer.story??{title:timing.offer.title,note:timing.offer.note}}:{})}):'';
  frame.topicChoices=(compact?.goals??[]).map(g=>({id:g.id,revision:g.topicRevision??0}));
- if(timing?.offer)frame.topicChoices.push({id:timing.offer.id,revision:timing.offer.revision});
+ if(timing?.offer&&!timing.offer.story)frame.topicChoices.push({id:timing.offer.id,revision:timing.offer.revision});
  const memories=frame.memories.map((m,i)=>({ref:m.ref??'M'+(i+1),title:m.title,topic:m.topic,excerpt:m.text,...(m.reading?{reading:m.reading}:{}),truncated:!!m.truncated,sourceCount:m.sourceIds.length}));
  const note=readingNote(frame.reading,memories.some(m=>m.reading==='partner-guess'));
  const trail=frame.trail?.map(h=>({from:h.from,ref:h.ref,kind:h.kind,quotes:h.sides}));

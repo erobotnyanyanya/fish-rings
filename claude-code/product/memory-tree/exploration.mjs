@@ -1,6 +1,7 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {videoCatalog} from '../../../dist/plugin/claude-code/product/memory-tree/video-catalog.js';
 import {youtubeLists,playlistId,orderVideos} from '../../../dist/plugin/claude-code/product/memory-tree/youtube-list.js';
+import {focusFrame,pageStory,videoStory} from '../../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {readingRelevant,webCitation} from '../../../dist/plugin/claude-code/product/memory-tree/web-observation.js';
 import {createReadingPlanner} from './exploration-plan.mjs';
 import {recorderFilmId} from './recorder-film.mjs';
@@ -9,6 +10,7 @@ import {readPublicPage,publicURL} from './public-reader.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function createExploration(tree,db,{agency,reader=readPublicPage,videoSearch=searchPublicVideos,videoWatch=watchPublicVideo,lists=youtubeLists(),idle=()=>true}={}){
  db.exec('CREATE TABLE IF NOT EXISTS exploration_jobs(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL,data TEXT NOT NULL)');
+ db.exec("CREATE INDEX IF NOT EXISTS exploration_ready_channel ON exploration_jobs(json_extract(data,'$.channel')) WHERE json_extract(data,'$.status')='ready'");
  db.exec("UPDATE exploration_jobs SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='running'");
  const save=j=>db.prepare('INSERT INTO exploration_jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,j.operationId,JSON.stringify(j));
  const get=id=>{const r=db.prepare('SELECT data FROM exploration_jobs WHERE id=?').get(id);if(!r)throw Error('explore_missing');return JSON.parse(r.data);};
@@ -126,8 +128,72 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
   j.status='ready';j.error=null;save(j);
  }catch(e){j.status='failed';j.error=e.message;save(j);}finally{controller=null;}}
  async function tick(){if(closed||running||!idle())return;const r=db.prepare("SELECT data FROM exploration_jobs WHERE json_extract(data,'$.status')='queued' ORDER BY rowid LIMIT 1").get();if(!r)return;running=execute(JSON.parse(r.data));try{await running;}finally{running=null;}}
+ // Historical jobs use the same stored observations as new ones. Preparing a share
+ // never fetches a URL, watches another video or publishes a memory.
+ async function sourceMaterial(j,index){
+  if(j.visit){
+   const story=videoStory(j.visit);
+   if(!story||index!==-1)return null;
+   const v=j.visit,p=v.picked;
+   return {story,key:p.url,evidence:{video:{platform:p.platform,id:p.id,synthetic:story.synthetic,filmId:v.filmId,frames:[focusFrame(v.frames)]}}};
+  }
+  const page=j.pages[index];
+  if(!page?.sourceId||page.synthetic||page.medium==='video-catalog')return null;
+  const original=await tree.original(page.sourceId);
+  if(!webCitation(page.sourceId,original,page.url))return null;
+  const p={...page,...JSON.parse(original.text)};
+  publicURL(p.url);
+  const story=pageStory(p,j.title);
+  return story?{story,key:p.url,evidence:{web:{url:p.url,title:p.title,text:p.text,retrievedAt:p.retrievedAt,truncated:!!p.truncated}}}:null;
+ }
+ async function shareItem(j,index){
+  const material=await sourceMaterial(j,index);
+  if(!material)return null;
+  const {story,key,evidence}=material;
+  const ids=new Set(j.sourceIds);
+  if(j.pages[index]?.sourceId)ids.add(j.pages[index].sourceId);
+  if(j.followup){const parent=get(j.followup.parentId);for(const id of parent.sourceIds)ids.add(id);const original=parent.pages.find(p=>p.url===j.followup.pageURL)?.sourceId;if(original)ids.add(original);}
+  // A reread of the same source within the same private binding is one share.
+  const id='reading:'+hash([j.channel,j.binding,story.kind,!!story.synthetic,key]);
+  const sourceIds=[...ids],ref={jobId:j.id,index};
+  const revision=hash([story,ref,sourceIds,evidence]);
+  const candidate={id,kind:'interest',title:story.title,note:story.thought,story,ref,topicRevision:revision,sourceIds,dueAt:j.createdAt,
+   motives:{importance:j.feedback?.useful===true ? .7 : .5,interest:.8}};
+  return {candidate,evidence};
+ }
+ async function shareCandidates(channel){
+  const selected=[],seen=new Set();
+  const next=db.prepare("SELECT rowid,data FROM exploration_jobs WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.status')='ready' AND rowid<? ORDER BY rowid DESC LIMIT 8");
+  let cursor=Number.MAX_SAFE_INTEGER;
+  while(selected.length<4){
+   const batch=next.all(channel,cursor);
+   for(const row of batch){
+    cursor=row.rowid;const j=JSON.parse(row.data);
+    if(j.feedback?.useful===false||j.recording)continue;
+    try{await guard(j);}catch{continue;}
+    const indices=j.visit?[-1]:j.pages.map((_,i)=>i);
+    for(const index of indices){
+     let item;try{item=await shareItem(j,index);}catch(err){if(err.message==='source_unavailable')continue;throw err;}
+     if(!item||seen.has(item.candidate.id)||agency.alreadyShared(item.candidate.id))continue;
+     seen.add(item.candidate.id);selected.push(item.candidate);
+     if(selected.length===4)break;
+    }
+    if(selected.length===4)break;
+   }
+   if(batch.length<8)break;
+  }
+  return selected;
+ }
+ async function shareEvidence(channel,offer){
+  const {jobId,index}=offer.ref,j=get(jobId);
+  if(j.channel!==channel||j.status!=='ready'||j.feedback?.useful===false)throw Error('source_unavailable');
+  await guard(j);
+  const item=await shareItem(j,index);
+  if(!item||item.candidate.id!==offer.id||item.candidate.topicRevision!==offer.revision)throw Error('source_unavailable');
+  return item.evidence;
+ }
  const planner=createReadingPlanner(db,{pageReadable:async p=>!p.sourceId||!(await tree.original(p.sourceId)).corrected,inspect:async id=>{const j=get(id);await guard(j);return j;},enqueue,binding:c=>agency.binding(c)});
- return {enqueue,catalog,selectVideo,queueVisit,playlistAccount,tick,suggest:planner.suggest,acceptSuggestion:planner.accept,chooseSuggestion:planner.choose,busy:()=>!!running,
+ return {enqueue,catalog,selectVideo,queueVisit,playlistAccount,tick,shareCandidates,shareEvidence,suggest:planner.suggest,acceptSuggestion:planner.accept,chooseSuggestion:planner.choose,busy:()=>!!running,
   async diaryReading(channel,id,index){
    const job=get(id);
    if(job.channel!==channel||job.visit||job.status!=='ready')return [];
@@ -163,8 +229,7 @@ export function createExploration(tree,db,{agency,reader=readPublicPage,videoSea
    const picked=visit.picked,synthetic=!['playlist','public'].includes(visit.mode),cue=visit.frames.find(f=>f.caption)?.caption;
    let text='看了《'+picked.title+'》的 '+visit.frames.length+' 个画面。'+visit.frames.at(-1).text+(cue?'。字幕中提到：“'+cue.text+'”':'');
    if(visit.wholeTimeline){
-    const rank=f=>(f.subject?.status==='observed'?100:0)+(f.matches?.length?75:0)+(f.change??0);
-    const focus=visit.frames.reduce((best,f)=>rank(f)>rank(best)?f:best);
+    const focus=focusFrame(visit.frames);
     text='从头到尾抽看了《'+picked.title+'》，留下 '+visit.frames.length+' 段。我想回看 '+focus.time+' 秒：'+(focus.subject?.status==='observed'?focus.subject.text:focus.text+'。')+(focus.caption?'当时的字幕是“'+focus.caption.text+'”。':'')+focus.interestNote;
    }
    return [{section:'happened',origin:synthetic?'合成观影演练':'公开视频采样',text,

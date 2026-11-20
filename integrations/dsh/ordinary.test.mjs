@@ -13,6 +13,18 @@ import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 
+import {verifyExplorationShare} from '../../scripts/verify-exploration-share.mjs';
+test('普通聊天转述读过的网页及视频，保留原文、时间点、自己的想法和暂缓决定',async()=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ try{
+  await ctx.plugin(await import('@deepseek-ai/dsh-session-persistence-jsonl'),{root:join(dataHome,'reading-store'),compression:'none'});
+  const open=()=>activate(ctx,{dataHome});plugin=await open();
+  await verifyExplorationShare({root:join(import.meta.dirname,'../..'),home:dataHome,invoke:(p,b)=>plugin.app.invoke(p,b),send:async(id,line)=>{
+   await send(ctx.agents.get(id),line);const r=latest(plugin.ordinary);await plugin.ordinary.waitEvaluations({sessionId:id});return r;
+  },whileClosed:async fn=>{await ctx.sessionPersistence.flush();await plugin.close();await fn();plugin=await open();}});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
 import {verifyConversationTiming} from '../../scripts/verify-conversation-timing.mjs';
 test('普通聊天先听、推迟、重开后择机分享一次；沉默与另一段私聊独立',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
