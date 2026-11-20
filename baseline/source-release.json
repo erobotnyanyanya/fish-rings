@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-71-R1-2026-11-21",
-  "previousCommit": "b989d665bff0a12a37f8d59ddce18f7aa0595291",
+  "exportId": "FISH-RINGS-P0-72-R1-2026-11-21",
+  "previousCommit": "a98005872e6c111332b38494938ffc2eedd64984",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "5ed8dcda1440502542169c0ad47a5f3de5808ea0d68cf98e85ab31f0864e2beb",
+  "previousManifestSha256": "55f886b3d02d59d82e6a95018c729bb1c92a6014a53beba8286fb24359106162",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -344,6 +344,10 @@
       "sha256": "f2a313c36c6f0846331257a27cd7a9e3e58b6f806e573da96674e4237be00143"
     },
     {
+      "path": "baseline/source-release-P0-71-R1.json",
+      "sha256": "55f886b3d02d59d82e6a95018c729bb1c92a6014a53beba8286fb24359106162"
+    },
+    {
       "path": "baseline/source-release-P0-71.json",
       "sha256": "5ed8dcda1440502542169c0ad47a5f3de5808ea0d68cf98e85ab31f0864e2beb"
     },
@@ -472,6 +476,10 @@
       "sha256": "d616c3cee4501ff8a98f5e74d1b6047902dc4d1bc0884b5c7af74ccdf32affe1"
     },
     {
+      "path": "claude-code/product/memory-tree/clip-action.mjs",
+      "sha256": "f6001ecfda513bcd005fefafe85d367b3b9c3dbd2f78b4c2ee679e4b65f9a7b8"
+    },
+    {
       "path": "claude-code/product/memory-tree/cognition-link.mjs",
       "sha256": "8e9c78ae2ee35a597f1c5c8340b7aaf5e59e3e46319bbf301b6737986c3e5bd2"
     },
@@ -513,7 +521,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/conversation-change.mjs",
-      "sha256": "e16bad348d32ae5e7385dfde887f50c5c49eda70a8223046f0fe22fcee95dc63"
+      "sha256": "a7fb30b207ca9ec7c7478a171d0dc5c4b424176a2eec297a7f62705f644391e2"
     },
     {
       "path": "claude-code/product/memory-tree/conversation-timing.test.mjs",
@@ -665,7 +673,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "d45a200315bcadaa6bb8ee591e92b225b7f2d9baa83e114d71da531339c799e0"
+      "sha256": "94f3e6425d05e363a0fedb56e7ca5fa9e87c463eb437835b15899e91df5c021b"
     },
     {
       "path": "claude-code/product/memory-tree/local-perception.mjs",
@@ -785,11 +793,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.js",
-      "sha256": "c413f0d0adf8e224d4494c80b6f0dc7da17e46fa91956e04a17aebc1fefd44b9"
+      "sha256": "4a0639e4fa82ce118d65470890b1575e81c3f46ad152a099ba68e9252c1dd223"
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.test.mjs",
-      "sha256": "464a6a54dcd66717a0cc8218ccdd1f4ab77d9097345f11d4c311b916aa8267ae"
+      "sha256": "4eafd161a5ab7fceff8c484520936c4d7e46a0b3a6d66e1516f3bf3cfa1674de"
     },
     {
       "path": "claude-code/product/memory-tree/page-metadata.ts",
@@ -801,7 +809,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/plan-language.ts",
-      "sha256": "ec8b7d35bc21bba2c55309845d48d67a6abaa1858565e5dac91cecacce81b3a5"
+      "sha256": "7ecf97925062dfbc0a6875f1c4a8c5daf67f07d6b413ffeef488674743943a5b"
     },
     {
       "path": "claude-code/product/memory-tree/portable-backup.mjs",
@@ -869,7 +877,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "e8f0a8e28ee8cdb8de34eff4b5942f8a4841e022703d5f05512e623f71ec6610"
+      "sha256": "14db53e0cecba5c3c1c554dc274ddfdb1d113fdf43ed06d55cf17db3d419dda1"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -933,7 +941,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/video-ui.js",
-      "sha256": "d302d0e0dd07f98c23e8799976962812567d528d2e619ebeef1baaf81b0dacd2"
+      "sha256": "f0e384056ff811518d06864ce959c27c0454fab7f36d8bd6961c58bdff9e5406"
     },
     {
       "path": "claude-code/product/memory-tree/video-visit.mjs",
@@ -1381,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "40b7a722e601962f3ec86bc18f9492bb20be0f67c6c81381c46832395f5d1cd3"
+      "sha256": "389123de797e0a6f482d3cf242859e76c69a3c8db2397238178c999c8e6d8a2f"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1592,6 +1600,10 @@
       "sha256": "830eb200158f82682331cf3b918bd44651ff7d335777702db07e64e6c55032b3"
     },
     {
+      "path": "docs/P0-72-ENGCORE-UI.md",
+      "sha256": "4372997eeefebfb2c00a01a3b48bc49393e65cd6bb12f0940f715d67be7dc587"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1653,7 +1665,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "a2bb0187d2aadb8c8fd350823f2092d27d327af91279bb8bc6fae58420aacf76"
+      "sha256": "d9a9acd9836e3bfed23b38271b1c41f7ff246583ef2149d3ed1f348dc7655e62"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -1673,7 +1685,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "d29c3fb2ad0abefadbdd277ce115b53e0ce4dbb55d678bfe17fc0bbbdee14166"
+      "sha256": "e5676480ffe32763025a249c5e1d1d02c0ed25b1afe4a50357bd081f0b3bba27"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1821,7 +1833,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "8363530c17a8dc068159a8753eebbc6df07b83382039aeab0f5adec5d69aeed2"
+      "sha256": "dad3ee657dc4f213a712c31e7954c33ad602a53a55a569b5b48c0a30b874391a"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1829,7 +1841,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "390976c7952624a0e0b4caec6e842c575d19bf15b20954f9f3661e5e78f6644d"
+      "sha256": "663bce8a013b077b3e9d563aa3131f572b335641ad87f76777ebed0c11dfc52c"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -1969,28 +1981,18 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.58.1",
-    "packageFiles": 147,
-    "packageSha256": "ae28360ea13c3287ee1875b5bfb9631d11ef16870d0081a48fe11902c9684b91",
-    "sourceReleaseBase": "b989d665bff0a12a37f8d59ddce18f7aa0595291",
-    "baseTestCounts": {
-      "product": 261,
-      "dsh": 56
-    },
-    "affectedTests": 8,
-    "offlineInstall": true,
-    "installedPackageSmoke": true,
+    "packageVersion": "0.58.3",
+    "packageSha256": "96c0ba7f1f98f4f2bab2ca176b913bc2063ca116be551e322731dd2ca1e34f98",
+    "packageFiles": 148,
+    "product": 263,
+    "dsh": 56,
+    "targeted": 9,
+    "engcore": "isolated DSH profile; six UI paths with synthetic accounts, local recorder and loopback OneBot",
+    "freshVideoClips": 3,
     "unseenRealVideoAccuracy": "not_accepted",
-    "codedClipsBeforeFix": {
-      "correct": 0,
-      "wrong": 1,
-      "unknown": 2
-    },
-    "afterFix": "prior contradictory descriptions withheld; no independent new blind score",
+    "realQQ": "not_run",
     "provider": "no_paid_requests",
-    "qq": "local_bridge_only",
-    "liveAccounts": "not_run",
-    "engcore": "not_run"
+    "realWebsiteAccounts": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
 }

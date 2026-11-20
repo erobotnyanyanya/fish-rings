@@ -58,7 +58,58 @@
  });
  const out=$('videoFrames');
  function resetClip(){clipGeneration++;stopDecode?.();stopDecode=null;out.replaceChildren();$('videoSample').disabled=false;}
- $('videoClip').onchange=resetClip;
+ const player=$('clipPlayer'),actionButton=$('clipAction'),answer=$('clipAnswer');
+ let clipURL,playbackGeneration=0;
+ function selectClip(){
+  resetClip();playbackGeneration++;answer.replaceChildren();player.pause();player.removeAttribute('src');player.load();
+  if(clipURL)URL.revokeObjectURL(clipURL);clipURL=null;
+  const file=$('videoClip').files[0];player.hidden=actionButton.hidden=!file||file.size>256*1024*1024;
+  actionButton.disabled=false;
+  if(!player.hidden){clipURL=URL.createObjectURL(file);player.src=clipURL;}
+ }
+ $('videoClip').onchange=selectClip;
+ window.addEventListener('pagehide',()=>{playbackGeneration++;if(clipURL)URL.revokeObjectURL(clipURL);});
+ actionButton.onclick=async()=>{
+  const revision=playbackGeneration,src=clipURL;
+  if(!src||actionButton.disabled)return;actionButton.disabled=true;player.pause();
+  const decoder=document.createElement('video');decoder.muted=true;decoder.preload='auto';
+  function decode(event,fn){
+   return new Promise((resolve,reject)=>{
+    const finish=e=>{clearTimeout(timer);decoder.removeEventListener(event,ok);decoder.removeEventListener('error',bad);e?reject(e):resolve();};
+    const ok=()=>finish(),bad=()=>finish(Error('读不到这个时间的画面，请重新选择视频。'));
+    const timer=setTimeout(bad,10000);decoder.addEventListener(event,ok);decoder.addEventListener('error',bad);fn();
+   });
+  }
+  try{
+   answer.textContent='正在核对播放位置附近的三帧画面…';
+   await decode('loadeddata',()=>{decoder.src=src;});
+   const length=decoder.duration;if(!Number.isFinite(length)||length<.15||length>14400)throw Error('请选择 0.15 秒至 4 小时的视频。');
+   const step=Math.min(.75,length/4),center=Math.max(step+.001,Math.min(length-step-.001,player.currentTime));
+   const times=[center-step,center,center+step],frames=[];
+   for(const time of times){
+    if(revision!==playbackGeneration)return;
+    await decode('seeked',()=>{decoder.currentTime=time;});
+    const canvas=document.createElement('canvas');canvas.width=192;canvas.height=128;
+    const ctx=canvas.getContext('2d');ctx.fillRect(0,0,192,128);
+    const scale=Math.min(192/decoder.videoWidth,128/decoder.videoHeight),w=decoder.videoWidth*scale,h=decoder.videoHeight*scale;
+    ctx.drawImage(decoder,(192-w)/2,(128-h)/2,w,h);
+    const data=ctx.getImageData(0,0,192,128).data,rgb=new Uint8Array(192*128*3);
+    for(let i=0,j=0;i<data.length;i+=4){rgb[j++]=data[i];rgb[j++]=data[i+1];rgb[j++]=data[i+2];}
+    let chars='';for(let i=0;i<rgb.length;i+=4096)chars+=String.fromCharCode(...rgb.subarray(i,i+4096));
+    frames.push({time,rgb:btoa(chars)});
+   }
+   if(revision!==playbackGeneration)return;
+   let res=await api('library/clip-action',{frames});
+   while(res.status==='waiting'){
+    await new Promise(r=>setTimeout(r,1500));if(revision!==playbackGeneration)return;
+    res=await api('library/clip-action',{id:res.id});
+   }
+   if(revision!==playbackGeneration)return;
+   answer.replaceChildren(el('span',res.status==='observed'?res.text:res.status==='insufficient'?'这三帧不足以分清动作，留待核对。':'本机动作识别没有完成，可以回看原片。'));
+   for(const time of res.times){const b=el('button',time.toFixed(2)+' 秒');b.onclick=()=>{player.pause();player.currentTime=time;};answer.append(' ',b);}
+  }catch(error){if(revision===playbackGeneration)answer.textContent=error.message;}
+  finally{decoder.removeAttribute('src');decoder.load();if(revision===playbackGeneration)actionButton.disabled=false;}
+ };
  $('videoSample').onclick=async()=>{
   resetClip();const revision=clipGeneration,file=$('videoClip').files[0];
   if(!file||file.size>256*1024*1024){out.textContent='请选择 256 MB 以内的视频。';return;}

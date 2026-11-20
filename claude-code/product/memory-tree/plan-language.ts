@@ -32,7 +32,7 @@ export function planIntent(line:string){
  return recalled&&/(?:记得|想起|还记|哪件|哪个|那[个件次项]|那场|没去成|约的|约好|计划|约定|安排)/u.test(line)?'recall':null;
 }
 const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
-const aliasGroups=[['观鸟','观察野生鸟类','带望远镜数飞来的鸟','数候鸟'],['天文观测','带天文望远镜看夜空','用望远镜找星星','夜观星空'],['看展','逛博物馆','参观展览','去美术馆看展品'],['划船','湖上泛舟','去湖里摇桨'],['下雨','大雨','暴雨','雨天','雨太大','雨停','淋雨'],['拍照','拍摄','摄影','拍相片','拿相机留影','用镜头记录','带相机取景'],['骑车','骑行','自行车']];
+const aliasGroups=[['观鸟','观察野生鸟类','带望远镜数飞来的鸟','数候鸟','观察候鸟'],['天文观测','带天文望远镜看夜空','用望远镜找星星','夜观星空'],['看展','逛博物馆','参观展览','去美术馆看展品'],['划船','湖上泛舟','去湖里摇桨'],['下雨','大雨','暴雨','雨天','雨太大','雨停','淋雨'],['拍照','拍摄','摄影','拍相片','拿相机留影','用镜头记录','带相机取景'],['骑车','骑行','自行车']];
 function normalizeCue(text:string){
  let s=text.normalize('NFKC').toLowerCase();
  for(const group of aliasGroups)for(const word of group)s=s.replaceAll(word,group[0]);

@@ -5,6 +5,7 @@ import {createCompanionWork} from './companion-work.mjs';
 import {createAgency} from './companion-agency.mjs';
 import {registeredChannels} from '../companion-state/continuity.mjs';
 import {modelBilling} from './model-billing.mjs';
+import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {relationshipCases} from '../companion-state/relationship-cases.mjs';
@@ -112,7 +113,7 @@ export async function startWorkbench(options={}){
 }
 Object.assign(messages,{
  billing_limit:'这次请求的最高预估费用超过了今天剩余的额度。',billing_input_limit:'输入超过这个模型登记的单次上限。',billing_rate_missing:'当前启用了金额上限，请先登记所选模型的报价。',billing_receipt_conflict:'账单版本或币种有变化，请刷新后重新核对。',billing_invalid:'请核对币种、报价、请求和金额。',billing_attempt_pending:'这次请求已有费用记录，请核对原回执。',
- account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
+ clip_action_busy:'上一段动作还在核对，请稍后再试。',clip_action_expired:'这次核对已结束，请重新选一段画面。',clip_frames_invalid:'这三帧画面的格式或时间不符合要求。',account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
 });
 async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set();
@@ -140,6 +141,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  }
  async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const billing=modelBilling(accountingDb??db),qq=qqDelivery(db,{outbox:accountingDb??db});
+ const clipActions=clipActionQueue();
  const accounts=accountReading(join(dataHome,'..','fish-rings-browser-profiles'));
  async function accountExplore(b){
   const channel=b.channel??'local',binding=await agency.binding(channel);
@@ -403,6 +405,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/backup-inspect':return backups.inspectArchive(b);
    case '/api/library/restore-preview':return backups.preview(b.id);
    case '/api/library/restore':return backups.restore(b);
+   case '/api/library/clip-action':return b.id?clipActions.get(b.id):clipActions.start(b.frames);
    case '/api/library/video-frames':return {frames:observeFrames(b.frames,b.duration)};
    case '/api/library/recorder-film':{
     const id=b.filmId??recorderFilmId;
@@ -685,7 +688,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   ()=>postTurn.tick(),()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>background.tick(),1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,panelToken:token,

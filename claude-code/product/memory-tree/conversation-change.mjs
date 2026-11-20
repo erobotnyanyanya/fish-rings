@@ -67,11 +67,11 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   const covered=new Set(nodes.flatMap(n=>n.sourceIds));
   const recent=db.prepare("SELECT id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 33").all(channel);
   const across=!!ownerPlans&&(looksBack(line)||kind==='recall'||/(?:上次|那次|之前|去年|几个月前)/u.test(line));
-  const cues=across?planCues(line):[];
+  const cues=looksBack(line)||kind==='recall'||across?planCues(line):[];
   let overflow=!across&&recent.length>32;
   for(const row of across?[]:recent.slice(0,32)){
    const q=await heard(channel,row.id);
-   if(q&&!covered.has(q.sourceId)&&planLine(q.quote)){options.push({job:row.id});labels.push(q.quote);cited.add(q.sourceId);}
+   if(q&&!covered.has(q.sourceId)&&planLine(q.quote)&&(!cues.length||planMatch(q.quote,cues)>0)){options.push({job:row.id});labels.push(q.quote);cited.add(q.sourceId);}
    if(options.length===limit){overflow=true;break;}
   }
   if(across){

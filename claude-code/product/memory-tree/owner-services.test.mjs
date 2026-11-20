@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {modelBilling} from './model-billing.mjs';
 import {projectRelations} from '../companion-state/relationship-cases.mjs';
+import {clipActionQueue} from './clip-action.mjs';
 import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
@@ -68,6 +69,21 @@ test('动作标签和画面依据相冲突时留待核对，路旁停车不妨�
  assert.equal(checkedAction(extra('hand_on_cart','双手握住车把'),frames),null);
  assert.equal(checkedAction(extra('person','男子跨坐在自行车上'),frames),null);
  assert.equal(checkedAction(extra('person','后方停着一辆自行车'),frames)?.action,'walking');
+});
+test('本地视频界面只提交连续三帧，能回查本机判断并保留未知',async()=>{
+ const old=process.env.FISH_RINGS_ACTION_MODEL;process.env.FISH_RINGS_ACTION_MODEL='fixture';
+ let release;const wait=new Promise(resolve=>{release=resolve;});
+ const queue=clipActionQueue(async(_model,images,times)=>{
+  assert.equal(Buffer.from(images[0],'base64').readUInt32BE(0),0x89504e47);assert.deepEqual(times,[1,1.5,2]);await wait;return null;
+ },async()=>{});
+ try{
+  const frames=[1,1.5,2].map((time,i)=>{const pixels=Buffer.alloc(192*128*3);for(let y=0;y<128;y++)for(let x=0;x<192;x++){const v=(x+y)%180+(x>45&&x<90?15*i:0);pixels.fill(v,(y*192+x)*3,(y*192+x+1)*3);}return {time,rgb:pixels.toString('base64')};});
+  assert.throws(()=>queue.start(frames.slice(1)),/clip_frames_invalid/);
+  const job=queue.start(frames);assert.equal(job.status,'waiting');assert.throws(()=>queue.start(frames),/busy/);release();
+  await new Promise(r=>setImmediate(r));assert.equal(queue.get(job.id).status,'insufficient');
+  assert.equal(queue.start(frames.map(f=>({...f,rgb:frames[0].rgb}))).status,'insufficient');
+  assert.throws(()=>queue.get(job.id),/expired/);
+ }finally{release();await queue.close();if(old===undefined)delete process.env.FISH_RINGS_ACTION_MODEL;else process.env.FISH_RINGS_ACTION_MODEL=old;}
 });
 test('专用登录逐站逐人授权，过滤站外原话、付款、发帖和已撤回的阅读',async()=>{
  assert.equal(readRequestAllowed('goofish','POST','https://www.goofish.com/item?id=5','document'),false);
