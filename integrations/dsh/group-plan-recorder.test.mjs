@@ -85,6 +85,19 @@ test('同群同时有两个约定，先问并接受本群同一成员的选择�
  f.say(10,70,'我们重新约好周日去花市。');f.say(11,70,'周日还去吗？');await f.until(11,'cited');
  assert.match(f.sent.at(-1).text,/花市/);assert.doesNotMatch(f.sent.at(-1).text,/打球|拍照/);
 });
+test('群聊口头点名和交给他人作答都要在匹配原话前识别',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周三去花市。');
+ f.say(2,70,'周三还去吗，阿齐？');
+ f.say(3,70,'周三还去吗？阿齐你说说。');
+ f.say(4,70,'小鲸鱼，还去吗？我补一句。');
+ f.say(5,70,'周三还去吗，小鲸鱼？');
+ await f.until(5,'cited');
+ f.say(6,70,'小鲸鱼 周三还去吗？');
+ await f.until(6,'cited');
+ assert.equal(f.sent.length,2);
+ assert.ok(f.sent.every(s=>s.text.includes('花市')));
+});
 test('升级前只保存来信编号时，在当前群回查原件，其他群和私聊一律不读',async t=>{
  const f=await fixture(t,true,[[1,70,'我们约好周日去博物馆。'],[2,71,'我们约好周日去体育场。'],[3,null,'我们约好周日去温室。']]);
  f.say(4,70,'周日还去吗？');await f.until(4,'cited');

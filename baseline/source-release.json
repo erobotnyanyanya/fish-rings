@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-73-2026-11-22",
-  "previousCommit": "b93311fbfa274a3602c2dbb664a5bd018d4ae93c",
+  "exportId": "FISH-RINGS-P0-74-2026-11-22",
+  "previousCommit": "9cecfbd5167ad5cec0b7fba3866013a8821cbf8b",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "8b3d595a348841daacd7965c6543c1cd738b0e022ab872832f110e11afb2525b",
+  "previousManifestSha256": "2651e2b0b7d618cf1295f43a269fb307a4f259b20c9d2befdaad4dfa05bbe895",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "e5b4cbb785d6836e8bf20be9d4c941bff1e39b1f7db8e3134ea22d6b5df75464"
+      "sha256": "0a7e6e75e770d452cc220bca417e6f401b9b6af4e0bae0bb91dbe91a0d31948d"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1389,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "636c94c84622543d892463c0903709fdd18ac0ee63b5e22a500cd604b9411d36"
+      "sha256": "3d08959bceaefb74df67f0ea7c1d1546c6c7a22e086980a405825b469007bde5"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1608,6 +1608,10 @@
       "sha256": "2508a1e04dc180b0cc2c10eacbc1a16900e3c1d1f8c825099a08d6ad31d1839d"
     },
     {
+      "path": "docs/P0-74-QQ-GROUP-CONVERSATIONS.md",
+      "sha256": "eb3999e45791db33b01234a42c3f127ab6c37fc8a796b03e450c05a6c635c380"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1689,7 +1693,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "fb6d9bc637cd28d30ea84fff83ab19a8cbc0d74bc48ec06084c12c50c94d438e"
+      "sha256": "02d7bddfe0b20b82d33a0f191b426362d0df51cea38cd6d737c6acdbabc0b0c0"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1713,11 +1717,11 @@
     },
     {
       "path": "integrations/dsh/group-plan-recorder.test.mjs",
-      "sha256": "ec908f994a93af0df83756cd0c2c501b861af98dc086d46e6f6f7268cab3078d"
+      "sha256": "f813bc02416a6239a7f74e3976585b95a56e449a3a7f1f58742aa3397a490a13"
     },
     {
       "path": "integrations/dsh/group-plan-recorder.ts",
-      "sha256": "1713fd18c142cab8a276b5db0646524b79236985985ab1382ca7072a03c28662"
+      "sha256": "99d20f0679a40ec7d126b8b110c33546b5d295b802300829902fa40e6d7bc91c"
     },
     {
       "path": "integrations/dsh/host.mjs",
@@ -1836,6 +1840,10 @@
       "sha256": "0b8397317a4e6b25b3231afa745372e59127b1be2987d28bfb8c07fa116184e2"
     },
     {
+      "path": "scripts/fixtures/qq-group-conversations.json",
+      "sha256": "b62622ed47553d595ba096c9712b4879bcbc80715c416240adcb55ad02c5546c"
+    },
+    {
       "path": "scripts/measure-recall-growth.mjs",
       "sha256": "7635eaf5f5262ed730bd9028afd3896947b89175a63edc063f20879f2d0cef2e"
     },
@@ -1845,15 +1853,23 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "ef14953d4f39c271eb6cd921f538fb768004859f28f0b11f09d9e586b1042434"
+      "sha256": "b9258cedec11bad1a8895425983fe4e6c8e16c9097d16758e96df1a97599e358"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
       "sha256": "a1d16ac48a239b9b652e6e8622c678f84918da642500fdfc6f479813f5a81516"
     },
     {
+      "path": "scripts/probe-qq-group-drafts.mjs",
+      "sha256": "e429f54700813d4dec8225939e530c62d5195e3cb051fe378e0e7cd2fc0f5575"
+    },
+    {
+      "path": "scripts/replay-qq-group-conversations.mjs",
+      "sha256": "88593cad81123ad5efce5ee78bb30b3e6aab2f13bd64aa44d23514a1cd2a4855"
+    },
+    {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "5d6018692715a6129e7f8cd56723f38cb8a161e10d61702c380cc7d61db42219"
+      "sha256": "750275b303bcde91e8f5626533357909c21b7ac858db2f1397bf9ce976ab20ca"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -1993,18 +2009,23 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.59.0",
-    "packageSha256": "1d3ef397fa1dcbb80c61dfb917e3fda12b9592acf0c65b40d614f50797a5ad29",
+    "packageVersion": "0.59.1",
+    "packageSha256": "0a02db91bde296a57f82793e1949f17eb1359581ac0ae21cafc02239bc808a40",
     "packageFiles": 149,
-    "dsh": 62,
-    "targeted": 16,
+    "dsh": 63,
     "productFullSuite": "not_rerun",
-    "engcore": "Isolated installed DSH workbench, synthetic OneBot over loopback, local group plan recorder",
-    "groupSends": 10,
-    "privateSends": 0,
-    "connections": 2,
-    "realQQ": "not_run",
-    "provider": "no_paid_requests"
+    "engcore": "Installed plugin, group delivery over synthetic loopback OneBot; separate DSH low draft-only profile",
+    "fixtureSha256": "b62622ed47553d595ba096c9712b4879bcbc80715c416240adcb55ad02c5546c",
+    "groupTurns": 30,
+    "expectedReplies": 8,
+    "expectedQuiet": 22,
+    "unsolicited": 0,
+    "missed": 0,
+    "wrongRoom": 0,
+    "duplicateAfterReconnect": 0,
+    "modelDrafts": 8,
+    "underFiveSeconds": 8,
+    "realQQ": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
 }

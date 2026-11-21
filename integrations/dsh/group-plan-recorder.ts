@@ -13,10 +13,21 @@ function dayOf(text:string) {
   if(matches.length!==1)return '';
   return matches[0].replace(/星期|礼拜/,'周').replace('天','日').replace(/^[这本]/,'');
 }
+// Spoken names have no OneBot @ segment. Only unwrap our own vocative;
+// a question handed to another speaker must never reach plan matching.
+function questionBody(text:string):string {
+  const body = text.trim()
+    .replace(/^小鲸鱼[，,、！!\s]+/u, '')
+    .replace(/[，,、]\s*小鲸鱼\s*([？?！!。]?)$/u, '$1');
+  if (/[？?]\s*[^？?\s]/u.test(body)) return '';
+  if (/(?:[吗么呢]|去不去)[，,、]\s*[^，,、？?。！!]+[？?。！!]?$/u.test(body)) return '';
+  return body;
+}
 function turnKind(text:string):Kind|null {
   if(!text || text.length>340 || /[\n\r@「」“”]|转述|转发|听说|比如|例如|他说|她说|他们|她们|问问|别回复|别回我|没问你|不是问你|别插话|先听我说/.test(text))return null;
   if(/^(?:我说的是|我是说|就是|选)?第?[一二三四五六七八九123456789](?:个|条|件)[。！!\s]*$/.test(text))return 'choice';
-  if(/^(?!.*(?:如果|要是|的话|晚点聊|我还没说完|你先听))(?=(?:我们|咱们|大家|那|对了|所以|上次|之前|约的|那个|这次|原来|定的|还是|周|星期|礼拜|本周|这周|下周|明天|后天|还去|还按|还要|还照|还约|说好)).{0,65}(?:还(?:去|要去|一起去|按|照|约|算数|继续)|照旧|照常|说好的是|还记得|去不去|去吗|去么|去哪|去哪里|还打|还拍|还看|还骑|还开)/u.test(text) && /[?？]|[吗么呢呀啊][。！!\s]*$|去不去/u.test(text))return 'question';
+  const question = questionBody(text);
+  if(/^(?!.*(?:如果|要是|的话|晚点聊|我还没说完|你先听))(?=(?:我们|咱们|大家|那|对了|所以|上次|之前|约的|那个|这次|原来|定的|还是|周|星期|礼拜|本周|这周|下周|明天|后天|还去|还按|还要|还照|还约|说好)).{0,65}(?:还(?:去|要去|一起去|按|照|约|算数|继续)|照旧|照常|说好的是|还记得|去不去|去吗|去么|去哪|去哪里|还打|还拍|还看|还骑|还开)/u.test(question) && /[?？]|[吗么呢呀啊][。！!\s]*$|去不去/u.test(question))return 'question';
   if(/[?？]|也许|要不要|如果|要是|可能/.test(text))return null;
   if(/取消|改到|挪到|推迟|延期|改期|改成|改为|暂缓|先不去|不去了|别去了|作废|另约/.test(text))return 'change';
   // Only shared arrangements can supply an answer to the group.
@@ -101,7 +112,7 @@ export function groupPlanRecorder(db:Database.Database) {
       if(turn.day && !item.day)return ask('clarify','群里还有没说清日期的约定。你指的是去哪儿，或做什么？');
       quotes.push({id:item.id,text:await read(item.id)});
     }
-    return decide(text,quotes);
+    return decide(questionBody(text),quotes);
   }
   return {record,pending,reply,finish};
 }
