@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
 import {setTimeout as wait} from 'node:timers/promises';
-import {groupPlanRecorder,possiblePlanAnswer,answersPlanQuestion} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
+import {groupPlanRecorder,possiblePlanAnswer,answersPlanQuestion,groupDraftMessages} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
 import {speechPreview} from '../../claude-code/product/memory-tree/offline-speech.mjs';
 const supported=s=>s?.type==='text'?typeof s.data?.text==='string':s?.type==='record'&&typeof s.data?.file==='string';
 function permittedSegments(event,bot){
@@ -39,12 +39,22 @@ async function audioFile(file,root){
  try{const st=await handle.stat();if(!st.isFile()||st.size>690000)throw Error('speech_format');
  const bytes=Buffer.alloc(st.size);const {bytesRead}=await handle.read(bytes);if(bytesRead!==bytes.length)throw Error('speech_format');return bytes.toString('base64');}finally{await handle.close();}
 }
-export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db}={}){
+export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db,simulation}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS qq_received(id TEXT PRIMARY KEY,bot INTEGER,room TEXT,speaker INTEGER,mid INTEGER,signature TEXT)`);
  outbox.exec(`CREATE TABLE IF NOT EXISTS qq_sent(id TEXT PRIMARY KEY,status TEXT,mid INTEGER)`);
  let connection,config,epoch=0,ready=false,error=null,connecting=false,closing=false;
  const recorder=groupPlanRecorder(db);
- let worker=null,wakeRequested=false;
+ let worker=null,wakeRequested=false,retained=null;
+ // One live draft can span a transport reconnect. New admissions still verify the source and references.
+ async function draftText(scope,turn,decision,material){
+  if(!simulation)return decision.text;
+  const signature=hash([turn.id,decision.reason,decision.refs,material]);
+  if(retained?.scope!==scope||retained.signature!==signature){
+   const messages=groupDraftMessages(decision.reason,material.question,material.originals);
+   retained={scope,signature,result:simulation.write(turn.id,messages,scope.controller.signal)};
+  }
+  return retained.result;
+ }
  const state=()=>({connected:ready,error,bot:config?.bot??null,autoGroup:config?.autoGroup===true});
  function wake(){
   if(!ready||!config?.autoGroup||closing)return;
@@ -70,13 +80,20 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
      // Give overlapping speech a brief turn even when the local writer is faster than a person.
      if(turn.kind==='question')await wait(Math.max(0,400-(performance.now()-started)));
      const draft={question:source.text,originals:decision.refs.map(id=>quotes.get(id)).filter(Boolean)};
-     const receipt=await send(source,decision.text,false,stamp,draft);
+     const text=await draftText(scope,turn,decision,draft);
+     verify(stamp);
+     if(simulation){
+      // A source can be edited while the provider is streaming.
+      await inspect(turn.id);
+      for(const id of decision.refs)await inspect(id);
+     }
+     const receipt=await send(source,text,false,stamp,draft);
      if(receipt.status==='yielded'){recorder.finish(turn.id,'yielded');continue;}
      recorder.finish(turn.id,receipt.status==='acknowledged'?(receipt.reused?'already_handled':decision.reason):'unknown',receipt.reused?[]:decision.refs);
     }catch(e){
      if(epoch!==stamp||!ready)break;
      recorder.finish(turn.id,'unavailable');
-    }
+    }finally{if(epoch===stamp)retained=null;}
    }
   })().catch(()=>{error='qq_recorder_failed';}).finally(()=>{
    worker=null;
@@ -115,16 +132,18 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   })();
   if(fresh)wake();
  }
- async function stop(){epoch++;ready=false;const old=connection;connection=null;config=null;await old?.stop();return state();}
+ async function stop(){epoch++;config?.controller.abort();retained=null;ready=false;const old=connection;connection=null;config=null;await old?.stop();return state();}
  async function start(b){
   if(connecting||connection||closing||b.confirm!==true||!numeric(b.bot)||!numeric(b.owner)||!Array.isArray(b.rooms)||!Array.isArray(b.members)||!b.rooms.length||b.rooms.length>128||!b.rooms.every(x=>/^(group|private):[1-9]\d{0,15}$/.test(x))||!b.members.length||!b.members.every(numeric))throw Error('qq_configuration');
   const port=Number(b.port),token=process.env.FISH_RINGS_ONEBOT_TOKEN;
   if(!Number.isInteger(port)||port<1||port>65535||!token)throw Error('qq_configuration');
+  if(simulation&&(port!==simulation.port||b.bot!==simulation.bot||b.rooms.some(room=>!simulation.rooms.includes(room))||
+     b.members.some(member=>!simulation.members.includes(member))))throw Error('qq_simulation_scope');
   connecting=true;const opening=++epoch;
   try{
    const c=await connect({mode:'forward',host:'127.0.0.1',port,url:'ws://127.0.0.1:'+port,accessToken:token,callTimeoutMs:8000,reconnectMaxAttempts:3,log:()=>{}});
    if(opening!==epoch){await c.stop();throw Error('qq_disconnected');}
-   config={bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members],autoGroup:b.autoGroup===true};connection=c;
+   config={controller:new AbortController(),bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members],autoGroup:b.autoGroup===true};connection=c;
    c.onStatus=online=>{if(c!==connection)return;const stamp=++epoch;ready=false;error=null;
     if(online)void c.call('get_login_info',{}).then(x=>{if(c===connection&&stamp===epoch){ready=x.user_id===b.bot;error=ready?null:'qq_account_mismatch';if(ready)wake();}}).catch(()=>{if(stamp===epoch)error='qq_identity_unverified';});};
    c.onMessage=event=>{if(connection===c)capture(event);};await c.start();return state();

@@ -6,7 +6,7 @@ import {qqDelivery} from './onebot-delivery.mjs';
 
 const wait=()=>new Promise(resolve=>setTimeout(resolve,10));
 async function until(predicate){for(let i=0;i<250;i++){if(await predicate())return;await wait();}throw Error('group_recorder_timeout');}
-async function fixture(t,enabled=true,legacy=[]){
+async function fixture(t,enabled=true,legacy=[],write){
  const saved=process.env.FISH_RINGS_ONEBOT_TOKEN;
  process.env.FISH_RINGS_ONEBOT_TOKEN='synthetic-recorder';
  const db=new Database(':memory:'),events=new Map(),calls=[],sent=[];
@@ -22,7 +22,7 @@ async function fixture(t,enabled=true,legacy=[]){
  let client,bridge,dropAck=false;
  const cfg={op:'start',confirm:true,bot:90,owner:72,rooms:['group:70','group:71','private:72'],members:[72,73],port:11011,autoGroup:enabled};
  const open=async()=>{
-  bridge=qqDelivery(db,{connect:async()=>client={
+  bridge=qqDelivery(db,{simulation:write?{...cfg,write}:undefined,connect:async()=>client={
    async start(){client.onStatus(true);},async stop(){client.onStatus(false);},
    async call(method,body){
     calls.push([method,body]);
@@ -150,4 +150,28 @@ test('原话作者变更、过期重放和权限收窄不会把旧内容带出',
  f.say(2,70,'周日还去吗？');await f.until(2,'clarify');assert.doesNotMatch(f.sent[0].text,/剧场/);
  f.say(3,70,'周日还去吗？',72,Math.floor(Date.now()/1000)-700);await f.until(3,'silent');assert.equal(f.sent.length,1);
  await f.restart(true,[72]);f.say(4,70,'周日还去吗？');await f.until(4,'clarify');assert.doesNotMatch(f.sent[1].text,/剧场/);
+});
+
+test('写稿中断线重连，核对原话后复用同一份草稿',async t=>{
+ let resolveDraft,calls=0;
+ const f=await fixture(t,true,[],async()=>{calls++;return new Promise(resolve=>{resolveDraft=resolve;});});
+ f.say(1,70,'我们约好周日去花市。');
+ f.say(2,70,'周日还去吗？');
+ await until(()=>!!resolveDraft);
+ f.reconnect();await until(async()=>(await f.state()).connected);
+ f.replay(2);resolveDraft('我翻到那条约定了，周日去花市。');
+ await f.until(2,'cited');assert.equal(calls,1);
+ assert.deepEqual(f.sent,[{room:70,text:'我翻到那条约定了，周日去花市。'}]);
+});
+test('写稿失败或旧约定被改写时，群里收不到过时的消息',async t=>{
+ let write,reads=0;
+ const f=await fixture(t,true,[],async()=>{
+  if(++reads===1)throw Error('provider_failure');
+  return new Promise(resolve=>{write=resolve;});
+ });
+ f.say(1,70,'我们约好周日去花市。');f.say(2,70,'周日还去吗？');
+ await f.until(2,'unavailable');f.replay(2);
+ f.say(3,70,'周日还去吗？');await until(()=>!!write);
+ f.events.get(1).message[0].data.text='这条原话已经改了。';write('我翻到约好去花市。');
+ await f.until(3,'unavailable');assert.equal(reads,2);assert.deepEqual(f.sent,[]);
 });

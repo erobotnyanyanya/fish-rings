@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-75-2026-11-22",
-  "previousCommit": "d74638c2a086f3cba7cd7f3103d0fb51ac54287a",
+  "exportId": "FISH-RINGS-P0-76-2026-11-22",
+  "previousCommit": "522c0afa9578f2169b75b7fd9b084fa253294cd2",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "541dd12b452ec79737edb9d3425e05759e0ec0d0629cc1be63105833b9afca07",
+  "previousManifestSha256": "37186cab45cd1de36fa70f01368af0ff77cc186a4ed86ba2d936cfeb1db40bee",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "b60be461c9e19a0b4bb1bef67bf621446c4898d2d8dde80a7b4a6a7529f22ed5"
+      "sha256": "5c2b8404a3515b4b35fd6cdffcff3ff16d88e66fd6e96c10e6ef00de678e86a2"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -877,7 +877,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "14db53e0cecba5c3c1c554dc274ddfdb1d113fdf43ed06d55cf17db3d419dda1"
+      "sha256": "79ce39e5c1374d24cea4ae98db326fb4051b7c62139a9ed42eda5a0bdcf01094"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -1389,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "d122ae6b34e56e43157b2d639cc93b737341ba48878adcd5fb0b0e85e52b1ca0"
+      "sha256": "8f3b9a2c3339d6a4836753a4074e06066996eac6d3d68d32103ed85936ceb9e7"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1616,6 +1616,10 @@
       "sha256": "e7a4778788350a304f45b7a5ad819c5d7b71844221fa5709e93ea3b5234a6209"
     },
     {
+      "path": "docs/P0-76-QQ-LIVE-DRAFT.md",
+      "sha256": "21ec5788e097d0a08041f7fde2bd8c7daf94fac4187c75aa1d4fd65dc3a94f3a"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1697,7 +1701,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "fe7a72845a29b5a09c63034ae9df456ed3ba39e3ff8197947316793f5eaf8af8"
+      "sha256": "db2f1c04a335d4680a127bb5e5725f89a8f00161c7841b539b2839557b7f160e"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1721,7 +1725,7 @@
     },
     {
       "path": "integrations/dsh/group-plan-recorder.test.mjs",
-      "sha256": "134b7b306d4f2054536e597a7eab7ddbf8b32dfdc607650d9aeb606453c21091"
+      "sha256": "c0c9ac00315e59e0e5db1b5465678d9ad0dbdc7e056f1c29b2a8b232882260a9"
     },
     {
       "path": "integrations/dsh/group-plan-recorder.ts",
@@ -1737,7 +1741,7 @@
     },
     {
       "path": "integrations/dsh/onebot-delivery.mjs",
-      "sha256": "15450614e3fae2c6897ee0dae8fa574557a3ab079ce18f4d528a3beb278a7d48"
+      "sha256": "210e60c8131fc18a6591b0c1b6e6893987379d95c4a0a1134cbb20b027ef7dde"
     },
     {
       "path": "integrations/dsh/onebot-delivery.test.mjs",
@@ -1861,7 +1865,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "36aae5d92039f192b3d7e916ba0a27160964e07a8f7b2c24cf0ef72b0e3117f4"
+      "sha256": "a88c0fd2a2de3e9435134aacbc5007e359873e20d2e93b81a3201cff655c62f1"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1876,8 +1880,16 @@
       "sha256": "d1db4092794c1a0aa624dc7e57ca856d3bb30855f0f5ce473c9bcf520c51d3f5"
     },
     {
+      "path": "scripts/replay-qq-live-drafts.mjs",
+      "sha256": "1607a901fcfdcf09abaeb13ea1ec9a03d9c8195cb1c2cd1e40381ae952e31933"
+    },
+    {
+      "path": "scripts/replay-qq-low-recorder.mjs",
+      "sha256": "7b78bba26eee1982db933969fe5935fb3f6d70c5e0a38bb99b2c24c4292683f2"
+    },
+    {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "c1587f94b2b52484e8a0f60c605da17db227106d305379912926659d3ee68b4d"
+      "sha256": "469fa9baf13b4bceac869bef68bfd85b085b0a1c72772cdf2f50df1e770a3720"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -2017,20 +2029,27 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.59.2",
-    "packageSha256": "cb59e68ffae1c47d9e32cb1c9d371174d57a6848c4571b71e36643160c6b995e",
+    "packageVersion": "0.59.3",
+    "packageSha256": "ca0c116b6a2ce2e2b2f45350d73d13d08c2eea900ec2051561781c820670815a",
     "packageFiles": 149,
-    "dsh": 66,
+    "dsh": 68,
     "productFullSuite": "not_rerun",
-    "engcore": "Isolated installed group adapter, simulated loopback QQ and separate DSH low drafts",
+    "engcore": "Isolated installed workbench via simulated OneBot; DSH DeepSeek Flash low streams in both timing passes",
     "priorGroupTurns": 30,
-    "overlapCases": 19,
-    "withheld": 6,
-    "sent": 13,
+    "priorOverlaps": 19,
+    "liveSyntheticRequests": 6,
+    "midpointStatuses": [
+      "yielded",
+      "cited",
+      "unknown"
+    ],
+    "midpointDeliveriesMs": [
+      null,
+      3005.4,
+      2308
+    ],
     "wrongRoom": 0,
     "duplicatesAfterReconnect": 0,
-    "syntheticLowRequests": 10,
-    "finalPackageLowRequests": 2,
     "realQQ": "not_run"
   },
   "status": "development_checkpoint_not_accepted"

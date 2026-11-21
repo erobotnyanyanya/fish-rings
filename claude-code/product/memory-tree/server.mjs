@@ -115,7 +115,7 @@ Object.assign(messages,{
  billing_limit:'这次请求的最高预估费用超过了今天剩余的额度。',billing_input_limit:'输入超过这个模型登记的单次上限。',billing_rate_missing:'当前启用了金额上限，请先登记所选模型的报价。',billing_receipt_conflict:'账单版本或币种有变化，请刷新后重新核对。',billing_invalid:'请核对币种、报价、请求和金额。',billing_attempt_pending:'这次请求已有费用记录，请核对原回执。',
  clip_action_busy:'上一段动作还在核对，请稍后再试。',clip_action_expired:'这次核对已结束，请重新选一段画面。',clip_frames_invalid:'这三帧画面的格式或时间不符合要求。',account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
 });
-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
+async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
@@ -140,7 +140,24 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   return repair?.phase==='close'?null:repair;
  }
  async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
- const billing=modelBilling(accountingDb??db),qq=qqDelivery(db,{outbox:accountingDb??db});
+ const billing=modelBilling(accountingDb??db);
+ const simulation=simulatedQq && {...simulatedQq,async write(turnId,messages,signal){
+  // The stable key also protects a restarted workbench from buying a second draft.
+  const attemptId=turnId.slice(0,32).replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5');
+  const request={attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low',maxTokens:256,messages,tools:[]};
+  const release=await scheduler.chat(signal,[turnId]);
+  const cancel=()=>simulatedQq.bridge.cancel(attemptId);
+  let ok=false;
+  try{
+   signal.throwIfAborted();signal.addEventListener('abort',cancel,{once:true});
+   const receipt=await billing.dispatch(request,r=>simulatedQq.bridge.call(r));
+   signal.throwIfAborted();
+   if(!receipt?.ok||receipt.route?.provider!==request.provider||receipt.route?.model!==request.model||
+      receipt.route?.reasoningEffort!=='low'||!receipt.text?.trim())throw Error('qq_model_unavailable');
+   ok=true;return receipt.text;
+  }finally{signal.removeEventListener('abort',cancel);release(ok);}
+ }};
+ const qq=qqDelivery(db,{outbox:accountingDb??db,simulation});
  const clipActions=clipActionQueue();
  const accounts=accountReading(join(dataHome,'..','fish-rings-browser-profiles'));
  async function accountExplore(b){
