@@ -4,9 +4,14 @@ import {realpath,open} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
+import {groupPlanRecorder} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
 import {speechPreview} from '../../claude-code/product/memory-tree/offline-speech.mjs';
 const supported=s=>s?.type==='text'?typeof s.data?.text==='string':s?.type==='record'&&typeof s.data?.file==='string';
-const segments=message=>message.map(s=>[s.type,s.type==='text'?s.data?.text:s.data?.file]);
+function permittedSegments(event,bot){
+ return Array.isArray(event.message)&&event.message.every(s=>supported(s)||
+  (s?.type==='at'&&event.message_type==='group'&&String(s.data?.qq)===String(bot)));
+}
+const segments=message=>message.map(s=>[s.type,s.type==='text'?s.data.text:s.type==='at'?String(s.data.qq):s.data.file]);
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const numeric=x=>Number.isSafeInteger(x)&&x>0;
 async function vendor(options){
@@ -25,15 +30,56 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
  db.exec(`CREATE TABLE IF NOT EXISTS qq_received(id TEXT PRIMARY KEY,bot INTEGER,room TEXT,speaker INTEGER,mid INTEGER,signature TEXT)`);
  outbox.exec(`CREATE TABLE IF NOT EXISTS qq_sent(id TEXT PRIMARY KEY,status TEXT,mid INTEGER)`);
  let connection,config,epoch=0,ready=false,error=null,connecting=false,closing=false;
- const state=()=>({connected:ready,error,bot:config?.bot??null});
+ const recorder=groupPlanRecorder(db);
+ let worker=null,wakeRequested=false;
+ const state=()=>({connected:ready,error,bot:config?.bot??null,autoGroup:config?.autoGroup===true});
+ function wake(){
+  if(!ready||!config?.autoGroup||closing)return;
+  if(worker){wakeRequested=true;return;}
+  wakeRequested=false;
+  const stamp=epoch,scope=config;
+  worker=(async()=>{
+   while(ready&&epoch===stamp){
+    const turn=recorder.pending(scope);if(!turn)break;
+    try{
+     const source=await inspect(turn.id);verify(stamp);
+     const decision=await recorder.reply(turn,source.text,scope,async id=>{
+      const ref=await inspect(id);verify(stamp);
+      if(ref.r.room!==turn.room||ref.r.bot!==turn.bot)throw Error('qq_scope');
+      return ref.text;
+     }).catch(()=>{
+      verify(stamp);
+      return {reason:'clarify',refs:[],text:'我没核到群里的原话。你指的是哪次安排？'};
+     });
+     verify(stamp);
+     if(!decision){recorder.finish(turn.id,'silent');continue;}
+     const receipt=await send(source,decision.text,false,stamp,true);
+     recorder.finish(turn.id,receipt.status==='acknowledged'?(receipt.reused?'already_handled':decision.reason):'unknown',receipt.reused?[]:decision.refs);
+    }catch(e){
+     if(epoch!==stamp||!ready)break;
+     recorder.finish(turn.id,'unavailable');
+    }
+   }
+  })().catch(()=>{error='qq_recorder_failed';}).finally(()=>{
+   worker=null;
+   if(wakeRequested||epoch!==stamp)wake();
+  });
+ }
  function verify(stamp){if(!ready||stamp!==epoch)throw Error('qq_disconnected');}
  function speaker(event){const who=onebotIdentity(event,config.bot,new Set([config.owner]));
   return who&&config.rooms.includes(who.room)&&config.members.includes(event.user_id)?who:null;}
  function capture(event){
   if(!ready||!Array.isArray(event.message)||!Number.isSafeInteger(event.message_id))return;
-  const who=speaker(event);if(!who||!event.message.length||event.message.length>32||!event.message.every(supported))return;
+  const who=speaker(event);if(!who||!event.message.length||event.message.length>32||!permittedSegments(event,config.bot))return;
   const id=hash([config.bot,who.room,event.message_id]);
-  db.prepare('INSERT OR IGNORE INTO qq_received VALUES(?,?,?,?,?,?)').run(id,config.bot,who.room,event.user_id,event.message_id,hash(segments(event.message)));
+  const fresh=db.transaction(()=>{
+   const result=db.prepare('INSERT OR IGNORE INTO qq_received VALUES(?,?,?,?,?,?)').run(id,config.bot,who.room,event.user_id,event.message_id,hash(segments(event.message)));
+   if(result.changes&&who.relation==='group-member'&&event.message.every(s=>s.type==='text'||s.type==='at')){
+    recorder.record(Number(result.lastInsertRowid),id,config.bot,who.room,event.user_id,event.message.filter(s=>s.type==='text').map(s=>s.data.text).join(''),config.autoGroup,event.time);
+   }
+   return result.changes;
+  })();
+  if(fresh)wake();
  }
  async function stop(){epoch++;ready=false;const old=connection;connection=null;config=null;await old?.stop();return state();}
  async function start(b){
@@ -44,9 +90,9 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   try{
    const c=await connect({mode:'forward',host:'127.0.0.1',port,url:'ws://127.0.0.1:'+port,accessToken:token,callTimeoutMs:8000,reconnectMaxAttempts:3,log:()=>{}});
    if(opening!==epoch){await c.stop();throw Error('qq_disconnected');}
-   config={bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members]};connection=c;
+   config={bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members],autoGroup:b.autoGroup===true};connection=c;
    c.onStatus=online=>{if(c!==connection)return;const stamp=++epoch;ready=false;error=null;
-    if(online)void c.call('get_login_info',{}).then(x=>{if(c===connection&&stamp===epoch){ready=x.user_id===b.bot;error=ready?null:'qq_account_mismatch';}}).catch(()=>{if(stamp===epoch)error='qq_identity_unverified';});};
+    if(online)void c.call('get_login_info',{}).then(x=>{if(c===connection&&stamp===epoch){ready=x.user_id===b.bot;error=ready?null:'qq_account_mismatch';if(ready)wake();}}).catch(()=>{if(stamp===epoch)error='qq_identity_unverified';});};
    c.onMessage=event=>{if(connection===c)capture(event);};await c.start();return state();
   }catch(e){await stop();throw e;}finally{connecting=false;}
  }
@@ -55,15 +101,15 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   const stamp=epoch;verify(stamp);const r=row(id);
   if(!r||r.bot!==config.bot||!config.rooms.includes(r.room)||!config.members.includes(r.speaker))throw Error('qq_scope');
   const x=await connection.call('get_msg',{message_id:r.mid});verify(stamp);
-  if(x.message_id!==r.mid||(x.self_id!=null&&x.self_id!==config.bot))throw Error('qq_source_changed');
+  if(!x||x.message_id!==r.mid||(x.self_id!=null&&x.self_id!==config.bot))throw Error('qq_source_changed');
   const who=speaker({...x,user_id:x.sender?.user_id??x.user_id,post_type:'message',self_id:config.bot});
-  if(!who||who.room!==r.room||!Array.isArray(x.message)||!x.message.every(supported)||hash(segments(x.message))!==r.signature)throw Error('qq_source_changed');
+  if(!who||who.room!==r.room||(x.sender?.user_id??x.user_id)!==r.speaker||(x.sender?.user_id!=null&&x.user_id!=null&&x.sender.user_id!==x.user_id)||!permittedSegments(x,config.bot)||hash(segments(x.message))!==r.signature)throw Error('qq_source_changed');
   const text=x.message.filter(s=>s.type==='text').map(s=>s.data.text).join('').slice(0,8000);
   return {r,who,text,voice:x.message.find(s=>s.type==='record')?.data?.file};
  }
  async function action(b){
   if(b.op==='start')return start(b);if(b.op==='stop')return stop();
-  if(b.op==='state')return {...state(),items:!ready?[]:db.prepare('SELECT id,room,speaker,mid FROM qq_received WHERE bot=? AND room IN (SELECT value FROM json_each(?)) AND speaker IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 40').all(config.bot,JSON.stringify(config.rooms),JSON.stringify(config.members))};
+  if(b.op==='state')return {...state(),items:!ready?[]:db.prepare('SELECT id,room,speaker,mid,(SELECT status FROM qq_group_turn g WHERE g.id=qq_received.id) AS autoStatus FROM qq_received WHERE bot=? AND room IN (SELECT value FROM json_each(?)) AND speaker IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 40').all(config.bot,JSON.stringify(config.rooms),JSON.stringify(config.members))};
   const stamp=epoch,source=await inspect(b.id);verify(stamp);
   if(b.op==='inspect')return {room:source.r.room,participant:source.who.participantId,text:source.text,hasVoice:!!source.voice};
   if(b.op==='voice'){
@@ -73,18 +119,21 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   const forward=b.op==='share-owner';
   if((!forward&&b.op!=='reply')||b.confirm!==true)throw Error('qq_confirmation');
   if(forward&&(source.who.relation!=='group-member'||!config.rooms.includes('private:'+config.owner)||!config.members.includes(config.owner)))throw Error('qq_scope');
-  const text=forward?source.text:b.text;
+  return send(source,forward?source.text:b.text,forward,stamp);
+ }
+ async function send(source,text,forward,stamp,automatic=false){
+  verify(stamp);
   if(typeof text!=='string'||!text.trim()||text.length>4000)throw Error('qq_empty');
   const [kind,number]=(forward?'private:'+config.owner:source.r.room).split(':');
   const out=hash([source.r.id,kind,number,forward?'forward':'reply']);
-  const old=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);if(old)return old;
+  const old=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);if(old)return automatic?{...old,reused:true}:old;
   if(kind==='group'){const member=await connection.call('get_group_member_info',{group_id:Number(number),user_id:source.r.speaker,no_cache:true});verify(stamp);if(member.user_id!==source.r.speaker)throw Error('qq_scope');}
   verify(stamp);
   const claimed=outbox.prepare("INSERT OR IGNORE INTO qq_sent VALUES(?,'unknown',NULL)").run(out);
-  if(!claimed.changes)return outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);
+  if(!claimed.changes){const prior=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);return automatic?{...prior,reused:true}:prior;}
   try{const response=await connection.call(kind==='group'?'send_group_msg':'send_private_msg',{[kind==='group'?'group_id':'user_id']:Number(number),message:[{type:'text',data:{text}}]});
    if(Number.isSafeInteger(response.message_id)){outbox.prepare("UPDATE qq_sent SET status='acknowledged',mid=? WHERE id=?").run(response.message_id,out);return {status:'acknowledged',mid:response.message_id};}
   }catch{}return {status:'unknown',mid:null};
  }
- return {action,async close(){closing=true;await stop();}};
+ return {action,async close(){closing=true;await stop();await worker;}};
 }
