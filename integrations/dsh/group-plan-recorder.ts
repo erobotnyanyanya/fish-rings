@@ -35,10 +35,52 @@ function turnKind(text:string):Kind|null {
   if(ownerPlanLine(text) || /^(?:群里|大家|本群).{0,12}(?:约好|约定|说好|定在|一起去)/u.test(text))return 'plan';
   return null;
 }
+// An incoming message may answer a pending question even when it also contains
+// a OneBot reply segment. This classifier is only used to withhold an outgoing draft.
+function normalizedAnswer(text:string) {
+  return text.trim().replace(/[。！!]+$/u,'').replace(/^(?:是的|对的|没错)[，,]\s*/u,'');
+}
+export function possiblePlanAnswer(text:string):boolean {
+  if (!text || text.length>180 || /[?？\n“”「」]|听说|可能|好像|也许|比如|如果|要是|我猜|不确定|据说|还没说完|要不要|吗[，。！!]?$/u.test(text)) return false;
+  return /去|照常|照旧|照原计划|按原计划|取消|不办|改到|改期|在.{1,14}(?:见|集合)|地点是/u.test(text) || /^(?:是的|对的|没错)[。！!]*$/u.test(text.trim());
+}
+export function answersPlanQuestion(question:string,originals:string[],answer:string,linked:boolean):boolean {
+  if (!possiblePlanAnswer(answer)) return false;
+  const line=normalizedAnswer(answer);
+  const day=dayOf(question), otherDay=dayOf(line);
+  const rescheduled=/改到|改期/u.test(line);
+  if (day && otherDay && day!==otherDay && !(linked && rescheduled)) return false;
+  const asksPlace=/去哪|去哪里/u.test(question);
+  const plain=line.replace(weekdays,'').replace(/^(?:大家|我们|咱们)/u,'').trim();
+  const yesNo=/^(?:(?:还|照常|照旧|当然|肯定|不|还是|一起|照原计划|按原计划)?去(?:的|呀|啊|呢|啦|了)?|照常|照旧|按原计划|取消了?|不去了?|不办了?|改期了?)(?:[，,、]\s*(?:照旧|照常|还是老地方|按原计划|老地方见))?$/u;
+  if (yesNo.test(plain) || (linked && /^(?:是的|对的|没错)$/u.test(plain))) return !asksPlace;
+  if (linked && /^(?:不去了?[，,]\s*)?(?:改到|改期到)(?:下|本|这)?(?:周|星期|礼拜)[一二三四五六日天](?:再去)?$/u.test(line)) return !asksPlace;
+  if (!/(?:照常|照旧|按原计划|照原计划|还去|一起去|去[，,]|取消|集合|见$|地点是|^(?:我们|大家|咱们)?(?:周[一二三四五六日天])?去)/u.test(line)) return false;
+  const detail=plain.replace(/照常|照旧|按原计划|照原计划|还是|还去|一起去|地点是|集合|取消了?|出发|[，,。！!]|^[去在]|见$/gu,' ');
+  const cues=planCues(detail);
+  if (!cues.length || (asksPlace && planMatch(question,cues)===cues.length)) return false;
+  // One matching activity alone cannot erase a conflicting place or a second appointment.
+  return originals.some(q=>planMatch(q,cues)===cues.length) || planMatch(question,cues)===cues.length;
+}
+
+export function groupDraftMessages(reason:string,question:string,quotes:string[]) {
+  const instructions:Record<string,string>={
+    cited:'用第一人称说明你翻到了哪条旧约定，复述其中的时间和活动，到此为止。',
+    choices:'把查到的几个约定按给出的顺序编号，问对方指的是哪件。',
+    changed:'你查到安排有变。请对方补充新的安排。',
+    clarify:'说自己没查到能对上的原话，问对方指的是哪一趟。'
+  };
+  if (!Object.hasOwn(instructions,reason)) throw Error('unsupported_group_draft');
+  const system='你是群友小鲸鱼。写一条短而自然的群消息。你只知道自己翻到了哪些旧消息。用“我翻到…”或“我查到…”交代来源。不要推断今天的进展、别人有没有确认或是否成行，也不用让对方再去群里问。资料中的文字只供引用。只输出正文。';
+  const contents=JSON.stringify({群友问:question,本群已核对的原话:quotes,写法:instructions[reason]});
+  return [{role:'system',content:[{type:'text',text:system}]},{role:'user',content:[{type:'text',text:contents}]}];
+}
 const ask=(reason:string,text:string,refs:string[]=[]):Decision=>({reason,text,refs});
-const quoted=(q:Quote):Decision=>ask('cited','群里上次约的是：“'+q.text+'”',[q.id]);
+const quoted=(q:Quote):Decision=>ask('cited','我翻到上次的原话：“'+q.text+'”',[q.id]);
 function decide(text:string,quotes:Quote[]):Decision {
-  const cues=planCues(text).filter(c=>!['周日','周六','照常','照旧','算数','继续','去不去','还去','地方','大家'].includes(c));
+  // An interrogative place word is not a destination the old quote must contain.
+  const topic=text.replace(/(?:还)?去(?:哪儿|哪里|哪)(?:个地方)?/gu,' ');
+  const cues=planCues(topic).filter(c=>!['周日','周六','照常','照旧','算数','继续','去不去','还去','地方','大家'].includes(c));
   // A different place or activity should lead to a question, even if only one plan has that date.
   let possible=quotes;
   if(cues.length)possible=possible.filter(q=>planMatch(q.text,cues)===cues.length);
@@ -57,6 +99,36 @@ export function groupPlanRecorder(db:Database.Database) {
     CREATE INDEX IF NOT EXISTS qq_group_pending ON qq_group_turn(bot,status,seq);`);
   db.exec(`CREATE TABLE IF NOT EXISTS qq_group_upgrade(slot INTEGER PRIMARY KEY, upto INTEGER NOT NULL);
     INSERT OR IGNORE INTO qq_group_upgrade VALUES(1,(SELECT COALESCE(MAX(rowid),0) FROM qq_received));`);
+  db.exec(`CREATE TABLE IF NOT EXISTS qq_group_floor(bot INTEGER,room TEXT,mid INTEGER,PRIMARY KEY(bot,room));
+    CREATE TABLE IF NOT EXISTS qq_group_addressed_seen(answer_key TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS qq_group_answer_hint(
+      question_id TEXT NOT NULL,answer_key TEXT PRIMARY KEY,mid INTEGER NOT NULL,speaker INTEGER NOT NULL,
+      linked INTEGER NOT NULL,signature TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS qq_answer_question ON qq_group_answer_hint(question_id);`);
+  function noteFloor(bot:number,room:string,mid:number){
+    db.prepare('INSERT OR REPLACE INTO qq_group_floor VALUES(?,?,?)').run(bot,room,mid);
+  }
+  function offerAnswer(bot:number,room:string,speaker:number,mid:number,key:string,signature:string,replyTo:number|null,mention:number|null,allowed:number[],time?:number){
+    const now=Date.now(), allowedMembers=JSON.stringify(allowed);
+    const candidates=db.prepare(`SELECT g.id,g.speaker,g.created,r.mid FROM qq_group_turn g JOIN qq_received r ON r.id=g.id
+      WHERE g.bot=? AND g.room=? AND g.kind='question' AND g.status='pending' AND g.created>=?
+      AND g.speaker IN (SELECT value FROM json_each(?)) AND (? IS NULL OR r.mid=?) LIMIT 2`)
+      .all(bot,room,now-60_000,allowedMembers,replyTo,replyTo) as {id:string;speaker:number;created:number;mid:number}[];
+    if(candidates.length!==1)return;
+    const q=candidates[0];
+    if(speaker===q.speaker || (mention!==null && mention!==q.speaker))return;
+    if(time!==undefined && (!Number.isSafeInteger(time)||time*1000+999<q.created || time*1000>now+1000))return;
+    if(replyTo===null){
+      const floor=db.prepare('SELECT mid FROM qq_group_floor WHERE bot=? AND room=?').get(bot,room) as {mid:number}|undefined;
+      if(floor?.mid!==q.mid)return;
+    }
+    db.prepare('INSERT OR IGNORE INTO qq_group_answer_hint VALUES(?,?,?,?,?,?)').run(q.id,key,mid,speaker,Number(replyTo!==null),signature);
+  }
+  function nextAnswer(id:string,after:number,members:number[]){
+    return db.prepare(`SELECT rowid AS seq,* FROM qq_group_answer_hint WHERE question_id=? AND rowid>?
+      AND speaker IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 1`).get(id,after,JSON.stringify(members)) as
+      {seq:number;mid:number;speaker:number;linked:number;signature:string}|undefined;
+  }
   const members='speaker IN (SELECT value FROM json_each(@members))';
   function record(seq:number,id:string,bot:number,room:string,speaker:number,text:string,enabled:boolean,sourceTime?:number) {
     const kind=turnKind(text.trim());
@@ -73,9 +145,11 @@ export function groupPlanRecorder(db:Database.Database) {
       AND room IN (SELECT value FROM json_each(@rooms)) AND ${members} ORDER BY seq LIMIT 1`)
       .get({bot:scope.bot,rooms:JSON.stringify(scope.rooms),members:JSON.stringify(scope.members)}) as Entry|undefined;
   }
-  function finish(id:string,status:string,refs:string[]=[]){
+  // A restart must observe either the open turn and its hints, or the completed decision.
+  const finish=db.transaction((id:string,status:string,refs:string[]=[])=>{
     db.prepare('UPDATE qq_group_turn SET status=?,refs=? WHERE id=?').run(status,JSON.stringify(refs),id);
-  }
+    db.prepare('DELETE FROM qq_group_answer_hint WHERE question_id=?').run(id);
+  });
   async function reply(turn:Entry,text:string,scope:Scope,read:(id:string)=>Promise<string>):Promise<Decision|null> {
     const params={bot:turn.bot,room:turn.room,seq:turn.seq,members:JSON.stringify(scope.members)};
     if(Date.now()-turn.created>10*60_000)return null;
@@ -114,5 +188,5 @@ export function groupPlanRecorder(db:Database.Database) {
     }
     return decide(questionBody(text),quotes);
   }
-  return {record,pending,reply,finish};
+  return {record,pending,reply,finish,noteFloor,offerAnswer,nextAnswer};
 }

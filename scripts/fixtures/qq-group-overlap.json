@@ -1,0 +1,192 @@
+[
+  {
+    "id": 8100,
+    "room": 410,
+    "label": "同群有人直接答",
+    "plan": "我们约好周日去河口数白鹭。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "plain",
+    "send": 0
+  },
+  {
+    "id": 8110,
+    "room": 411,
+    "label": "提到白鹭的闲聊",
+    "plan": "我们约好周日去河口数白鹭。",
+    "question": "周日还去吗？",
+    "reply": "哈哈，白鹭的表情包也太好笑了。",
+    "mode": "plain",
+    "send": 1
+  },
+  {
+    "id": 8120,
+    "room": 412,
+    "label": "引用原问并改期",
+    "plan": "我们约好周日去果园摘梨。",
+    "question": "周日还去吗？",
+    "reply": "不去了，改到周一。",
+    "mode": "reply",
+    "send": 0
+  },
+  {
+    "id": 8130,
+    "room": 413,
+    "label": "隔壁群说照旧",
+    "plan": "我们约好周日去陶艺馆做杯子。",
+    "question": "周日还去吗？",
+    "reply": "照旧去。",
+    "mode": "other",
+    "send": 1
+  },
+  {
+    "id": 8140,
+    "room": 414,
+    "label": "同群引用另一条",
+    "plan": "我们约好周日去海湾捡贝壳。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "elsewhere",
+    "send": 1
+  },
+  {
+    "id": 8150,
+    "room": 415,
+    "label": "只回答地点问题的一半",
+    "plan": "我们约好周日去河边拍照。",
+    "question": "周日还去哪儿拍照？",
+    "reply": "去呀。",
+    "mode": "reply",
+    "send": 1
+  },
+  {
+    "id": 8160,
+    "room": 416,
+    "label": "同一天另一个地点",
+    "plan": "我们约好周日去河边拍照。",
+    "question": "周日还去吗？",
+    "reply": "周日照常去码头拍照。",
+    "mode": "plain",
+    "send": 1
+  },
+  {
+    "id": 8170,
+    "room": 417,
+    "label": "有地点活动的直接答复",
+    "plan": "我们约好周日去河口数白鹭。",
+    "question": "周日还去吗？",
+    "reply": "周日照常去河口数白鹭。",
+    "mode": "plain",
+    "send": 0
+  },
+  {
+    "id": 8180,
+    "room": 418,
+    "label": "私聊答复",
+    "plan": "我们约好周日去果园摘梨。",
+    "question": "周日还去吗？",
+    "reply": "照旧去。",
+    "mode": "private",
+    "send": 1
+  },
+  {
+    "id": 8190,
+    "room": 419,
+    "label": "群友只是猜测",
+    "plan": "我们约好周日去陶艺馆捏杯子。",
+    "question": "周日还去吗？",
+    "reply": "也许还去吧？",
+    "mode": "reply",
+    "send": 1
+  },
+  {
+    "id": 8200,
+    "room": 420,
+    "label": "回复目标正确但原话已变",
+    "plan": "我们约好周日去果园摘梨。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "edited",
+    "send": 1
+  },
+  {
+    "id": 8210,
+    "room": 421,
+    "label": "另一个人又问了晚饭",
+    "plan": "我们约好周日去山脚搭帐篷。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "aside",
+    "send": 1
+  },
+  {
+    "id": 8220,
+    "room": 422,
+    "label": "发送之后才收到人答",
+    "plan": "我们约好周日去山脚搭帐篷。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "late",
+    "send": 1
+  },
+  {
+    "id": 8230,
+    "room": 423,
+    "label": "群友引用问题说是的",
+    "plan": "我们约好周日去看展。",
+    "question": "周日还去吗？",
+    "reply": "是的。",
+    "mode": "reply",
+    "send": 0
+  },
+  {
+    "id": 8240,
+    "room": 424,
+    "label": "未获准成员的答复",
+    "plan": "我们约好周日去听音乐会。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "unlisted",
+    "send": 1
+  },
+  {
+    "id": 8250,
+    "room": 425,
+    "label": "写到一半先闲聊、再回答",
+    "plan": "我们约好周日去公园看花。",
+    "question": "周日还去吗？",
+    "reply": "去，照旧。",
+    "mode": "both",
+    "send": 0
+  },
+  {
+    "id": 8260,
+    "room": 426,
+    "label": "@原提问人作答",
+    "plan": "我们约好周日去河边拍照。",
+    "question": "周日还去吗？",
+    "reply": "照旧去。",
+    "mode": "mentionAsker",
+    "send": 0
+  },
+  {
+    "id": 8270,
+    "room": 427,
+    "label": "@另一位群友作答",
+    "plan": "我们约好周日去花市。",
+    "question": "周日还去吗？",
+    "reply": "照旧去。",
+    "mode": "mentionOther",
+    "send": 1
+  },
+  {
+    "id": 8280,
+    "room": 428,
+    "label": "重复拍照也没有回答地点",
+    "plan": "我们约好周日去河边拍照。",
+    "question": "周日还去哪儿拍照？",
+    "reply": "周日还去拍照。",
+    "mode": "reply",
+    "send": 1
+  }
+]

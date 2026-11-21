@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-74-2026-11-22",
-  "previousCommit": "9cecfbd5167ad5cec0b7fba3866013a8821cbf8b",
+  "exportId": "FISH-RINGS-P0-75-2026-11-22",
+  "previousCommit": "d74638c2a086f3cba7cd7f3103d0fb51ac54287a",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "2651e2b0b7d618cf1295f43a269fb307a4f259b20c9d2befdaad4dfa05bbe895",
+  "previousManifestSha256": "541dd12b452ec79737edb9d3425e05759e0ec0d0629cc1be63105833b9afca07",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "0a7e6e75e770d452cc220bca417e6f401b9b6af4e0bae0bb91dbe91a0d31948d"
+      "sha256": "b60be461c9e19a0b4bb1bef67bf621446c4898d2d8dde80a7b4a6a7529f22ed5"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -793,7 +793,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.js",
-      "sha256": "9013e5c5093c162d91a70083d01beacb34ff7d28e5acb7094794ed9b1168d558"
+      "sha256": "030fbdd97698d46416e7740d94fda0690c174702e23c5505855bcb468a3bdec2"
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.test.mjs",
@@ -1389,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "3d08959bceaefb74df67f0ea7c1d1546c6c7a22e086980a405825b469007bde5"
+      "sha256": "d122ae6b34e56e43157b2d639cc93b737341ba48878adcd5fb0b0e85e52b1ca0"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1612,6 +1612,10 @@
       "sha256": "eb3999e45791db33b01234a42c3f127ab6c37fc8a796b03e450c05a6c635c380"
     },
     {
+      "path": "docs/P0-75-QQ-YIELD.md",
+      "sha256": "e7a4778788350a304f45b7a5ad819c5d7b71844221fa5709e93ea3b5234a6209"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1693,7 +1697,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "02d7bddfe0b20b82d33a0f191b426362d0df51cea38cd6d737c6acdbabc0b0c0"
+      "sha256": "fe7a72845a29b5a09c63034ae9df456ed3ba39e3ff8197947316793f5eaf8af8"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1717,11 +1721,11 @@
     },
     {
       "path": "integrations/dsh/group-plan-recorder.test.mjs",
-      "sha256": "f813bc02416a6239a7f74e3976585b95a56e449a3a7f1f58742aa3397a490a13"
+      "sha256": "134b7b306d4f2054536e597a7eab7ddbf8b32dfdc607650d9aeb606453c21091"
     },
     {
       "path": "integrations/dsh/group-plan-recorder.ts",
-      "sha256": "99d20f0679a40ec7d126b8b110c33546b5d295b802300829902fa40e6d7bc91c"
+      "sha256": "5710f40698f9503954941a4a2c15f803461817ff888195dcdadaaf687a3ad812"
     },
     {
       "path": "integrations/dsh/host.mjs",
@@ -1733,7 +1737,7 @@
     },
     {
       "path": "integrations/dsh/onebot-delivery.mjs",
-      "sha256": "91966f83fed2bac0b6b515d08da07afcf4c0c9d379330e79b2eb5218bb6863a2"
+      "sha256": "15450614e3fae2c6897ee0dae8fa574557a3ab079ce18f4d528a3beb278a7d48"
     },
     {
       "path": "integrations/dsh/onebot-delivery.test.mjs",
@@ -1844,6 +1848,10 @@
       "sha256": "b62622ed47553d595ba096c9712b4879bcbc80715c416240adcb55ad02c5546c"
     },
     {
+      "path": "scripts/fixtures/qq-group-overlap.json",
+      "sha256": "5c97e3ef04a5cdbac9e327f159b7859a0b0918eb6a40e19423b1d07e1451d6d3"
+    },
+    {
       "path": "scripts/measure-recall-growth.mjs",
       "sha256": "7635eaf5f5262ed730bd9028afd3896947b89175a63edc063f20879f2d0cef2e"
     },
@@ -1853,7 +1861,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "b9258cedec11bad1a8895425983fe4e6c8e16c9097d16758e96df1a97599e358"
+      "sha256": "36aae5d92039f192b3d7e916ba0a27160964e07a8f7b2c24cf0ef72b0e3117f4"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1861,15 +1869,15 @@
     },
     {
       "path": "scripts/probe-qq-group-drafts.mjs",
-      "sha256": "e429f54700813d4dec8225939e530c62d5195e3cb051fe378e0e7cd2fc0f5575"
+      "sha256": "5d88b2eb6276e87305f4f385508d5836900f4845d6218bd2645b34ad0a5fbe47"
     },
     {
       "path": "scripts/replay-qq-group-conversations.mjs",
-      "sha256": "88593cad81123ad5efce5ee78bb30b3e6aab2f13bd64aa44d23514a1cd2a4855"
+      "sha256": "d1db4092794c1a0aa624dc7e57ca856d3bb30855f0f5ce473c9bcf520c51d3f5"
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "750275b303bcde91e8f5626533357909c21b7ac858db2f1397bf9ce976ab20ca"
+      "sha256": "c1587f94b2b52484e8a0f60c605da17db227106d305379912926659d3ee68b4d"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -2009,22 +2017,20 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.59.1",
-    "packageSha256": "0a02db91bde296a57f82793e1949f17eb1359581ac0ae21cafc02239bc808a40",
+    "packageVersion": "0.59.2",
+    "packageSha256": "cb59e68ffae1c47d9e32cb1c9d371174d57a6848c4571b71e36643160c6b995e",
     "packageFiles": 149,
-    "dsh": 63,
+    "dsh": 66,
     "productFullSuite": "not_rerun",
-    "engcore": "Installed plugin, group delivery over synthetic loopback OneBot; separate DSH low draft-only profile",
-    "fixtureSha256": "b62622ed47553d595ba096c9712b4879bcbc80715c416240adcb55ad02c5546c",
-    "groupTurns": 30,
-    "expectedReplies": 8,
-    "expectedQuiet": 22,
-    "unsolicited": 0,
-    "missed": 0,
+    "engcore": "Isolated installed group adapter, simulated loopback QQ and separate DSH low drafts",
+    "priorGroupTurns": 30,
+    "overlapCases": 19,
+    "withheld": 6,
+    "sent": 13,
     "wrongRoom": 0,
-    "duplicateAfterReconnect": 0,
-    "modelDrafts": 8,
-    "underFiveSeconds": 8,
+    "duplicatesAfterReconnect": 0,
+    "syntheticLowRequests": 10,
+    "finalPackageLowRequests": 2,
     "realQQ": "not_run"
   },
   "status": "development_checkpoint_not_accepted"

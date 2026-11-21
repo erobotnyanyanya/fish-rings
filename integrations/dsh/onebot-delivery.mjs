@@ -4,7 +4,8 @@ import {realpath,open} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
-import {groupPlanRecorder} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
+import {setTimeout as wait} from 'node:timers/promises';
+import {groupPlanRecorder,possiblePlanAnswer,answersPlanQuestion} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
 import {speechPreview} from '../../claude-code/product/memory-tree/offline-speech.mjs';
 const supported=s=>s?.type==='text'?typeof s.data?.text==='string':s?.type==='record'&&typeof s.data?.file==='string';
 function permittedSegments(event,bot){
@@ -12,6 +13,18 @@ function permittedSegments(event,bot){
   (s?.type==='at'&&event.message_type==='group'&&String(s.data?.qq)===String(bot)));
 }
 const segments=message=>message.map(s=>[s.type,s.type==='text'?s.data.text:s.type==='at'?String(s.data.qq):s.data.file]);
+function answerParts(message){
+ if(!Array.isArray(message))return null;
+ let replyTo=null,mention=null,text='';
+ for(const s of message){
+  if(s.type==='text'&&typeof s.data?.text==='string')text+=s.data.text;
+  else if(s.type==='reply'&&replyTo===null&&/^-?\d+$/.test(String(s.data?.id))&&Number.isSafeInteger(Number(s.data.id)))replyTo=Number(s.data.id);
+  else if(s.type==='at'&&mention===null&&/^\d+$/.test(String(s.data?.qq))&&Number.isSafeInteger(Number(s.data.qq)))mention=Number(s.data.qq);
+  else return null;
+ }
+ if(!possiblePlanAnswer(text))return null;
+ return {text,replyTo,mention,signature:hash([text,replyTo,mention])};
+}
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const numeric=x=>Number.isSafeInteger(x)&&x>0;
 async function vendor(options){
@@ -42,18 +55,23 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
    while(ready&&epoch===stamp){
     const turn=recorder.pending(scope);if(!turn)break;
     try{
+     const started=performance.now(),quotes=new Map();
      const source=await inspect(turn.id);verify(stamp);
      const decision=await recorder.reply(turn,source.text,scope,async id=>{
       const ref=await inspect(id);verify(stamp);
       if(ref.r.room!==turn.room||ref.r.bot!==turn.bot)throw Error('qq_scope');
-      return ref.text;
+      quotes.set(id,ref.text);return ref.text;
      }).catch(()=>{
       verify(stamp);
       return {reason:'clarify',refs:[],text:'我没核到群里的原话。你指的是哪次安排？'};
      });
      verify(stamp);
      if(!decision){recorder.finish(turn.id,'silent');continue;}
-     const receipt=await send(source,decision.text,false,stamp,true);
+     // Give overlapping speech a brief turn even when the local writer is faster than a person.
+     if(turn.kind==='question')await wait(Math.max(0,400-(performance.now()-started)));
+     const draft={question:source.text,originals:decision.refs.map(id=>quotes.get(id)).filter(Boolean)};
+     const receipt=await send(source,decision.text,false,stamp,draft);
+     if(receipt.status==='yielded'){recorder.finish(turn.id,'yielded');continue;}
      recorder.finish(turn.id,receipt.status==='acknowledged'?(receipt.reused?'already_handled':decision.reason):'unknown',receipt.reused?[]:decision.refs);
     }catch(e){
      if(epoch!==stamp||!ready)break;
@@ -70,12 +88,28 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   return who&&config.rooms.includes(who.room)&&config.members.includes(event.user_id)?who:null;}
  function capture(event){
   if(!ready||!Array.isArray(event.message)||!Number.isSafeInteger(event.message_id))return;
-  const who=speaker(event);if(!who||!event.message.length||event.message.length>32||!permittedSegments(event,config.bot))return;
+  const who=speaker(event);if(!who||!event.message.length||event.message.length>32)return;
   const id=hash([config.bot,who.room,event.message_id]);
   const fresh=db.transaction(()=>{
+   const group=who.relation==='group-member',enabled=config.autoGroup&&group;
+   const parts=enabled?answerParts(event.message):null;
+   const offer=()=>recorder.offerAnswer(config.bot,who.room,event.user_id,event.message_id,id,parts.signature,parts.replyTo,parts.mention,config.members,event.time);
+   // A quoted reply may suppress its own question. It is never admitted as a manual read or a new question.
+   if(!permittedSegments(event,config.bot)){
+    if(parts?.replyTo!=null)offer();
+    else if(parts?.mention!=null && config.members.includes(parts.mention)){
+     // Only the deduplication key survives, even when no question was open on first receipt.
+     const seen=db.prepare('INSERT OR IGNORE INTO qq_group_addressed_seen VALUES(?)').run(id);
+     if(seen.changes)offer();
+    }
+    return 0;
+   }
    const result=db.prepare('INSERT OR IGNORE INTO qq_received VALUES(?,?,?,?,?,?)').run(id,config.bot,who.room,event.user_id,event.message_id,hash(segments(event.message)));
    if(result.changes&&who.relation==='group-member'&&event.message.every(s=>s.type==='text'||s.type==='at')){
-    recorder.record(Number(result.lastInsertRowid),id,config.bot,who.room,event.user_id,event.message.filter(s=>s.type==='text').map(s=>s.data.text).join(''),config.autoGroup,event.time);
+    const text=event.message.filter(s=>s.type==='text').map(s=>s.data.text).join('');
+    if(parts)offer();
+    recorder.record(Number(result.lastInsertRowid),id,config.bot,who.room,event.user_id,text,config.autoGroup,event.time);
+    if(enabled&&/[？?]|[吗么呢][。！!\s]*$|去不去/u.test(text))recorder.noteFloor(config.bot,who.room,event.message_id);
    }
    return result.changes;
   })();
@@ -121,16 +155,29 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   if(forward&&(source.who.relation!=='group-member'||!config.rooms.includes('private:'+config.owner)||!config.members.includes(config.owner)))throw Error('qq_scope');
   return send(source,forward?source.text:b.text,forward,stamp);
  }
- async function send(source,text,forward,stamp,automatic=false){
+ async function send(source,text,forward,stamp,draft=null){
   verify(stamp);
   if(typeof text!=='string'||!text.trim()||text.length>4000)throw Error('qq_empty');
   const [kind,number]=(forward?'private:'+config.owner:source.r.room).split(':');
   const out=hash([source.r.id,kind,number,forward?'forward':'reply']);
-  const old=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);if(old)return automatic?{...old,reused:true}:old;
+  const old=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);if(old)return draft?{...old,reused:true}:old;
   if(kind==='group'){const member=await connection.call('get_group_member_info',{group_id:Number(number),user_id:source.r.speaker,no_cache:true});verify(stamp);if(member.user_id!==source.r.speaker)throw Error('qq_scope');}
   verify(stamp);
+  if(draft){
+   let cursor=0,hint;
+   while((hint=recorder.nextAnswer(source.r.id,cursor,config.members))){
+    cursor=hint.seq;
+    const x=await connection.call('get_msg',{message_id:hint.mid}).catch(()=>null);verify(stamp);
+    if(!x||x.message_id!==hint.mid||x.group_id!==Number(number)||x.message_type!=='group'||
+       (x.self_id!=null&&x.self_id!==source.r.bot)||(x.sender?.user_id??x.user_id)!==hint.speaker||
+       (x.user_id!=null&&x.user_id!==hint.speaker))continue;
+    const a=answerParts(x.message);
+    if(a?.signature===hint.signature&&answersPlanQuestion(draft.question,draft.originals,a.text,!!hint.linked))return {status:'yielded'};
+   }
+  }
+  // No await between the last check, reserving the receipt and calling the bridge.
   const claimed=outbox.prepare("INSERT OR IGNORE INTO qq_sent VALUES(?,'unknown',NULL)").run(out);
-  if(!claimed.changes){const prior=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);return automatic?{...prior,reused:true}:prior;}
+  if(!claimed.changes){const prior=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);return draft?{...prior,reused:true}:prior;}
   try{const response=await connection.call(kind==='group'?'send_group_msg':'send_private_msg',{[kind==='group'?'group_id':'user_id']:Number(number),message:[{type:'text',data:{text}}]});
    if(Number.isSafeInteger(response.message_id)){outbox.prepare("UPDATE qq_sent SET status='acknowledged',mid=? WHERE id=?").run(response.message_id,out);return {status:'acknowledged',mid:response.message_id};}
   }catch{}return {status:'unknown',mid:null};

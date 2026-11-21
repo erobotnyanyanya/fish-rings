@@ -57,7 +57,7 @@ test('群约定只在原群核对，普通闲聊和其他来源保持安静',asy
  f.say(4,70,'我们约好周日去不准读的地方。',81);
  f.say(5,70,'今天天气很好。');f.say(6,70,'周日还去吗？');
  await f.until(6,'cited');
- assert.deepEqual(f.sent,[{room:70,text:'群里上次约的是：“我们约好周日去河边看候鸟。”'}]);
+ assert.deepEqual(f.sent,[{room:70,text:'我翻到上次的原话：“我们约好周日去河边看候鸟。”'}]);
  assert.deepEqual(f.calls.filter(([m])=>m==='get_msg').map(([,p])=>p.message_id),[6,1]);
  f.say(7,71,'周日还去吗？');await f.until(7,'cited');assert.match(f.sent[1].text,/陶艺馆/);assert.equal(f.sent[1].room,71);
  f.say(8,null,'周日还去吗？');f.say(9,70,'周日还去吗？',90);f.say(10,70,'我们周日还去吗？我还没说完');
@@ -97,6 +97,35 @@ test('群聊口头点名和交给他人作答都要在匹配原话前识别',asy
  await f.until(6,'cited');
  assert.equal(f.sent.length,2);
  assert.ok(f.sent.every(s=>s.text.includes('花市')));
+});
+test('并行提问只让出被回答的那句，草稿收起后重开不会复发',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周日去花市。');
+ f.say(2,70,'我们约好周六去海边。');
+ f.say(3,70,'周日还去吗？');
+ f.say(4,70,'周六还去吗？');
+ f.say(5,70,[{type:'reply',data:{id:'4'}},{type:'text',data:{text:'照常去。'}}],73);
+ await f.until(3,'cited');await f.until(4,'yielded');
+ assert.equal(f.sent.length,1);assert.match(f.sent[0].text,/花市/);
+ await f.restart();f.replay(4);f.replay(5);
+ f.say(6,70,'周日还去吗？');await f.until(6,'cited');assert.equal(f.sent.length,2);
+});
+test('上一条原话里有地点，群友只说去仍应回答去哪儿',async t=>{
+ const f=await fixture(t);
+ f.say(11,70,'我们约好周日去河边拍照。');
+ f.say(12,70,'周日还去哪儿拍照？');
+ f.say(13,70,[{type:'reply',data:{id:'12'}},{type:'text',data:{text:'去呀。'}}],73);
+ await f.until(12,'cited');
+ assert.deepEqual(f.sent,[{room:70,text:'我翻到上次的原话：“我们约好周日去河边拍照。”'}]);
+});
+test('群里点名提问人可以让话，点名旁人和重放旧答复不会让话',async t=>{
+ const f=await fixture(t);
+ const at=(who)=>[{type:'at',data:{qq:String(who)}},{type:'text',data:{text:'去，照旧。'}}];
+ f.say(1,70,'我们约好周日去花市。',73);
+ f.say(2,70,at(72),73);
+ f.say(3,70,'周日还去吗？');f.replay(2);f.say(4,70,at(73),73);await f.until(3,'cited');
+ f.say(5,70,'周日还去吗？');f.say(6,70,at(72),73);await f.until(5,'yielded');
+ assert.equal(f.sent.length,1);
 });
 test('升级前只保存来信编号时，在当前群回查原件，其他群和私聊一律不读',async t=>{
  const f=await fixture(t,true,[[1,70,'我们约好周日去博物馆。'],[2,71,'我们约好周日去体育场。'],[3,null,'我们约好周日去温室。']]);
