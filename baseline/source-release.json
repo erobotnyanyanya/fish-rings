@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-72-R1-2026-11-21",
-  "previousCommit": "a98005872e6c111332b38494938ffc2eedd64984",
+  "exportId": "FISH-RINGS-P0-72-DOCS-2026-11-22",
+  "previousCommit": "3afa0d30bb640daf5decd392d71a88d0a06145d0",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "55f886b3d02d59d82e6a95018c729bb1c92a6014a53beba8286fb24359106162",
+  "previousManifestSha256": "1f48d4c9fd3511f8e580ad2ec0514cec2438ed5a302f9e0c5aa8af30ea14978b",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "02563ff3ae12b1d05871b64d82ba35e5ee35f3acce8770ccf43aba75dd8d4403"
+      "sha256": "effafc8baf5a71d3712eaffa15894113cca1d95aa152c521d251c2fa2a01b52d"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "docs/TESTING.md",
-      "sha256": "e47d03c7a9d18fcc0887a9c4056fe82a910111c4eb5708d4692d19c6d417b83d"
+      "sha256": "06db9daae8dc438db7092dabea50ffb02153bd72aa52e3e724f0d622b451e376"
     },
     {
       "path": "docs/VALIDATION.md",
@@ -1992,7 +1992,8 @@
     "unseenRealVideoAccuracy": "not_accepted",
     "realQQ": "not_run",
     "provider": "no_paid_requests",
-    "realWebsiteAccounts": "not_run"
+    "realWebsiteAccounts": "not_run",
+    "documentationOnly": true
   },
   "status": "development_checkpoint_not_accepted"
 }

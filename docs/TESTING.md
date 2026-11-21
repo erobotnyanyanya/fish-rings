@@ -20,6 +20,14 @@
 
 P0-23 补充 [跨模块回归](../claude-code/product/memory-tree/cross-module.test.mjs) 和 [服务回归](../claude-code/product/memory-tree/library-services.test.mjs)。它们同样由产品测试命令自动收集，不需要手工维护一份容易漏掉新测试的名单。并发受限的开发机可用 Node 的 `--test-concurrency=2` 对相同文件列表执行；不能通过漏选文件声称全量通过。
 
+## 开发环境和可选的音视频工具
+
+源码构建使用 Node.js 24.22.1、npm 11.19.1 和 Git。插件新模块以 TypeScript 编写，DSH 加载编译到 `dist/plugin/` 的 JavaScript。底座版本和 Windows 上的恢复修补见[修补记录](CORE-P0-08-R1.md)。
+
+公开视频搜索使用 `yt-dlp` 和 `ffmpeg`。在运行 DSH 的电脑上安装这两项，或分别设置 `FISH_RINGS_YTDLP` 和 `FISH_RINGS_FFMPEG` 指向程序路径。每次选一段不超过 15 分钟、下载不超过 24 MiB 的短片，每半秒取样，按画面和可用字幕挑出最多五处时间点。临时视频用完后清理，日记保留缩略图和出处。
+
+本机目标检测需要 Python 3.11 或以上。在项目根目录运行 `powershell -File scripts/setup-video-vision.ps1`，会安装 CPU 识别组件，下载并校验约 28 MB 的 SSD-MobileNetV1 模型。已有安装可用 `FISH_RINGS_VISION_PYTHON` 和 `FISH_RINGS_VISION_MODEL` 指定路径。判断连续画面里发生了什么，还要配置[本机动作模型](P0-71-OWNER-FEATURES.md)。读麦克风的是打开网页的设备，语音听写用的是 DSH 主机上的 Windows 离线语音组件。
+
 ## 独立插件包
 
 1. 固定 Node 24.22.1 下构建并运行 npm run package:dsh，记录输出目录。
