@@ -231,6 +231,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      }
     }
     if(closed||get(agent.id)?.enabled!==binding.enabled)throw Error('ordinary_binding_changed');
+    if(binding.enabled&&!frame.speaker&&frame.rehearsal==='none'&&frame.companionState?.agency&&!frame.companionState.agency.paused&&frame.companionState.agency.moodMode!=='off'&&app.journalExpression){
+     const opportunity=frame.timing?.fresh&&['respond','consider'].includes(frame.timing.action)&&!frame.timing.offer&&!frame.reminderReply?frame.userIds.at(-1):undefined;
+     frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true);
+    }
     const contextText=memoryContext(frame);
     signal.throwIfAborted();frames.set(agent.id,frame);save(frame,'prepared');
     const context=createUserMessage({source:{kind:MEMORY_SOURCE,form:'recall',sessionId:agent.id,receiptId:frame.id},content:[{type:'text',text:contextText}]});
@@ -260,6 +264,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(closed||!!get(agent.id).enabled!==frame.enabled)throw Error('ordinary_binding_changed');
      if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision,frame.window);
      if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
+     if(frame.journalExpression)await app.validateJournal?.(frame);
      await app.validateReadings?.(frame);
      options.signal?.throwIfAborted();
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
@@ -336,6 +341,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        frame.topicChoices=frame.topicChoices.filter(g=>g.id!==offer.id);
        save(frame,'recorded',{...receipt,timing:frame.timing,topicChoices:frame.topicChoices});
       }
+     }
+     if(!question&&frame.journalExpression?.words&&frame.timing?.fresh&&!frame.timing.offer){
+      const words=await app.takeJournalWords?.(frame,frame.userIds.at(-1));
+      if(words)question+='\n小鲸鱼想说：'+words.replace(/[\\\x60*_\[\]<>|~]/gu,char=>'\\'+char);
      }
      const reply=rehearsalReply(frame.rehearsal)??(ACK+'\n本轮找回 '+frame.memories.length+' 条记忆；核对编号 '+receipt.id.slice(0,8)+'。'+question);
      yield {type:'block-start',index:0,blockType:'text'};

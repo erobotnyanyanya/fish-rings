@@ -602,3 +602,40 @@ test('ordinary session resumes from DSH persistence with dialogue retained and o
   writeFileSync(join(dataHome,'ORDINARY-RESUME.json'),JSON.stringify({first,last},null,2),{flag:'wx'});
  }catch(e){console.error('RESUME_ERROR',e);throw e;}finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+
+test('主人私聊的私密手记在后台生成，显示后才评估，一句反应只带到一个合适的回合',async()=>{
+ const ctx=await testHost(),dataHome=data(),answers=[];
+ let calls=0,plugin;
+ class JournalModel extends LlmAdapter{
+  async resolveModel(provider,id){return {provider,id,name:id,reasoning:{efforts:[{id:'high',name:'High'}]}};}
+  async listModels(){return [{provider:'journal-test',id:'synthetic',name:'合成手记'}];}
+  async *stream(){calls++;yield {type:'text-delta',text:JSON.stringify(answers.shift()??{phase:'平常',feelingNow:'平稳',page:null,notice:null})};yield {type:'finish',reason:{kind:'stop'}};}
+ }
+ ctx.llm.registerAdapter(['journal-test'],new JournalModel());
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const ordinary=plugin.ordinary, channel=(await ordinary.start({workspace:'own'})).sessionId;
+  const agent=ctx.agents.get(channel);
+  const invoke=(path,b={})=>plugin.app.invoke('/api/'+path,{workspace:'own',channel,...b});
+  const wait=async predicate=>{for(let n=0;n<100;n++){const v=await predicate();if(v)return v;await new Promise(r=>setTimeout(r,150));}throw Error('私聊后台未完成，模型调用 '+calls+' 次');};
+  await invoke('talk/link-choose',{provider:'journal-test',model:'synthetic'});
+  await invoke('journal/settings',{enabled:true});
+  answers.push({phase:'平常',feelingNow:'有些愉快',page:{wish:'绝密',feeling:'开心',body:'贝壳风铃藏在礼物盒里。'},notice:null});
+  await send(agent,'这段旋律留给生日再听吧。');
+  const entry=await wait(async()=>(await invoke('journal/list')).items[0]);
+  assert.equal(entry.read,false);assert.equal((await invoke('journal/page',{id:entry.id})).warning,true);
+  const p=await invoke('journal/page',{id:entry.id,confirmed:true});await invoke('journal/shown',{id:entry.id,ticket:p.ticket});
+  assert.equal(calls,1);
+  const line='你发现我的小秘密啦。';
+  answers.push({phase:'平常',feelingNow:'有些愉快',page:null,notice:{decision:'想聊聊',effect:'有些愉快',words:line}});
+  await send(agent,'那篇我点开了。');
+  await wait(async()=>calls===2&&!(await invoke('journal/list')).pending);
+  await send(agent,'我说完了，换你说吧。');
+  const found=agent.session.deriveMessages().filter(m=>m.role==='assistant'&&JSON.stringify(m.content).includes(line));
+  assert.equal(found.length,1);
+  await send(agent,'还有呢？');
+  assert.equal(agent.session.deriveMessages().filter(m=>m.role==='assistant'&&JSON.stringify(m.content).includes(line)).length,1);
+  const other=(await ordinary.start({workspace:'own'})).sessionId;
+  assert.equal((await invoke('journal/list',{channel:other})).items.length,0);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});

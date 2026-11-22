@@ -25,6 +25,68 @@ function render(){
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
  renderContinuity();renderInterests();renderEvaluations();renderActivities();
 }
+let journalCursor=null,journalEnabled=false,journalScope=0;
+function resetJournal(){
+ journalScope++;$('journalAffect').hidden=true;
+ journalCursor=null;
+ $('journalList').replaceChildren();$('journalBody').replaceChildren();
+ for(const id of ['journalOlder','journalRetry','journalMode'])$(id).hidden=true;
+}
+async function loadJournal(more=false){
+ const version=journalScope, r=await api('journal/list',more?{before:journalCursor}:{});
+ if(version!==journalScope)return;
+ const list=$('journalList'),mode=$('journalMode'),hint=$('journalHint');
+ if(!more)list.replaceChildren();
+ mode.hidden=!r.available;
+ if(!r.available){hint.textContent='选择已开启聊天日记的主人私聊，查看她的手记。';return;}
+ journalEnabled=r.enabled;
+ mode.textContent=r.enabled?'暂停模型写手记':'让模型写手记';
+ hint.textContent=r.enabled?'小鲸鱼会在聊完后决定要不要写，也会自己决定何时提起一篇被打开的手记。':'开启后，这段私聊的新对话、相关手记和当时心情会交给你在 DSH 中选定的模型。';
+ const affect=$('journalAffect');affect.hidden=!r.phase;
+ if(r.phase)affect.textContent='手记里的近况 · '+r.phase+'，'+r.feelingNow+'。';
+ if(!r.routeReady)hint.textContent+=' 请先在模型接入页选择模型。';
+ for(const p of r.items){
+  const read=el('span',p.read?'已阅读':'未阅读');
+  const item=el('p');item.append(action(time(p.at)+' · '+p.feeling+' · '+p.wish,()=>showHandwritten(p,read,false)),' ',read);
+  list.append(item);
+ }
+ if(!more&&!r.items.length)list.append(el('p','还没有写下的手记。'));
+ journalCursor=r.next;$('journalOlder').hidden=!journalCursor;
+ $('journalRetry').hidden=!r.pending;
+}
+async function showHandwritten(p,read,confirmed){
+ const version=journalScope, out=$('journalBody'), result=await api('journal/page',{id:p.id,confirmed});
+ if(version!==journalScope)return;
+ out.replaceChildren();
+ if(result.warning){
+  out.append(el('p','她为这篇标了“'+result.wish+'”。继续打开后，她会有机会看到阅读记录。'),action('先不看',()=>out.replaceChildren()),action('仍然打开',()=>showHandwritten(p,read,true)));
+  return;
+ }
+ const body=el('p',result.body);body.className='source';out.append(body,action('合上',()=>out.replaceChildren()));
+ body.scrollIntoView({block:'center',behavior:'instant'});
+ // A fetch or a background tab is not a display. Wait for both viewport and page visibility.
+ let visible=false,submitting=false;
+ const observer=new IntersectionObserver(entries=>{visible=entries.some(e=>e.isIntersecting);void acknowledge();});
+ const removed=new MutationObserver(()=>{if(!body.isConnected)clean();});
+ function clean(){observer.disconnect();removed.disconnect();document.removeEventListener('visibilitychange',acknowledge);}
+ async function acknowledge(){
+  if(submitting||version!==journalScope||!visible||document.visibilityState!=='visible'||!body.isConnected)return;
+  submitting=true;
+  try{
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   if(!visible||document.hidden||!body.isConnected||version!==journalScope)return;
+   await api('journal/shown',{id:p.id,ticket:result.ticket});
+   if(version===journalScope)read.textContent='已阅读';
+   clean();
+  }catch{if(body.isConnected&&version===journalScope){out.append(action('补记已阅读',acknowledge));$('status').textContent='正文已打开，阅读标记尚未保存。';}}
+  finally{submitting=false;}
+ }
+ observer.observe(body);removed.observe(out,{childList:true});document.addEventListener('visibilitychange',acknowledge);
+}
+$('journalMode').onclick=()=>act(async()=>{await api('journal/settings',{enabled:!journalEnabled});await loadJournal();});
+$('journalRetry').onclick=()=>act(async()=>{await api('journal/retry');await loadJournal();});
+$('journalOlder').onclick=()=>act(()=>loadJournal(true));
+
 let diaryOffset=null,diaryDay=null,diaryFilter=null,priorWeek=null,diarySearchRun=0;
 function resetDiarySearch(){diarySearchRun++;priorWeek=null;$('diaryMatches').replaceChildren();$('diarySearchBack').hidden=true;}
 async function findDiary(ending,more=false){
@@ -60,7 +122,7 @@ async function pastRepairs(before=null){
  if(!result.items.length&&!before)out.append(el('p','这段私聊还没有谈清的记录。'));
  if(result.next){const more=el('button','更早的记录');more.dataset.moreRepairs='1';more.onclick=()=>act(()=>pastRepairs(result.next));out.append(more);}
 }
-function clearDiary(){$('repairHistory').replaceChildren();resetDiarySearch();diaryFilter=null;$('diaryQuery').value='';$('diaryKind').value='';$('diarySearchEnd').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
+function clearDiary(){resetJournal();$('repairHistory').replaceChildren();resetDiarySearch();diaryFilter=null;$('diaryQuery').value='';$('diaryKind').value='';$('diarySearchEnd').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);diaryOffset=null;diaryDay=null;$('diaryMore').hidden=true;$('diaryPage').replaceChildren();$('diaryDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);}
 async function openDiary(options={}){
  const scope=[workspace,channel],page=await api('agency/diary',options);
  if(scope[0]!==workspace||scope[1]!==channel)return;
@@ -84,7 +146,7 @@ $('diaryLatest').onclick=()=>act(()=>openDiary());
 for(const [id,neighbor] of [['diaryEarlier','earlier'],['diaryLater','later']])$(id).onclick=()=>act(()=>openDiary({neighbor,anchor:diaryDay||$('diaryDate').value||new Date(Date.now()+8*3600000).toISOString().slice(0,10)}));
 $('diaryRandom').onclick=()=>act(()=>openDiary({random:true,...(diaryDay?{exclude:diaryDay}:{})}));
 $('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset,...(diaryFilter?{filter:diaryFilter}:{})}));
-async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
+async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){await loadJournal();const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
  $('localActivities').checked=p.localActivities===true;
  $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}
