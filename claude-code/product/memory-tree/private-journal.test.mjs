@@ -15,7 +15,7 @@ function fixture(db=new Database(':memory:')){
  return {j,db,inputs,replies,event,stopped,switchOwner:v=>{owner=v;},during:f=>{during=f;}};
 }
 const result=(phase,feelingNow,page=null,notice=null)=>({phase,feelingNow,page,notice});
-const day=(body,feeling)=>({body,feeling,wish:'绝密'});
+const day=(body,feeling)=>({body,feeling,wish:'绝密',quote:'合成对话。'});
 for(const [subject,body,feeling,phase,effect,decision,words] of [
  ['受伤','排练时又有人拿我的失误取笑。我想先自己待一会儿。','伤心','想独处','明显低落','想聊聊','那篇我想自己留着。你为什么打开了？'],
  ['惊喜','给你的贝壳风铃今天装好了，想在生日那天送你。','开心','平常','明显愉快','想聊聊','被你发现啦。要听它响一声吗？'],
@@ -52,4 +52,44 @@ test('停用、错误输出与重启不会伪造一次阅读或反应',async t=>
  assert.equal((await j.list('owner')).items.length,1);
  await j.configure('owner',false);assert.equal(await j.enqueue('owner','c'),false);assert.equal(await j.expression('owner'),null);
  assert.equal((await j.list('owner')).items[0].read,true);
+});
+
+test('连续多天的手记沿同一条来源读取，空白天与陪伴后的余波保持独立', async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const blocked=new Set(), inputs=[];let stamp,answer;
+ const channel='synthetic-owner';
+ const open=()=>privateJournal(db,{
+  binding:()=>({hash:'one',audience:{kind:'private',key:'local-owner'}}),
+  available:id=>!blocked.has(id),routeReady:()=>true,clock:()=>stamp,mood:()=> '平静',
+  turn:id=>({channel,source:id,dialogue:[{role:'user',text:id}]}),
+  model:messages=>{inputs.push(JSON.parse(messages[1].content[0].text));return JSON.stringify(answer);},
+ });
+ let journal=open();await journal.configure(channel,true);
+ const record=async(id,day,hour,continuity)=>{
+  stamp=new Date(2026,2,day,hour).getTime();answer={phase:'想独处',feelingNow:'喜忧参半',page:null,notice:null,continuity};
+  await journal.enqueue(channel,id);await journal.assess(channel);
+ };
+ const burden={weighingOnMe:'展位被撤了',helps:null},both={...burden,helps:'有人听完我讲的话'};
+ await record('first',1,12,burden);await record('second',1,15,burden);
+ await record('heard',2,15,both);journal=open();
+ await record('again',4,15,both);
+ const observed=inputs.at(-1);assert.equal(observed.hoursSincePrevious,48);
+ assert.deepEqual(observed.previousContinuity,both);assert.deepEqual(observed.recentDays.map(x=>x.continuity),[burden,both]);
+ assert.equal((await journal.list(channel)).items.length,0);
+ for(let day=5;day<=10;day++)await record('later-'+day,day,15,both);
+ assert.equal(inputs.at(-1).recentDays.length,5);
+ blocked.add('first');await record('new-chain',11,15,{weighingOnMe:null,helps:null});
+ assert.deepEqual(inputs.at(-1).recentDays,[]);assert.equal(inputs.at(-1).previousContinuity,null);
+ await record('clean',12,15,{weighingOnMe:null,helps:null});
+ assert.deepEqual(inputs.at(-1).recentDays.map(x=>x.continuity),[{weighingOnMe:null,helps:null}]);
+});
+
+test('手记的引文必须出自本轮原话，失配时保留重试且不新增手记',async t=>{
+ const f=fixture();t.after(()=>f.db.close());const j=f.j;await j.configure('owner',true);
+ f.replies.push(result('平常','平稳',{...day('我还想再试一次。','日常'),quote:'并没有说过'}));
+ await j.enqueue('owner','grounded');await assert.rejects(j.assess('owner'),/journal_quote_unmatched/);
+ assert.equal((await j.list('owner')).items.length,0);assert.equal((await j.list('owner')).pending,1);
+ f.replies.push(result('平常','平稳',day('我还想再试一次。','日常')));await j.assess('owner',true);
+ assert.deepEqual(await j.page('owner','grounded',false),{warning:true,wish:'绝密'});
+ assert.equal((await j.page('owner','grounded',true)).quote,'合成对话。');
 });

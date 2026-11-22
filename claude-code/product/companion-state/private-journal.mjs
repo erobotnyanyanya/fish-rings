@@ -31,6 +31,21 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     }
     return true;
   }
+  // A quiet day carries no new observation. Only follow the validated prior
+  // chain, never an older branch disconnected after a source was withdrawn.
+  function recentDays(previous, now){
+    const seenDays=new Set([new Date(now).toDateString()]), days=[];
+    const seenRows=new Set();
+    for(let r=previous;r && days.length<5 && !seenRows.has(r.id);r=r.prior?row(r.prior):null){
+      seenRows.add(r.id);
+      const day=new Date(r.at).toDateString();
+      if(seenDays.has(day))continue;
+      seenDays.add(day);
+      const item=JSON.parse(r.data);
+      days.push({at:new Date(r.at).toISOString(),phase:item.phase,feeling:item.feelingNow,continuity:item.continuity??null});
+    }
+    return days.reverse();
+  }
   async function configure(c,enabled){
     const s=await scope(c);
     if(!s||typeof enabled!=='boolean')throw Error('journal_scope');
@@ -68,17 +83,19 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         const context={
           currentMood:await mood(c),previousPhase:prior?.phase??'平常',
           previousFeeling:prior?.feelingNow??null,previousPage:prior?.page?.body??null,
+          hoursSincePrevious:previous?Math.max(0,Math.round((job.at-previous.at)/360000)/10):null,
+          previousContinuity:prior?.continuity??null,recentDays:recentDays(previous,job.at),
           dialogue:input.dialogue,openedPage:opened?JSON.parse(opened.data).page:null,
         };
         const current=async()=>await scope(c)===s&&setting(s)?.epoch===job.epoch&&!!setting(s)?.enabled&&await available(input.source)&&(!previous||await valid(previous,s))&&(!opened||await valid(opened,s));
         if(!await current()){forget();continue;}
         const messages=[{role:'system',content:[{type:'text',text:instructions}]},{role:'user',content:[{type:'text',text:JSON.stringify(context)}]}];
         db.prepare('UPDATE journal_queue SET retry=1 WHERE id=?').run(job.id);
-        const result=parseAppraisal(await model(messages,job.id),!!opened);
+        const result=parseAppraisal(await model(messages,job.id),!!opened,input.dialogue.filter(m=>m.role==='user').map(m=>m.text));
         if(!await current()){forget();continue;}
         db.transaction(()=>{
           if(last(s)?.id!==before?.id||row(job.id))throw Error('journal_stale');
-          db.prepare('INSERT INTO journal_turns(id,scope,source,prior,opened,at,data) VALUES(?,?,?,?,?,?,?)').run(job.id,s,input.source,previous?.id??null,opened?.id??null,Math.max(clock(),before?.at??0),JSON.stringify(result));
+          db.prepare('INSERT INTO journal_turns(id,scope,source,prior,opened,at,data) VALUES(?,?,?,?,?,?,?)').run(job.id,s,input.source,previous?.id??null,opened?.id??null,Math.max(job.at,before?.at??0),JSON.stringify(result));
           forget();
         })();
       }
@@ -112,7 +129,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     if(tokens.size>=256)tokens.delete(tokens.keys().next().value);
     const ticket=randomUUID();
     tokens.set(ticket,{id,s,until:clock()+300000});
-    return {body:p.body,ticket};
+    return {body:p.body,quote:p.quote??null,ticket};
   }
   async function shown(c,id,ticket){
     const s=await scope(c),t=tokens.get(ticket),r=row(id);

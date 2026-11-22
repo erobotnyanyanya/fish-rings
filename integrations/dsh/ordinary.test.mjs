@@ -620,7 +620,7 @@ test('主人私聊的私密手记在后台生成，显示后才评估，一句�
   const wait=async predicate=>{for(let n=0;n<100;n++){const v=await predicate();if(v)return v;await new Promise(r=>setTimeout(r,150));}throw Error('私聊后台未完成，模型调用 '+calls+' 次');};
   await invoke('talk/link-choose',{provider:'journal-test',model:'synthetic'});
   await invoke('journal/settings',{enabled:true});
-  answers.push({phase:'平常',feelingNow:'有些愉快',page:{wish:'绝密',feeling:'开心',body:'贝壳风铃藏在礼物盒里。'},notice:null});
+  answers.push({phase:'平常',feelingNow:'有些愉快',page:{wish:'绝密',feeling:'开心',body:'贝壳风铃藏在礼物盒里。',quote:'这段旋律留给生日再听吧。'},notice:null});
   await send(agent,'这段旋律留给生日再听吧。');
   const entry=await wait(async()=>(await invoke('journal/list')).items[0]);
   assert.equal(entry.read,false);assert.equal((await invoke('journal/page',{id:entry.id})).warning,true);

@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-84-2026-11-23",
-  "previousCommit": "29bfda521f8b66f9dce32d5a9afcb30e5dfc79c9",
+  "exportId": "FISH-RINGS-P0-85-2026-11-23",
+  "previousCommit": "ed8b0402b9426266306bb3a269b23bd84d92be48",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "08b33460f0ad1581ef08a04b7b7926387ded958c3ff8e59be9d90ac968ee6ca5",
+  "previousManifestSha256": "117473b7acf68683a54493fde6c61d8b0f956799bfbf9244dcc76591cd19d02e",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "62e5029085738a25fa3804e75981c6d3f50978066d49d54c4c4e92ae47d22b46"
+      "sha256": "944ff83c1caeab4ad495326272f6111280395ce11b223f3a571ac9ac83ec34ea"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -409,7 +409,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-appraisal.ts",
-      "sha256": "47ce712898155f42e34351f231684380c52a373998b4bed220edc1333638103d"
+      "sha256": "1771e4a13b8ba63302ee284782e462ca4efd28df773812ce48b16ba3eb0e5412"
     },
     {
       "path": "claude-code/product/companion-state/motivation.mjs",
@@ -425,7 +425,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "d9067546659d6bf673ee1ac46992d6185159fa9af88fff6df9713739c216a8b9"
+      "sha256": "8bd62e9ffa47171be3b4a2dbf1f7d4ad07693b98bae09162c3df90055551762f"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -453,7 +453,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "016e37761ced047bbdf6f393051e6078c5cc5334649d332ccc924dfd0cf981f9"
+      "sha256": "df1936fb72864a073156314ca98b42b59f129c48a51ae921373e39702d8fdc4e"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -829,7 +829,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "d2fe26a3b19452244ddd2c07c0adcab819e0b54e42413cbc365ed3d9118613ab"
+      "sha256": "eedb3f969a2b4dbca91dff64ded5b88dd9f5e1e0cbb88e86c9f4b529589a8734"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1424,6 +1424,10 @@
       "sha256": "a7bf9b5ef22f81df1567f9082e74e5d07abd32896189a8d7bb32a3782d920343"
     },
     {
+      "path": "docs/JOURNAL-WEEK.md",
+      "sha256": "ecb22c611d4887247cbe9b2cec8e6665feef268380e33c492bd72c3be1d98594"
+    },
+    {
       "path": "docs/LETTA-MEMORY-PROMPT-20261118.md",
       "sha256": "e9a603f9c202205167887c87c7df1b797922f8a03c5df5f87966d54e479fb35f"
     },
@@ -1665,7 +1669,7 @@
     },
     {
       "path": "docs/PRIVATE-DIARY.md",
-      "sha256": "3fd86527659de863baa8141677b46b55580539b51e305ae47f2005c40ed65e25"
+      "sha256": "ff620fb3341fb525798f5c405fb25f2d21935432673a8ca2e9c58cd42ce8e831"
     },
     {
       "path": "docs/PROVENANCE.md",
@@ -1677,7 +1681,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "525d024f174f6238249ad71c52896c41d1b5e0666f43b96ba92f678e2fd24443"
+      "sha256": "c5059140d0e46f382f54914cf0ac610dc1216362bcf3e4c9a078a6da339b52d1"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1757,7 +1761,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "4f024ff5afab37e0eae6c17b6e006c0545f089113123eb26e24f0601bf90b0aa"
+      "sha256": "a88e0cf45630ca6a52eba13c788320db8b3c54c38f0257b09d6513ab28caeb40"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1825,7 +1829,7 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "a1881bd2b3e12be26db0b83f4e9b5a96d74930e63b1f8b2018b646781b31e5a2"
+      "sha256": "c7e4595c5b6fd89a0279c22e123bac93e1417171b8977fe9e1cae7f68fa6570d"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -1833,7 +1837,7 @@
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "32e2317eaf04ba217919f8b5014fe6e6801999d6092d1fe215a49d7d508b76db"
+      "sha256": "44a48b2bfa53534dc59fe0af673e2ec42ca65afe3b25d67b4bf55005fa26d6c7"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1916,6 +1920,10 @@
       "sha256": "5c97e3ef04a5cdbac9e327f159b7859a0b0918eb6a40e19423b1d07e1451d6d3"
     },
     {
+      "path": "scripts/journal-week-replay.mjs",
+      "sha256": "1aaa3a9c9d8ae9b9a8dec0048961f11e4a61a06e44eee7b76eed96b82b38eedc"
+    },
+    {
       "path": "scripts/measure-recall-growth.mjs",
       "sha256": "7635eaf5f5262ed730bd9028afd3896947b89175a63edc063f20879f2d0cef2e"
     },
@@ -1925,7 +1933,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "8964696ca0553f153912c28f53cf64a4485cd1bf47b716d597a5771853d310f1"
+      "sha256": "d7ab0372d7af9efbbd31b1f6b21783fa2a60a66e7e31457b6f906b2fc363fbab"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -2260,6 +2268,22 @@
       "packageFiles": 152,
       "packageSha256": "ae56e4841370019c15f6eb6420f86cfeeb2ab3a219ee0545781061057c047d34",
       "realQq": false
+    },
+    "journalWeek": {
+      "date": "2026-11-23",
+      "version": "0.59.9",
+      "host": "isolated DSH Web rc.5",
+      "simulatedDays": 10,
+      "ownerTurns": 9,
+      "ownerDistressControl": 1,
+      "matchedInvitations": 3,
+      "finalModelRequests": 23,
+      "diaryQuotes": "all ten matched current user input",
+      "restartBeforeDay": 6,
+      "unobservedDay": 8,
+      "packageSha256": "a93fb27467bcf168968aa963918c6b212c4afbe076f8ba8d00b5e0dc1cd38568",
+      "packageFiles": 152,
+      "realQQ": false
     }
   },
   "status": "development_checkpoint_not_accepted"

@@ -62,7 +62,9 @@ async function showHandwritten(p,read,confirmed){
   out.append(el('p','她为这篇标了“'+result.wish+'”。继续打开后，她会有机会看到阅读记录。'),action('先不看',()=>out.replaceChildren()),action('仍然打开',()=>showHandwritten(p,read,true)));
   return;
  }
- const body=el('p',result.body);body.className='source';out.append(body,action('合上',()=>out.replaceChildren()));
+ const body=el('p',result.body);body.className='source';out.append(body);
+ if(result.quote)out.append(el('small','这篇写到的原话'),el('blockquote',result.quote));
+ out.append(action('合上',()=>out.replaceChildren()));
  body.scrollIntoView({block:'center',behavior:'instant'});
  // A fetch or a background tab is not a display. Wait for both viewport and page visibility.
  let visible=false,submitting=false;
