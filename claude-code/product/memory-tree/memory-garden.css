@@ -134,3 +134,15 @@
 .memory-library .diff-line mark {color:inherit;border-radius:2px}
 .memory-library .diff-line.add mark {background:#295d45}
 .memory-library .diff-line.remove mark {background:#733d46}
+
+/* Ordinary-chat receipts: keep the original and its later change together. */
+.plan-receipt { margin-block: 1.25rem; }
+.plan-receipt > h3 { margin: 0 0 .5rem; font-size: 1.18rem; }
+.plan-entry { border-block-start: 1px solid var(--line); padding-block: 1rem .45rem; }
+.plan-entry h4 { margin: 0 0 .8rem; font-size: 1rem; overflow-wrap: anywhere; }
+.plan-quote { margin: 0 0 1rem; border-inline-start: 2px solid var(--line); padding-inline-start: .9rem; }
+.plan-quote + .plan-quote { border-color: var(--mint); }
+.plan-label, .plan-read { display: block; color: var(--muted); font-size: .84rem; }
+.plan-quote .plan-text { background: transparent; border: 0; margin: .3rem 0 .4rem; padding: 0; max-width: 65ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-quote button { padding: .3rem .75rem; min-height: 36px; }
+@media (pointer: coarse) { .plan-quote button { min-height: 44px; } }

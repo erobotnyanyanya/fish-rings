@@ -60,8 +60,22 @@ async function showShareSource(id,where){
  if(evidence.video)where.append(renderVideoEvidence(evidence.video));
  if(evidence.web){const w=evidence.web;where.append(node('h3',w.title),node('small','读取于 '+w.retrievedAt),node('p',w.url),node('blockquote',w.text,'source'));if(w.truncated)where.append(node('p','这里保存了当时读取的部分。'));}
 }
+function showPlanReceipt(receipt) {
+ const group = node('section', undefined, 'plan-receipt');
+ const {planCheck, partial} = receipt.retrieval;
+ const changed = receipt.memories.length === 1 && receipt.memories[0].planQuotes?.length === 2;
+ const heading = planCheck === 'missing' ? '没找到能核对的约定'
+  : planCheck === 'clarify' ? '你指的是哪一个约定？'
+  : changed ? '这项约定后来有变化' : '找到当时的约定';
+ group.append(node('h3', heading));
+ if (partial) group.append(node('p', '这里只列出了本轮能核对的部分。可以再说一个地点或活动。', 'muted'));
+ else if (planCheck === 'missing') group.append(node('p', '再说一点线索，比如去哪儿、打算做什么。', 'muted'));
+ return group;
+}
 async function inspect(id,openSource=false){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ const planGroup=!r.contentUnavailable && r.retrieval?.method==='confirmed-plan-weekday' ? showPlanReceipt(r) : null;
+ if(planGroup)$('recall').append(planGroup);
  if(r.workUsage?.length){const usage=node('details'),totals=node('p');usage.append(node('summary','这次回执用到的执行名额'),totals);showReceiptWork(totals,r.workUsage);$('recall').append(usage);}
  if(r.ownerTimeline){
   const detail=node('details');detail.append(node('summary','按时间核对本人原话（'+r.ownerTimeline.items.length+' 段）'));
@@ -78,15 +92,42 @@ async function inspect(id,openSource=false){closePlan();const r=await api('inspe
   button.onclick=()=>action(button,()=>showShareSource(id,where));if(openSource)await showShareSource(id,where);
  }
  if(r.readingRequestedBy)$('recall').append(node('p',r.readingRequestedBy==='user'?'你在这轮要求查看原话。':'本轮通过记忆工具选读了原话（本地记录器演练）。','muted'));
- if(r.retrieval)$('recall').append(node('p','查找了 '+r.retrieval.candidatesChecked+' 条候选（上限 '+r.retrieval.candidateLimit+'），匹配 '+r.retrieval.matched+' 条。带入的摘录共 '+r.retrieval.injectedCharacters+' 个字符单位。','muted'));
- if(r.contextBudget)$('recall').append(node('p','这轮记忆区使用 '+r.contextBudget.characters+' 字符；先给短摘录，展开原话后才增加正文。这个数字不包含 DSH 人设与对话历史。','muted'));
+ const lookupDetails=node('details');lookupDetails.append(node('summary','查看本轮查找范围和输入用量'));
+ if(r.retrieval||r.contextBudget)$('recall').append(lookupDetails);
+ if(r.retrieval)lookupDetails.append(node('p','查找了 '+r.retrieval.candidatesChecked+' 条候选（上限 '+r.retrieval.candidateLimit+'），匹配 '+r.retrieval.matched+' 条。带入的摘录共 '+r.retrieval.injectedCharacters+' 个字符单位。','muted'));
+ if(r.contextBudget)lookupDetails.append(node('p','这轮记忆区使用 '+r.contextBudget.characters+' 字符；先给短摘录，展开原话后才增加正文。这个数字不包含 DSH 人设与对话历史。','muted'));
  for(const [i,m]of (r.memories??[]).entries()){
-  const section=node('section',undefined,'input-part'),ref=m.ref??'M'+(i+1);section.append(node('h3',m.title),node('p',m.text,'prose'),node('small',({'partner-guess':'伙伴后来形成的猜测，可展开当时的原文核对。','owner-quote':'这段话来自你当时的普通聊天。','document-quote':'这是资料中的原文，说话人需另行核实。'})[m.reading]??(m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。')));
-  for(let source=0;source<m.sourceIds.length;source++){
-   const read=node('button',m.planQuotes?.[source]?.label?'核对'+m.planQuotes[source].label:'核对原话 '+(source+1)),quote=node('p',undefined,'source');let offset=0;
-   read.onclick=()=>action(read,async()=>{const page=await api('source',{id:r.id,ref,source,offset});quote.textContent+=(offset?'\n':'')+page.text;offset=page.nextOffset;read.textContent=offset===null?'原话已读完':'继续读原话';if(offset===null)read.hidden=true;status('已读取当前仍可用的原话；没有改变模型输入或发布记忆。');});section.append(read,quote);
+  const ref=m.ref??'M'+(i+1);
+  const planned=planGroup && m.planQuotes?.length===m.sourceIds.length && m.sourceIds.length>0;
+  const section=node('section',undefined,planned?'plan-entry':'input-part');
+  section.append(node(planned?'h4':'h3',m.title));
+  if(!planned){
+   section.append(node('p',m.text,'prose'),node('small',({'partner-guess':'伙伴后来形成的猜测，可展开当时的原文核对。','owner-quote':'这段话来自你当时的普通聊天。','document-quote':'这是资料中的原文，说话人需另行核实。'})[m.reading]??(m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。')));
   }
-  $('recall').append(section);
+  for(const [source] of m.sourceIds.entries()){
+   const excerpt=planned?m.planQuotes[source]:null;
+   const row=node('div',undefined,planned?'plan-quote':undefined);
+   const label=excerpt?.label??m.planQuotes?.[source]?.label;
+   const read=node('button',label?'核对'+label:'核对原话 '+(source+1));
+   const quote=node(planned?'blockquote':'p',excerpt?.quote,planned?'plan-text':'source');
+   let offset=0;
+   if(planned)row.append(node('span',label,'plan-label'),quote,read);
+   else row.append(read,quote);
+   read.onclick=()=>action(read,async()=>{
+    const page=await api('source',{id:r.id,ref,source,offset});
+    quote.textContent=offset?quote.textContent+'\n'+page.text:page.text;
+    offset=page.nextOffset;
+    if(planned&&offset===null){
+     const done=node('small','已打开完整原话','plan-read');
+     done.tabIndex=-1;read.replaceWith(done);done.focus({preventScroll:true});
+    }else{
+     read.textContent=offset===null?'原话已读完':'继续读原话';read.hidden=offset===null;
+    }
+    status('已打开本轮引用的原话。');
+   });
+   section.append(row);
+  }
+  (planGroup??$('recall')).append(section);
  }
  for(const hop of r.trail??[]){
   const section=node('details',undefined,'input-part');
