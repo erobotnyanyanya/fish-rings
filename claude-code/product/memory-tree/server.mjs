@@ -35,6 +35,7 @@ import {observedOriginal,attributeDialogue} from './observed-original.mjs';
 import {matchingOwner} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {projectReadings,quotePage,savedDocument} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {createConversationChanges} from './conversation-change.mjs';
+import {checkPlans,planDay} from './schedule-recall.mjs';
 import {experienceSources,previewExperience,confirmExperience,experienceDetail,experienceOriginal} from './experience.mjs';
 import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
@@ -241,7 +242,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function validateReadings(f){
   if(f.timing?.offer?.story){if(f.workspace!=='own')throw Error('source_unavailable');await exploration.shareEvidence(f.sessionId,f.timing.offer);}
   if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
-  const relevant=f.memories?.filter(m=>m.reading);
+  const relevant=f.memories?.filter(m=>m.reading||m.planQuotes);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
   for(const x of f.ownerTimeline?.items??[])sources.add(x.sourceId);
   if(!sources.size)return;
@@ -736,12 +737,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
   async recordOrdinaryTurn(workspace,b){return (await postTurnFor({workspace})).submit(b);},
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
-  async memoryMaterial(workspace,query,channel,reading,choice){const t=await selectedTree({workspace}),head=await t.head(),options=recallSettings();
+  async memoryMaterial(workspace,query,channel,reading,choice,checkWeekday=false){const t=await selectedTree({workspace}),head=await t.head(),options=recallSettings();
    const revision=workspace==='own'&&channel?knowledge.languageRevision(channel):null;
    const lookup=choice?.revision===revision?choice.term+' '+query:query;
    const hints=workspace==='own'&&channel?await knowledge.languageContext(channel,lookup):[];
-   const language=appliedMeaning(hints,choice,revision);const expanded=[query,...language.filter(m=>!m.ambiguous).map(m=>m.meanings[0])].join(' ').slice(0,200);const {profile,...material}=await t.requestMaterial(expanded,{related:true,brief:true,injection:options,retrieval:options});
-   if(material.status==='ready'&&reading&&['own','example'].includes(workspace)){
+   const language=appliedMeaning(hints,choice,revision);const expanded=[query,...language.filter(m=>!m.ambiguous).map(m=>m.meanings[0])].join(' ').slice(0,200);let {profile,...material}=await t.requestMaterial(expanded,{related:true,brief:true,injection:options,retrieval:options});
+   const day=checkWeekday&&reading!=='verify'&&workspace==='own'&&channel&&planDay(query);
+   if(day&&material.status==='ready')material=await checkPlans(t,material,day,await readingSources(workspace,channel));
+   if(material.status==='ready'&&!day&&reading&&['own','example'].includes(workspace)){
     let reader;
     const result=await projectReadings(material.memories,reading,async id=>{
      reader??=await readingSources(workspace,channel);return reader(id);
@@ -767,6 +770,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const deadlines=[request.validUntil,...result.map(hop=>hop.validUntil)].filter(n=>n!=null);
    await tree.validateRequest(request.snapshotId,request.controlHead,deadlines.length?Math.min(...deadlines):null);
    return result;
+  },
+  async readPlanQuote(workspace,channel,m,source,offset){
+   const q=m.planQuotes[source];if(!q||!Number.isInteger(offset)||offset<0||offset>q.quote.length)throw Error('invalid_input');
+   const read=await readingSources(workspace,channel);
+   for(const proof of m.planQuotes)if(!(await read(proof.sourceId))?.text.includes(proof.quote))throw Error('source_unavailable');
+   const text=q.quote.slice(offset,offset+1000);return {text,source,offset,nextOffset:offset+text.length<q.quote.length?offset+text.length:null,kind:'original-quote',sourceCount:m.planQuotes.length};
   },
   async readMemory(workspace,request){
    const t=await selectedTree({workspace});

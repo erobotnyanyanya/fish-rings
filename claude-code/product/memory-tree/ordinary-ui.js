@@ -83,7 +83,7 @@ async function inspect(id,openSource=false){closePlan();const r=await api('inspe
  for(const [i,m]of (r.memories??[]).entries()){
   const section=node('section',undefined,'input-part'),ref=m.ref??'M'+(i+1);section.append(node('h3',m.title),node('p',m.text,'prose'),node('small',({'partner-guess':'伙伴后来形成的猜测，可展开当时的原文核对。','owner-quote':'这段话来自你当时的普通聊天。','document-quote':'这是资料中的原文，说话人需另行核实。'})[m.reading]??(m.truncated?'只展示相关片段，完整原话仍保留。':'本轮选中的记忆摘录。')));
   for(let source=0;source<m.sourceIds.length;source++){
-   const read=node('button','核对原话 '+(source+1)),quote=node('p',undefined,'source');let offset=0;
+   const read=node('button',m.planQuotes?.[source]?.label?'核对'+m.planQuotes[source].label:'核对原话 '+(source+1)),quote=node('p',undefined,'source');let offset=0;
    read.onclick=()=>action(read,async()=>{const page=await api('source',{id:r.id,ref,source,offset});quote.textContent+=(offset?'\n':'')+page.text;offset=page.nextOffset;read.textContent=offset===null?'原话已读完':'继续读原话';if(offset===null)read.hidden=true;status('已读取当前仍可用的原话；没有改变模型输入或发布记忆。');});section.append(read,quote);
   }
   $('recall').append(section);
