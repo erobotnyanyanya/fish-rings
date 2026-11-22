@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {instructions,parseAppraisal} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
+import {instructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
 export function privateJournal(db,{binding,available,turn,mood,model,routeReady,clock=Date.now}){
   db.exec(`
@@ -46,6 +46,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     }
     return days.reverse();
   }
+  async function previousDialogue(previous,c){
+    if(!previous)return [];
+    let input;
+    try{input=await turn(previous.id);}catch(error){
+      if(error.message==='evaluation_missing')return [];
+      throw error;
+    }
+    if(input?.channel!==c||input.source!==previous.source||!Array.isArray(input.dialogue))return [];
+    return input.dialogue.slice(-2).map(({role,text})=>({role,text:text.slice(0,400)}));
+  }
   async function configure(c,enabled){
     const s=await scope(c);
     if(!s||typeof enabled!=='boolean')throw Error('journal_scope');
@@ -80,9 +90,10 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         let opened=null;
         for(const candidate of older){if(await valid(candidate,s)){opened=candidate;break;}}
         const prior=previous&&JSON.parse(previous.data);
-        const context={
+        const ownerWords=input.dialogue.filter(m=>m.role==='user').map(m=>m.text);
+        const context={ownerQuotes:quoteOptions(ownerWords),previousDialogue:await previousDialogue(previous,c),
           currentMood:await mood(c),previousPhase:prior?.phase??'平常',
-          previousFeeling:prior?.feelingNow??null,previousPage:prior?.page?.body??null,
+          previousFeeling:prior?.feelingNow??null,previousPage:prior?.page?.body??null,previousOwnerQuote:prior?.page?.quote??null,
           hoursSincePrevious:previous?Math.max(0,Math.round((job.at-previous.at)/360000)/10):null,
           previousContinuity:prior?.continuity??null,recentDays:recentDays(previous,job.at),
           dialogue:input.dialogue,openedPage:opened?JSON.parse(opened.data).page:null,
@@ -91,7 +102,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         if(!await current()){forget();continue;}
         const messages=[{role:'system',content:[{type:'text',text:instructions}]},{role:'user',content:[{type:'text',text:JSON.stringify(context)}]}];
         db.prepare('UPDATE journal_queue SET retry=1 WHERE id=?').run(job.id);
-        const result=parseAppraisal(await model(messages,job.id),!!opened,input.dialogue.filter(m=>m.role==='user').map(m=>m.text));
+        const result=parseAppraisal(await model(messages,job.id),!!opened,
+          ownerWords,
+          input.dialogue.filter(m=>m.role==='assistant').map(m=>m.text));
         if(!await current()){forget();continue;}
         db.transaction(()=>{
           if(last(s)?.id!==before?.id||row(job.id))throw Error('journal_stale');
@@ -117,7 +130,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
-    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
+    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,contact:mood?.contact??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
     const s=await scope(c),r=row(id);
@@ -150,7 +163,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         if(preview||claim(proposal.id,opportunity)){words=JSON.parse(proposal.data).notice.words;proposalId=proposal.id;}
       }
     }
-    return {phase:result.phase,effect:result.feelingNow,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
+    return {phase:result.phase,effect:result.feelingNow,contact:result.contact?.kind??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
   function claim(id,key){
     return db.prepare('UPDATE journal_turns SET offered_to=? WHERE id=? AND (offered_to IS NULL OR offered_to=?)').run(key,id,key).changes>0;

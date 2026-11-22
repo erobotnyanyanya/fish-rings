@@ -93,3 +93,42 @@ test('手记的引文必须出自本轮原话，失配时保留重试且不新�
  assert.deepEqual(await j.page('owner','grounded',false),{warning:true,wish:'绝密'});
  assert.equal((await j.page('owner','grounded',true)).quote,'合成对话。');
 });
+
+test('相同的短答只沿用本轮她真正说过的意愿，不把主人的要求当成她的心事',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const channel='owner',events=new Map(),available=new Set(),inputs=[];let answer,missing=null;
+ const book=privateJournal(db,{binding:()=>({hash:'a',audience:{kind:'private',key:'local-owner'}}),
+  routeReady:()=>true,mood:()=>null,available:id=>available.has(id),turn:id=>{if(id===missing)throw Error('evaluation_missing');return events.get(id);},
+  model:wire=>{inputs.push(JSON.parse(wire[1].content[0].text));return JSON.stringify(answer);}});
+ await book.configure(channel,true);
+ const cases=[
+  ['solo','我想自己静静。','想自己待着','我想自己静静。','想自己待着'],
+  ['hesitant','我想找你聊，就是不知道怎么开口。','想靠近但难开口','我想找你聊，就是不知道怎么开口。','想靠近但难开口'],
+  ['owner-only','','想一起商量','先问负责人',''],
+  ['ack','','想靠近但难开口','嗯。',''],
+  ['missing','','想自己待着','昨天就说了要走',''],
+ ];
+ for(const [id,first,kind,quote,expected] of cases){
+  const dialogue=[...(first?[{role:'assistant',text:first}]:[]),{role:'user',text:'先问负责人'},{role:'assistant',text:'嗯。'}];
+  events.set(id,{channel,source:id,dialogue});available.add(id);
+  answer={phase:'平常',feelingNow:'有些低落',contact:{kind,quote},page:null,notice:null};
+  if(id==='missing')missing='ack';
+  await book.enqueue(channel,id);await book.assess(channel);
+  assert.equal((await book.expression(channel)).contact,expected||null);
+  assert.equal((await book.list(channel)).contact,expected||null);
+  assert.equal(JSON.stringify(await book.expression(channel)).includes(quote),false);
+ }
+ assert.deepEqual(inputs.at(-1).previousDialogue,[]);
+ assert.deepEqual(inputs[1].previousDialogue,events.get('solo').dialogue.slice(-2));
+ available.delete('solo');assert.equal(await book.expression(channel),null);
+});
+
+test('按编号保存主人的原话，越界或夹带不同引文时可以重试',async t=>{
+ const f=fixture();t.after(()=>f.db.close());await f.j.configure('owner',true);
+ const make=part=>result('平常','平稳',{body:'我还想说两句。',feeling:'日常',wish:'想自己留着',...part});
+ await assert.rejects(f.event('one',make({quoteRef:2})),/journal_quote_unmatched/);
+ f.replies.push(make({quoteRef:1,quote:'改写的原话'}));await assert.rejects(f.j.assess('owner',true),/journal_quote_unmatched/);
+ f.replies.push(make({quoteRef:1}));await f.j.assess('owner',true);
+ assert.deepEqual(f.inputs.at(-1).ownerQuotes,['合成对话。']);
+ assert.equal((await f.j.page('owner','one',true)).quote,'合成对话。');
+});
