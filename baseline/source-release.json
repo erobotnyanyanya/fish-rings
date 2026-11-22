@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-82-2026-11-23",
-  "previousCommit": "c47f5778daee83eb6f8c06b40684b7ff10f9e9c4",
+  "exportId": "FISH-RINGS-MODEL-NOTES-2026-11-23",
+  "previousCommit": "6a2edcccd9136dd20ec2c4e20607d3fd960b45ef",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "ce43db366b78eb39fe27b24c8e206b1cc32c2aadd2827120734a4e055c0f07ef",
+  "previousManifestSha256": "087c84fbaf103c5fd6ee493e3e36a087d3deda7fe40c3805cee4f51da2421862",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "fc82eb793a5f93c704cc0d58606adcca3e4a439ab246e668e9a72d5697f735cf"
+      "sha256": "ea4979a1f70d0fa67156186cd9cb953cd3e0096275d5c750701f86587c412c2a"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1432,6 +1432,10 @@
       "sha256": "741f29b842c59e765a6d760224efd2f811a9290ba473db582d213b5e15fd8adf"
     },
     {
+      "path": "docs/MODELS.md",
+      "sha256": "2e4d070cde95b7919024428891f80f36cc5af5787a00a06d9ef4b5db8642a810"
+    },
+    {
       "path": "docs/MOOD-COMPARISON-P0-13.md",
       "sha256": "f8419dcf495936368295e612a0c352a2915997d4e12a602fb7198c90ea165dd9"
     },
@@ -1657,7 +1661,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "4777f98ac1a392c4801bbba4b56f084aeb7c57bde64ecc7c1155f4306914e2c1"
+      "sha256": "dff578f407f4cb4dfdb0d4328e0ca79bc839f11ee782e3b6bcaad8281abd3f78"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1681,7 +1685,7 @@
     },
     {
       "path": "docs/TESTING.md",
-      "sha256": "2c084d3fa161176494b8984985799f299df1015a152cfb129bd50fcdd32744cb"
+      "sha256": "b387434684a58634dc9e5c5eabc420c8634762e2452cf737e6234380eaa73412"
     },
     {
       "path": "docs/UPGRADE-0.59.5.md",
