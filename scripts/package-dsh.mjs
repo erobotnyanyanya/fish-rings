@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {join,dirname,resolve,relative,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {ROOT} from './check-environment.mjs';
+import {supportedDshVersions} from '../integrations/dsh/compatibility.mjs';
 const output=join(ROOT,'runs','dsh-package-'+new Date().toISOString().replaceAll(':','-')+'-'+randomUUID().slice(0,6));
 mkdirSync(output,{recursive:true});
 execFileSync(process.execPath,[join(ROOT,'node_modules/typescript/bin/tsc'),'-p',join(ROOT,'tsconfig.plugin.json')],{stdio:'inherit'});
@@ -21,15 +22,25 @@ const rootPackage=JSON.parse(readFileSync(join(ROOT,'package.json'),'utf8'));
 const testDependencies=JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).dependencies;
 // DSH's runtime resolver shares declared peers with the host. Shipping its
 // registries as ordinary dependencies splits module-local scope identities.
-main.peerDependencies=Object.fromEntries(Object.entries(testDependencies).filter(([name])=>name.startsWith('@deepseek-ai/')));
+const hostRange=supportedDshVersions.join(' || ');
+if(main.engines.dsh!==hostRange)throw Error('DSH engine and recorder versions disagree');
+const developmentHosts=Object.fromEntries(Object.entries(testDependencies).filter(([name])=>name.startsWith('@deepseek-ai/')));
+// The standalone test installation pins its host. The distributed plugin must
+// resolve registries and message types from the running DSH version.
+main.peerDependencies=Object.fromEntries(Object.entries(developmentHosts)
+ .filter(([name])=>name!=='@deepseek-ai/dsh-client-ui-slots')
+ .map(([name,version])=>[name,name.startsWith('@deepseek-ai/dsh-')?hostRange:version]));
 main.dependencies={...rootPackage.dependencies,...Object.fromEntries(Object.entries(testDependencies).filter(([name])=>!name.startsWith('@deepseek-ai/')))};
-main.devDependencies={...main.peerDependencies};
-main.overrides={...rootPackage.overrides,...JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).overrides};main.engines.node='>=24 <25';main.license='UNLICENSED';
+main.devDependencies=developmentHosts;
+const bridgePeers=JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).overrides['dsh-onebot-qq'];
+main.overrides={...rootPackage.overrides,'dsh-onebot-qq':Object.fromEntries(
+ Object.entries(bridgePeers).map(([name,version])=>[name,name.startsWith('@deepseek-ai/dsh-')?hostRange:version]))};
+main.engines.node='>=24 <25';main.license='UNLICENSED';
 main.files=[...files,'PACKAGE-MANIFEST.json','README.md'];
 writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag:'wx'});
 copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
 for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest={label:'DSH-FISH-RINGS-P0-77',dsh:main.engines.dsh,isolatedRecorderDsh:'0.2.2-rc.3',sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+const manifest={label:'DSH-FISH-RINGS-P0-80',dsh:main.engines.dsh,isolatedRecorderDsh:supportedDshVersions,sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
 writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(output);

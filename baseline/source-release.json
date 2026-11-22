@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-79-2026-11-23",
-  "previousCommit": "9805e1b810f6fff05a291f25e2110d1f6e415001",
+  "exportId": "FISH-RINGS-P0-80-2026-11-23",
+  "previousCommit": "30d7bf45cf7aad504be28957bbfef115b77a54ef",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "7e2de3af8959b9beb0b29fb1968990e1b6dfb4ae404a282a309c64542f281200",
+  "previousManifestSha256": "96758294daab486c149c3a0241b6c70b8befe695543f2ceb1f3e9ec4cc80bf01",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "dd45a5f960bccbea252629a61255587448ab96e34a055cf32bdbb6d53581de1d"
+      "sha256": "b8b6fdef61c4e7c40443feb7a8293dd6fce4a7ee5d96104e7430727596f3b325"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1389,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "1880950ff18febfdf6cce58df25a0905b095d44853b8895811a31ee50e7515fc"
+      "sha256": "03f4157fd685006c65efcc1530bdb692808323ccb46fc4040ee3d5cf2e674fe3"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1397,7 +1397,7 @@
     },
     {
       "path": "docs/FIRST-USE.md",
-      "sha256": "edf645172bc848a085d3babd26055dc8b90e47c71b21d147ffdc23f5b51a57f0"
+      "sha256": "fd5dd8a0211b9d2b0ec82311c86ff4b7df2e660578d538e4cf672c1a3231d5c6"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "bbe8f1aa57f114846577a3c7834973bb66ce678b420ddf966e30c9f17984338a"
+      "sha256": "d0ab7334478d97ca20e27a2bcaa164fd9a863848b34995c76efe6ccaa4f88f8b"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "docs/TESTING.md",
-      "sha256": "06db9daae8dc438db7092dabea50ffb02153bd72aa52e3e724f0d622b451e376"
+      "sha256": "2983bf93a085e00053bf62cf559de2f79b6cd0b9ac4edf651c7a9d9e3c9696b4"
     },
     {
       "path": "docs/VALIDATION.md",
@@ -1701,7 +1701,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "e29060717ba31eebfbfa9e4b646a7549c896cccc5ac4bbb85484ff2ac7df13e2"
+      "sha256": "d420c7d7cf05f43c03f24a56f915dad7a78baed5b32cb68370d9fbf52aaf311f"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -1721,7 +1721,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "432853fa338e8a962387b6fdb89484de16065bd0c7cafcd6fb665df8245f9e00"
+      "sha256": "8951c0063977d1b41b713c32a7b282ea87771ee9c00efca98a4677f7675894a3"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1737,7 +1737,11 @@
     },
     {
       "path": "integrations/dsh/client.mjs",
-      "sha256": "7a2bf1fc64a8b1a8f962fa9230b39b8bd1269c56af34158854b2bb55297006bd"
+      "sha256": "0fff6442a3d93c4d8cf61a7a6778be0e08b229a9d58580d7d2ba6673a200e31e"
+    },
+    {
+      "path": "integrations/dsh/compatibility.mjs",
+      "sha256": "e81ea4760668892062320666ea0d28620e78d2e7963891bc5c2cdd9f13d4bc32"
     },
     {
       "path": "integrations/dsh/demand.test.mjs",
@@ -1753,11 +1757,11 @@
     },
     {
       "path": "integrations/dsh/host.mjs",
-      "sha256": "d16233a75f6a6b2d6896a3da84088eb5ab5d27802d1711020b2f821596a666e2"
+      "sha256": "4d5fe02493f1c94b2f21317287805139137553176ee2ed0da1d960a091b2ea45"
     },
     {
       "path": "integrations/dsh/host.test.mjs",
-      "sha256": "2dae75cfcf110438210d9e0ce27133a4c442fa2c926194c95b2e2bc97e9e1f15"
+      "sha256": "0ad7365ab1608ae968a509c205658203dea13e4d5fd565f34099beda92192859"
     },
     {
       "path": "integrations/dsh/onebot-delivery.mjs",
@@ -1885,7 +1889,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "c8299ba7a99f410ea952ace9f607f636bb2da97adc6f12655b8bcb1a5c778469"
+      "sha256": "a106ac87e24a0315dad5c12c96a04395bfd028c018a8222d5588c25b079cac5c"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1913,7 +1917,7 @@
     },
     {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "1acc7f9c50c4c58331654550760ffab56ffbba16e3a0c67bbcba452b0a6ed91a"
+      "sha256": "6e8f7255c1763614e92640ad7037a18f5818d202e82adcc5802ed57301ea0675"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -2053,10 +2057,10 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.59.4",
-    "packageSha256": "b83f26e3b34c166af3bc7f6804e5c03ceb188f2dca54f1aa89445995bf678572",
-    "packageFiles": 149,
-    "dsh": 70,
+    "packageVersion": "0.59.5",
+    "packageSha256": "ef6b27d54e9c09455664fd2e039493e86f3f6ff0d8e88f425bd2c792e177f4c3",
+    "packageFiles": 150,
+    "dsh": 72,
     "groupTargeted": 16,
     "productFullSuite": "not_rerun",
     "engcore": "Installed workbench; two separate processes, 24h simulated clock gap, persistent synthetic library and loopback OneBot",
@@ -2095,6 +2099,29 @@
       "clicked": "看海计划",
       "originalMatchedBundledFixture": true,
       "screenshots": 2,
+      "paidModelCalls": 0,
+      "realQQ": false
+    },
+    "hostCompatibility": {
+      "hosts": [
+        {
+          "dsh": "0.2.2-rc.3",
+          "installedFileHashes": 150,
+          "searchMatches": 3,
+          "exactOriginal": true,
+          "recorderVersion": "0.2.2-rc.3",
+          "recordedTurns": 1
+        },
+        {
+          "dsh": "0.2.2-rc.5",
+          "installedFileHashes": 150,
+          "searchMatches": 3,
+          "exactOriginal": true,
+          "recorderVersion": "0.2.2-rc.5",
+          "recordedTurns": 1
+        }
+      ],
+      "standalonePackageRegression": "passed",
       "paidModelCalls": 0,
       "realQQ": false
     }

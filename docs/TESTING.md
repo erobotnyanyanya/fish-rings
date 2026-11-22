@@ -28,6 +28,20 @@ P0-23 补充 [跨模块回归](../claude-code/product/memory-tree/cross-module.t
 
 本机目标检测需要 Python 3.11 或以上。在项目根目录运行 `powershell -File scripts/setup-video-vision.ps1`，会安装 CPU 识别组件，下载并校验约 28 MB 的 SSD-MobileNetV1 模型。已有安装可用 `FISH_RINGS_VISION_PYTHON` 和 `FISH_RINGS_VISION_MODEL` 指定路径。判断连续画面里发生了什么，还要配置[本机动作模型](P0-71-OWNER-FEATURES.md)。读麦克风的是打开网页的设备，语音听写用的是 DSH 主机上的 Windows 离线语音组件。
 
+## 0.59.5 宿主兼容验收
+
+ENGCORE 的 Windows 桌面程序自带的 Web 宿主是 0.2.2-rc.5，另用官方独立 Web 宿主回测 0.2.2-rc.3。两次各建空白 DSH 配置、用户目录和示例库，从网页安装同一份 `dsh-fish-rings-0.59.5.tgz`，SHA-256 为 `ef6b27d54e9c09455664fd2e039493e86f3f6ff0d8e88f425bd2c792e177f4c3`。
+
+| 从界面验什么 | rc.3 | rc.5 |
+| --- | --- | --- |
+| 安装、启用、从侧栏进入记忆树 | 通过 | 通过 |
+| 搜“海边拍照”，点开“看海计划” | 3 条结果，原话两段逐字相符 | 3 条结果，原话两段逐字相符 |
+| 从“本轮输入检查”用示例组装一轮 | 回执报 rc.3 | 回执报 rc.5 |
+
+两端各核对了安装后的 150 个封存文件。记录器各收到一次输入，人设、记忆、对话三项核对通过。独立包回归通过，本地 DSH 接入回归 72 项通过。此次使用虚构资料与本地记录器，真实 QQ 和付费模型均未参与。
+
+维护时，`integrations/dsh/package.json` 中固定的 rc.3 供独立开发测试。发布包通过宿主提供的依赖使用正在运行的版本。兼容列表、安装包的版本要求和记录器回执需要一起核对。复测可从[首次使用图解](FIRST-USE.md)开始。
+
 ## 独立插件包
 
 1. 固定 Node 24.22.1 下构建并运行 npm run package:dsh，记录输出目录。

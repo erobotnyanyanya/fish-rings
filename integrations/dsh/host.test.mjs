@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {receiveDsh} from './client.mjs';
+import {receiveDsh,dshStatus} from './client.mjs';
+import {loopVersion,supportedDshVersions} from './compatibility.mjs';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 test('isolated DSH callbacks preserve literal braces and markup; no interpolation or tool dispatch',async()=>{
- const text='{{time}} <script>literal only</script>',r=await receiveDsh(null,{parts:[{id:'literal',slot:'section',order:1,text}],conversation:[{role:'user',content:'current'}]});assert.equal(r.messages[0].text,text);assert.equal(r.checks.toolsEmpty,true);assert.equal(r.isolation.unexpectedIoAttempts,0);
+ const text='{{time}} <script>literal only</script>',r=await receiveDsh(null,{parts:[{id:'literal',slot:'section',order:1,text}],conversation:[{role:'user',content:'current'}]});const actual=loopVersion(import.meta.resolve('@deepseek-ai/dsh-agent-loop'));
+ assert.ok(supportedDshVersions.includes(actual));assert.equal(dshStatus().version,actual);assert.equal(r.hostVersion,actual);
+ assert.equal(r.messages[0].text,text);assert.equal(r.checks.toolsEmpty,true);assert.equal(r.isolation.unexpectedIoAttempts,0);
 });
 test('invalid inputs do not dispatch the actual host',async()=>{await assert.rejects(receiveDsh(null,{parts:[],conversation:[]}),/dsh_invalid/);});
 test('paired host evidence: clearing a persistent callback retains old memory, fresh request reconstruction removes it',async()=>{

@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
-import {readFileSync,realpathSync} from 'node:fs';
+import {realpathSync} from 'node:fs';
+import {loopVersion,supportedDshVersions} from './compatibility.mjs';
 import {createRequire} from 'node:module';
 import {join,resolve,dirname,basename} from 'node:path';
 import {pathToFileURL,fileURLToPath} from 'node:url';
@@ -26,10 +27,10 @@ function readRoots(modules){
  return [...roots];
 }
 export function dshStatus(){
- const packagePath=recorderPackage();
- if(!packagePath)return {ready:false,message:'DSH 组件尚未安装完整。请在 DSH 插件管理中重新安装鱼的年轮；资料目录会保留。开发者可按测试说明准备依赖。'};
- const version=JSON.parse(readFileSync(packagePath,'utf8')).version;
- return {ready:version==='0.2.2-rc.3',version,message:version==='0.2.2-rc.3'?'DSH 隔离宿主已准备好；真实模型与 QQ 均未连接。':'DSH 版本不符，请重新准备。'};
+ let version;
+ try{version=loopVersion(pathToFileURL(require.resolve('@deepseek-ai/dsh-agent-loop')));}catch{return {ready:false,message:'DSH 组件尚未安装完整。请在 DSH 插件管理中重新安装鱼的年轮；资料目录会保留。开发者可按测试说明准备依赖。'};}
+ const ready=supportedDshVersions.includes(version);
+ return {ready,version,message:ready?'DSH 隔离宿主已准备好；真实模型与 QQ 均未连接。':'DSH 版本不符，请重新准备。'};
 }
 export async function receiveDsh(_unused,{parts,conversation}){
  if(!dshStatus().ready)throw Error('dsh_not_ready');
