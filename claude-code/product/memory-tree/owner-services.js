@@ -34,7 +34,7 @@
  });
  const ids=id=>val(id).split(/[,，\s]+/).filter(Boolean).map(Number);
  $('qqMessage').addEventListener('change',()=>$('qqResult').replaceChildren());
- const autoLabels={noted:'约定线索',pending:'正在核对',cited:'已引用本群约定',choices:'已询问指哪件',clarify:'已请求补充',changed:'已询问最新安排',unknown:'发送待核对',unavailable:'原消息未核准',yielded:'群友已接话，草稿已收起',already_handled:'此条已有回复',silent:'本轮未开口'};
+ const autoLabels={noted:'约定线索',time_unknown:'原始时间不明，未自动回复',pending:'正在核对',cited:'已引用本群约定',choices:'已询问指哪件',clarify:'已请求补充',changed:'已询问最新安排',unknown:'发送待核对',unavailable:'原消息未核准',yielded:'群友已接话，草稿已收起',already_handled:'此条已有回复',silent:'本轮未开口'};
  const qq=fields=>api('library/qq-delivery',fields);
  async function refresh(){const r=await qq({op:'state'});area('qqResult',[r.connected?'已核验机器人 '+r.bot+(r.autoGroup?' · 本群约定自动接话已开启':' · 手动回复'):r.error?'账号核验未通过':r.bot?'正在等待核验账号':'当前未连接']);$('qqMessage').replaceChildren();
   for(const m of r.items)option($('qqMessage'),m.room+' · 成员 '+m.speaker+' · 消息 '+m.mid+(autoLabels[m.autoStatus]?' · '+autoLabels[m.autoStatus]:''),m.id);}

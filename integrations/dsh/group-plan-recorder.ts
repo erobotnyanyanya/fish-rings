@@ -7,6 +7,15 @@ type Quote = {id:string; text:string};
 type Decision = {text:string; reason:string; refs:string[]};
 type Scope = {bot:number; rooms:string[]; members:number[]};
 
+// Arrival time cannot distinguish a new OneBot event from a replay.
+const replyWindowMs=10*60_000;
+export function originalGroupTime(seconds:unknown,now=Date.now()):number {
+  if(typeof seconds!=='number'||!Number.isSafeInteger(seconds)||seconds<=0||seconds*1000>now+1000)return 0;
+  return Math.min(now,seconds*1000);
+}
+export function currentGroupTurn(created:number,now=Date.now()):boolean {
+  return created>0 && created<=now && now-created<=replyWindowMs;
+}
 const weekdays = /(?:(?:本|这|下下|下|上)?(?:周|星期|礼拜))[一二三四五六日天]/gu;
 function dayOf(text:string) {
   const matches=text.match(weekdays)??[];
@@ -105,6 +114,13 @@ export function groupPlanRecorder(db:Database.Database) {
       question_id TEXT NOT NULL,answer_key TEXT PRIMARY KEY,mid INTEGER NOT NULL,speaker INTEGER NOT NULL,
       linked INTEGER NOT NULL,signature TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS qq_answer_question ON qq_group_answer_hint(question_id);`);
+  // Pre-upgrade pending rows may contain an arrival time in place of the original time.
+  db.transaction(()=>{
+    if(db.prepare('SELECT 1 FROM qq_group_upgrade WHERE slot=2').get())return;
+    db.prepare("DELETE FROM qq_group_answer_hint WHERE question_id IN (SELECT id FROM qq_group_turn WHERE status='pending')").run();
+    db.prepare("UPDATE qq_group_turn SET status='time_unknown' WHERE status='pending'").run();
+    db.prepare('INSERT INTO qq_group_upgrade(slot,upto) VALUES(2,0)').run();
+  }).immediate();
   function noteFloor(bot:number,room:string,mid:number){
     db.prepare('INSERT OR REPLACE INTO qq_group_floor VALUES(?,?,?)').run(bot,room,mid);
   }
@@ -117,7 +133,8 @@ export function groupPlanRecorder(db:Database.Database) {
     if(candidates.length!==1)return;
     const q=candidates[0];
     if(speaker===q.speaker || (mention!==null && mention!==q.speaker))return;
-    if(time!==undefined && (!Number.isSafeInteger(time)||time*1000+999<q.created || time*1000>now+1000))return;
+    const spoken=originalGroupTime(time,now);
+    if(!spoken || spoken+999<q.created)return;
     if(replyTo===null){
       const floor=db.prepare('SELECT mid FROM qq_group_floor WHERE bot=? AND room=?').get(bot,room) as {mid:number}|undefined;
       if(floor?.mid!==q.mid)return;
@@ -136,9 +153,11 @@ export function groupPlanRecorder(db:Database.Database) {
     const requiresReply=kind==='question'||kind==='choice';
     if(requiresReply&&!enabled)return;
     const now=Date.now();
-    const created=typeof sourceTime==='number'&&Number.isSafeInteger(sourceTime)&&sourceTime>0?Math.min(now,sourceTime*1000):now;
+    const created=originalGroupTime(sourceTime,now);
+    let status='noted';
+    if(requiresReply)status=!created?'time_unknown':currentGroupTurn(created,now)?'pending':'silent';
     db.prepare('INSERT OR IGNORE INTO qq_group_turn(seq,id,bot,room,speaker,kind,day,created,status) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(seq,id,bot,room,speaker,kind,dayOf(text),created,requiresReply?'pending':'noted');
+      .run(seq,id,bot,room,speaker,kind,dayOf(text),created,status);
   }
   function pending(scope:Scope) {
     return db.prepare(`SELECT * FROM qq_group_turn WHERE bot=@bot AND status='pending'
@@ -152,10 +171,10 @@ export function groupPlanRecorder(db:Database.Database) {
   });
   async function reply(turn:Entry,text:string,scope:Scope,read:(id:string)=>Promise<string>):Promise<Decision|null> {
     const params={bot:turn.bot,room:turn.room,seq:turn.seq,members:JSON.stringify(scope.members)};
-    if(Date.now()-turn.created>10*60_000)return null;
+    if(!currentGroupTurn(turn.created))return null;
     if(turn.kind==='choice'){
-      const prior=db.prepare(`SELECT id,status,refs,created,seq FROM qq_group_turn WHERE bot=? AND room=? AND speaker=? AND seq<? AND kind IN ('question','choice') ORDER BY seq DESC LIMIT 1`).get(turn.bot,turn.room,turn.speaker,turn.seq) as {status:string;refs:string;created:number;seq:number}|undefined;
-      if(!prior||prior.status!=='choices'||turn.created-prior.created>10*60_000)return null;
+      const prior=db.prepare(`SELECT id,status,refs,created,seq FROM qq_group_turn WHERE bot=? AND room=? AND speaker=? AND seq<? AND kind IN ('question','choice') AND status<>'time_unknown' AND created BETWEEN ? AND ? ORDER BY seq DESC LIMIT 1`).get(turn.bot,turn.room,turn.speaker,turn.seq,turn.created-replyWindowMs,turn.created+999) as {status:string;refs:string;created:number;seq:number}|undefined;
+      if(!prior||prior.status!=='choices')return null;
       const n=text.match(/[一二三四五六七八九123456789]/u)?.[0];
       const index=n?('一二三四五六七八九'.includes(n)?'一二三四五六七八九'.indexOf(n):Number(n)-1):-1;
       const id=(JSON.parse(prior.refs) as string[])[index];

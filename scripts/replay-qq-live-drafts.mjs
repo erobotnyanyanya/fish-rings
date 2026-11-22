@@ -47,7 +47,7 @@ export async function run(config,llm){
  const port=ws.address().port,events=new Map(),sends=[],reads=[],trials=[];
  let peer,connections=0,current,model,app,db,calls=0;
  function emit(room,id,speaker,text){
-  const event={self_id:bot,post_type:'message',message_id:id,message_type:'group',group_id:room,user_id:speaker,
+  const event={time:Math.floor(Date.now()/1000),self_id:bot,post_type:'message',message_id:id,message_type:'group',group_id:room,user_id:speaker,
    sender:{user_id:speaker},message:[{type:'text',data:{text}}]};
   events.set(id,event);peer.send(JSON.stringify(event));
  }

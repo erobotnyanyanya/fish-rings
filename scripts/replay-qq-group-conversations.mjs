@@ -60,7 +60,7 @@ function emit({id,room,speaker,text,target}) {
   const message = [{type:'text',data:{text}}];
   if (target?.startsWith('reply:')) message.unshift({type:'reply',data:{id:target.slice(6)}});
   else if (target) message.unshift({type:'at',data:{qq:target}});
-  const event = {self_id:901, post_type:'message', message_id:id, message_type:room?'group':'private',
+  const event = {time:Math.floor(Date.now()/1000),self_id:901, post_type:'message', message_id:id, message_type:room?'group':'private',
     ...(room && {group_id:room}), user_id:speaker, sender:{user_id:speaker}, message};
   events.set(id,event);
   peer.send(JSON.stringify(event));
@@ -136,7 +136,7 @@ try {
   peer.terminate();
   await until(async () => connections >= 2 && (await bridge.action({op:'state'})).connected);
   const before = received.length;
-  for (const turn of turns) emit(turn);
+  for (const turn of turns) peer.send(JSON.stringify(events.get(turn.id)));
   await barrier(999);
   const report = {fixtureSha256:createHash('sha256').update(fixture).digest('hex'), connections,
     shouldSpeak:turns.filter(t=>t.status!=='silent').length, shouldListen:turns.filter(t=>t.status==='silent').length,

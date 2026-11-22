@@ -40,7 +40,7 @@ async function fixture(t,enabled=true,legacy=[],write){
  };
  await open();
  t.after(async()=>{await bridge.close();db.close();if(saved===undefined)delete process.env.FISH_RINGS_ONEBOT_TOKEN;else process.env.FISH_RINGS_ONEBOT_TOKEN=saved;});
- function say(mid,room,text,speaker=72,time){
+ function say(mid,room,text,speaker=72,time=Math.floor(Date.now()/1000)){
   const message=Array.isArray(text)?text:[{type:'text',data:{text}}];
   const event={self_id:90,post_type:'message',message_id:mid,message_type:room?'group':'private',user_id:speaker,sender:{user_id:speaker},message,...(room?{group_id:room}:{}),time};
   events.set(mid,event);client.onMessage(event);return event;
@@ -152,6 +152,44 @@ test('原话作者变更、过期重放和权限收窄不会把旧内容带出',
  await f.restart(true,[72]);f.say(4,70,'周日还去吗？');await f.until(4,'clarify');assert.doesNotMatch(f.sent[1].text,/剧场/);
 });
 
+test('旧版本待答记录无法证明原始时间，升级只收起一次',async()=>{
+ const db=new Database(':memory:');
+ try{
+  const before=qqDelivery(db);await before.close();
+  db.prepare('DELETE FROM qq_group_upgrade WHERE slot=2').run();
+  const row=db.prepare("INSERT INTO qq_group_turn(id,seq,bot,room,speaker,kind,day,created,status) VALUES(?,?,90,'group:70',72,'question','周日',?,?)");
+  row.run('old',1,Date.now(),'pending');row.run('sent',2,Date.now(),'cited');
+  db.prepare("INSERT INTO qq_group_answer_hint VALUES('old','hint',5,73,1,'hash')").run();
+  const after=qqDelivery(db);await after.close();
+  const status=id=>db.prepare('SELECT status FROM qq_group_turn WHERE id=?').get(id).status;
+  assert.equal(status('old'),'time_unknown');assert.equal(status('sent'),'cited');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM qq_group_answer_hint').get().n,0);
+  row.run('fresh',3,Date.now(),'pending');const reopened=qqDelivery(db);await reopened.close();
+  assert.equal(status('fresh'),'pending');
+ }finally{db.close();}
+});
+test('写稿期间问题已过期，发送前不占用回执',async t=>{
+ const time=Date.now();let clock=time;t.mock.method(Date,'now',()=>clock);
+ const f=await fixture(t,true,[],async()=>{clock+=660000;return '我翻到周日去花市。';});
+ f.say(1,70,'我们约好周日去花市。');f.say(2,70,'周日还去吗？');await f.until(2,'silent');
+ assert.deepEqual(f.sent,[]);const item=(await f.state()).items.find(m=>m.mid===2);
+ assert.equal((await f.manual(item.id,'我来回这条')).status,'acknowledged');
+});
+test('时间缺失的提问和补选照样可查，但不会抢走新问题的话头',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周日去花市。');f.say(2,70,'我们约好周日去公园。');
+ f.say(3,70,'周日还去吗？');await f.until(3,'choices');
+ f.say(4,70,'周日还去吗？',72,null);await f.until(4,'time_unknown');
+ f.say(5,70,'第二个',72,0);await f.until(5,'time_unknown');
+ f.say(6,70,'周日还去吗？',72,Date.now());await f.until(6,'time_unknown');
+ f.say(7,70,'第二个');await f.until(7,'cited');
+ assert.equal(f.sent.length,2);assert.match(f.sent[1].text,/花市/);
+ assert.ok(f.calls.every(([op,b])=>op!=='get_msg'||![4,5,6].includes(b.message_id)));
+});
+test('补送的回答缺少时间，不会让今天的问题误以为已有群友作答',async t=>{
+ const f=await fixture(t);f.say(1,70,'我们约好周日去花市。');f.say(2,70,'周日还去吗？');
+ f.say(3,70,'去，照旧。',73,null);await f.until(2,'cited');assert.equal(f.sent.length,1);
+});
 test('写稿中断线重连，核对原话后复用同一份草稿',async t=>{
  let resolveDraft,calls=0;
  const f=await fixture(t,true,[],async()=>{calls++;return new Promise(resolve=>{resolveDraft=resolve;});});

@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {onebotIdentity} from '../../dist/plugin/integrations/dsh/onebot-identity.js';
 import {setTimeout as wait} from 'node:timers/promises';
-import {groupPlanRecorder,possiblePlanAnswer,answersPlanQuestion,groupDraftMessages} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
+import {groupPlanRecorder,possiblePlanAnswer,answersPlanQuestion,groupDraftMessages,originalGroupTime,currentGroupTurn} from '../../dist/plugin/integrations/dsh/group-plan-recorder.js';
 import {speechPreview} from '../../claude-code/product/memory-tree/offline-speech.mjs';
 const supported=s=>s?.type==='text'?typeof s.data?.text==='string':s?.type==='record'&&typeof s.data?.file==='string';
 function permittedSegments(event,bot){
@@ -65,6 +65,7 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
    while(ready&&epoch===stamp){
     const turn=recorder.pending(scope);if(!turn)break;
     try{
+     if(!currentGroupTurn(turn.created)){recorder.finish(turn.id,'silent');continue;}
      const started=performance.now(),quotes=new Map();
      const source=await inspect(turn.id);verify(stamp);
      const decision=await recorder.reply(turn,source.text,scope,async id=>{
@@ -79,7 +80,8 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
      if(!decision){recorder.finish(turn.id,'silent');continue;}
      // Give overlapping speech a brief turn even when the local writer is faster than a person.
      if(turn.kind==='question')await wait(Math.max(0,400-(performance.now()-started)));
-     const draft={question:source.text,originals:decision.refs.map(id=>quotes.get(id)).filter(Boolean)};
+     if(!currentGroupTurn(turn.created)){recorder.finish(turn.id,'silent');continue;}
+     const draft={created:turn.created,question:source.text,originals:decision.refs.map(id=>quotes.get(id)).filter(Boolean)};
      const text=await draftText(scope,turn,decision,draft);
      verify(stamp);
      if(simulation){
@@ -88,7 +90,7 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
       for(const id of decision.refs)await inspect(id);
      }
      const receipt=await send(source,text,false,stamp,draft);
-     if(receipt.status==='yielded'){recorder.finish(turn.id,'yielded');continue;}
+     if(receipt.status==='yielded'||receipt.status==='silent'){recorder.finish(turn.id,receipt.status);continue;}
      recorder.finish(turn.id,receipt.status==='acknowledged'?(receipt.reused?'already_handled':decision.reason):'unknown',receipt.reused?[]:decision.refs);
     }catch(e){
      if(epoch!==stamp||!ready)break;
@@ -126,7 +128,7 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
     const text=event.message.filter(s=>s.type==='text').map(s=>s.data.text).join('');
     if(parts)offer();
     recorder.record(Number(result.lastInsertRowid),id,config.bot,who.room,event.user_id,text,config.autoGroup,event.time);
-    if(enabled&&/[？?]|[吗么呢][。！!\s]*$|去不去/u.test(text))recorder.noteFloor(config.bot,who.room,event.message_id);
+    if(enabled&&currentGroupTurn(originalGroupTime(event.time))&&/[？?]|[吗么呢][。！!\s]*$|去不去/u.test(text))recorder.noteFloor(config.bot,who.room,event.message_id);
    }
    return result.changes;
   })();
@@ -194,6 +196,7 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
     if(a?.signature===hint.signature&&answersPlanQuestion(draft.question,draft.originals,a.text,!!hint.linked))return {status:'yielded'};
    }
   }
+  if(draft&&!currentGroupTurn(draft.created))return {status:'silent'};
   // No await between the last check, reserving the receipt and calling the bridge.
   const claimed=outbox.prepare("INSERT OR IGNORE INTO qq_sent VALUES(?,'unknown',NULL)").run(out);
   if(!claimed.changes){const prior=outbox.prepare('SELECT status,mid FROM qq_sent WHERE id=?').get(out);return draft?{...prior,reused:true}:prior;}

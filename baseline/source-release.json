@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-76-2026-11-22",
-  "previousCommit": "522c0afa9578f2169b75b7fd9b084fa253294cd2",
+  "exportId": "FISH-RINGS-P0-77-2026-11-22",
+  "previousCommit": "95b8c7a5f2eb4a7d255d2b8b06eaafdbf3dd2989",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "37186cab45cd1de36fa70f01368af0ff77cc186a4ed86ba2d936cfeb1db40bee",
+  "previousManifestSha256": "c7262691566148eeddaa51cf7db4be7c53f2cc76221d2a18b1eb80179c0d4b47",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "5c2b8404a3515b4b35fd6cdffcff3ff16d88e66fd6e96c10e6ef00de678e86a2"
+      "sha256": "4a865259d65fa5cb042f29c1cba67f08cb601d90748082c6b1b28b784acab42f"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -793,7 +793,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.js",
-      "sha256": "030fbdd97698d46416e7740d94fda0690c174702e23c5505855bcb468a3bdec2"
+      "sha256": "3c6b831b59a99c3adbcda9c0603072eedb0bb601b8857221549ea99079f73407"
     },
     {
       "path": "claude-code/product/memory-tree/owner-services.test.mjs",
@@ -1389,7 +1389,7 @@
     },
     {
       "path": "docs/FEATURE-LEDGER.md",
-      "sha256": "8f3b9a2c3339d6a4836753a4074e06066996eac6d3d68d32103ed85936ceb9e7"
+      "sha256": "5b92895cc9b7912b22b313fb1742c114498536f56abdc1f9fae5e3d78253ed59"
     },
     {
       "path": "docs/FEATURE-STATUS-P0-21.md",
@@ -1620,6 +1620,10 @@
       "sha256": "21ec5788e097d0a08041f7fde2bd8c7daf94fac4187c75aa1d4fd65dc3a94f3a"
     },
     {
+      "path": "docs/P0-77-QQ-OUTAGE.md",
+      "sha256": "5b97d6d8d3d26d1d07c4e02faa713bb76a63934396b6f43c575388c43080c9ff"
+    },
+    {
       "path": "docs/POST-TURN-AND-CONTINUITY-P0-14.md",
       "sha256": "c006dd27ef1987154921b6ef3a43bee05f6b98ce7ed0789cd4f2188d00445be1"
     },
@@ -1701,7 +1705,7 @@
     },
     {
       "path": "integrations/dsh-plugin/package.json",
-      "sha256": "db2f1c04a335d4680a127bb5e5725f89a8f00161c7841b539b2839557b7f160e"
+      "sha256": "432853fa338e8a962387b6fdb89484de16065bd0c7cafcd6fb665df8245f9e00"
     },
     {
       "path": "integrations/dsh-plugin/page.mjs",
@@ -1725,11 +1729,11 @@
     },
     {
       "path": "integrations/dsh/group-plan-recorder.test.mjs",
-      "sha256": "c0c9ac00315e59e0e5db1b5465678d9ad0dbdc7e056f1c29b2a8b232882260a9"
+      "sha256": "62c32e7fb2571838cfe781cfea1a659ac227daa34288b70318da53b1cfed1d41"
     },
     {
       "path": "integrations/dsh/group-plan-recorder.ts",
-      "sha256": "5710f40698f9503954941a4a2c15f803461817ff888195dcdadaaf687a3ad812"
+      "sha256": "1370f640364200b92c5ea7daf49f0099c479221d5c0b7208b6716dc0e1f1d9a6"
     },
     {
       "path": "integrations/dsh/host.mjs",
@@ -1741,7 +1745,7 @@
     },
     {
       "path": "integrations/dsh/onebot-delivery.mjs",
-      "sha256": "210e60c8131fc18a6591b0c1b6e6893987379d95c4a0a1134cbb20b027ef7dde"
+      "sha256": "5d15573e9397d21314b549e73f8ab0947fb103e9f73c563437757e4b5fb18c08"
     },
     {
       "path": "integrations/dsh/onebot-delivery.test.mjs",
@@ -1865,7 +1869,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "a88c0fd2a2de3e9435134aacbc5007e359873e20d2e93b81a3201cff655c62f1"
+      "sha256": "c8299ba7a99f410ea952ace9f607f636bb2da97adc6f12655b8bcb1a5c778469"
     },
     {
       "path": "scripts/preview-ordinary.mjs",
@@ -1877,19 +1881,23 @@
     },
     {
       "path": "scripts/replay-qq-group-conversations.mjs",
-      "sha256": "d1db4092794c1a0aa624dc7e57ca856d3bb30855f0f5ce473c9bcf520c51d3f5"
+      "sha256": "c64a4cf76e4b06eefa2a5d07bcd1874feb1b638b2a3919485118ee8140d9b861"
     },
     {
       "path": "scripts/replay-qq-live-drafts.mjs",
-      "sha256": "1607a901fcfdcf09abaeb13ea1ec9a03d9c8195cb1c2cd1e40381ae952e31933"
+      "sha256": "05c010f902472404a5db16eee70e89268056e0dc13b837d6e634096089d3163a"
     },
     {
       "path": "scripts/replay-qq-low-recorder.mjs",
       "sha256": "7b78bba26eee1982db933969fe5935fb3f6d70c5e0a38bb99b2c24c4292683f2"
     },
     {
+      "path": "scripts/replay-qq-outage.mjs",
+      "sha256": "4447c58eca06f524ab168967ac6258ca700d03578a494946b8e24e65de4b5b35"
+    },
+    {
       "path": "scripts/seal-dsh-package.mjs",
-      "sha256": "469fa9baf13b4bceac869bef68bfd85b085b0a1c72772cdf2f50df1e770a3720"
+      "sha256": "1acc7f9c50c4c58331654550760ffab56ffbba16e3a0c67bbcba452b0a6ed91a"
     },
     {
       "path": "scripts/setup-video-vision.ps1",
@@ -2029,27 +2037,22 @@
     }
   ],
   "verification": {
-    "packageVersion": "0.59.3",
-    "packageSha256": "ca0c116b6a2ce2e2b2f45350d73d13d08c2eea900ec2051561781c820670815a",
+    "packageVersion": "0.59.4",
+    "packageSha256": "b83f26e3b34c166af3bc7f6804e5c03ceb188f2dca54f1aa89445995bf678572",
     "packageFiles": 149,
-    "dsh": 68,
+    "dsh": 70,
+    "groupTargeted": 16,
     "productFullSuite": "not_rerun",
-    "engcore": "Isolated installed workbench via simulated OneBot; DSH DeepSeek Flash low streams in both timing passes",
+    "engcore": "Installed workbench; two separate processes, 24h simulated clock gap, persistent synthetic library and loopback OneBot",
     "priorGroupTurns": 30,
     "priorOverlaps": 19,
-    "liveSyntheticRequests": 6,
-    "midpointStatuses": [
-      "yielded",
-      "cited",
-      "unknown"
-    ],
-    "midpointDeliveriesMs": [
-      null,
-      3005.4,
-      2308
-    ],
+    "localAdjacentDraftCases": 3,
+    "backlogFrames": 12,
+    "replayedFrames": 13,
+    "repliesToBacklog": 0,
+    "duplicateDeliveries": 0,
     "wrongRoom": 0,
-    "duplicatesAfterReconnect": 0,
+    "paidModelCalls": 0,
     "realQQ": "not_run"
   },
   "status": "development_checkpoint_not_accepted"
