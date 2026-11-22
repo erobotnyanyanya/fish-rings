@@ -1,5 +1,7 @@
 # 独立安装与验证
 
+想查某一版用什么模型写代码、做复审或写回复，见[模型使用记录](MODELS.md)。
+
 日常入口是 DSH 侧栏的鱼的年轮。维护者在新克隆目录执行 npm ci 和 npm ci --prefix integrations/dsh --ignore-scripts，随后 npm run build，再运行对应回归。不依赖原实验目录、数据库、全局 TypeScript 或已安装 DSH 的私有配置。历史 CMD 与 npm start 只用于开发预览。
 
 构建同时编译底座和运行器，并对底座七个运行文件复算 SHA-256。产品每次启动也会核对这些文件。锁文件固定依赖版本；禁止通过删锁文件或放宽断言让检查变绿。

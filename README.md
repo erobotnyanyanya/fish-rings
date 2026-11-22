@@ -40,4 +40,6 @@ Windows 上的 DSH Web **0.2.2-rc.5** 推荐装 **鱼的年轮 0.59.6**。仍用
 
 看视频时可以点时间跳回原片。认动作还不可靠。最近试的三段新片里，有一段明显在走路、一段明显在骑车，她都没认出来。[六组功能的实测结果](docs/P0-72-ENGCORE-UI.md)
 
+开发、复审和小鲸鱼聊天各用了哪些模型、哪个月换过，都记在[模型使用记录](docs/MODELS.md)。
+
 更多操作见[使用指南](docs/README.md)。开发者可以直接看[插件说明](integrations/dsh-plugin/README.md)、[构建和测试](docs/TESTING.md)、[功能总表](docs/FEATURE-LEDGER.md)和[研究路线](docs/RESEARCH-ROADMAP.md)。
