@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-78-2026-11-23",
-  "previousCommit": "2bd5ffc6c0fac69ecb7838ebc520823c8c97a3c6",
+  "exportId": "FISH-RINGS-P0-79-2026-11-23",
+  "previousCommit": "9805e1b810f6fff05a291f25e2110d1f6e415001",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "183d98e04f697f79919d501e1eca6afb6376d052382dfa0f5b9ab74a90545c63",
+  "previousManifestSha256": "7e2de3af8959b9beb0b29fb1968990e1b6dfb4ae404a282a309c64542f281200",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "fc9ac99b66df1941c5e8f76ee4866676f324e0b20f57cba8bc12ade6582b46fb"
+      "sha256": "dd45a5f960bccbea252629a61255587448ab96e34a055cf32bdbb6d53581de1d"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1396,6 +1396,10 @@
       "sha256": "59ad0deb659417de96ee66ce57e7f33d693153bf3176a0937c6ee26906836cc2"
     },
     {
+      "path": "docs/FIRST-USE.md",
+      "sha256": "edf645172bc848a085d3babd26055dc8b90e47c71b21d147ffdc23f5b51a57f0"
+    },
+    {
       "path": "docs/INTERFACE-DIRECTION.md",
       "sha256": "a7bf9b5ef22f81df1567f9082e74e5d07abd32896189a8d7bb32a3782d920343"
     },
@@ -1641,7 +1645,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "eca2217b47d5489e4f1d90997a0956797f8b267233e79b2f95d9b679925b87be"
+      "sha256": "bbe8f1aa57f114846577a3c7834973bb66ce678b420ddf966e30c9f17984338a"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1672,6 +1676,14 @@
       "sha256": "47fe94fece5bb59f33ae1c702653dd75fea4466713396d300e9c0f4038f48681"
     },
     {
+      "path": "docs/images/first-use-quote.png",
+      "sha256": "b92b6cf6d65372e8ee97a1da6a32820f5fd5520ceff770003e62780b268df992"
+    },
+    {
+      "path": "docs/images/first-use-search.png",
+      "sha256": "c8c406ba3949d8a0ca187a8b5cd439c62f61a068a708f6fcdf11a99d3a189e22"
+    },
+    {
       "path": "integrations/dsh-cognition-plugin/README.md",
       "sha256": "34ba05725190aa02139d15a42a1c154d109f9e00e8266614a221a99cd5385212"
     },
@@ -1689,7 +1701,7 @@
     },
     {
       "path": "integrations/dsh-plugin/README.md",
-      "sha256": "bca35fdd9e8cc7f6cd11521a837c2a79d55edb6e8aec94e50bdff8f7429ace29"
+      "sha256": "e29060717ba31eebfbfa9e4b646a7549c896cccc5ac4bbb85484ff2ac7df13e2"
     },
     {
       "path": "integrations/dsh-plugin/client.cjs",
@@ -2071,6 +2083,20 @@
       "additionalSendsOnRepeat": 0,
       "dailyGroupSettingRestored": true,
       "paidModelCalls": 0
+    },
+    "firstUse": {
+      "plugin": "0.59.4",
+      "host": "DSH Web 0.2.2-rc.3",
+      "profile": "fresh isolated Windows web profile",
+      "installation": "web form using local tgz and npm registry",
+      "otherHost": "0.2.2-rc.5 rejected by engines.dsh",
+      "search": "海边拍照",
+      "resultCount": 3,
+      "clicked": "看海计划",
+      "originalMatchedBundledFixture": true,
+      "screenshots": 2,
+      "paidModelCalls": 0,
+      "realQQ": false
     }
   },
   "status": "development_checkpoint_not_accepted"
