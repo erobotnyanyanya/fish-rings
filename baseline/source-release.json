@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-80-2026-11-23",
-  "previousCommit": "30d7bf45cf7aad504be28957bbfef115b77a54ef",
+  "exportId": "FISH-RINGS-P0-81-2026-11-23",
+  "previousCommit": "b461f2fef06ef9bc3989b982976f210567b7b652",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "96758294daab486c149c3a0241b6c70b8befe695543f2ceb1f3e9ec4cc80bf01",
+  "previousManifestSha256": "61d63e7616b25f27943d21e6b7d801e6079063a84c5ae77535a4d777164464f9",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "b8b6fdef61c4e7c40443feb7a8293dd6fce4a7ee5d96104e7430727596f3b325"
+      "sha256": "a55204f68b8f3e121561df2122feb061e8b48a4036f590120f9735a3cd141775"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1397,7 +1397,7 @@
     },
     {
       "path": "docs/FIRST-USE.md",
-      "sha256": "fd5dd8a0211b9d2b0ec82311c86ff4b7df2e660578d538e4cf672c1a3231d5c6"
+      "sha256": "bcc2e0fba2dba404d3bb9af7f22561fd885a01ee56eea3e472cd925d8cbf4706"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "docs/README.md",
-      "sha256": "d0ab7334478d97ca20e27a2bcaa164fd9a863848b34995c76efe6ccaa4f88f8b"
+      "sha256": "128f7dd0250d0dc959ccb5ec49d60af596c2535526c74408c60eaa822cfe1527"
     },
     {
       "path": "docs/RELEASE-P0-06.md",
@@ -1669,7 +1669,11 @@
     },
     {
       "path": "docs/TESTING.md",
-      "sha256": "2983bf93a085e00053bf62cf559de2f79b6cd0b9ac4edf651c7a9d9e3c9696b4"
+      "sha256": "2c084d3fa161176494b8984985799f299df1015a152cfb129bd50fcdd32744cb"
+    },
+    {
+      "path": "docs/UPGRADE-0.59.5.md",
+      "sha256": "ebae60fb17f2c788f146b79766d6c37032e7577ff6d15d0fa37ac82ea7483544"
     },
     {
       "path": "docs/VALIDATION.md",
@@ -2124,6 +2128,22 @@
       "standalonePackageRegression": "passed",
       "paidModelCalls": 0,
       "realQQ": false
+    },
+    "inPlaceUpgrade": {
+      "versions": [
+        "DSH rc.3 / 0.59.4",
+        "DSH rc.3 / 0.59.5",
+        "DSH rc.5 / 0.59.5"
+      ],
+      "preservedOriginal": true,
+      "preservedOldChat": true,
+      "sameOriginalInNewSession": true,
+      "userMessagesInNewSession": 1,
+      "memoriesInNewSession": 1,
+      "verifiedBackupFiles": 50,
+      "modelCalls": 0,
+      "realQQ": false,
+      "desktopAutoUpdater": "not_run"
     }
   },
   "status": "development_checkpoint_not_accepted"
