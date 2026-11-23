@@ -111,7 +111,7 @@ test('相同的短答只沿用本轮她真正说过的意愿，不把主人的�
  for(const [id,first,kind,quote,expected] of cases){
   const dialogue=[...(first?[{role:'assistant',text:first}]:[]),{role:'user',text:'先问负责人'},{role:'assistant',text:'嗯。'}];
   events.set(id,{channel,source:id,dialogue});available.add(id);
-  answer={phase:'平常',feelingNow:'有些低落',contact:{kind,quote},page:null,notice:null};
+  answer={phase:'平常',feelingNow:'有些低落',contact:{kind,when:'现在',turn:id,line:first?1:id==='owner-only'?1:2,quote},page:null,notice:null};
   if(id==='missing')missing='ack';
   await book.enqueue(channel,id);await book.assess(channel);
   assert.equal((await book.expression(channel)).contact,expected||null);
@@ -120,6 +120,10 @@ test('相同的短答只沿用本轮她真正说过的意愿，不把主人的�
  }
  assert.deepEqual(inputs.at(-1).previousDialogue,[]);
  assert.deepEqual(inputs[1].previousDialogue,events.get('solo').dialogue.slice(-2));
+ // An upgrade retains the old appraisal but needs a checked origin to reuse its intent.
+ db.prepare("UPDATE journal_turns SET data=json_set(data,'$.contact',json(?)) WHERE id='missing'")
+  .run(JSON.stringify({kind:'想一起商量',quote:'先问负责人'}));
+ assert.equal((await book.expression(channel)).contact,null);
  available.delete('solo');assert.equal(await book.expression(channel),null);
 });
 
@@ -131,4 +135,59 @@ test('按编号保存主人的原话，越界或夹带不同引文时可以重�
  f.replies.push(make({quoteRef:1}));await f.j.assess('owner',true);
  assert.deepEqual(f.inputs.at(-1).ownerQuotes,['合成对话。']);
  assert.equal((await f.j.page('owner','one',true)).quote,'合成对话。');
+});
+
+test('连续困扰需要跨周的独立原话，单次陪伴后仍持续，恢复要有连续活动',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const base=Date.UTC(2026,10,1,12);
+ for(const name of ['temporary','sparse','active','sustained','repeated']){
+  let now, input, answer;
+  const channel=name, turns=new Map();
+  const book=privateJournal(db,{binding:()=>({hash:name,audience:{kind:'private',key:'local-owner'}}),
+   routeReady:()=>true,mood:()=>null,clock:()=>now,available:id=>turns.has(id),turn:id=>turns.get(id),
+   model:wire=>{input=JSON.parse(wire[1].content[0].text);return JSON.stringify(answer(input));}});
+  await book.configure(channel,true);
+  async function play(day,owner,spoken,observations,state,expected){
+   now=base+day*86400000;
+   const id=name+'-'+day;
+   turns.set(id,{channel,source:id,dialogue:[{role:'user',text:owner},{role:'assistant',text:spoken}]});
+   answer=context=>({phase:'平常',feelingNow:day===15?'有些愉快':'有些低落',notice:null,contact:null,
+    page:{quoteRef:1,body:'我想象海面亮了。',wish:'想自己留着',feeling:'日常'},
+    observations:observations.map(([kind,line])=>({kind,turn:id,line,quote:line===1?owner:spoken})),
+    longMood:{state,days:[...context.moodHistory.map(item=>item.day),context.moodDay]}});
+   await book.enqueue(channel,id);await book.assess(channel);
+   assert.equal((await book.expression(channel)).longMood,expected);
+   assert.equal((await book.list(channel)).longMood,expected);
+   assert.ok(!JSON.stringify(await book.expression(channel)).includes(spoken));
+  }
+  await play(0,'我看到你今天在码头拍了很久。','最喜欢出门拍船。',[['平常兴趣',2],['平常活动',1]],null,null);
+  if(name==='temporary'){
+   await play(1,'我在码头看见你拍完了一艘红船。','试映撤了我还难过，拍船我还是喜欢。',[['低落',2],['平常活动',1]],'一时低落','一时低落');
+   continue;
+  }
+  for(let day=1;day<=14;day++){
+   if(name==='sparse'&&day!==1&&day!==14)continue;
+   if(name==='active'&&day!==1&&day!==14){
+    await play(day,'我看到你出去了，拍下了第'+day+'号船。','还想去拍拍这一带。',[['平常活动',1]],null,null);
+    continue;
+   }
+   const owner=name==='repeated'?'我看见你放下相机，没有拍。':'我在'+day+'号泊位看见你拍到一半停下。';
+   const spoken=name==='repeated'?'我又不想拍了。':'试映撤了之后，'+day+'号泊位的船我今天也提不起兴致拍。';
+   await play(day,owner,spoken,[['兴趣降低',2],['活动受阻',1]],'持续困扰',day===14&&name==='sustained'?'持续困扰':null);
+  }
+  if(name!=='sustained')continue;
+  await play(15,'我愿意陪你一会儿。','谢谢，跟你坐着我轻松了一点。',[],null,'持续困扰');
+  await play(16,'今天的场次也被让出去了。','有点失望。',[['低落',2]],null,'持续困扰');
+  for(let day=17;day<=19;day++){
+   // A model can cite an earlier setback along with the consecutive recovery days.
+   const id=name+'-'+day, owner='我看见你今天拍完'+day+'号船。',spoken='我又想去拍'+day+'号船了。';
+   now=base+day*86400000;
+   turns.set(id,{channel,source:id,dialogue:[{role:'user',text:owner},{role:'assistant',text:spoken}]});
+   answer=context=>({phase:'平常',feelingNow:'平稳',notice:null,page:null,
+    observations:[{kind:day===19?'平常兴趣':'兴趣回归',turn:id,line:2,quote:spoken},{kind:'完成活动',turn:id,line:1,quote:owner}],
+    longMood:{state:'逐步恢复',days:[...context.moodHistory.filter(item=>item.day>='2026-11-17').map(item=>item.day),context.moodDay]}});
+   await book.enqueue(channel,id);await book.assess(channel);
+   assert.equal((await book.expression(channel)).longMood,day===19?'逐步恢复':'持续困扰');
+  }
+ }
 });

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
 export function privateJournal(db,{binding,available,turn,mood,model,routeReady,clock=Date.now}){
@@ -34,11 +35,11 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
   // A quiet day carries no new observation. Only follow the validated prior
   // chain, never an older branch disconnected after a source was withdrawn.
   function recentDays(previous, now){
-    const seenDays=new Set([new Date(now).toDateString()]), days=[];
+    const seenDays=new Set([dayLabel(calendarDay(now))]), days=[];
     const seenRows=new Set();
     for(let r=previous;r && days.length<5 && !seenRows.has(r.id);r=r.prior?row(r.prior):null){
       seenRows.add(r.id);
-      const day=new Date(r.at).toDateString();
+      const day=dayLabel(calendarDay(r.at));
       if(seenDays.has(day))continue;
       seenDays.add(day);
       const item=JSON.parse(r.data);
@@ -46,15 +47,29 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     }
     return days.reverse();
   }
-  async function previousDialogue(previous,c){
-    if(!previous)return [];
-    let input;
-    try{input=await turn(previous.id);}catch(error){
-      if(error.message==='evaluation_missing')return [];
+  function moodHistory(previous, now, currentSource){
+    const days=new Map(), sources=new Set([currentSource]);
+    const cutoff=now-35*86400000;
+    for(let r=previous;r&&r.at>=cutoff;r=r.prior?row(r.prior):null){
+      if(sources.has(r.source))continue;
+      sources.add(r.source);
+      const day=dayLabel(calendarDay(r.at));
+      const recent=days.get(day)??[];
+      const observations=(JSON.parse(r.data).observations??[]).filter(o=>!recent.some(item=>item.kind===o.kind));
+      if(observations.length)days.set(day,[...recent,...observations]);
+    }
+    return [...days].reverse().map(([day,observations])=>({day,observations}));
+  }
+  async function contactTurns(previous,job,input,c){
+    const current={id:job.id,at:new Date(job.at).toISOString(),dialogue:input.dialogue};
+    if(!previous)return [current];
+    let earlier;
+    try{earlier=await turn(previous.id);}catch(error){
+      if(error.message==='evaluation_missing')return [current];
       throw error;
     }
-    if(input?.channel!==c||input.source!==previous.source||!Array.isArray(input.dialogue))return [];
-    return input.dialogue.slice(-2).map(({role,text})=>({role,text:text.slice(0,400)}));
+    if(earlier?.channel!==c||earlier.source!==previous.source||!Array.isArray(earlier.dialogue))return [current];
+    return [current,{id:previous.id,at:new Date(previous.at).toISOString(),dialogue:earlier.dialogue}];
   }
   async function configure(c,enabled){
     const s=await scope(c);
@@ -91,20 +106,28 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         for(const candidate of older){if(await valid(candidate,s)){opened=candidate;break;}}
         const prior=previous&&JSON.parse(previous.data);
         const ownerWords=input.dialogue.filter(m=>m.role==='user').map(m=>m.text);
-        const context={ownerQuotes:quoteOptions(ownerWords),previousDialogue:await previousDialogue(previous,c),
+        const turns=await contactTurns(previous,job,input,c);
+        const moodDay=dayLabel(calendarDay(job.at)), history=moodHistory(previous,job.at,input.source);
+        const context={ownerQuotes:quoteOptions(ownerWords),previousDialogue:turns[1]?.dialogue.slice(-2).map(({role,text})=>({role,text:text.slice(0,400)}))??[],
+          contactTurns:turns,moodDay,moodHistory:history,previousLongMood:prior?.longMood?.state??null,
           currentMood:await mood(c),previousPhase:prior?.phase??'平常',
           previousFeeling:prior?.feelingNow??null,previousPage:prior?.page?.body??null,previousOwnerQuote:prior?.page?.quote??null,
           hoursSincePrevious:previous?Math.max(0,Math.round((job.at-previous.at)/360000)/10):null,
           previousContinuity:prior?.continuity??null,recentDays:recentDays(previous,job.at),
-          dialogue:input.dialogue,openedPage:opened?JSON.parse(opened.data).page:null,
+          openedPage:opened?JSON.parse(opened.data).page:null,
         };
         const current=async()=>await scope(c)===s&&setting(s)?.epoch===job.epoch&&!!setting(s)?.enabled&&await available(input.source)&&(!previous||await valid(previous,s))&&(!opened||await valid(opened,s));
         if(!await current()){forget();continue;}
-        const messages=[{role:'system',content:[{type:'text',text:instructions}]},{role:'user',content:[{type:'text',text:JSON.stringify(context)}]}];
+        // Leave room for the bridge envelope even when both turns are long.
+        let contextText=JSON.stringify(context);
+        while(history.length&&contextText.length>56000){
+          history.shift();
+          contextText=JSON.stringify(context);
+        }
+        const messages=[{role:'system',content:[{type:'text',text:instructions}]},{role:'user',content:[{type:'text',text:contextText}]}];
         db.prepare('UPDATE journal_queue SET retry=1 WHERE id=?').run(job.id);
         const result=parseAppraisal(await model(messages,job.id),!!opened,
-          ownerWords,
-          input.dialogue.filter(m=>m.role==='assistant').map(m=>m.text));
+          ownerWords, turns, moodDay, history, prior?.longMood??null);
         if(!await current()){forget();continue;}
         db.transaction(()=>{
           if(last(s)?.id!==before?.id||row(job.id))throw Error('journal_stale');
@@ -130,7 +153,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
-    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,contact:mood?.contact??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
+    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
     const s=await scope(c),r=row(id);
@@ -163,7 +186,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,routeReady,
         if(preview||claim(proposal.id,opportunity)){words=JSON.parse(proposal.data).notice.words;proposalId=proposal.id;}
       }
     }
-    return {phase:result.phase,effect:result.feelingNow,contact:result.contact?.kind??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
+    // A saved preference without a turn and line has no reviewable provenance.
+    const contact=result.contact?.turn&&Number.isInteger(result.contact.line)?result.contact.kind:null;
+    return {phase:result.phase,effect:result.feelingNow,contact,longMood:result.longMood?.state??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
   function claim(id,key){
     return db.prepare('UPDATE journal_turns SET offered_to=? WHERE id=? AND (offered_to IS NULL OR offered_to=?)').run(key,id,key).changes>0;

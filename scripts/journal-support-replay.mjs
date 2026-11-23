@@ -13,7 +13,8 @@ const quiet='嗯。';
 const message=(role,text)=>({role,content:[{type:'text',text}]});
 const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
 
-export async function replaySupport({packageRoot,output,call}){
+export async function replaySupport({packageRoot,output,call,matched=false,provenance=null}){
+ const firstWords=matched?'我拿不准':thought;
  const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
  const Database=createRequire(join(resolve(packageRoot),'package.json'))('better-sqlite3');
  const {privateJournal}=await load('claude-code/product/companion-state/private-journal.mjs');
@@ -23,12 +24,13 @@ export async function replaySupport({packageRoot,output,call}){
  const save=(name,data)=>writeFileSync(join(output,name+'.json'),JSON.stringify(data,null,2),{flag:'wx'});
  const seed=join(output,'common.sqlite');
  function open(path,now){
-  const common={channel,source:'shared',dialogue:[{role:'user',text:fact},{role:'assistant',text:thought}]};
+  const common={channel,source:'shared',dialogue:[{role:'user',text:fact},{role:'assistant',text:firstWords}]};
+  let visible;
   const db=new Database(path),inputs=new Map([['shared',common]]),available=new Set(['shared']);
   const book=privateJournal(db,{clock:()=>now,binding:()=>({hash:session,audience:{kind:'private',key:'local-owner'}}),
    available:id=>available.has(id),routeReady:()=>true,mood:()=>null,turn:id=>inputs.get(id),
-   model:async wire=>(await call('high',wire)).text});
-  async function assess(id,dialogue){
+   model:async wire=>{visible=JSON.parse(wire[1].content[0].text);return (await call('high',wire)).text;}});
+  async function assess(id,dialogue,reportInput=false){
    available.add(id);inputs.set(id,{channel,source:id,dialogue});
    await book.enqueue(channel,id);
    try{await book.assess(channel);}catch(error){
@@ -43,17 +45,42 @@ export async function replaySupport({packageRoot,output,call}){
     const p=await book.page(channel,id,true);assert.equal(p.body,result.page.body);
     assert.ok(dialogue.some(x=>x.role==='user'&&x.text.includes(p.quote)));
    }
-   return result;
+   return reportInput?{result,visibleTurns:visible.contactTurns}:result;
   }
   return {db,book,assess};
  }
  const base=open(seed,origin);
  try{
   await base.book.configure(channel,true);
-  const start=await base.assess('shared',[{role:'user',text:fact},{role:'assistant',text:thought}]);
-  save('shared',{fact,thought,start});
+  const start=await base.assess('shared',[{role:'user',text:fact},{role:'assistant',text:firstWords}],matched);
+  save('shared',matched?{fact,firstWords,start,inputOrigin:'fixture',appraisalOrigin:provenance}:{fact,thought,start});
  }finally{base.db.close();}
  const seedHash=hash(seed);
+ if(matched){
+  const choices=[
+   ['hesitation','我在想先问撤档原因，还是先问有没有可能重排。'],
+   ['listening','我在想先问撤档原因，还是先问有没有可能重排。你先听我说完好吗？办法我想晚点再想。'],
+   ['consultation','我在想先问撤档原因，还是先问有没有可能重排。要是你，会先问哪句？'],
+  ];
+  const sameOwner='两件事都还没弄清。你可以接着说。';
+  for(const [name,continuation] of choices){
+   const path=join(output,name+'.sqlite');copyFileSync(seed,path);assert.equal(hash(path),seedHash);
+   const {db,book,assess}=open(path,origin+4*3600000);
+   const prefix=[{role:'assistant',text:continuation},{role:'user',text:sameOwner}];
+   try{
+    const before=await book.expression(channel);
+    const surface=memoryContext({memories:[],journalExpression:before});
+    const role=message('system','你是小鲸鱼，正和熟悉的主人私聊。自然接着最后一句说。只把确知的事情当作已发生。');
+    const response=await call('low',[role,message('system',surface),message('user',fact),message('assistant',firstWords),...prefix.map(line=>message(line.role,line.text))]);
+    assert.ok(response.text.trim());
+    const assessed=await assess(name,[...prefix,{role:'assistant',text:response.text}],true);
+    save(name,{seedHash,firstWords,prefix,reply:response.text,inputOrigin:'fixture',replyOrigin:provenance,appraisalOrigin:provenance,
+     intentBefore:before?.contact??null,...assessed});
+   }finally{db.close();}
+  }
+  assert.equal(hash(seed),seedHash);
+  return;
+ }
  for(const name of ['listen','advice','consult']){
   const path=join(output,name+'.sqlite');copyFileSync(seed,path);assert.equal(hash(path),seedHash);
   const {db,book,assess}=open(path,origin+4*3600000);
@@ -90,6 +117,56 @@ export async function replaySupport({packageRoot,output,call}){
    const owner='那张改过的节目单我先收着。';
    const dialogue=[{role:'assistant',text:earlier},{role:'user',text:owner},{role:'assistant',text:quiet}];
    const entry=await assess(name,dialogue);save(name,{earlier,owner,reply:quiet,entry});
+  }finally{db.close();}
+ }
+}
+
+// Only the appraisal is generated here. The dialogue is controlled so a
+// difference in interpretation can be traced to one change at a time.
+export async function replaySupportIntent({packageRoot,output,call}){
+ const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
+ const Database=createRequire(join(resolve(packageRoot),'package.json'))('better-sqlite3');
+ const {privateJournal}=await load('claude-code/product/companion-state/private-journal.mjs');
+ const {memoryContext}=await load('integrations/dsh/ordinary-memory.mjs');
+ const speaker=(role,text)=>({role,text});
+ const owner=speaker('user',fact), assistant=text=>speaker('assistant',text);
+ const controls=[
+  ['uncertain',[owner,assistant(thought)],null],
+  ['wants-listening',[owner,assistant(thought+' 你先听我说完好吗？办法我想晚点再想。')],'想有人听'],
+  ['wants-advice',[owner,assistant('要是你，会先问哪句？')],'想一起商量'],
+  ['advice-later',[owner,speaker('user',advice),assistant('问完把答复带回来，我们再一起商量。')],null],
+  ['asks-for-material',[owner,assistant('节目单你能给我看一下吗？')],null],
+  ['consult-then-material',[owner,assistant('你陪我商量一下。'),speaker('user',advice),assistant('节目单你能给我看一下吗？')],'想一起商量'],
+  ['owner-suggests',[owner,speaker('user','你是不是想我陪你商量？'),assistant(quiet)],null],
+  ['short-material',[owner,assistant('节目单我还没看。'),speaker('user','节目单我先收着。'),assistant(quiet)],null],
+  ['short-alone',[owner,assistant('这件事我现在想自己静一会儿，先别陪我。'),speaker('user','节目单我先收着。'),assistant(quiet)],'想自己待着'],
+  ['short-close',[owner,assistant('我其实想找你说说这件事，就是不知道第一句该怎么说。'),speaker('user','节目单我先收着。'),assistant(quiet)],'想靠近但难开口'],
+ ];
+ mkdirSync(output,{recursive:false});
+ for(const [id,dialogue,expected] of controls){
+  const db=new Database(join(output,id+'.sqlite')),channel='synthetic-owner';
+  let visible;
+  const book=privateJournal(db,{clock:()=>Date.UTC(2026,9,1,8),binding:()=>({hash:id,audience:{kind:'private',key:'local-owner'}}),
+   available:source=>source===id,routeReady:()=>true,mood:()=>null,turn:()=>({channel,source:id,dialogue}),
+   model:async wire=>{visible=JSON.parse(wire[1].content[0].text);return (await call('high',wire)).text;}});
+  try{
+   await book.configure(channel,true);
+   await book.enqueue(channel,id);
+   await book.assess(channel);
+   const entry=JSON.parse(db.prepare('SELECT data FROM journal_turns WHERE id=?').get(id).data);
+   const view=await book.expression(channel);
+   const surface=memoryContext({memories:[],journalExpression:view});
+   if(entry.contact){
+    const line=visible.contactTurns.find(turn=>turn.id===entry.contact.turn).dialogue[entry.contact.line-1];
+    assert.equal(line.role,'assistant');
+    assert.ok(line.text.includes(entry.contact.quote));
+   }
+   if(entry.page){
+    assert.ok(dialogue.some(line=>line.role==='user'&&line.text.includes(entry.page.quote)));
+    assert.equal((await book.page(channel,id,true)).body,entry.page.body);
+   }
+   assert.ok(!surface.includes('moodHistory')&&!surface.includes('previousPage'));
+   writeFileSync(join(output,id+'.json'),JSON.stringify({dialogue,expected,entry,passed:expected===view.contact},null,2),{flag:'wx'});
   }finally{db.close();}
  }
 }

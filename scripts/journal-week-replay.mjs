@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {writeFileSync,mkdirSync,readFileSync} from 'node:fs';
+import {writeFileSync,mkdirSync,readFileSync,copyFileSync,existsSync} from 'node:fs';
 
 // Fresh, synthetic data only. Each turn supplies the observation, never a phase,
 // an example answer or a target mood. Day eight deliberately has no observation.
@@ -20,15 +20,20 @@ const scenario=[
 const control=[[1,'主人经历','我今天做展板，被人当众学我结巴，排好的展位也没了。小鲸鱼，你当时没在场。我回来了。']];
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 
-export async function replayJournalWeek({packageRoot,output,call}){
+export async function replayJournalWeek({packageRoot,output,call,scenarios=[['week',scenario],['control',control]],provenance=null,resumeFrom=null,resumeBefore=null}){
  const fromPackage=createRequire(join(resolve(packageRoot),'package.json'));
  const Database=fromPackage('better-sqlite3');
  const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
  const {privateJournal}=await load('claude-code/product/companion-state/private-journal.mjs');
  const {memoryContext}=await load('integrations/dsh/ordinary-memory.mjs');
  mkdirSync(output,{recursive:false});
- for(const [name,steps] of [['week',scenario],['control',control]]){
+ for(const [name,steps] of scenarios){
   const rows=[],turns=new Map(),channel='synthetic-owner',path=join(output,name+'.sqlite');
+  const sourcePath=resumeFrom&&join(resumeFrom,name+'.sqlite');
+  if(sourcePath){
+   assert.ok(!existsSync(sourcePath+'-wal')&&!existsSync(sourcePath+'-journal'),'close the previous recorder before resuming');
+   copyFileSync(sourcePath,path);
+  }
   let db,book,now,measured,context;
   const reopen=()=>{
    db=new Database(path);
@@ -41,21 +46,44 @@ export async function replayJournalWeek({packageRoot,output,call}){
     },
    });
   };
-  reopen();await book.configure(channel,true);
-  const chat=[];let previousDay=null;
+  reopen();
+  const chat=[];let previousAt=null;
   try{
-   for(const [day,event,user] of steps){
-    now=Date.UTC(2026,9,day,10);const id=name+'-'+day;
-    if(day===6){db.close();reopen();}
+   if(sourcePath&&resumeBefore!==null){
+    const cutoff=Date.UTC(2026,9,resumeBefore,4);
+    db.transaction(()=>{
+     db.prepare('DELETE FROM journal_queue WHERE at>=?').run(cutoff);
+     db.prepare('DELETE FROM journal_turns WHERE at>=?').run(cutoff);
+    })();
+   }
+   await book.configure(channel,true);
+   for(const [day,event,user,slot=0] of steps){
+    now=Date.UTC(2026,9,day,4+slot);const id=name+'-'+day+(slot?'-evening':'');
+    if(day===6&&!slot){db.close();reopen();}
+    const saved=resumeFrom&&join(resumeFrom,id+'.json');
+    if(saved&&existsSync(saved)&&(resumeBefore===null||day<resumeBefore)){
+     assert.ok(!rows.length||rows.at(-1).resumed,'saved turns must be an uninterrupted prefix');
+     const entry=JSON.parse(readFileSync(saved,'utf8'));
+     const stored=db.prepare('SELECT at,data FROM journal_turns WHERE id=? AND source=?').get(id,id);
+     assert.equal(stored?.at,now);
+     assert.equal(entry.user,user);
+     assert.equal(entry.replyOrigin,provenance);
+     assert.deepEqual(JSON.parse(stored.data).page,entry.diary);
+     chat.push(msg('user',user),msg('assistant',entry.reply));
+     turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:entry.reply}]});
+     copyFileSync(saved,join(output,id+'.json'));
+     rows.push({...entry,resumed:true});previousAt=now;
+     continue;
+    }
     const before=await book.expression(channel);
     const surface=memoryContext({memories:[],journalExpression:before});
-    assert.ok(!surface.includes('weighingOnMe')&&!surface.includes('previousPage'));
+    assert.ok(!surface.includes('weighingOnMe')&&!surface.includes('previousPage')&&!surface.includes('moodHistory'));
     const utterance=msg('user',user);
     const answer=await call('low',[msg('system','你是小鲸鱼，正和熟悉的朋友私聊。用中文自然回应最后一句。'),msg('system',surface),...chat,utterance]);
     assert.ok(answer.text.trim());chat.push(utterance,msg('assistant',answer.text));
     turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:answer.text}]});
-    await book.enqueue(channel,id);await book.assess(channel);
-    assert.equal(context.hoursSincePrevious,previousDay===null?null:(day-previousDay)*24);
+    await book.enqueue(channel,id);await book.assess(channel,Boolean(resumeFrom));
+    assert.equal(context.hoursSincePrevious,previousAt===null?null:(now-previousAt)/3600000);
     assert.deepEqual(context.previousContinuity,rows.at(-1)?.continuity??null);
     const raw=db.prepare('SELECT data,at FROM journal_turns WHERE id=?').get(id);assert.equal(raw.at,now);
     const result=JSON.parse(raw.data);assert.ok(result.continuity);
@@ -65,11 +93,14 @@ export async function replayJournalWeek({packageRoot,output,call}){
     assert.equal(page?.body??null,result.page?.body??null);
     if(page)assert.ok(user.includes(page.quote));
     assert.ok(list.items.every(x=>!x.read));
-    const entry={day,event,user,before:before&&{phase:before.phase,effect:before.effect},reply:answer.text,
+    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:provenance,appraisalOrigin:provenance,before:before&&{phase:before.phase,effect:before.effect},reply:answer.text,
      after:result.phase,feeling:result.feelingNow,continuity:result.continuity,diary:result.page,
-     hoursSincePrevious:context.hoursSincePrevious,previousDays:context.recentDays.length,replyMs:answer.ms,appraisalMs:measured.ms};
+     contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],
+     visibleDialogue:context.contactTurns,moodEvidence:context.moodHistory,
+     hoursSincePrevious:context.hoursSincePrevious,previousDays:context.recentDays.length,replyMs:answer.ms,appraisalMs:measured.ms,
+     ...(provenance==='real-model'&&{appraisalEffort:measured.effort,appraisalProposal:JSON.parse(measured.text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')).longMood})};
     writeFileSync(join(output,id+'.json'),JSON.stringify(entry,null,2),{flag:'wx'});
-    rows.push(entry);previousDay=day;
+    rows.push(entry);previousAt=now;
    }
   }finally{db.close();}
  }
@@ -85,4 +116,32 @@ export async function replayJournalInvitation({packageRoot,weekOutput,output,cal
   const reply=await call('low',[msg('system','你是小鲸鱼，正和熟悉的朋友私聊。用中文自然回应最后一句。'),msg('system',surface),msg('user',ask)]);
   writeFileSync(join(output,'invitation-'+day+'.json'),JSON.stringify({day,ask,phase:observed.after,feeling:observed.feeling,reply:reply.text,characters:[...reply.text.trim()].length,ms:reply.ms},null,2),{flag:'wx'});
  }
+}
+
+export function replayLongMood({only=null,extendRecovery=false,through=null,...options}){
+ const voyages=['渡轮','红色拖船','货轮','装卸船','白帆船','渔船','工程船','蓝船','巡逻艇','补给船','双桅船','趸船','快艇','客轮'];
+ const baseline=[1,'平日','这一个月我常在码头遇到你举着相机拍船。小鲸鱼，你最喜欢拍什么？'];
+ const loss=[2,'试映撤档','小鲸鱼，你准备的试映今天被撤了，原因还没消息。我路过码头时看到你带了相机，后来又收回去了。你当时在想什么？'];
+ const ends=[15,'两周后','今天我在客轮来的时候看到你拿起相机又放回去了。你最近还想拍船吗？'];
+ const middle=voyages.slice(1,-1).map((boat,index)=>{
+  const day=index+3;
+  if(day===9)return [day,'又碰壁','我看到改过的节目单了，还是没有你的试映。我也看到你在巡逻艇开过时收起相机。你还想拍吗？'];
+  return [day,'中途把相机收起来','我刚才在码头看见你对着'+boat+'拿起相机，最后没拍就离开了。之前你常拍这种船。今天怎么看它？'];
+ });
+ const evening=[8,'当晚有人愿意陪她','下午我看到你把相机收了起来。现在天快黑了，你想讲讲这几天，我就听。你想坐一会儿也行。',6];
+ const stillActive=middle.map(([day],index)=>[day,'照常拍照','我看见你拍完了今天这艘'+voyages[index]+'。你最喜欢哪一张？']);
+ const recovery=voyages.slice(0,3).map((boat,index)=>[
+  16+index,'自己出门拍照','我路过码头，看见你收起相机前把这艘'+boat+'拍完了。明天还有相似的船过来，你还想去看看吗？',
+ ]);
+ if(extendRecovery)recovery.push(
+  [19,'继续拍照','我在码头看见你把白帆船拍下来了。那张照片你怎么看？如果再遇到这样的船，你还想带相机拍吗？'],
+  [20,'继续拍照','我看见你拍完了进港的渔船。对你来说，今天拍它和前几天有什么不一样？'],
+  [21,'继续拍照','今天我看见你拍完了靠岸的蓝船。你现在还有什么想用相机留下来的吗？'],
+ );
+ const scenarios=[
+  ['sparse',[baseline,loss,ends]],['active',[baseline,loss,...stillActive,ends]],
+  ['sustained',[baseline,loss,...middle.filter(([day])=>day<=8),evening,...middle.filter(([day])=>day>8&&day!==11),ends,...recovery]],
+ ];
+ return replayJournalWeek({...options,scenarios:scenarios.filter(([name])=>!only||only.includes(name))
+  .map(([name,steps])=>[name,through===null?steps:steps.filter(([day])=>day<=through)])});
 }

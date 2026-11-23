@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-RESEARCH-SUPPORT-2026-11-23",
-  "previousCommit": "875c77e9b9ba9e610438afba97674eccb201e0fa",
+  "exportId": "FISH-RINGS-SUPPORT-INTENT-MOOD-2026-11-23",
+  "previousCommit": "ca538444cf40219df264efdfc893bf04a1924541",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "f918fb4ca35aba7eb6d4d080f9385888dd0a1b9834a42dd232c49b439ec750e4",
+  "previousManifestSha256": "32852acf773b6b793a868d30d81e7a346ffebacd363b25037fcf474cc187628c",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -409,7 +409,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-appraisal.ts",
-      "sha256": "fff51fa4383f4c8c16930bdc1e40dfffbc6cc9dff0d0904282bd093af3dabcf5"
+      "sha256": "f0a94422686cc479a659e3ab1cc6c8fce7fc9605bf81107385be5c1cf735f636"
     },
     {
       "path": "claude-code/product/companion-state/motivation.mjs",
@@ -425,7 +425,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "96dc816d5a9d3683e453bec0a11ffe6dce90d2171800610cc5b7825d2db81a3a"
+      "sha256": "6babe3e2c83136a3949c9ea29b52f4c849a33caca09b4bd8a039f48572035b8a"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -453,7 +453,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "433bbb934b1da3c944c0e65d4bbf8116b37e42da30ee6bc0874bdf5d3562d7e5"
+      "sha256": "f86e784953fd0b29b3de54003196044234766e526b8ee5eb0211bc3082abba81"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -461,7 +461,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency.html",
-      "sha256": "b2245c17aa477b730a46a89773aad6829ec43518ec1bd9b4d11e7a3ab743ad30"
+      "sha256": "ba54e4ea2d292d48c7a8831573eb93422265b436cd1637fd3514e5eb0f87621e"
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
@@ -829,7 +829,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "50a18b18ee0833f14de12ca5b319bde287d9d834fc2c219639cc78587b3c7d58"
+      "sha256": "bdd78422c3eb96656afc388e67000f20f86cbdc32666284e97db0c6e64a5c2ee"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1841,7 +1841,7 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "fd23210a11bf395c02e267fe9cdb6d37eec59ee915b49b71f73e66aa5d108c66"
+      "sha256": "499a7b8a8e652c52ecebb5a69b265e2f1ebbc43f31a3df20d6e56636985ea69b"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -1933,11 +1933,11 @@
     },
     {
       "path": "scripts/journal-support-replay.mjs",
-      "sha256": "c27f7efbdde8981a88d9798026489bfa1bc355d4714e64707b83bd2e6734d1de"
+      "sha256": "86f0196e1dea5109b2615208b9a8da465280d9eb07e71924ed83fd1740def6a2"
     },
     {
       "path": "scripts/journal-week-replay.mjs",
-      "sha256": "1aaa3a9c9d8ae9b9a8dec0048961f11e4a61a06e44eee7b76eed96b82b38eedc"
+      "sha256": "6fc5f59fe6205b26fce61b7ff6e7c2d629da5148c0b3aab96845ebb99321af42"
     },
     {
       "path": "scripts/measure-recall-growth.mjs",
@@ -2322,6 +2322,25 @@
       "packageSha256": "5fdfcee94ce43ea18dc9a7f8353ae81057f2deb841ac461461937ea563c6648f",
       "packageFiles": 152,
       "realQQ": false
+    },
+    "supportIntentMood": {
+      "host": "ENGCORE isolated DSH",
+      "model": "deepseek-flash",
+      "syntheticOnly": true,
+      "realQQ": false,
+      "matchedBranches": 3,
+      "boundaryControls": 10,
+      "missingDay": 11,
+      "sustainedAtDay": 15,
+      "recoveryVerifiedAtDay": 21,
+      "recoveryEvidenceDays": [
+        19,
+        20,
+        21
+      ],
+      "sourceChecks": "speaker, exact quote and turn",
+      "method": "preserved first runs and restarted from saved synthetic checkpoints",
+      "outputRetry": "an incomplete high-effort result could be retried at low effort in the acceptance runner"
     }
   },
   "status": "development_checkpoint_not_accepted"
