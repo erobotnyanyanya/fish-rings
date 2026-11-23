@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-README-2026-11-23",
-  "previousCommit": "53e83176d78e2665fc3902d5f26d65ca428a9e75",
+  "exportId": "FISH-RINGS-RESEARCH-SUPPORT-2026-11-23",
+  "previousCommit": "875c77e9b9ba9e610438afba97674eccb201e0fa",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "525bbb72822e9f11ecb1ab436861d1d1d726a1a28987452835d180198e3d025f",
+  "previousManifestSha256": "f918fb4ca35aba7eb6d4d080f9385888dd0a1b9834a42dd232c49b439ec750e4",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "docs/RESEARCH-ROADMAP.md",
-      "sha256": "600fca0877250c29eceb76d888e5c3718f541db608197e77ff7ff52cdfb8eb1d"
+      "sha256": "2a5326b8c5e8b27aa2b1fff3e8d75eae65832189b494f042dfa394e7c73f6347"
     },
     {
       "path": "docs/SELF-DRIVEN-ACTIVITIES-P0-15.md",
@@ -1706,6 +1706,10 @@
     {
       "path": "docs/SUGGESTION-REVIEW-P0-23.md",
       "sha256": "fcd4da9738a26593b497c101959b99124acfbdf875e95d72a0042d5ab0edb0af"
+    },
+    {
+      "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
+      "sha256": "cb2ebaf47af219f27d2d6a5aabfa0a6ada398624aeec6616ee9223673979d1ec"
     },
     {
       "path": "docs/TESTING.md",
