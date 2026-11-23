@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-P0-86-2026-11-23",
-  "previousCommit": "255c67e9f8985c7371a0dadb9f223b267593a0c3",
+  "exportId": "FISH-RINGS-README-2026-11-23",
+  "previousCommit": "53e83176d78e2665fc3902d5f26d65ca428a9e75",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "8482970bf5fbe0a5afd8d23cd4e909ef20abe4aea1f6b8d9903de1d2075600e6",
+  "previousManifestSha256": "525bbb72822e9f11ecb1ab436861d1d1d726a1a28987452835d180198e3d025f",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "d2b1e310dcedb0cd93db38be29e4316c8ccaba67a62bb000734cfc8ceef8a467"
+      "sha256": "39f8fdb91165086b5ac79d8dc58e54ca6e03a8681bb55a2e294d31fc570daf92"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1417,7 +1417,7 @@
     },
     {
       "path": "docs/FIRST-USE.md",
-      "sha256": "290064296ba4a845f4e012946b4929343475ca5877f1b785686af358885dd4cb"
+      "sha256": "20a6f0ac50e97a95dd90c9bf810ba5718a56361635a0e2a536cee823aba6def5"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
@@ -1726,6 +1726,10 @@
     {
       "path": "docs/images/first-use-search.png",
       "sha256": "c8c406ba3949d8a0ca187a8b5cd439c62f61a068a708f6fcdf11a99d3a189e22"
+    },
+    {
+      "path": "docs/images/fish-rings-cover.png",
+      "sha256": "2834f39d79f14442e3298fac5d8af3bbf5765ad440d7bcbb65099e56c809d1aa"
     },
     {
       "path": "integrations/dsh-cognition-plugin/README.md",
