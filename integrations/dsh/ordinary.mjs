@@ -10,7 +10,7 @@ import {readingRequest,historySubject} from '../../dist/plugin/claude-code/produ
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
-import {memoryContext,registerMemoryTools} from './ordinary-memory.mjs';
+import {prepareReplyContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
@@ -234,8 +234,12 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(binding.enabled&&!frame.speaker&&frame.rehearsal==='none'&&frame.companionState?.agency&&!frame.companionState.agency.paused&&frame.companionState.agency.moodMode!=='off'&&app.journalExpression){
      const opportunity=frame.timing?.fresh&&['respond','consider'].includes(frame.timing.action)&&!frame.timing.offer&&!frame.reminderReply?frame.userIds.at(-1):undefined;
      frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true);
+     if(frame.journalExpression&&app.journalPublicDialogue){
+      frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression);
+      frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
+     }
     }
-    const contextText=memoryContext(frame);
+    const contextText=await prepareReplyContext(frame);
     signal.throwIfAborted();frames.set(agent.id,frame);save(frame,'prepared');
     const context=createUserMessage({source:{kind:MEMORY_SOURCE,form:'recall',sessionId:agent.id,receiptId:frame.id},content:[{type:'text',text:contextText}]});
     const nodes=ownedNodes(agent);if(nodes.length>1)throw Error('ordinary_duplicate_hook');

@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-SUPPORT-INTENT-MOOD-2026-11-23",
-  "previousCommit": "ca538444cf40219df264efdfc893bf04a1924541",
+  "exportId": "FISH-RINGS-PRIVATE-JOURNAL-PUBLIC-EVIDENCE-2026-11-26",
+  "previousCommit": "75a4c2ad60df01658681ae2ca136dddecfa714eb",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "32852acf773b6b793a868d30d81e7a346ffebacd363b25037fcf474cc187628c",
+  "previousManifestSha256": "07499791a2d9c9be8ef4e9c18ec2f96829d31a4616da15ba50034bb9a48e60e9",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -409,7 +409,15 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-appraisal.ts",
-      "sha256": "f0a94422686cc479a659e3ab1cc6c8fce7fc9605bf81107385be5c1cf735f636"
+      "sha256": "75822f980764e84f8233c3cc23ebdafec2d904c2a00460fdf298d3137cfaa015"
+    },
+    {
+      "path": "claude-code/product/companion-state/journal-dialogue.mjs",
+      "sha256": "2a856f6e43c174e6d32e5d8a496c06a6b2d6c89e158d7a66f050145f42d5b17f"
+    },
+    {
+      "path": "claude-code/product/companion-state/journal-facts.mjs",
+      "sha256": "77b7d109990c55fce815054cb57100424c46d095091177536fa8bd0ea409fdd7"
     },
     {
       "path": "claude-code/product/companion-state/motivation.mjs",
@@ -425,7 +433,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "6babe3e2c83136a3949c9ea29b52f4c849a33caca09b4bd8a039f48572035b8a"
+      "sha256": "11bc083dc6992544cf308fbba81fa0046f4789fa5527895002acceb6d2d50696"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -489,7 +497,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/cognition-link.mjs",
-      "sha256": "8e9c78ae2ee35a597f1c5c8340b7aaf5e59e3e46319bbf301b6737986c3e5bd2"
+      "sha256": "ff1618ee7718121df3e791008575de721f596e834c6ca6841c87418fad3002e5"
     },
     {
       "path": "claude-code/product/memory-tree/cognition-model.mjs",
@@ -829,7 +837,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "bdd78422c3eb96656afc388e67000f20f86cbdc32666284e97db0c6e64a5c2ee"
+      "sha256": "2bfdcb7f1aaf5edca2de779085d5a3196047c0f135d5b112e3dbb5ec871a906c"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -897,7 +905,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "bc0506532eab3ec04ca3fa911296f895c6f21d8b2c4b07785ae2d57f5ec18d72"
+      "sha256": "73e2a0c41862813cb235f33fb0e060c86ee12951aeed836c290f51e8c6586fe9"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -1424,6 +1432,22 @@
       "sha256": "a7bf9b5ef22f81df1567f9082e74e5d07abd32896189a8d7bb32a3782d920343"
     },
     {
+      "path": "docs/JOURNAL-ACTIVITY-EVIDENCE.md",
+      "sha256": "1ad823753a37697ab55a39f895cb6c2745023664f9f390597bff7e1fe5520d35"
+    },
+    {
+      "path": "docs/JOURNAL-FACT-OWNERSHIP.md",
+      "sha256": "030c6f656a31067aeed9a999df8d58b7dd8b2bdfc7a3f1df16914bebf9505fa7"
+    },
+    {
+      "path": "docs/JOURNAL-FEELING-EVIDENCE.md",
+      "sha256": "f572f7d3fa4dafbd9ef2e04ab2c324083d3796f6cbb7c104a2a1c01bf4186d5c"
+    },
+    {
+      "path": "docs/JOURNAL-SET-ASIDE.md",
+      "sha256": "97b435853e1f32203f3b1fa7226ae89a35e894c8bd6febe599bacc73f2851cde"
+    },
+    {
       "path": "docs/JOURNAL-SUPPORT.md",
       "sha256": "3b0cc83ab1a6c7df8067cc0425d3bf0fc07b3a13fa97e1664faa9efa0a48ac02"
     },
@@ -1709,7 +1733,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "cb2ebaf47af219f27d2d6a5aabfa0a6ada398624aeec6616ee9223673979d1ec"
+      "sha256": "c3b82adb4183e1290250c47aaa264a7b185a9a5ebe42b89c3e0435998a1a16ae"
     },
     {
       "path": "docs/TESTING.md",
@@ -1765,11 +1789,15 @@
     },
     {
       "path": "integrations/dsh-plugin/index.mjs",
-      "sha256": "8d6e81d76bfce9d01c2c15285af8369fdfb04e83396a2c05b5b2e558e0a4c201"
+      "sha256": "d719a027d72863c19ce51b378994c5e49afb3e3888420ac90e76687afd139947"
     },
     {
       "path": "integrations/dsh-plugin/libraries.mjs",
       "sha256": "642ad1b41b8aa4608fe22409141b0d5245640981d5480f955a3aee176e77c6c5"
+    },
+    {
+      "path": "integrations/dsh-plugin/native-link.mjs",
+      "sha256": "5c81be9895cf7e56ad6ec4b951c6e1e295bdcc28024a3798eae05aa01f71cfb4"
     },
     {
       "path": "integrations/dsh-plugin/package.json",
@@ -1841,15 +1869,15 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "499a7b8a8e652c52ecebb5a69b265e2f1ebbc43f31a3df20d6e56636985ea69b"
+      "sha256": "359356637ad4a24033cc27a55e6016447d5851f5353a9db83987f75e53eb42c6"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "1a2c00ed950c7374a08e447b28bc4308e467ef3d37e810db413b107ceeedb789"
+      "sha256": "ee0f1db35538f340c2294f6234ec640df94a06532712184a280e825922c62b08"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "44a48b2bfa53534dc59fe0af673e2ec42ca65afe3b25d67b4bf55005fa26d6c7"
+      "sha256": "9367117deb5f06e20deed72b2a56505b7bfdfe4a5a854fa5d797e8a3e9ad94d2"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1932,12 +1960,24 @@
       "sha256": "5c97e3ef04a5cdbac9e327f159b7859a0b0918eb6a40e19423b1d07e1451d6d3"
     },
     {
+      "path": "scripts/journal-activity-replay.mjs",
+      "sha256": "b2b83fbd962178b1b1b93e3705b582f7f42f26f1cfd59fd1253d6a37e7e2e41f"
+    },
+    {
+      "path": "scripts/journal-feeling-replay.mjs",
+      "sha256": "fc8455199834375b5ca272edfe9c3ab08657ac74a1d5dcde27e03baf3eb5822b"
+    },
+    {
+      "path": "scripts/journal-grounding-replay.mjs",
+      "sha256": "f1488da26f4f7a58b8ca04e2eb215adb6965d6d5c37c6a37c1883f0bb56c7561"
+    },
+    {
       "path": "scripts/journal-support-replay.mjs",
-      "sha256": "86f0196e1dea5109b2615208b9a8da465280d9eb07e71924ed83fd1740def6a2"
+      "sha256": "36de40db80b1e058bae1acb0b60ea4e77d951900eb924819e180940f7c124490"
     },
     {
       "path": "scripts/journal-week-replay.mjs",
-      "sha256": "6fc5f59fe6205b26fce61b7ff6e7c2d629da5148c0b3aab96845ebb99321af42"
+      "sha256": "b9e1ef4529b239be2e357ac5da1d7a7c54c852b647619736606f68fe1c7048d7"
     },
     {
       "path": "scripts/measure-recall-growth.mjs",
@@ -2341,6 +2381,55 @@
       "sourceChecks": "speaker, exact quote and turn",
       "method": "preserved first runs and restarted from saved synthetic checkpoints",
       "outputRetry": "an incomplete high-effort result could be retried at low effort in the acceptance runner"
+    },
+    "journalGrounding": {
+      "report": "docs/JOURNAL-FACT-OWNERSHIP.md",
+      "source": "FELIX-ENGCORE 新隔离 DSH，合成场景；记录器演练后通过原生路由运行真实模型",
+      "model": "deepseek-flash",
+      "publicEffort": "low",
+      "journalEffort": "off",
+      "publicFactCases": 7,
+      "publicFactRuns": [
+        "source-20261126-transfer-a",
+        "source-20261126-transfer-b",
+        "source-20261126-final-seven"
+      ],
+      "speakerAndActorPairs": {
+        "run": "source-20261126-diary-proof",
+        "casesPerPass": 10,
+        "passes": 2
+      },
+      "recordedPages": {
+        "badWithheldPerPass": 2,
+        "correctSavedPerPass": 2,
+        "otherCorrectKeptPerPass": 10,
+        "passes": 2
+      },
+      "privateImaginationAndPlan": {
+        "run": "source-20261126-fresh-progress",
+        "casesPerPass": 3,
+        "passes": 2
+      },
+      "contact": {
+        "run": "source-20261126-speaking-pace",
+        "matchedStarts": 3,
+        "controlsPassed": 12
+      },
+      "trajectory": {
+        "run": "source-20261126-final-timeline",
+        "windowDays": 21,
+        "checksPassed": 6,
+        "blankDay": 11,
+        "publicReplyOrigin": "回放早前真实模型答复；本轮重新生成手记及心境"
+      },
+      "activities": {
+        "run": "source-20261126-low-controls",
+        "checksPassed": 9,
+        "negativeControlTurns": 18
+      },
+      "localProductTests": 287,
+      "localDshTests": 77,
+      "realQQ": false
     }
   },
   "status": "development_checkpoint_not_accepted"

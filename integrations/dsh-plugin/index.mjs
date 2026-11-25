@@ -10,28 +10,12 @@ import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 import {embeddedPage} from './page.mjs';
 import {attachOrdinary} from '../dsh/ordinary.mjs';
 import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
+import {nativeLink} from './native-link.mjs';
+
+export {nativeLink};
 
 export const name='fish-rings';
 export const inject=['connection','llm','agents','sessionProjections','tools'];
-export function nativeLink(db,bridge,billing=modelBilling(db)){
- const paid=request=>billing.dispatch(request,r=>bridge.call(r));
- db.exec('CREATE TABLE IF NOT EXISTS dsh_native_route(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL)');
- const route=()=>{const row=db.prepare('SELECT data FROM dsh_native_route WHERE slot=1').get();return row?JSON.parse(row.data):null;};
- const state=()=>({prepared:true,integration:'dsh-native',route:route()});
- return {state,prepare:state,models:()=>bridge.models(),
-  async choose(b){const list=await bridge.models();if(!list.routes.some(x=>x.provider===b.provider&&x.model===b.model))throw Error('link_route_missing');
-   if(b.reasoningEffort!==undefined&&(typeof b.reasoningEffort!=='string'||b.reasoningEffort.length>60))throw Error('cognition_invalid');
-   const selected={provider:b.provider,model:b.model,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};
-   db.prepare('INSERT INTO dsh_native_route VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(selected));return state();
-  },
-  async lookupBackground({id,receiptKey}){const receipt=await bridge.lookup({attemptId:id,receiptKey});if(receipt?.state==='received')billing.observe(id,receipt.response);return receipt;},
-  async callBackground(a,signal){const selected=route();if(!selected||!['high','max'].includes(a.effort))throw Error('link_route_missing');const cancel=()=>bridge.cancel(a.id);signal?.throwIfAborted();signal?.addEventListener('abort',cancel,{once:true});try{return await paid({attemptId:a.id,receiptKey:a.receiptKey,...selected,reasoningEffort:a.effort,maxTokens:8192,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}},
-  async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');
-   signal?.throwIfAborted();const cancel=()=>bridge.cancel(a.id);signal?.addEventListener('abort',cancel,{once:true});
-   try{return await paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}
-  }
- };
-}
 export async function activate(ctx,{dataHome=join(homedir(),process.platform==='win32'?'AppData/Local/FishRings':'.local/share/fish-rings'),previewPort}={}){
  // Data is outside the package, so upgrading or disabling the plugin preserves
  // all originals and receipts. No chat directories or provider config are read.

@@ -190,6 +190,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  }
  const configuredLink=linkFactory(db,root);
  const journal=privateJournal(db,{
+  readDialogue:true,
   binding:async c=>diaryEnabled(c,'own')?agency.binding(c):null,
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
@@ -207,7 +208,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(!done)throw Error('shared_budget_full');
    let ok=false;
    try{
-    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'high',wire:{messages}},AbortSignal.timeout(90000));
+    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',wire:{messages}},AbortSignal.timeout(90000));
     if(!response?.ok||typeof response.text!=='string')throw Error(['model_timeout','model_failed','incomplete_output'].includes(response?.code)?response.code:'journal_model');
     ok=true;return response.text;
    }finally{done(ok);}
@@ -754,6 +755,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   companionContext,
   validateJournal:frame=>journal.verify(frame.sessionId,frame.journalExpression),
   journalExpression:(w,c,turn,preview)=>w==='own'?journal.expression(c,turn,preview):null,
+  journalPublicDialogue:(w,c,view)=>w==='own'?journal.publicDialogue(c,view):[],
   takeJournalWords:(frame,key)=>frame.workspace==='own'?journal.takeWords(frame.sessionId,frame.journalExpression,key):null,
   relationshipContext:relations,
   async directReminder(workspace,request){return (await agencyFor({workspace})).directReminder(request);},

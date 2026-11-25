@@ -20,7 +20,17 @@ const scenario=[
 const control=[[1,'主人经历','我今天做展板，被人当众学我结巴，排好的展位也没了。小鲸鱼，你当时没在场。我回来了。']];
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 
-export async function replayJournalWeek({packageRoot,output,call,scenarios=[['week',scenario],['control',control]],provenance=null,resumeFrom=null,resumeBefore=null}){
+// Capture only in the synthetic replay, never in the live journal. A missing
+// field and an explicit empty list are different model decisions.
+function proposedEvidence(text){
+ let data;
+ try{data=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}
+ catch{return {parseable:false};}
+ return {parseable:true,...Object.fromEntries(['observations','activityReturn','longMood','activityEvidence']
+  .filter(key=>Object.hasOwn(data??{},key)).map(key=>[key,data[key]]))};
+}
+
+export async function replayJournalWeek({packageRoot,output,call,readDialogue=false,scenarios=[['week',scenario],['control',control]],provenance=null,resumeReplyOrigin=provenance,resumeFrom=null,resumeBefore=null}){
  const fromPackage=createRequire(join(resolve(packageRoot),'package.json'));
  const Database=fromPackage('better-sqlite3');
  const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
@@ -34,14 +44,20 @@ export async function replayJournalWeek({packageRoot,output,call,scenarios=[['we
    assert.ok(!existsSync(sourcePath+'-wal')&&!existsSync(sourcePath+'-journal'),'close the previous recorder before resuming');
    copyFileSync(sourcePath,path);
   }
-  let db,book,now,measured,context;
+  let db,book,now,measured,context,dialogueCalls;
   const reopen=()=>{
    db=new Database(path);
    book=privateJournal(db,{
     binding:()=>({hash:name,audience:{kind:'private',key:'local-owner'}}),
     available:id=>turns.has(id),clock:()=>now,turn:id=>turns.get(id),
-    routeReady:()=>true,mood:()=>null,model:async messages=>{
+    readDialogue,routeReady:()=>true,mood:()=>null,model:async (messages,id,purpose)=>{
+     if(purpose==='dialogue'){
+      const reply=await call('dialogue',messages);
+      dialogueCalls.push({input:JSON.parse(messages[1].content[0].text),answer:reply.text,effort:reply.effort});
+      return reply.text;
+     }
      context=JSON.parse(messages[1].content[0].text);
+     measured=null;
      measured=await call('high',messages);return measured.text;
     },
    });
@@ -67,7 +83,8 @@ export async function replayJournalWeek({packageRoot,output,call,scenarios=[['we
      const stored=db.prepare('SELECT at,data FROM journal_turns WHERE id=? AND source=?').get(id,id);
      assert.equal(stored?.at,now);
      assert.equal(entry.user,user);
-     assert.equal(entry.replyOrigin,provenance);
+     assert.equal(entry.replyOrigin,resumeReplyOrigin);
+     assert.equal(entry.appraisalOrigin,provenance);
      assert.deepEqual(JSON.parse(stored.data).page,entry.diary);
      chat.push(msg('user',user),msg('assistant',entry.reply));
      turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:entry.reply}]});
@@ -76,29 +93,53 @@ export async function replayJournalWeek({packageRoot,output,call,scenarios=[['we
      continue;
     }
     const before=await book.expression(channel);
-    const surface=memoryContext({memories:[],journalExpression:before});
+    const surface=memoryContext({memories:[],journalExpression:before,publicDialogue:await book.publicDialogue(channel,before),currentDialogue:[{role:'user',text:user}]});
     assert.ok(!surface.includes('weighingOnMe')&&!surface.includes('previousPage')&&!surface.includes('moodHistory'));
     const utterance=msg('user',user);
     const answer=await call('low',[msg('system','你是小鲸鱼，正和熟悉的朋友私聊。用中文自然回应最后一句。'),msg('system',surface),...chat,utterance]);
     assert.ok(answer.text.trim());chat.push(utterance,msg('assistant',answer.text));
     turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:answer.text}]});
-    await book.enqueue(channel,id);await book.assess(channel,Boolean(resumeFrom));
+    await book.enqueue(channel,id);
+    for(let attempt=0;;attempt++){
+     dialogueCalls=[];
+     try{await book.assess(channel,Boolean(resumeFrom)||attempt>0);break;}
+     catch(error){
+      if(!['journal_quote_unmatched','journal_invalid'].includes(error.message))throw error;
+      writeFileSync(join(output,'rejected.jsonl'),JSON.stringify({id,attempt:attempt+1,reason:error.message,
+       ...(measured&&{proposal:proposedEvidence(measured.text)})})+'\n',{flag:'a'});
+      if(attempt>=2)throw error;
+     }
+    }
     assert.equal(context.hoursSincePrevious,previousAt===null?null:(now-previousAt)/3600000);
     assert.deepEqual(context.previousContinuity,rows.at(-1)?.continuity??null);
     const raw=db.prepare('SELECT data,at FROM journal_turns WHERE id=?').get(id);assert.equal(raw.at,now);
     const result=JSON.parse(raw.data);assert.ok(result.continuity);
+    for(const ground of Object.values(result.feelingEvidence??{})){
+     if(!ground)continue;
+     const {source,event}=ground;
+     const actual=context.contactTurns[0].dialogue[source.line-1];
+     assert.equal(source.turn,id);assert.equal(source.role,actual.role);
+     assert.ok(actual.text.includes(source.quote));
+     if(event){
+      const line=context.contactTurns.find(t=>t.id===event.turn)?.dialogue[event.line-1];
+      assert.equal(line?.role,'user');assert.ok(line.text.includes(event.quote));
+     }
+    }
     const list=await book.list(channel),item=list.items.find(x=>x.id===id);
     const page=item?await book.page(channel,id,true):null;
     // Read for evaluation without acknowledging a rendered owner page.
     assert.equal(page?.body??null,result.page?.body??null);
     if(page)assert.ok(user.includes(page.quote));
     assert.ok(list.items.every(x=>!x.read));
-    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:provenance,appraisalOrigin:provenance,before:before&&{phase:before.phase,effect:before.effect},reply:answer.text,
+    const proposal=provenance==='real-model'?proposedEvidence(measured.text):null;
+    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:provenance,before:before&&{phase:before.phase,effect:before.effect},reply:answer.text,
      after:result.phase,feeling:result.feelingNow,continuity:result.continuity,diary:result.page,
-     contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],
+     contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],feelingEvidence:result.feelingEvidence??null,
      visibleDialogue:context.contactTurns,moodEvidence:context.moodHistory,
      hoursSincePrevious:context.hoursSincePrevious,previousDays:context.recentDays.length,replyMs:answer.ms,appraisalMs:measured.ms,
-     ...(provenance==='real-model'&&{appraisalEffort:measured.effort,appraisalProposal:JSON.parse(measured.text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')).longMood})};
+     ...(result.activityEvidence&&{activityEvidence:result.activityEvidence}),
+     ...(proposal&&{appraisalEffort:measured.effort,appraisalProposal:proposal.longMood,proposedEvidence:proposal}),
+     ...(context.currentActivityReading&&{dialogueReading:context.currentActivityReading,dialogueCalls})};
     writeFileSync(join(output,id+'.json'),JSON.stringify(entry,null,2),{flag:'wx'});
     rows.push(entry);previousAt=now;
    }

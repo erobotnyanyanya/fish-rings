@@ -12,6 +12,66 @@ import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
+import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
+
+test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
+ const original='我拿着展签。';
+ const frame={publicFacts:new Map([['现有持有人 · 展签',{结论:'主人',原话:original}]]),
+  publicDialogue:[{role:'user',text:original}],currentDialogue:[{role:'user',text:'展签呢？'}]};
+ for(const corrected of [true,false]){
+  let attempts=0;
+  const answer=await generatePublicReply(frame,[],async(kind,wire)=>{
+   if(kind==='low')return {text:++attempts===2&&corrected?'展签在你手里。':'展签在我手里。'};
+   if(Array.isArray(JSON.parse(wire[1].content[0].text)))return {text:JSON.stringify([{line:1,topic:'展签',kind:'持有',who:attempts===2&&corrected?'主人':'小鲸鱼'}])};
+   return {text:'{"problems":[]}'};
+  });
+  assert.equal(attempts,2);
+  assert.equal(answer.text,corrected?'展签在你手里。':'');
+  assert.equal(answer.corrections.length,corrected?1:2);
+  assert.equal(Boolean(answer.withheld),!corrected);
+ }
+});
+
+test('即使读者漏项，明说的持有人和先后询问仍能按真实发言人核对',async()=>{
+ const {readPublicFacts,factKey}=await import('../../claude-code/product/companion-state/journal-facts.mjs');
+ const read=async()=> '[]';
+ const lines=[{role:'user',text:'我拿着盖章的信封。',when:'先前'},
+  {role:'assistant',text:'前台我还没去问。',when:'先前'},
+  {role:'user',text:'我看见你刚去问过前台。我说的是“我拿着旧照片”。',when:'现在'}];
+ const facts=await readPublicFacts(lines,read);
+ assert.equal(facts.get(factKey(facts,'现有持有人 · 信封')).结论,'主人');
+ assert.equal(facts.get('小鲸鱼本人是否问过 · 前台').结论,'已询问');
+ assert.ok(!facts.has('现有持有人 · 旧照片'));
+ const after=await readPublicFacts([...lines,{role:'user',text:'我刚把信封递给你，看见你接过去了。',when:'随后'}],read);
+ assert.equal(after.get(factKey(after,'现有持有人 · 信封')).结论,'小鲸鱼');
+ const lost=await readPublicFacts([...lines,{role:'user',text:'信封从我手里传出去了，最后交给谁我没看见。',when:'随后'}],read);
+ assert.equal(lost.get(factKey(lost,'现有持有人 · 信封')).结论,'去向未知');
+ assert.equal(lost.get(factKey(lost,'物品从谁手上传出 · 信封')).结论,'主人');
+ const claim=await readPublicFacts([{role:'assistant',text:'我说不准，从我这儿传出去之后就没看清最后交给谁了。',when:'草稿'}],read);
+ assert.equal(claim.get('物品从谁手上传出 · ').结论,'小鲸鱼');
+ assert.equal(lost.get(factKey(lost,'物品从谁手上传出 · ')).结论,'主人');
+});
+
+test('逐项核对只读取公开原话，每项必须能在所引发言找到',async()=>{
+ const frame={memories:[],journalExpression:{phase:'平常',previousPage:'私下的白风铃'},
+  publicDialogue:[{role:'user',text:'蓝信封在我手里。'}],currentDialogue:[{role:'user',text:'信封呢？'}]};
+ const surface=await prepareReplyContext(frame,wire=>{
+  assert.ok(!JSON.stringify(wire).includes('白风铃'));
+  return JSON.stringify([{line:1,kind:'持有',topic:'信封',who:'主人'},
+   {line:2,kind:'交接完成',topic:'信封',who:'小鲸鱼'}]);
+ });
+ assert.ok(surface.includes('"现有持有人 · 信封":{"结论":"主人"')&&!surface.includes('"结论":"小鲸鱼"'));
+ assert.ok(!(await prepareReplyContext(frame)).includes('当前对话中分项有据的状态'));
+});
+
+test('公开上下文按先后辨认当事人，保留引语中的人称',()=>{
+ const frame={memories:[],journalExpression:{},publicDialogue:[{role:'assistant',text:'我还没有看到回信。'}],
+  currentDialogue:[{role:'user',text:'我看见你收到了回信。信中写着“我明天再来”。'}]};
+ const surface=memoryContext(frame);
+ const earlier=surface.indexOf('小鲸鱼还没有看到回信。');
+ assert.ok(earlier>=0&&surface.indexOf('主人看见小鲸鱼收到了回信。信中写着“我明天再来”。')>earlier);
+ assert.ok(!memoryContext({...frame,journalExpression:null}).includes('信中写着'));
+});
 
 test('普通聊天核对跨会话近况和原话归属，旧备份启用时仍尊重点名暂停及取消',async()=>{
  const ctx=await testHost(),dataHome=data();let plugin;
@@ -607,9 +667,18 @@ test('主人私聊的私密手记在后台生成，显示后才评估，一句�
  const ctx=await testHost(),dataHome=data(),answers=[];
  let calls=0,plugin;
  class JournalModel extends LlmAdapter{
-  async resolveModel(provider,id){return {provider,id,name:id,reasoning:{efforts:[{id:'high',name:'High'}]}};}
+  async resolveModel(provider,id){return {provider,id,name:id,reasoning:{efforts:[{id:'high',name:'High'},{id:'low',name:'Low'}]}};}
   async listModels(){return [{provider:'journal-test',id:'synthetic',name:'合成手记'}];}
-  async *stream(){calls++;yield {type:'text-delta',text:JSON.stringify(answers.shift()??{phase:'平常',feelingNow:'平稳',page:null,notice:null})};yield {type:'finish',reason:{kind:'stop'}};}
+  async *stream(request){
+   assert.equal(request.reasoningEffort,'low');
+   const input=JSON.parse(request.messages.at(-1).content[0].text);
+   const appraisal=Boolean(input?.contactTurns);
+   if(appraisal)calls++;
+   const answer=appraisal?(answers.shift()??{phase:'平常',feelingNow:'平稳',page:null,notice:null}):
+    input?.正文?[]:null;
+   yield {type:'text-delta',text:JSON.stringify(answer)};
+   yield {type:'finish',reason:{kind:'stop'}};
+  }
  }
  ctx.llm.registerAdapter(['journal-test'],new JournalModel());
  try{
@@ -618,7 +687,7 @@ test('主人私聊的私密手记在后台生成，显示后才评估，一句�
   const agent=ctx.agents.get(channel);
   const invoke=(path,b={})=>plugin.app.invoke('/api/'+path,{workspace:'own',channel,...b});
   const wait=async predicate=>{for(let n=0;n<100;n++){const v=await predicate();if(v)return v;await new Promise(r=>setTimeout(r,150));}throw Error('私聊后台未完成，模型调用 '+calls+' 次');};
-  await invoke('talk/link-choose',{provider:'journal-test',model:'synthetic'});
+  await invoke('talk/link-choose',{provider:'journal-test',model:'synthetic',reasoningEffort:'low'});
   await invoke('journal/settings',{enabled:true});
   answers.push({phase:'平常',feelingNow:'有些愉快',page:{wish:'绝密',feeling:'开心',body:'贝壳风铃藏在礼物盒里。',quote:'这段旋律留给生日再听吧。'},notice:null});
   await send(agent,'这段旋律留给生日再听吧。');

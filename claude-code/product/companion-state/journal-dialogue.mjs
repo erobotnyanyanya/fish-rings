@@ -1,0 +1,238 @@
+// Only public utterances of the current turn can supply an activity observation.
+// Role-specific menus keep the owner's witness separate from the fish's feelings.
+function passages(turn,role,prefix){
+  const refs=[];
+  for(const [i,line] of turn.dialogue.entries()){
+    if(line.role!==role)continue;
+    for(const sentence of line.text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]){
+      const text=sentence.trim();
+      for(let start=0;start<text.length;){
+        let end=Math.min(start+160,text.length);
+        if(end<text.length&&/[\uD800-\uDBFF]/u.test(text[end-1]))end--;
+        const quote=text.slice(start,end);
+        refs.push({id:prefix+(refs.length+1),turn:turn.id,line:i+1,quote});
+        start=end;
+      }
+    }
+  }
+  return refs;
+}
+
+const witnessPrompt=[
+ '你只读主人本轮的话，找一项主人明确见到或听到小鲸鱼本人做的日常活动。输入是带编号的原话。',
+ '输出 JSON {"activity":"具体动作","state":"平时常做/做完/中止或减少","ref":"对应编号"}，从三个状态中选一个。没有见证就输出 null。',
+ '主人看见她拿出工具又收起、做到一半停下或放弃原本要做的活动，可以证明行动中止。这里不用判断原因。亲耳听完整段与亲眼看到做完一样是见证。提问、可能、打算、主人自己的经历不能作证。',
+ '若同时提到通常的习惯和今天发生的变化，优先选择今天。activity 简短写她做的动作，保留对象。'
+].join('\n');
+
+const fishPrompt=[
+ '你读小鲸鱼自己的发言。用原句编号标出她对某项活动的看法。上下文中的主人见证只说明发生了什么。请先读完整段，再按她最后对亲自做这件事的态度回答。',
+ '从 {"activity":null,"usual":null,"inclination":null,"experience":null,"stoppedBecause":null,"low":null} 开始。activity 是亲自做的具体动作。usual 取最直接的一条 F 编号，说明她平常喜欢或至今仍珍视它。即使今天想停、暂时做不动，也可能仍然珍惜。',
+ 'inclination 为 {state,ref}。state 选“还想再做”“这次主动想做”“愿意做”“暂缓”“未定”“不愿做”。答未来愿再做选还想再做。今天解释自己为何选择动手可选这次主动想做。只想围观、陪别人或去现场，与亲自做是两件事；明确说自己未决定是否动手，选未定。仅说不知道如何解释或不想讨论，关于活动的 inclination 留空。说自己还喜欢，紧接着说当下想等一等，选暂缓。',
+ 'experience 为 {state,ref}。仅限动手过程，state 选“少了乐趣”“费力”“平淡”“轻松些”“有乐趣”“做时重新感到有趣”。失去原有吸引力、现在像在应付任务，能说明少了乐趣。事后才听到别人说起、评价成品都不能代替进行中的体验。',
+ 'stoppedBecause 是她说情绪或兴趣怎样使已见证的行动中止的原句编号。天气或器材影响则空。low 是她表达低落、失望、提不起精神的原句编号。没有根据的每一项填 null。',
+ '所有编号必须来自小鲸鱼本轮的发言。她在意的东西、当下暂缓的决定和实际行动各自独立。'
+].join('\n');
+
+async function ask(model,prompt,input){
+  const messages=[{role:'system',content:[{type:'text',text:prompt}]},
+    {role:'user',content:[{type:'text',text:JSON.stringify(input)}]}];
+  return readJournalJson(model,messages);
+}
+
+export async function readJournalJson(model,messages){
+  const unwrap=text=>text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
+  const raw=unwrap(await model(messages));
+  try{return JSON.parse(raw);}
+  catch{
+    if(!/[：:]/u.test(raw)||!raw.includes('\n')||raw.length>12000)return null;
+    // Preserve the reader's choices when it formatted fields as a list.
+    // No original conversation, targets or additional observations enter here.
+    const repair=[{role:'system',content:[{type:'text',text:'只把给定字段和值转换为合法 JSON。所有选择、编号与空值逐字保留，不增加字段或重新判读。无法原样整理时只返回 null。'}]},
+      {role:'user',content:[{type:'text',text:JSON.stringify({原输出:raw})}]}];
+    const repaired=unwrap(await model(repair));
+    try{return JSON.parse(repaired);}catch{return null;}
+  }
+}
+
+const menu=refs=>refs.map(({id,quote})=>[id,quote]);
+// Readers may return the numeric part of a displayed reference as JSON.
+function referenceId(value,prefix){
+  const match=/^(?:([A-Z]))?([1-9]\d*)$/u.exec(String(value));
+  return match&&(!match[1]||match[1]===prefix)?prefix+match[2]:null;
+}
+
+// The writer may mistake present relief for a change of a previously
+// established long-term state. An explicit abstention needs no second read.
+export async function checkMoodChoice(draft,context,model){
+  let data;
+  try{data=JSON.parse(draft.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}
+  catch{return draft;}
+  if(!data?.longMood||context.longMoodChoices.includes(data.longMood.state))return draft;
+  const answer=await ask(model,[
+    '单独复核跨天状态。看先前平常的兴趣、相隔多少天、活动是否确实反复受影响，再看今天。自己的犹豫、喜欢一件事和有时感到安心，都不能单独说明已经从持续困扰中恢复。',
+    '选择 0 表示资料不足或没有这种跨天变化。其他编号见可选项，只返回 JSON 对象 {choice}，choice 是一个数字。从每天有依据的事实自行判断。'
+  ].join('\n'),{可选项:context.longMoodChoices.map((s,i)=>[i+1,s]),此前跨天状态:context.previousLongMood,
+    观察:context.moodHistory.map(d=>[d.day,d.observations.map(o=>[o.kind,o.quote,o.reaction?.quote??null])]),
+    今天:context.moodDay,今天的活动:context.currentActivityReading,今天的原话:context.contactTurns[0].dialogue});
+  const choice=answer?.choice;
+  data.longMood=Number.isInteger(choice)&&choice>0&&choice<=context.longMoodChoices.length?
+    {state:context.longMoodChoices[choice-1],days:'全部有关观察'}:null;
+  return JSON.stringify(data);
+}
+function quoteAt(refs,selection){
+  const value=selection?.ref??selection;
+  const ids=Array.isArray(value)?value:[value];
+  if(!ids.length)return null;
+  const first=refs.findIndex(r=>r.id===ids[0]);
+  if(first<0||!ids.every((id,i)=>refs[first+i]?.id===id&&refs[first+i].line===refs[first].line))return null;
+  const quote=refs.slice(first,first+ids.length).map(r=>r.quote).join('');
+  return quote.length<=160?quote:null;
+}
+
+export async function readJournalDialogue(turn,model){
+  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
+  let seen=owners.length?await ask(model,witnessPrompt,menu(owners)):null;
+  const actionQuote=quoteAt(owners,seen?.ref);
+  let action=actionQuote&&['平时常做','做完','中止或减少'].includes(seen?.state)
+    &&typeof seen.activity==='string'&&seen.activity.trim()&&seen.activity.length<=100
+    ?{state:seen.state,quote:actionQuote}:null;
+  const words=fish.length?await ask(model,fishPrompt,{见证的活动:action?{动作:seen.activity,...action}:null,
+    主人当轮的话:menu(owners),小鲸鱼自己的话:menu(fish)}):null;
+  const usual=quoteAt(fish,words?.usual);
+  if(!action&&usual&&owners.length){
+    const routine=await ask(model,'主人在回忆一段日常。找出主人与正在做某件事的小鲸鱼多次相遇的叙述：经常遇到、路过总能听见或碰面时她总在做，都属于自己的观察。只说她喜欢、希望下次遇到、转述别人或只遇见一次则返回 null。输出 JSON {activity,ref}，activity 写小鲸鱼反复做的动作，ref 写主人这一句的编号。',menu(owners));
+    const quote=quoteAt(owners,routine?.ref);
+    if(quote&&typeof routine.activity==='string'&&routine.activity.trim()&&routine.activity.length<=100){
+      seen=routine;action={state:'平时常做',quote};
+    }
+  }
+  const read=part=>{
+    const quote=quoteAt(fish,part?.ref);
+    return quote?{state:part.state,quote}:null;
+  };
+  const activity=action?seen.activity:words?.activity;
+  const low=fish.find(r=>r.id===words?.low);
+  let inclination=read(words?.inclination),experience=read(words?.experience),returnRelation=null;
+  if(action?.state==='做完'&&fish.length){
+    const decision=await ask(model,[
+      '主人已经看到她做完一个动作。请单独核对，小鲸鱼的原话是否表达了对亲自做这个动作的意愿或乐趣。看完她的全部原话再选。',
+      '选“下次还想做”要有面向以后、愿意自己再试的意思。“这次自己想做”要有她这次本来想留下什么、做什么的用意。仅仅手动了、事后才察觉做完，都不足以推出主动。',
+      '只有在动作过程中重新感到有意思才选“做时有趣”。如果只是想到现场、看看或陪别人，谈到自己动手时有所保留，选“还没决定”。成品没让她开心，也可以愿意下次再试。',
+      '输出 {"choice":"下次还想做/这次自己想做/做时有趣/还没决定/依据不足","ref":"支持这一选择的单个F编号"}。只选一个。'
+    ].join('\n'),{主人见证:action.quote,小鲸鱼说:menu(fish)});
+    const proof=quoteAt(fish,decision?.ref);
+    if(proof){
+      // Both questions concern doing it again. Preserve a cited reservation
+      // when the second reading instead treats the visit as a decision to act.
+      const reserved=inclination&&['未定','暂缓','不愿做'].includes(inclination.state);
+      if(decision.choice==='还没决定')inclination={state:'未定',quote:proof};
+      if((decision.choice==='下次还想做'&&!reserved)||decision.choice==='这次自己想做'){
+        returnRelation=decision.choice==='下次还想做'?'还想再做':'这次主动想做';
+        inclination={state:returnRelation,quote:proof};
+      }else if(decision.choice==='做时有趣'){
+        returnRelation='做时重新感到有趣';
+        experience={state:returnRelation,quote:proof};
+      }
+    }
+  }
+  return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
+    {activity,action,usual,inclination,experience,
+      stoppedBecause:quoteAt(fish,words?.stoppedBecause),returnRelation}:null,
+    observations:low?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
+}
+
+const requests=new Map([
+  ['请对方先听自己说','想有人听'],['征求对方的意见','想一起商量'],['自己待一会','想自己待着'],
+  ['想靠近对方却难开口','想靠近但难开口'],['请对方陪伴','想有人陪'],
+]);
+
+export async function readContact(turns,model){
+  if(!turns[0]?.dialogue.some(line=>line.role==='assistant'))return null;
+  const references=[],conversation=[],sentences=[];
+  for(const turn of [...turns].reverse()){
+    for(const [i,line] of turn.dialogue.entries()){
+      const id='L'+(references.length+1);
+      references.push({id,turn:turn.id,line:i+1,...line});
+      conversation.push([turn===turns[0]?'本轮':'上轮',id,line.role==='user'?'主人':'小鲸鱼',line.text]);
+      if(line.role==='assistant'){
+        for(const part of passages({id:turn.id,dialogue:[line]},'assistant','F')){
+          sentences.push({id:'S'+(sentences.length+1),line:id,quote:part.quote});
+        }
+      }
+    }
+  }
+  const decision=await ask(model,[
+    '读按时间先后排列的原话。你在核实小鲸鱼有没有明确表达她希望此刻怎样与主人相处。先看她说的这句话是给谁的，在做什么。不要猜她可能需要什么。',
+    '只讲自己在拿主意、打算去找第三者问事情、想了解一个事实、回应对方让她继续说，都选“只在陈述”。已经说出两种问法，仍可只是说给自己听。只有把选择交给主人，询问面前这个人怎么看，才是征求对方意见。',
+    '如果想听的是小鲸鱼、要说的是主人，选“给对方支持”。说到未来再一起谈选“以后再谈”。只有她表明想来找对方但有顾虑，才是想靠近却难开口。单有犹豫不说明她想靠近。',
+    '她若请对方陪她做一件具体的事，分清那件事是什么。请一起拿主意、商议选项，属于征求意见；仅希望对方待在身边、坐一会儿才属于请对方陪伴。之后另要一份材料可以与原先的邀请同时成立。',
+    '后面的话可能维持、改变、也可能撤回原先的意愿。简短应声不会自动改变已经说过的意愿。仅在上轮仍明显适用于当下时可以用上轮原话。没有依据或冲突不清选“不足”。',
+    '小鲸鱼可以先叙述不确定的事，随后提出希望对方怎么做。分别读完这些句子。若她请人先听，继而说自己以后再想办法，后一句仅指推迟想办法。输出 JSON {act,ref}。act 选 '+[...requests.keys(),'只在陈述','给对方支持','以后再谈','不足'].join('/')+'。ref 从她的原句中选择能直接表明这个意愿的 S 编号。没有证据就填 null。'
+  ].join('\n'),{对话:conversation,她的原句:sentences.map(s=>[s.id,s.line,s.quote])});
+  const sentence=sentences.find(s=>s.id===referenceId(decision?.ref,'S'));
+  const source=references.find(ref=>ref.id===sentence?.line&&ref.role==='assistant');
+  const kind=requests.get(decision?.act);
+  if(!source||!kind)return null;
+  const quote=sentence.quote;
+  if(kind==='想一起商量'){
+      const invitation=await ask(model,'甲说完这段话以后，乙能指出甲在哪里把决定拿出来请乙参与吗？光是甲描述自己在两个做法间犹豫，还没说请谁参与。填 JSON {kind,address}。kind 选“请乙评议”“甲自己的权衡”“请乙给资料”“了解乙自身”“其他”。若请乙评议，从原话摘出把事情交给听者的一小段，例如称呼听者提出假设、邀请一起推敲、向听者请教的措辞。不要只摘两个选项或甲说还没决定的部分。其余 address 填 null。',{整段发言:source.text,选中的句子:quote});
+      if(invitation?.kind!=='请乙评议'||typeof invitation.address!=='string'||
+        !invitation.address.trim()||!quote.includes(invitation.address))return null;
+  }else if(kind==='想有人听'){
+    const answer=await ask(model,'你是收到下列消息的人。对方希望你接下来做什么？选 1 安静听对方继续说，2 自己开口讲、由对方听，0 其他或不清楚。把最直接的一项作为整数返回，只输出 JSON {"choice": 数字}。',
+      {收到的消息:quote});
+    if(answer?.choice!==1)return null;
+  }else if(kind==='想自己待着'){
+    const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。若还没有表示希望独处或暂时不需要人陪，选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
+      {发言:source.text,待核句:quote});
+    if(answer?.choice!==1||typeof answer.quote!=='string'||!answer.quote.trim()||!quote.includes(answer.quote))return null;
+  }
+  return {kind,turn:source.turn,line:source.line,quote};
+}
+
+// Identify the grammatical speaker in the diary before looking at the dialogue.
+// The second reader sees just the subject-free claim and numbered public lines.
+export async function pageKeepsSpeakers(body,turns,model){
+  const claims=await ask(model,[
+    '这是小鲸鱼用第一人称写的手记。只抽取明确转述本人或对方说了什么、问了什么的句子。区分发言人和被问的人。',
+    '返回 JSON 数组，每项有 clause、subject、act、topic。clause 从语法主语开始，原样摘到所转述的话结束。subject 原样填该主语：“我”“你”“他”“她”“主人”“对方”或“小鲸鱼”。“对方问我”明确把当场提问的人记为对话伙伴。第三人、是谁不清楚、猜测他人想法、自己的感受不摘。',
+    'act 选“发问”或“陈述”。topic 用没有说话人名字的一句话说明问的具体问题或说出的内容，保留时间、否定、动作和对象。主语连着作两件事时分别列出，同时保留前文主语在连续原句里。问听者是否知道，与告诉听者已知道不同。没有转述时返回 []。'
+  ].join('\n'),{正文:body});
+  if(!Array.isArray(claims))return false;
+  const speakers=new Map([['我','assistant'],['小鲸鱼','assistant'],['你','user'],['主人','user'],['她','user'],['他','user'],['对方','user']]);
+  const lines=[...turns].reverse().flatMap(turn=>turn.dialogue).map((line,i)=>({id:'L'+(i+1),...line}));
+  const pending=[];
+  for(const claim of claims){
+    if(!claim||!speakers.has(claim.subject)||typeof claim.clause!=='string'||!claim.clause||
+       !['发问','陈述'].includes(claim.act)||typeof claim.topic!=='string'||!claim.topic.trim())continue;
+    const start=body.indexOf(claim.clause);
+    if(start<0)continue;
+    const previous=pending.at(-1);
+    const inherited=previous?.subject===claim.subject&&previous.end<=start&&
+      /^[，,、\s]*$/u.test(body.slice(previous.end,start))&&/^(?:又|还|并|接着|随后|然后)/u.test(claim.clause);
+    if(claim.clause.startsWith(claim.subject)||inherited)pending.push({...claim,end:start+claim.clause.length});
+  }
+  if(!pending.length)return true;
+  const matches=await ask(model,[
+    '根据公开发言核对每个问题或陈述的来源。编号按时间顺序。找出实际提出这个问题或作出相同陈述的所有原句；两个人都表达过可以都选。对第一人称的视角和对方的称呼随发言者变化。',
+    '一句话中重复、转述或回答了别人的问题，并不足以说明此人提出了那个问题。可以用同义转述。内容不够具体以区分哪句话时留空。',
+    '只输出 JSON 数组，每项为 {claim,refs}。claim 原样填待核编号，refs 为 [{line,quote}]。line 填 L 编号，quote 摘同一句里直接支撑的连续原话。'
+  ].join('\n'),{待核:pending.map((c,i)=>({claim:i+1,act:c.act,topic:c.topic})),
+    原话:lines.map(l=>[l.id,l.role==='user'?'主人':'小鲸鱼',l.text])});
+  if(!Array.isArray(matches))return false;
+  for(const [i,claim] of pending.entries()){
+    const refs=matches.filter(m=>String(m?.claim)===String(i+1)&&Array.isArray(m.refs)).flatMap(m=>m.refs);
+    const sources=refs.map(ref=>lines.find(l=>l.id===referenceId(ref?.line,'L')&&typeof ref.quote==='string'&&ref.quote.trim()&&l.text.includes(ref.quote))).filter(Boolean);
+    if(!sources.length||sources.some(l=>l.role===speakers.get(claim.subject)))continue;
+    // Someone can mention or complain about being asked. That utterance is
+    // evidence of the addressee's question, not a question by its author.
+    const direct=await ask(model,[
+      '核对一种具体的言语行为。只看下列完整发言，判断作者自己有没有在当场向听者提出所列问题、或亲口作出所列陈述。',
+      '提到对方问过自己、反问对方为什么总问、评论被问了几次，都不能证明作者自己在问原来的问题。两个问句的话题相近也可能是不同的发问。',
+      '只有能把一段原话当作作者在对听者直接做这件事时才返回 JSON {line,quote}，line 填编号，quote 逐字摘取执行该行为的原话。其他情况返回 null。'
+    ].join('\n'),{行为:claim.act,内容:claim.topic,备查发言:sources.map(l=>[l.id,l.text])});
+    if(sources.some(l=>l.id===referenceId(direct?.line,'L')&&typeof direct.quote==='string'&&direct.quote.trim()&&l.text.includes(direct.quote)))return false;
+  }
+  return true;
+}
