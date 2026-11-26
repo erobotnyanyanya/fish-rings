@@ -5,7 +5,7 @@ import {checkedDecision,decisionSources} from '../../claude-code/product/compani
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
-import {generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
+import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionBasis,reflectionCitations,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
@@ -31,6 +31,11 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
   pendingPhoto.sessionId===frame.sessionId&&pendingPhoto.user===frame.incomingPhoto.user&&pendingPhoto.question===before.question&&
   photoSources.length&&JSON.stringify(pendingPhoto.sourceIds)===JSON.stringify(photoSources)
   ?{question:before.question,reply:pendingPhoto.reply}:null;
+ if(frame.incomingPhoto?.imageOnly&&frame.workspace?.startsWith('onebot:group:')&&!followUp&&
+    (!pendingPhoto||!before&&pendingPhoto.sessionId===frame.sessionId)){
+  const answer=await askAboutPhoto(chat,call,frame.incomingPhoto.attachment);
+  return {...answer,corrections:[]};
+ }
  if(pendingPhoto&&frame.incomingPhoto?.imageOnly&&!followUp)throw Error('photo_followup_mismatch');
  const imageQuestion=frame.incomingPhoto&&chat.at(-1)?.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');
  if((followUp||imageQuestion&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(imageQuestion))&&frame.companionState?.relationsView?.evidence?.some(e=>e.kind==='photo-reference')){

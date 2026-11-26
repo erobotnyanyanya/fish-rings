@@ -9,17 +9,17 @@ const save=(path,data)=>writeFileSync(path,JSON.stringify(data,null,2)+'\n',{fla
 async function run(ctx,root){
  const {startBridge}=await import(pathToFileURL(join(root,'package/integrations/dsh-cognition-plugin/index.mjs')));
  const bridge=await startBridge(ctx.llm,{listen:false,pairCode:randomBytes(32).toString('hex'),attachments:ctx.attachments,timeoutMs:110000,maxOutputTokens:6144});
- const {generatePhotoReply}=await import(pathToFileURL(join(root,'photo-reply.mjs')));
+ const {askAboutPhoto,generatePhotoReply}=await import(pathToFileURL(join(root,'photo-reply.mjs')));
  const rows=[];let count=0;
  try{
   const input=JSON.parse(readFileSync(join(root,'input.json'),'utf8'));
   assert.deepEqual(input.cases.map(c=>c.id),['sample-1','sample-2']);
   assert.deepEqual(input.cases[0].messages,input.cases[1].messages);
-  for(const {id,messages,sha256,attachment,evidence,followUp} of input.cases){
+  for(const {id,messages,sha256,attachment,evidence,followUp,askIntent} of input.cases){
    const png=readFileSync(join(root,id+'.png'));assert.equal(createHash('sha256').update(png).digest('hex'),sha256);
    const last=messages.at(-1),chat=[...messages.slice(0,-1),{...last,content:[...last.content,{type:'image',attachment}]}];
    const calls=[];
-   const reply=await generatePhotoReply(chat,async(kind,wire)=>{
+   const call=async(kind,wire)=>{
     const images=wire.flatMap(m=>m.content.filter(b=>b.type==='image'));
     assert.deepEqual(images,[{type:'image',attachment}]);assert.equal(wire.at(-1).content.at(-1).type,'image');
     const request=wire.map(m=>({...m,content:m.content.filter(b=>b.type!=='image')}));
@@ -28,7 +28,8 @@ async function run(ctx,root){
     calls.push({kind,request,result,attemptId});count++;
     save(join(root,id+'-'+calls.length+'.json'),calls.at(-1));assert.ok(result.ok,result.code);
     return result;
-   },evidence,followUp);
+   };
+   const reply=askIntent?await askAboutPhoto(chat,call,attachment):await generatePhotoReply(chat,call,evidence,followUp);
    rows.push({id,messages,reply:reply.text,withheld:!!reply.withheld,photoRelation:reply.photoRelation,calls});
   }
   save(join(root,'answers.json'),rows);

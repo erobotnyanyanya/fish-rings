@@ -8,6 +8,21 @@ const withPhoto=(words,photo)=>({role:'user',content:[{type:'text',text:words},p
 const visibleWords=s=>s.replace(/\*\*([^*\n]+)\*\*/gu,'$1');
 const citesNote=(note,quote)=>typeof quote==='string'&&visibleWords(quote).trim().length>0&&visibleWords(note).includes(visibleWords(quote));
 
+// A picture can be a new contribution to the group. Only the current native
+// image and the persona belong in a fresh question about the sender's intent.
+export async function askAboutPhoto(chat,call,attachment){
+ const last=chat.at(-1),images=last?.content.filter(b=>b.type==='image');
+ if(last?.role!=='user'||images?.length!==1||images[0].offloaded||!attachment?.attachmentId||
+    images[0].attachment?.attachmentId!==attachment.attachmentId)throw Error('current_photo_required');
+ const image={type:'image',attachment},identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text)).join('\n\n');
+ const current={role:'user',content:[image]};
+ const ask=brief=>[text('system',identity+'\n群友发来一张没有配文的照片。你想知道发图人希望你怎么回应这张图。用你自己的话，直接问对方想让你看什么或想听你聊什么。'+
+  (brief?'只问这个问题，一句就好。':'可以先顺口提一个你看中的小细节。一两句就收住。')),current];
+ const draft=await call('low',ask(false));
+ const review=reply=>[text('system','核对对一张无配文群聊照片的回应。主要看那句追问：听完对方的回答，能知道对方想让你怎么看图、聊什么吗？只问谁拍的、在哪玩或发生过什么，仍然不知道对方想聊什么。若另有一个清楚的来意问题，可以接受。看图时可以有自己的感受。若显著看错、无依据断言发图目的或人的经历、替人作决定，或列了长串猜测，也指出具体问题。无误返回 {"issues":[]}，有误返回 {"issues":[{"claim":"草稿内原文","reason":"实际问题"}]}。'),withPhoto(JSON.stringify({草稿:reply}),image)];
+ return checkSourcedDraft([current],draft,call,review,()=>ask(true));
+}
+
 // The blind reader sees the current pixels without the conversation. Its words
 // are evidence for the checker only; the speaker always looks at the image.
 export async function generatePhotoReply(chat,call,evidence=[],followUp=null){

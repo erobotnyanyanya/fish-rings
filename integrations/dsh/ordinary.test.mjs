@@ -62,6 +62,28 @@ test('无配文补图接回同一发图人上轮的实答；换群、换人或�
  for(const change of [{sessionId:'group-B'},{user:8},{receiptId:'receipt-0'},{sourceIds:['replaced']}])
   await assert.rejects(generatePublicReply(after,chat,()=>assert.fail(),{...first.pendingPhoto,...change}),/photo_followup_mismatch/);
 });
+test('群里换人发图或隔了一轮，旧追问和其他聊天内容不会进入新答复',async()=>{
+ const attachment={attachmentId:'current-image'},image={type:'image',attachment};
+ const old={receiptId:'old',sessionId:'group-A',user:7,question:'先前请求标记',reply:'先前追问标记',sourceIds:['old-source']};
+ const chat=[{role:'system',content:[{type:'text',text:'摄影伙伴'}]},
+  {role:'user',content:[{type:'text',text:'无关材料标记'},{type:'image',attachment:{attachmentId:'past'}}]},
+  {role:'assistant',content:[{type:'text',text:old.reply}]},{role:'user',content:[image]}];
+ for(const user of [7,8]){
+  const frame={workspace:'onebot:group:7101',sessionId:'group-A',incomingPhoto:{imageOnly:true,user,attachment}};
+  const calls=[];
+  const reply=await generatePublicReply(frame,chat,async(kind,wire)=>{
+   calls.push(kind);assert.deepEqual(wire.map(m=>m.role),['system','user']);
+   assert.doesNotMatch(JSON.stringify(wire),/标记|old-source|past/u);
+   assert.deepEqual(wire.flatMap(m=>m.content.filter(b=>b.type==='image')),[image]);
+   if(kind==='low')assert.deepEqual(wire.at(-1),chat.at(-1));
+   return {text:kind==='low'?'想聊这张的哪一点呀？':'{"issues":[]}'};
+  },old);
+  assert.equal(reply.text,'想聊这张的哪一点呀？');assert.deepEqual(calls,['low','dialogue']);
+  assert.equal(reply.pendingPhoto,undefined);
+  await assert.rejects(generatePublicReply(frame,chat,()=>assert.fail(),{...old,sessionId:'another-group'}),/photo_followup_mismatch/);
+  await assert.rejects(generatePublicReply(frame,[...chat.slice(0,-1),{role:'user',content:[]}],()=>assert.fail(),old),/current_photo_required/);
+ }
+});
 test('本人原话和独立读图缺任一出处就询问，聊天回复不携带图注',async()=>{
  const attachment={attachmentId:'opaque'},wish='那张我不太想发',point='我说的是收伞的那张。';
  const evidence=[{kind:'photo-wish',name:'甲',speaker:'member-a',quote:wish},{kind:'photo-reference',name:'甲',speaker:'member-a',quote:point}];
