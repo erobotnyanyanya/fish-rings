@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {modelBilling} from './model-billing.mjs';
 import {projectRelations} from '../companion-state/relationship-cases.mjs';
+import {checkRelationshipReply} from '../companion-state/relationship-reply.mjs';
 import {clipActionQueue} from './clip-action.mjs';
 import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
@@ -24,6 +25,34 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
 test('两个成员和两件误会互不覆盖，模糊的重谈先留待核对',()=>{
  const rows=['关于排练这件事，我有点介意','关于照片这件事，我们有误会','我想接着谈','关于排练这件事，先放一放','关于照片这件事，我觉得被误解','关于照片这件事，现在可以聊','关于照片这件事，误会解开了'].map((quote,i)=>({id:String(i),quote,participant:i===4?'乙':'甲'}));
  const r=projectRelations(rows);assert.deepEqual(r.items.map(x=>[x.participant,x.phase]),[['甲','paused'],['甲','resolved'],['乙','open']]);assert.equal(r.unassigned.length,1);assert.equal(r.items[0].steps[1].quote,rows[3].quote);
+});
+test('只改草稿里确有其文的归属错误，两次重写仍核不过就收住',async()=>{
+ const draft='你们昨天和好了。',fixed='我记得你说愿意继续谈。';
+ const review=JSON.stringify({issues:[{claim:draft,reason:'还只有重谈意愿'}]});
+ const call=results=>async()=>({text:results.shift()});
+ const corrected=await checkRelationshipReply([],{text:draft},call([review,fixed,'{"issues":[]}']));
+ assert.equal(corrected.text,fixed);assert.equal(corrected.relationshipEdits[0].draft,draft);
+ const invented={text:'你原话是「我肯定已经和好了」。'};
+ const quoted=await checkRelationshipReply([],invented,call(['{"issues":[]}',fixed,'{"issues":[]}']));
+ assert.equal(quoted.text,fixed);assert.ok(quoted.relationshipEdits.length);
+ for(const outputs of [['invalid json'],[review,draft,review,draft,review],[review,fixed,review]]){
+  const result=await checkRelationshipReply([],{text:draft},call(outputs));
+  assert.ok(result.withheld);assert.equal(result.text,'');
+ }
+});
+test('转述、否定和设想不能替本人和好，另一件事的边界单独保留',()=>{
+ const quotes=['关于玩笑这件事，我有点介意。','关于玩笑这件事，先别提这个了。','关于玩笑这件事，我没有说我接受道歉。',
+  '小汐说她已经和好。','如果我接受道歉，会怎样？','关于玩笑这件事，我接受道歉才怪。','他说，我不愿意这张合照被公开。',
+  '我是举风筝的人。我不愿意这张合照被公开。','关于取景这件事，我们约好先看倒影。','关于取景这件事，我习惯先找栏杆。'];
+ const rows=quotes.map((quote,i)=>({id:String(i),participant:i===9?'乙':'甲',quote}));
+ const before=projectRelations(rows);
+ assert.deepEqual(before.items.map(c=>[c.phase,c.steps.map(s=>s.id)]),[['paused',['0','1']]]);
+ assert.deepEqual(before.statements.map(s=>[s.kind,s.participant,s.id]),[['boundary','甲','7'],['practice','甲','8'],['practice','乙','9']]);
+ rows.push({id:'10',participant:'甲',quote:'关于玩笑这件事，我愿意继续谈。'});
+ assert.equal(projectRelations(rows).items[0].phase,'invited');
+ rows.push({id:'11',participant:'甲',quote:'关于玩笑这件事，我接受道歉。我们当面说开了。'});
+ assert.equal(projectRelations(rows).items[0].phase,'resolved');
+ assert.deepEqual(projectRelations(rows).statements,before.statements);
 });
 test('限额先预留。未知结果保留额度，次日补账回到原日，不重复扣款',async()=>{
  const db=new Database(':memory:');let now=Date.UTC(2026,0,1,12);const ledger=modelBilling(db,()=>now);

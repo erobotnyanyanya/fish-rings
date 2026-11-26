@@ -5,6 +5,7 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
 // source-backed account for a real reply using only the public conversation.
@@ -33,6 +34,10 @@ export async function generatePublicReply(frame,chat,call){
  let messages=chat;
  for(let attempt=0;attempt<2;attempt++){
   let answer=await call('low',messages);
+  if(frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary){
+   answer=await checkRelationshipReply(chat,answer,call);
+   if(answer.withheld)return {...answer,corrections};
+  }
   if(isChoice){
    answer=await checkedDecision([...previous,...current],answer,read,wire=>call('low',wire));
    if(answer.withheld)return {...answer,corrections};
@@ -143,6 +148,16 @@ export function memoryContext(frame){
   :'';
  const register=audience&&audience+' 留意这一句是否已经转为认真。有人表明自己的边界时，简短回应那个人和具体请求，承诺限于自己能做到的事。对方已经说清意愿，可以让话停在这里，不必用俏皮话收尾或为自己辩解。保持自己的眼光，用词和长短随当下的话变。';
  const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。';
+ if(frame.journalExpression?.pageBoundary)content+='\n对方提到最近写的那篇日记。小鲸鱼写完时为这一篇选的分享意愿是“'+frame.journalExpression.pageBoundary.wish+'”。按自己的意愿回应，也可以接着聊对方提的别的事。';
+ const evidence=p?.relationsView?.evidence??[];
+ if(evidence.length){
+  const intro='\n下面是同一段聊天里核过的原话。说话人标为“现在正和你说话的人”时，面对本人用“你”接这一句；在场的其他成员另算。按最后能核实的那一步说，分清愿意重谈、已经说开以及同意另一件事。记录只到那一句时，可以说“我记得你最后说的是……”；你没听到后续，就把后来聊过没有留给当事人。称呼沿用当事人给出的信息。下回的习惯可以记着，具体哪天和谁去要有约定才算数。用平时聊天的口吻回答。\n';
+  const lines=evidence.map(({speaker,topic,quote})=>JSON.stringify({说话人:speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+speaker,所谈的事:topic,当时原话:quote}));
+  let left=9000-content.length-intro.length-stanceContext.length-(register?.length||0)-4;
+  const kept=[];
+  for(const line of lines.reverse())if(line.length+1<=left){kept.unshift(line);left-=line.length+1;}
+  if(kept.length)content+=intro+kept.join('\n');
+ }
  let history=renderHistory();
  while(history&&content.length+history.length>9000){
   // A dated answer and its two witnesses are a single piece of evidence.

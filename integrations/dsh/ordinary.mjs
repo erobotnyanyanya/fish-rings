@@ -163,6 +163,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(!/^onebot:(private|group):[0-9]+$/.test(channel.workspace))throw Error('ordinary_channel_invalid');
      if(previous&&previous.workspace!==channel.workspace)throw Error('ordinary_channel_changed');
      if(!previous){await app.registerOrdinary?.(channel.workspace,{channel:agent.id,audience:channel.audience,identityKey:'dsh-onebot-recorder'});db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(agent.id,channel.workspace,new Date().toISOString());}
+     // The first message creates the binding after turn/start. Capture it by
+     // the same rules as later turns, once the transport has supplied a room.
+     if(!previous&&!turnInputs.has(agent.id))turnInputs.set(agent.id,{turn,dialogue:[],size:0,overflow:false});
     }else if(previous?.workspace.startsWith('onebot:'))throw Error('ordinary_channel_missing');
    }
    const binding=get(agent.id);if(!binding)return next();
@@ -253,7 +256,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(closed||get(agent.id)?.enabled!==binding.enabled)throw Error('ordinary_binding_changed');
     if(binding.enabled&&!frame.speaker&&frame.rehearsal==='none'&&frame.companionState?.agency&&!frame.companionState.agency.paused&&frame.companionState.agency.moodMode!=='off'&&app.journalExpression){
      const opportunity=frame.timing?.fresh&&['respond','consider'].includes(frame.timing.action)&&!frame.timing.offer&&!frame.reminderReply?frame.userIds.at(-1):undefined;
-     frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true);
+     frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true,input);
      if(frame.journalExpression&&app.journalPublicDialogue){
       frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression);
       frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));

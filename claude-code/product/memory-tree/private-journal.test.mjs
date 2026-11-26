@@ -40,6 +40,26 @@ for(const [subject,body,feeling,phase,effect,decision,words] of [
   assert.equal((await j.list('owner')).items.length,0);assert.equal(await j.expression('owner'),null);
  });
 }
+test('问到最近一页只取分享意愿，换页、换人和撤回来源都要再核对',async t=>{
+ const f=fixture();t.after(()=>f.db.close());
+ const ask='想聊拍照，也想看你刚写的那篇日记。';
+ await f.j.configure('owner',true);
+ await f.event('one',result('平常','平稳',day('私下才知道的旋律。','日常')));
+ await f.event('two',result('平常','平稳'));
+ const view=await f.j.expression('owner',null,true,ask);
+ assert.deepEqual(view.pageBoundary,{id:'one',wish:'绝密'});
+ assert.ok(!JSON.stringify(view).includes('旋律'));
+ assert.equal((await f.j.expression('owner',null,true,'下次拍什么？')).pageBoundary,undefined);
+ await f.j.verify('owner',view);
+ await f.event('three',result('平常','平稳',{...day('另一首歌。','日常'),wish:'想自己留着'}));
+ await assert.rejects(f.j.verify('owner',view),/journal_scope/);
+ const newer=await f.j.expression('owner',null,true,ask);
+ assert.deepEqual(newer.pageBoundary,{id:'three',wish:'想自己留着'});
+ f.switchOwner(false);assert.equal(await f.j.expression('owner',null,true,ask),null);
+ f.switchOwner(true);f.stopped.add('source-three');
+ await assert.rejects(f.j.verify('owner',newer),/journal_scope/);
+ assert.equal(await f.j.expression('owner',null,true,ask),null);
+});
 test('停用、错误输出与重启不会伪造一次阅读或反应',async t=>{
  const f=fixture();t.after(()=>f.db.close());
  const {j}=f;assert.equal(await j.enqueue('owner','off'),false);await j.configure('owner',true);
