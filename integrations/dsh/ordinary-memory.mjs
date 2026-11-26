@@ -4,13 +4,19 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
-import {programmeReports,programmeWitnesses,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
+import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
 // source-backed account for a real reply using only the public conversation.
 export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!read||!frame.currentDialogue?.length)return surface;
+ frame.viewRecall=recallViewedObject(frame.currentDialogue,frame.publicDialogue??[]);
+ if(frame.viewRecall){
+  const witness=frame.viewRecall;
+  const extra='\n主人在核对小鲸鱼那次看的对象。'+JSON.stringify({观看对象:witness.object,观看距今天数:witness.daysAgo,主人公开见证:witness.q})+'。用自己的话直接回答看的对象就够了。原话没有交代另外播放、查看内容、重复几次或今天又去看的经历。';
+  if(surface.length+extra.length<=9000)surface+=extra;
+ }
  const visits=await programmeWitnesses(frame.currentDialogue,(prompt,input)=>readJournalJson(read,[
   {role:'system',content:[{type:'text',text:prompt}]},{role:'user',content:[{type:'text',text:JSON.stringify(input)}]}]));
  if(visits){
@@ -21,7 +27,7 @@ export async function prepareReplyContext(frame,read){
   const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。被问到这一次是谁看了，按原话交代。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
   const entry=reports.length&&!reportsEntries(reports)?'这次原话只确认贴出，今天单上的片名和场次都没有交代。说到撤档可用先前的日期。':'';
   frame.programmeSource=news+observation+entry;
-  const extra='\n今天这张节目单的消息来源。'+frame.programmeSource;
+  const extra='\n这次谈到的节目单消息和亲历。'+frame.programmeSource;
   if(surface.length+extra.length<=9000)surface+=extra;
  }
  frame.operator=await readOperatorQuestion(frame.currentDialogue,frame.publicDialogue??[],read);
@@ -99,13 +105,20 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2){
+  if(attempt===2&&!frame.viewRecall){
    if(!corrections.at(-1).conflicts.some(c=>c.核实项==='看节目单'))break;
    const retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
    if(!retained)break;
    corrections.at(-1).retained=retained;
    answer={text:retained.text};
   }else answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
+  if(frame.viewRecall){
+   const witness=frame.viewRecall;
+   if(answersViewedObject(answer.text,witness))return {...answer,corrections};
+   corrections.push({draft:answer.text,conflicts:[{核实项:'观看对象和日期',依据:witness.q}]});
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，请只用一句简短的中文回答那次看的是哪样东西。保留见证里的完整名称。'+JSON.stringify({主人的问题:current.at(-1)?.text,公开见证:witness.q,观看距今天数:witness.daysAgo,原话里的对象:witness.object})}]}].filter(Boolean);
+   continue;
+  }
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
   const conflicts=[];
   const screening=await screeningProblem(answer.text,[...previous,...current],read);
@@ -138,8 +151,10 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
     if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
    }
   }else conflicts.push({复核:'本次读数不完整'});
+
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
+
   if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
    const followUp=!frame.programmeSource||frame.programmeFollowUp;
    messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},

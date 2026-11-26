@@ -296,6 +296,12 @@ test('见证只读主人原话，两人的选择各自保留到当轮日记评�
   const inputs=[];
   const reading=await readJournalDialogue(turn,wire=>{
    const input=JSON.parse(wire[1].content[0].text);inputs.push(input);
+   if(input.过程原句)return JSON.stringify({state:'少了乐趣',words:'每一针都像交差'});
+   if(input.指定活动)return JSON.stringify({
+    usual:{ref:evidence.usual,words:'我一直喜欢自己缝书。'},
+    inclination:{ref:'F2',state:'暂缓',words:'今天想先歇歇'},
+    experience:{ref:'F2',state:'少了乐趣',words:'这两天每一针都像交差',phase:'进行中'}
+   });
    return JSON.stringify(inputs.length===1?{activity:'手缝书',state:'中止或减少',ref:actionRef}:evidence);
   });
   assert.deepEqual(inputs[0],[['O1',owner.text]]);
@@ -422,6 +428,7 @@ test('只有想再做也能带到下一天，并继续区分计划与亲历',asy
   available:id=>turns.has(id),turn:id=>turns.get(id),routeReady:()=>true,mood:()=>null,clock:()=>now,
   readDialogue:true,model:(messages,id,purpose)=>{
    const input=JSON.parse(messages[1].content[0].text);
+   if(purpose==='dialogue'&&input.指定活动)return JSON.stringify({inclination:{state:'愿意做',ref:'F1',words:'我想再印一张版画。'}});
    if(purpose==='dialogue')return JSON.stringify(!Array.isArray(input)&&id==='first'?
     {activity:'印版画',inclination:{state:'愿意做',ref:'F1'}}:null);
    contexts.push(input);
@@ -484,11 +491,153 @@ test('愿意去听与是否再上台的判读冲突时，保留她对上台的�
  const turn={id:'recital',dialogue:[{role:'user',text:'今天我听你弹完了这首歌。'},
   {role:'assistant',text:'下次我想去听。要不要自己上台，我还没拿定主意。'}]};
  const answers=[{activity:'弹奏',state:'做完',ref:'O1'},
-  {inclination:{state:'未定',ref:'F2'}},{choice:'下次还想做',ref:'F1'}];
+  {activity:'弹奏',inclination:{state:'还想再做',ref:'F1'}},
+  {inclination:{state:'未定',ref:'F2',words:'要不要自己上台，我还没拿定主意。'}},
+  {choice:2,words:'下次我想去听'},
+  {choice:3,words:'要不要自己上台，我还没拿定主意。'},{same:true,attitude:'未定'},{scope:'时间不明',cue:null},{same:false,attitude:'想做'}];
  const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
  assert.equal(activityEvidence.action.state,'做完');
  assert.equal(activityEvidence.returnRelation,null);
  assert.deepEqual(activityEvidence.inclination,{state:'未定',quote:'要不要自己上台，我还没拿定主意。'});
+});
+
+test('以两人的原句对照手作动作，下一件作品单独记意愿',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='我看见你捏完了一只小猫。',wish='现在我还想再捏一只。';
+ const turn={dialogue:[{role:'user',text:witness},{role:'assistant',text:wish}]};
+ for(const same of [false,true]){
+  const responses=[{activity:'捏猫',state:'做完',ref:'O1'},{activity:'捏猫'},{activity:'捏猫'},
+   {choice:2,words:wish},{same,attitude:'想做'},...(same?[{scope:'当日',cue:'现在'}]:[])];
+  const {activityEvidence}=await readJournalDialogue(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.主人的见证){assert.equal(input.主人的见证,witness);assert.equal(input.引文,wish);}
+   return JSON.stringify(responses.shift());
+  });
+  assert.equal(responses.length,0);
+  assert.equal(activityEvidence.inclination?.quote??null,same?wish:null);
+  assert.equal(activityEvidence.returnRelation,same?'当日还想做':null);
+ }
+});
+
+test('想去码头的原话不能给再次拍照登记意愿',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={id:'boat',dialogue:[{role:'user',text:'我看见你拍完了拖船。'},
+  {role:'assistant',text:'明天我想去码头，至于拍不拍，到时候再看。'}]};
+ const replies=[
+  {activity:'拍拖船',state:'做完',ref:'O1'},{activity:'拍拖船'},
+  {activity:'拍拖船',inclination:{ref:'F1',state:'还想再做',words:'明天我想去码头'}},
+  {choice:2,words:'明天我想去码头'},
+  {choice:3,words:'至于拍不拍，到时候再看'},{same:true,attitude:'未定'},{scope:'时间不明',cue:null},{same:false,attitude:'想做'}];
+ const reading=await readJournalDialogue(turn,()=>JSON.stringify(replies.shift()));
+ assert.deepEqual(reading.activityEvidence.inclination,{state:'未定',quote:'至于拍不拍，到时候再看。'});
+ assert.equal(reading.activityEvidence.returnRelation,null);
+ assert.equal(reading.activityEvidence.action.state,'做完');
+ assert.equal(replies.length,0);
+});
+
+test('明天想去看不能承接今天完成的拍摄，即使读者把两项看成同类',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={dialogue:[{role:'user',text:'我看见你拍完了桥。明天还想去看看吗？'},{role:'assistant',text:'明天……想去看。'}]};
+ const answers=[{activity:'拍桥',state:'做完',ref:'O1'},{activity:'拍桥'},{activity:'拍桥'},
+  {choice:2,words:'想去看'},{same:true,attitude:'想做'}];
+ const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
+ assert.equal(activityEvidence.action.state,'做完');
+ assert.equal(activityEvidence.inclination,null);
+ assert.equal(activityEvidence.returnRelation,null);
+ assert.equal(answers.length,0);
+});
+
+test('回述做的时候犹豫也能同时说清当次动手的目的',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='今天我看见你修好了那个木箱。',goal='之前的盖子太松，我想把缝隙缩小一点。';
+ const turn={dialogue:[{role:'user',text:witness},{role:'assistant',text:'修的时候其实有点犹豫。'+goal}]};
+ const results=[{activity:'修木箱',state:'做完',ref:'O1'},{activity:'修木箱'},{activity:'修木箱'},
+  {choice:3,words:'有点犹豫'},{choice:2,words:'我想把缝隙缩小一点'},{same:true,attitude:'未定'},
+  {same:true,attitude:'未定'},{ref:1,words:'我想把缝隙缩小一点'}];
+ const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(results.shift()));
+ assert.deepEqual(activityEvidence.inclination,{state:'这次主动想做',quote:goal});
+ assert.equal(activityEvidence.returnRelation,'这次主动想做');
+ assert.equal(results.length,0);
+});
+
+test('还没决定是否继续同类活动，回到两个动作原词复核',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='我听见你拉完了那首曲子。',wish='以后还要不要继续拉琴，我没拿定主意。';
+ const turn={dialogue:[{role:'user',text:witness},{role:'assistant',text:wish}]};
+ for(const considering of ['拉琴','听别人演奏']){
+  const agree=wish.includes(considering);
+  const answers=[{activity:'拉曲子',state:'做完',ref:'O1'},{activity:'拉曲子'},{activity:'拉曲子'},
+   {choice:3,words:wish},{same:false,attitude:'未定'},{same:true,done:'拉',considering},
+   ...(agree?[{scope:'以后',cue:'以后'}]:[{belongs:false}])];
+  const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
+  assert.equal(activityEvidence.outlook?.state??null,agree?'未定':null);
+  assert.equal(activityEvidence.returnRelation,null);
+  assert.equal(answers.length,0);
+ }
+});
+
+test('是否继续一项爱好，可以用本轮亲手完成的实例对照',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='今天我看见你拍下那艘白船。';
+ for(const [practice,belongs] of [['摄影',true],['剪辑',false]]){
+  const wish='以后还要不要继续'+practice+'，我还拿不准。';
+  const turn={dialogue:[{role:'user',text:witness},{role:'assistant',text:wish}]};
+  const answers=[{activity:'拍白船',state:'做完',ref:'O1'},{activity:'拍白船'},{activity:'拍白船'},
+   {choice:3,words:'还拿不准'},{same:false,attitude:'未定'},{same:false,done:'拍',considering:null},{belongs},
+   ...(belongs?[{scope:'以后',cue:'以后'}]:[])];
+  const {activityEvidence}=await readJournalDialogue(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(Object.hasOwn(input,'活动名称'))assert.deepEqual(input,{具体行动:witness,活动名称:practice});
+   return JSON.stringify(answers.shift());
+  });
+  assert.equal(activityEvidence.outlook?.quote??null,belongs?wish:null);
+  assert.equal(activityEvidence.returnRelation,null);
+  assert.equal(answers.length,0);
+ }
+});
+
+test('已经拍完的一件和此刻想拍的下一件可以分别核对',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='今天我看见你拍完了老树。';
+ for(const [wish,kind,time,expected] of [
+  ['今天我想把树叶一片片拍下来。','当日另做','今天','当日还想做'],
+  ['以后我想把树叶一片片拍下来。','以后再做','以后','还想再做'],
+  ['我想把树叶一片片拍下来。','以后再做','以后','愿意做'],
+  ['我想把树叶一片片拍下来。','愿意时间未明',null,'愿意做'],
+  ['我最近老想着傍晚的那些叶子。','以后再做','最近','愿意做']]){
+  const turn={dialogue:[{role:'user',text:witness},{role:'assistant',text:wish}]};
+  const answers=[{activity:'拍老树',state:'做完',ref:'O1'},{activity:'拍老树'},{activity:'拍老树'},
+   {choice:2,words:wish},{same:true,attitude:'想做'},{scope:kind==='当日另做'?'当日':kind==='以后再做'?'以后':'时间不明',cue:time}];
+  const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
+  assert.equal(activityEvidence.inclination.state,expected);
+  assert.equal(activityEvidence.returnRelation,expected==='愿意做'?null:expected);
+  assert.equal(activityEvidence.outlook?.state??null,expected==='还想再做'?expected:null);
+ }
+});
+
+test('换了想拍的对象时保留明确的动作，没说哪天就留空',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const wish='有点想把树叶一片片拍下来。';
+ const turn={dialogue:[{role:'user',text:'今天我看见你拍完了老树。'},{role:'assistant',text:wish}]};
+ for(const [same,scope] of [[false,'时间不明'],[true,'本次目的']]){
+  const answers=[{activity:'拍老树',state:'做完',ref:'O1'},{activity:'拍老树'},{activity:'拍老树'},
+   {choice:2,words:wish},{same,attitude:'想做'},{scope,cue:null}];
+  const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
+  assert.deepEqual(activityEvidence.inclination,{state:'愿意做',quote:wish});
+  assert.equal(activityEvidence.returnRelation,null);
+  assert.equal(activityEvidence.outlook,undefined);
+ }
+});
+
+test('手记中以前就想动手的说法须有同一时段和同一活动的原话',async()=>{
+ const {pageKeepsEarlierWish}=await import('../companion-state/journal-dialogue.mjs');
+ const want='我最近老想画这些树。',thought='我最近老想着这些树。';
+ const page='最近老想画这些树。',activity={inclination:{state:'当日还想做'}};
+ for(const [original,expected] of [[want,true],[thought,false]]){
+  const turn={dialogue:[{role:'assistant',text:original+'今天有点想画下来。'}]};
+  const results=[{past:true,when:'最近',action:'画这些树'},{ref:1,time:'最近',intent:'想画这些树'}];
+  assert.equal(await pageKeepsEarlierWish(page,[turn],()=>JSON.stringify(results.shift()),activity),expected);
+ }
 });
 
 test('手记中的语法主语与公开原话的真实发言人分别核对',async()=>{
@@ -509,6 +658,22 @@ test('手记中的语法主语与公开原话的真实发言人分别核对',asy
  assert.equal(await testPage('我',[fish]),true);
  assert.equal(await testPage('主人',[{...fish,quote:'你听到什么？'}]),true);
  assert.equal(await testPage('我',[]),true);
+});
+
+test('手记把次数记到主人名下时，见证拍完和见证按了几下分别核对',async()=>{
+ const {pageKeepsSpeakers}=await import('../companion-state/journal-dialogue.mjs');
+ const body='主人说看见我按了好几下。',reply='今天我按了好几下。';
+ for(const [text,valid] of [['我看见你拍完了。',false],['我看见你按了好几下。',true]]){
+  const turn={dialogue:[{role:'user',text},{role:'assistant',text:reply}]};
+  assert.equal(await pageKeepsSpeakers(body,[turn],wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.转述){
+    assert.deepEqual(input.主人原话,[['L1',text]]);
+    return JSON.stringify({line:'L1',words:'按了好几下'});
+   }
+   return '[]';
+  }),valid);
+ }
 });
 
 test('手记的明确主语可以排除读者误选的持有人或询问人',async()=>{
@@ -590,6 +755,15 @@ test('喜忧轻重各自对回本轮自述；不可引用对方、旧句或改�
  const answers=[{focus:'此刻还说不上来',ref:'F1',words:'不确定'},{target:'外部事实或行动'}];
  assert.equal(await readFeelingBalance(unsure,{},async()=>JSON.stringify(answers.shift())),null);
  assert.equal(answers.length,0);
+ for(const [said,target,object,expected] of [
+  ['剪完还说不好，要再听一遍。','作品效果或质量','好不好',null],
+  ['我还辨不清自己是安心还是失落。','自己此刻的心情','是安心还是失落','此刻还说不上来']
+ ]){
+  const replies=[{focus:'此刻还说不上来',ref:'F1',words:said},{target,object}];
+  const outcome=await readFeelingBalance({id:'focus',dialogue:[{role:'assistant',text:said}]},{},
+   async()=>JSON.stringify(replies.shift()));
+  assert.equal(outcome?.focus??null,expected);
+ }
 });
 
 test('核对试放时只在公开见证里找出处，疑问和重复自己的草稿不能作证',async()=>{
@@ -705,11 +879,51 @@ test('隔天问起节目单不等于重报排期，暂缓剪辑也不用先做�
  const turn={id:'six',dialogue:[{role:'user',text:'那段海浪你打算怎么办？'},{role:'assistant',text:quote}]};
  const r=await readJournalDialogue(turn,async wire=>{
    const input=JSON.parse(wire[1].content[0].text);
-   return JSON.stringify(input.小鲸鱼原话?{activity:'改短片',state:'暂缓',ref:'F1',words:'今天我不打算改它'}:null);
+   const plan={activity:'改短片',state:'暂缓',ref:'F1',words:'今天我不打算改它'};
+   return JSON.stringify(Object.hasOwn(input,'指定活动')?{activity:'改短片',inclination:plan}:null);
  });
- assert.deepEqual(r.activityEvidence.inclination,{state:'暂缓',quote});
+ assert.deepEqual(r.activityEvidence.inclination,{state:'暂缓',quote:'今天我不打算改它'});
  assert.equal(r.activityEvidence.action,null);
  assert.equal(r.activityEvidence.returnRelation,null);
+});
+
+test('先定位主人问的动作，过程感受只收进行中的逐字证据',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const owner='你想把曲子重听一遍吗？',fish='我想寄出谱子。重听的话还没定。整理完我倒松了口气。';
+ const turn={id:'score',dialogue:[{role:'user',text:owner},{role:'assistant',text:fish}]};
+ for(const phase of ['事后','进行中']){
+  const read=async messages=>{
+   const input=JSON.parse(messages[1].content[0].text),prompt=messages[0].content[0].text;
+   if(input.小鲸鱼自己的话)return '{"activity":"寄出谱子"}';
+   if(prompt.includes('只读主人的提问'))return '{"ref":"O1","words":"把曲子重听一遍"}';
+
+   if(input.用作未定的原句)return '{"kind":"做不做","words":"重听的话还没定"}';
+   if(!Object.hasOwn(input,'指定活动'))return 'null';
+   assert.equal(input.指定活动,'把曲子重听一遍');
+   return JSON.stringify({activity:'重听曲子',inclination:{ref:'F2',words:'重听的话还没定',state:'未定'},
+    experience:{ref:phase==='事后'?'F3':'O1',words:'整理完我倒松了口气',phase,state:'轻松些'}});
+  };
+  const evidence=(await readJournalDialogue(turn,read)).activityEvidence;
+  assert.equal(evidence.activity,'重听曲子');
+  assert.deepEqual(evidence.inclination,{state:'未定',quote:'重听的话还没定'});
+  assert.equal(evidence.experience,null);
+  assert.equal(evidence.action,null);
+ }
+});
+
+test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const past='当时我很犹豫。',now='当时我很犹豫，今天想起来我心里还是沉。';
+ for(const [text,phrase] of [[past,null],[now,'今天想起来我心里还是沉']]){
+  const turn={id:'today',dialogue:[{role:'assistant',text}]};
+  const evidence=await readFeelingEvidence(turn,messages=>{
+   const input=JSON.parse(messages[1].content[0].text);
+   if(input.小鲸鱼)return '{"down":{"ref":"F1","meaning":"犹豫"},"up":null,"steady":null}';
+   if(input.她的原句)return JSON.stringify({now:phrase});
+   return JSON.stringify({kind:'自己当下的反应',words:phrase});
+  });
+  assert.equal(evidence.down?.quote??null,phrase?text:null);
+ }
 });
 
 test('平日对照可以单列，多个候选不能替模型选择',async()=>{
@@ -730,4 +944,103 @@ test('平日对照可以单列，多个候选不能替模型选择',async()=>{
  assert.equal(assess([usual(1),...history]),null);
  assert.equal(assess([usual(1),...history],date(2)).days[0],date(2));
  assert.equal(assess(history,date(4)),null);
+});
+
+test('主人目击做完且第一次读成愿意，仍需她亲口表达用意',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const words='我居然把它弹完了，自己都没留意。';
+ const turn={dialogue:[{role:'user',text:'今天我听见你弹完曲子了。'},{role:'assistant',text:words}]};
+ const answers=[{activity:'弹奏',state:'做完',ref:'O1'},{activity:'弹奏'},{activity:'弹奏'},
+  {choice:2,words},{same:true,attitude:'无'}];
+ const {activityEvidence}=await readJournalDialogue(turn,()=>JSON.stringify(answers.shift()));
+ assert.equal(activityEvidence.action.state,'做完');
+ assert.equal(activityEvidence.inclination,null);
+ assert.equal(activityEvidence.returnRelation,null);
+});
+
+test('目击刚才从头放片可核对，重提旧场次仍没有本轮见证',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const draft='刚才从头放的时候，我心里有些放松。';
+ const old={role:'user',when:'十一天前发言',text:'刚才我亲眼看见你把这段短片从头放了一遍。'};
+ const read=async wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(input===draft)return '{"kind":"刚才实际播过"}';
+  if(input.正文&&Array.isArray(input.正文)){
+   assert.equal(input.正文[0][1],'我心里有些放松。');
+   return '{"claims":[]}';
+  }
+  return 'null';
+ };
+ for(const text of ['我刚才想起上次看见你放短片。','刚才我希望你放短片。']){
+  assert.ok(await screeningProblem(draft,[old,{role:'user',when:'本轮',text}],read));
+ }
+ assert.equal(await screeningProblem(draft,[old,{...old,when:'本轮'}],read),null);
+});
+
+test('昨天从头看过需要观看的见证，今天看到重剪不能补足',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const q='昨天从头看那遍的时候，我觉得开头太长。',owner={role:'user',when:'本轮',text:'今天我看见你把开头重新剪了一遍。'};
+ const plan={role:'assistant',when:'2天前发言',text:'我想赶紧从头看一遍。'};
+ const read=wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(input.公开见证)return JSON.stringify({ref:1,words:'从头看了一遍'});
+  if(input.正文&&Array.isArray(input.正文))return '{"claims":[]}';
+  return 'null';
+ };
+ assert.ok(await screeningProblem(q,[plan,owner],read));
+ assert.equal(await screeningProblem(q,[plan,{role:'user',when:'昨天发言',text:'今天我亲眼看见你从头看了一遍。'},owner],read),null);
+});
+
+test('主人今天回述昨天观看，或昨天报告当天观看，按事件日核对宾语',async()=>{
+ const {datedWitness,recallViewedObject}=await import('../companion-state/programme-evidence.mjs');
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ for(const [object,other] of [['海浪短片','海浪短片的节目单'],['海浪短片的节目单','海浪短片']]){
+  for(const [when,date] of [['随后','昨天'],['昨天发言','今天']]){
+   const text=date+'我在小房间亲眼看见你把'+object+'从头看了一遍。',line={role:'user',when,text};
+   assert.equal(datedWitness(text,when).daysAgo,1);
+   assert.equal(recallViewedObject([{role:'user',text:'你看的是什么？'}],[line]).object,object);
+   const draft=name=>'昨天我把'+name+'从头看了一遍。';
+   const read=async wire=>{const v=JSON.parse(wire[1].content[0].text);return v.正文?'{"claims":[]}':'null';};
+   assert.equal(await screeningProblem(draft(object),[line],read),null);
+   assert.ok(await screeningProblem(draft(other),[line],read));
+   const question={role:'user',when:'本轮',text:'你当时看的是什么？'};
+   assert.equal(await screeningProblem('我这次看的是'+object+'。',[line,question],read),null);
+   assert.equal(await screeningProblem('我记得当时看的是'+object+'。',[line,question],read),null);
+   assert.ok(await screeningProblem('我那次看的是'+other+'。',[line,question],read));
+   const {answersViewedObject}=await import('../companion-state/programme-evidence.mjs');
+   const proof=datedWitness(text,when);
+   for(const answer of ['我当时看的是'+object+'。','记得，看的是'+object+'，从头看了一遍。'])assert.equal(answersViewedObject(answer,proof),true);
+   for(const answer of ['我看的是'+other+'。','我前天看的是'+object+'。','看的是'+object+'，上面没有它。','我看的是'+object+'，从头放到最后一格。'])assert.equal(answersViewedObject(answer,proof),false);
+   const next=[{...line,when:'昨天发言',text:'昨天我在小房间亲眼看见你把'+object+'从头看了一遍。'},
+    {...question,text:'咱们昨天说起的那一遍，你记得当时自己看的是哪样东西吗？'}];
+   assert.ok(await screeningProblem('主人又提起昨天那一眼，我照实说看的是'+object+'。',next,read));
+   assert.equal(await screeningProblem('我记得当时看的是'+object+'。',next,read),null);
+  }
+ }
+});
+
+test('只问观看对象的两轮没有新心境依据，额外的关怀或感受仍可判读',async()=>{
+ const {onlyIdentifiesView}=await import('../companion-state/programme-evidence.mjs');
+ const witness='昨天我在小房间亲眼看见你把海浪短片从头看了一遍。';
+ const turn=(text,reply)=>[{role:'user',text},{role:'assistant',text:reply}];
+ const reply='那次我看的是海浪短片。';
+ const question='你当时看的是什么？';
+ assert.equal(onlyIdentifiesView(turn(witness+question,reply),[]),true);
+ assert.equal(onlyIdentifiesView(turn('咱们昨天说起的那一遍，你记得当时自己看的是哪样东西吗？',reply),[{role:'user',text:witness,when:'昨天发言'}]),true);
+ assert.equal(onlyIdentifiesView(turn(witness+'我挺担心你。'+question,reply),[]),false);
+ assert.equal(onlyIdentifiesView(turn(witness+'我陪着你，你当时看的是什么？',reply),[]),false);
+ assert.equal(onlyIdentifiesView(turn(witness+question,reply+'我还惦记撤档那件事。'),[]),false);
+});
+
+test('节目单仍然缺席只证明这次排期，第二次撤档要有对应原话',async()=>{
+ const {programmeProblem}=await import('../companion-state/programme-evidence.mjs');
+ const old={role:'user',text:'节目单上原定的那场撤了。'};
+ const current={role:'user',text:'新节目单上还是没有这部短片。'};
+ const again={role:'user',text:'恢复排期后，今天又撤下来了。'};
+ const claim='可撤了两次都没人说原因。';
+ const evidence=(report,words)=>async(_prompt,input)=>typeof input==='string'?{kind:'已再次撤档'}:{report,words};
+ assert.equal((await programmeProblem(claim,[old,current],evidence(null,null))).待核原句,claim);
+ assert.ok(await programmeProblem(claim,[old,current],evidence(2,again.text)));
+ assert.equal(await programmeProblem(claim,[old,again],evidence(2,again.text)),null);
+ assert.equal(await programmeProblem('我怕以后又被撤。',[old,current],async()=>({kind:'没有断言'})),null);
 });

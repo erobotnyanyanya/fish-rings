@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
+import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {screeningProblem} from './screening-evidence.mjs';
+import {onlyIdentifiesView} from './programme-evidence.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
@@ -178,7 +179,17 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
           ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
-        if(readDialogue)result.contact=expressedContact;
+        if(readDialogue){
+          result.contact=expressedContact;
+          const earlier=turns[1];
+          const earlierLines=earlier?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(earlier.at),job.at)??'本轮'}))??[];
+          if(result.continuity&&!result.notice&&!expressedContact&&!Object.values(result.feelingEvidence??{}).some(Boolean)&&
+            onlyIdentifiesView(turns[0].dialogue,earlierLines)){
+            // Prior observations remain on their own dated rows. Moving a
+            // prior “yesterday” into a new row would give it a different date.
+            result.continuity={weighingOnMe:null,helps:null};
+          }
+        }
         if(context.currentFeelingBalance){
           const {focus}=context.currentFeelingBalance;
           if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
@@ -187,6 +198,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           const body=result.page.body;
           if(await screeningProblem(body,[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))),readWords)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
+            !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
             !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
         }
         if(!await current()){forget();continue;}

@@ -1,6 +1,6 @@
 import {readJournalJson} from './journal-dialogue.mjs';
 import {withSpeakers} from './journal-facts.mjs';
-import {programmeProblem} from './programme-evidence.mjs';
+import {datedWitness,namedViewTarget,programmeProblem,recallViewedObject} from './programme-evidence.mjs';
 
 const media=/短片|影片|片[子尾头段名]|成片|电影|镜头|放映|试[映放]|播[映放]|播完|展映|银幕|最后一格|放完|放到尾/u;
 const sentences=text=>(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(s=>s.trim()).filter(Boolean);
@@ -21,15 +21,124 @@ export async function readOperatorQuestion(current,previous,read){
  return {操作者:result.operator,主人原话:quote};
 }
 
+
+
+async function datedViewProblem(q,event,owners,read){
+ if(/假如|如果|要是|想象|不确定|不记得|说不准|听说|[“「]/u.test(q.slice(0,event.index))||/[？?]$/u.test(q)){
+   const status=await ask(read,'这句把指定那天自己看过当成亲身经历了吗？设想、引用别人的话或不确定填 false。返回 {"asserted":true或false}。',q);
+   if(status?.asserted===false)return null;
+ }
+ let target=namedViewTarget(event[2]);
+ if(!target){
+   const reading=await ask(read,'只读这句本人的话，她观看的宾语是影像作品，还是场次的文字清单？结合这句描述的内容与画面来解省略，未交代则填“不明”。返回 {"target":"影片/节目单/不明","words":"能辨认对象的连续原话"}。',q);
+   if(['影片','节目单'].includes(reading?.target)&&typeof reading.words==='string'&&reading.words.trim()&&q.includes(reading.words))target=reading.target;
+ }
+ // In an editing conversation, a judgement about the cut or the opening
+ // supplies the object of an omitted “that viewing”. Listings have entries
+ // and dates; a mixed sentence still needs the more general source check.
+ if(!event[2]&&!/节目单|名单|片名|排[期片]|场次|单子/u.test(q)&&
+   /镜头|画面|片头|片尾|开头|结尾|剪辑/u.test(q)&&
+   owners.some(l=>['本轮','随后','现在'].includes(l.when??'本轮')&&/剪辑|重(?:新)?剪|剪好|剪完/u.test(l.text)))target='影片';
+ const day=/前/u.test(event[1])?2:1;
+ const options=[];
+ for(const l of owners){
+   for(const source of sentences(l.text)){
+     if(/[？?]$/u.test(source)||!/从头(?:到尾)?看|看完|看了.{0,8}遍|看到.{0,4}(?:最后|片尾)|从头(?:播|放)/u.test(source))continue;
+     if(/^(?:今天|昨天|前天|昨晚|前晚)?我(?:自己|亲自)把[^，。！？]+(?:从头|重头)看了(?:一)?遍[。！]?$/u.test(source))continue;
+     const object=/把([^，。！？]{1,25}?)(?:从头|重头)看/u.exec(source)?.[1];
+     const named=namedViewTarget(object);
+     if(named&&target&&named!==target)continue;
+     // Today's report can refer to yesterday's viewing. For a simple
+     // eyewitness statement, resolve the event relative to the speaking day.
+     const seen=datedWitness(source,l.when);
+     if(seen){
+       if(seen.daysAgo!==day)continue;
+       if(target&&named===target&&(event[2]===seen.object||(!event[2]&&!/[《「]/u.test(q))))return false;
+     }
+     options.push({时点:l.when??'本轮',原话:source});
+   }
+ }
+ const match=options.length&&await ask(read,'核对主人亲眼所见。正文中的观看者是小鲸鱼，主人发言中的“我”是主人。观看者、哪天看、具体看了什么三项都须对应；主人今天可以报告昨天发生的事。看节目的排期表和观看影片是两件事。请给能同时证明三项的编号和连续原话，证据不足返回 null。返回 {"ref":编号,"words":"原话"}。',{所指日期:event[1],观看对象:target,正文:q,公开见证:options.map((s,i)=>[i+1,s.时点,s.原话])});
+ const proof=options[Number(match?.ref)-1];
+ return !proof||typeof match.words!=='string'||!match.words.trim()||!proof.原话.includes(match.words);
+}
+
 // A private page and the fish's own earlier narration cannot witness a screening.
 // Questions, speculation and an owner's report of editing can be context, but
 // the selected source must support the screening, operator and occasion.
 export async function screeningProblem(text,dialogue,read){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
+ if(!text)return null;
+ const context=[text,...owners.map(l=>l.text)].join('\n');
+ if(media.test(context)||/节目单|排片表|剪辑|重(?:新)?剪|剪.{0,8}(?:开头|结尾)|(?:开头|结尾).{0,8}剪/u.test(context)){
+   const dated=/(昨天|昨晚|前天|前晚)(?:我|自己)?(?:把([^。！？，,；;]{1,25}?))?(?:从头|重头)看(?:那(?:一)?遍|了(?:一)?遍|完那遍)(?:的时候|时)?/u;
+   const current=l=>!l.when||['本轮','随后','现在'].includes(l.when);
+   const recalledView=recallViewedObject(owners.filter(current),owners.filter(l=>!current(l)));
+   let verified=false;
+   const remaining=[];
+   for(const original of sentences(text)){
+     let q=original;
+     const detail=recalledView&&/站在|坐在|逐行|一行一行|顺着.{0,8}往下|找[^，。！？]{0,16}(?:排在哪|名字|片名)|一项一项/u.exec(q)?.[0];
+     if(detail&&!recalledView.q.includes(detail)){
+       const reading=await ask(read,'这句有没有把给出的姿势或查看方式说成那次实际经过？只说今后的打算、想象、其他日期、明确否定或询问，选 false。返回 {"past":true或false}。',{句子:q,细节:detail});
+       if(reading?.past!==false)return {待核原句:q,原因:'观看的姿势或具体查看经过没有对应的目击'};
+     }
+     // “昨天说起的那次” dates the conversation. “昨天那一眼” dates the viewing.
+     const moment=/(今天|昨天|昨晚|前天|前晚)(?:的)?那(?:一眼|一遍观看|次观看|次看单|次看片)/u.exec(q);
+     if(recalledView&&moment&&!/[？?]$/u.test(q)&&!/要是|如果|说不准|未必|并非|不是/u.test(q)){
+       const daysAgo=/前/u.test(moment[1])?2:/昨/u.test(moment[1])?1:0;
+       if(daysAgo!==recalledView.daysAgo)return {待核原句:q,原因:'观看发生的日期与主人回述的日期不同'};
+     }
+     // “我记得” introduces the memory. It does not change the date or object.
+     const recalled=q.replace(/^(?:我)?(?:还记得|记得|想起来了|想起来)[，,\s]*/u,'');
+     const statement=/^(?:我)?(昨天|前天|昨晚|今晚|今天|当时|那天|[这那](?:一次|一遍|次|遍))?(?:我|自己)?(?:从头)?看(?:到尾)?的(?:就)?是([^，,。！？]{1,32})[。！]?$/u.exec(recalled);
+     if(statement){
+       const named=namedViewTarget(statement[2]);
+       const age=({昨天:1,昨晚:1,前天:2,今天:0,今晚:0})[statement[1]];
+       const reports=owners.flatMap(l=>sentences(l.text).map(s=>datedWitness(s,l.when))).filter(v=>v&&v.target===named);
+       const referenced=age===undefined?recalledView:null;
+       if(referenced&&named&&referenced.target!==named)return {待核原句:q,原因:'回答中看的对象与那次目击不同'};
+       if(age===undefined?referenced?.object===statement[2]:reports.some(v=>v.daysAgo===age&&v.object===statement[2])){
+         verified=true;
+         continue;
+       }
+     }
+     const event=dated.exec(q);
+     if(event){
+       const problem=await datedViewProblem(q,event,owners,read);
+       if(problem===true)return {待核原句:q,原因:'这一天亲自看的对象或观看经历缺少对应见证'};
+       if(problem===false){q=q.slice(0,event.index)+q.slice(event.index+event[0].length);verified=true;}
+     }
+     remaining.push(q);
+   }
+   if(verified)text=remaining.join('\n');
+ }
  const visit=await programmeProblem(text,owners,(prompt,input)=>ask(read,prompt,input));
  if(visit)return {...visit,核实项:'看节目单'};
- if(!text||!media.test([text,...owners.map(l=>l.text)].join('\n')))return null;
+ if(!media.test(context))return null;
  const draft=sentences(text);
+
+ const playbackClauses=new Map();
+ // A present-day recollection of an earlier showing cannot witness a new one.
+ const justPlayed=/(?:刚才|刚刚)(?:我|自己|又|才|重新|从头|把[^，。！？]{1,8}){0,4}(?:放|播)(?:的?时候|到|了|完|过|一遍)/u;
+ for(const q of draft.filter(s=>justPlayed.test(s))){
+   const reading=await ask(read,'只看这句话的时点。作者是否把刚才又播放当作已经发生的事？区分“刚才想起以前放过”与“刚才从头放的时候”。猜测、否定、设想或提问是否发生也可选“没有断言”。返回 JSON {"kind":"刚才实际播过/没有断言"}。',q);
+   if(reading?.kind==='没有断言')continue;
+   const recent=owners.filter(l=>!/昨天发言|天前发言/u.test(l.when??'')).flatMap(l=>sentences(l.text));
+   const witness=recent.filter(s=>!/[？?]$/u.test(s)&&/放|播/u.test(s));
+   // Compare the playback clause, leaving her private reaction out of the
+   // request for a witness. Later checks still review all other claims.
+   const claim=justPlayed.exec(q)[0];
+   const direct=/^(?:刚才|刚刚)我(?:亲眼)?(?:看见|看着|看到)你(?:自己|亲自)?把(?:这|那)(?:一)?(?:段|部)(?:短片|影片|片子)从头(?:播放|放)(?:了(?:一遍|一次)|到(?:了)?(?:片尾|最后一格))[。！]?$/u;
+   const opening=/^(?:刚才|刚刚)(?:我|自己)?从头(?:放|播)(?:的时候|时)[，,]/u.exec(q);
+   if(opening&&owners.some(l=>(!l.when||l.when==='本轮')&&sentences(l.text).some(s=>direct.test(s)))){
+     playbackClauses.set(q,q.slice(opening[0].length));
+     continue;
+   }
+   const checked=witness.length&&await ask(read,'只核对引文中刚才播过这一件事。选主人亲自看见或亲自操作且人和时点相符的那句。她心里怎么想无需见证。返回 {"ref":编号,"words":"主人见证动作的连续原话"}，缺见证填 null。',{播片分句:claim,证词:witness.map((s,i)=>[i+1,s])});
+   const proof=witness[Number(checked?.ref)-1];
+   if(!proof||typeof checked.words!=='string'||!checked.words.trim()||!proof.includes(checked.words))return {待核原句:q,原因:'刚才新放过一遍缺少当时的主人见证'};
+ }
  // A question can take the author of a scheduling decision for granted.
  // Match each claim to testimony about that particular act and occasion.
  const timing=/(?:调|改|剪|修).{0,9}(?:一格|片尾|结尾|短片)|最后一格/u;
@@ -81,7 +190,12 @@ export async function screeningProblem(text,dialogue,read){
    '正文是小鲸鱼自己说或写的话。找出她把一次实际播片、试看、从头看到尾或未曾播放当成已经确定的往事的句子。节目单或公告栏看完了是在读文字，这种查看已经单独核对；只有确实说影片播过或被观看才选。即使同段还在回忆昨天看片，也要分清每一个“看”的对象。有时只说“当时把它从头放到尾”“第一版我自己放过”，也在说已经放了。',
    '区分调剪辑、想让人看、片子被撤档、如果能放、想象画面、拿不准是否放过，与断言实际放过或断言从来没放过。同时核对关于这次试放的具体旁证：断言自己当时没看到、没问过，或片子、设备后来消失或被取走，同样需要原话支持。仍然分清“我不确定有没有放”和“我确定我没看到或没问过”。说“只记得调过，能否确认放过还说不准”不算断言没有放。一个句子里如有肯定发生的另一场，即使也有感想仍要选。',
    '返回 JSON {claims:[{line,action}]}。line 从正文选句子编号；action 用第三人称简述哪一次、谁播放或观看、是否确实发生。不要把观看者写成操作人。没有这样的事实断言给空数组。'
- ].join('\n'),{正文:draft.map((q,i)=>[i+1,q,withSpeakers(q,false)])});
+ ].join('\n'),{正文:draft.map((q,i)=>{
+   // A witnessed opening has already been checked. Keep its remaining
+   // assertions at the same line number for all later corroboration.
+   const remaining=playbackClauses.get(q)??q;
+   return [i+1,remaining,withSpeakers(remaining,false)];
+ })});
  if(!Array.isArray(claims?.claims))return {原因:'没有取得完整的放映核对结果'};
  const sources=owners.flatMap(l=>sentences(l.text).map(q=>({原话:q,人称:withSpeakers(q,true),时点:l.when??'本轮'}))).map((s,i)=>({...s,id:i+1}));
  // Explicitly account for every sentence. A sensory recollection can imply

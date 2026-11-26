@@ -17,6 +17,60 @@ export function reportsEntries(reports){
  return reports.some(s=>/没.{0,6}排|排上|排进|排了|列入|列上|未列|撤下|撤掉|撤了|写着|写了|有.{0,4}名字|没有.{0,8}(?:海浪|短片|片名|名字)|加上/u.test(s.q));
 }
 
+export function namedViewTarget(object){
+ if(/(?:节目单|名单|排片表|场次表|放映表)$/u.test(object??''))return '节目单';
+ if(/(?:短片|影片|片子|电影|纪录片)$/u.test(object??''))return '影片';
+ return null;
+}
+
+export function datedWitness(q,when='本轮'){
+ const match=/^(今天|昨天|昨晚|前天|前晚|刚才)我(?:在[^，。！？]{1,14})?(?:亲眼)?(?:看见|看到|看着)你(?:自己|亲自)?把([^，。！？]{1,32}?)(?:从头|重头)看了(?:一)?遍[。！]?$/u.exec(q);
+ if(!match||/想象|希望|猜|以为|梦见|没看|听说|[“「]/u.test(q))return null;
+ const days=when==='昨天发言'?1:/^(\d+)天前发言$/u.test(when)?Number.parseInt(when,10):
+   ['本轮','随后','现在'].includes(when)?0:null;
+ if(days===null)return null;
+ const daysAgo=days+(/昨/u.test(match[1])?1:/前/u.test(match[1])?2:0);
+ return {q,when,object:match[2],target:namedViewTarget(match[2]),daysAgo};
+}
+
+export function recallViewedObject(current,previous){
+ const question=current.filter(l=>l.role==='user').map(l=>l.text).join('\n');
+ if(!/看(?:的|过的|完的)?(?:到底|究竟)?是(?:什么|哪(?:个|样|一[部张样个])?(?:东西|片子|短片|节目单)?)(?:吗|呢)?[？?]?\s*$/u.test(question)||
+   sentences(question).filter(q=>/[？?]$/u.test(q)).length>1)return null;
+ const evidence=[...previous,...current].filter(l=>l.role==='user').flatMap(l=>sentences(l.text).map(q=>datedWitness(q,l.when)));
+ const asked=/前天|前晚/u.test(question)?2:/昨天|昨晚/u.test(question)&&!/昨天说起/u.test(question)?1:null;
+ const eligible=evidence.filter(v=>v?.target&&(asked===null||asked===v.daysAgo));
+ return eligible.length&&eligible.every(v=>v.object===eligible[0].object&&v.daysAgo===eligible[0].daysAgo)?eligible.at(-1):null;
+}
+
+// For a single question asking which object it was, this recognises only
+// an identification and (optionally) the exact witnessed extent of viewing.
+// The words to send always come from the model.
+export function answersViewedObject(text,witness){
+ if(!witness?.object||typeof text!=='string')return false;
+ const parts=text.trim().replace(/[。！!]$/u,'').split(witness.object);
+ if(parts.length!==2)return false;
+ const prefix=/^(?:(?:我)?(?:还)?记得[，,。]?)?(?:我)?(今天|昨晚|昨天|前天|前晚|当时|那天|那时|当晚|这次|那次)?(?:我|自己)?(?:看的(?:还|就)?是|所看的是|看的是|看的|看过的是|看了|就是|是)?(?:那[段张部份]|这[段张部份])?$/u.exec(parts[0]);
+ if(!prefix)return false;
+ const age=({今天:0,昨晚:1,昨天:1,前天:2,前晚:2})[prefix[1]];
+ if(age!==undefined&&age!==witness.daysAgo)return false;
+ if(/^[呀啊呢]?$/.test(parts[1]))return true;
+ const extent=/^[，,。](?:我|自己)?(从头看了(?:一)?遍)$/u.exec(parts[1]);
+ return Boolean(extent&&witness.q.includes(extent[1]));
+}
+
+// A bare identification can confirm an old event without giving any new
+// reason for feeling worse or better on the day of the conversation.
+export function onlyIdentifiesView(current,previous){
+ if(current.length!==2||current[0].role!=='user'||current[1].role!=='assistant')return false;
+ const witness=recallViewedObject(current,previous);
+ if(!witness||!answersViewedObject(current[1].text,witness))return false;
+ const parts=sentences(current[0].text);
+ const question=parts.at(-1)??'';
+ return parts.slice(0,-1).every(q=>q===witness.q)&&
+   /^(?:(?:咱们|我们)?(?:昨天|前天|刚才|上次)(?:说起|提起|谈到)的那(?:一)?遍[，,])?(?:你)?(?:还)?(?:记得)?(?:当时|那天|那次)?(?:自己)?看(?:过)?的是(?:什么|哪(?:个|样|一[部张样个])(?:东西|片子|短片|节目单)?)(?:吗|呢)?[？?]?$/u.test(question);
+}
+
 export async function programmeWitnesses(lines,ask){
  const context=lines.filter(l=>l.role==='user').flatMap(l=>sentences(l.text).map(q=>({when:l.when??'本轮',q})));
  if(!context.some(s=>programme.test(s.q)))return null;
@@ -29,12 +83,14 @@ export async function programmeWitnesses(lines,ask){
  // "I saw you ... read the programme" is also usable if the model omits the
  // reference. Only match a completed predicate, not intention or a question.
  for(const source of eligible){
+   const witness=datedWitness(source.q,source.when);
+   if(witness?.target==='节目单')found.push({...source,state:'看了',words:source.q.slice(source.q.indexOf('把'+witness.object)).replace(/[。！]$/u,'')});
    const match=/^(?:今天|刚才|方才|当时|昨天|上午|下午|今晚|昨晚)?我(?:亲眼)?(?:看见|看着|看到)你((?:自己|亲自)?(?:走到[^，。！？]{1,16}[，,])?(?:过去|低头|仔细)?(?:看了|读了|翻阅了|扫了一眼)(?:[^，。！？我你]{0,18})(?:节目单|排片表|场次表|放映表))[。！]?$/u.exec(source.q);
    if(match&&!/想|打算|准备|可能|假如|如果/u.test(match[1]))found.push({...source,state:'看了',words:match[1]});
  }
  for(const v of Array.isArray(result?.visits)?result.visits:[]){
    const source=eligible[Number(v?.id)-1];
-   if(!source||!['看了','未看'].includes(v.state)||typeof v.words!=='string'||!sight.test(v.words)||!source.q.includes(v.words))continue;
+   if(!source||datedWitness(source.q,source.when)?.target==='影片'||!['看了','未看'].includes(v.state)||typeof v.words!=='string'||!sight.test(v.words)||!source.q.includes(v.words))continue;
    if(!found.some(s=>s.q===source.q&&s.state===v.state))found.push({...source,state:v.state,words:v.words});
  }
  return found;
@@ -42,6 +98,20 @@ export async function programmeWitnesses(lines,ask){
 
 export async function programmeProblem(text,lines,ask){
  if(!text||!programme.test([text,...lines.map(l=>l.text)].join('\n')))return null;
+ // A fresh programme can repeat the outcome of a single withdrawal.
+ const repeated=sentences(text).filter(q=>/撤|取消/u.test(q)&&/两[次回遍]|二[次回]|再[次度]|又|接连|重复|不止一次|一再/u.test(q));
+ if(repeated.length){
+   const reports=lines.filter(l=>l.role==='user').flatMap(l=>sentences(l.text).map(q=>[l.when??'本轮',q]));
+   for(const q of repeated){
+     const claim=await ask('单读这一句话，作者是否肯定了另一次撤档已经发生？“又被撤了”“撤了两次”即使夹在感受里仍是肯定。否定、担心将来、假设和询问是否发生则分别标为“没有断言”。输出 JSON {"kind":"已再次撤档/没有断言","words":"连续原文"}。',q);
+     if(claim?.kind==='没有断言')continue;
+     if(claim?.kind!=='已再次撤档')return {待核原句:q,原因:'未能核对撤档次数'};
+     const evidence=await ask('只审查主人的报告。找出明确报告发生第二次取消的原句；一部片从名单消失、下期仍未出现，只有一次取消。若主人交代重新排上后又撤，或直接说发生两次，才可选。返回 JSON {"report":编号,"words":"再次取消的连续原话"}，否则填 null。',reports.map(([when,words],i)=>[i+1,when,words]));
+     const proof=reports[Number(evidence?.report)-1]?.[1];
+     if(!proof||typeof evidence.words!=='string'||!evidence.words.trim()||!proof.includes(evidence.words))
+       return {待核原句:q,原因:'所说的又一次撤档没有对应的主人原话'};
+   }
+ }
  const justTold=/(?:刚刚?|刚才)(?:又|才|听|听到|听见|从|也|跟|跟我|和我|向我|对我|由|亲口|在)?(?:你|主人)?(?:刚|跟我|和我|对我|来)?(?:告[诉知]|提到|说)|刚从.{0,6}(?:听说|知道|得知)/u;
  const recent=lines.filter(l=>!l.when||['本轮','随后','现在','之前','先前','上轮'].includes(l.when));
  if(justTold.test(text)&&!programmeReports(recent).length){

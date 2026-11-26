@@ -42,7 +42,7 @@ type Line = {role: string; text: string};
 type Turn = {id: string; at: string; dialogue: readonly Line[]};
 const observations = ['低落', '兴趣降低', '活动受阻', '兴趣回归', '完成活动', '平常兴趣', '平常活动'] as const;
 type SourceQuote = {turn: string; line: number; quote: string};
-type ActivityReturn = {other: SourceQuote; relation: '还想再做' | '做时重新感到有趣' | '这次主动想做'; meaning: string};
+type ActivityReturn = {other: SourceQuote; relation: '还想再做' | '当日还想做' | '做时重新感到有趣' | '这次主动想做'; meaning: string};
 type Observation = SourceQuote & {kind: typeof observations[number]; role?: string; reaction?: SourceQuote; activityReturn?: ActivityReturn};
 type Day = {day: string; observations: readonly Observation[]; activityReadings?: readonly unknown[]};
 type LongMood = '一时低落' | '持续困扰' | '逐步恢复';
@@ -66,25 +66,27 @@ function activityReading(value: unknown, current: Turn) {
     return proof && typeof state === 'string' && states.includes(state) ? {state, source: proof} : null;
   };
   const usual = source(raw.usual, 'assistant');
-  const inclination = reading(raw.inclination, 'assistant', ['还想再做', '这次主动想做', '愿意做', '暂缓', '未定', '不愿做']);
+  const inclination = reading(raw.inclination, 'assistant', ['还想再做', '当日还想做', '这次主动想做', '愿意做', '暂缓', '未定', '不愿做']);
+  const outlook = reading(raw.outlook, 'assistant', ['还想再做', '暂缓', '未定', '不愿做']);
   const experience = reading(raw.experience, 'assistant', ['少了乐趣', '做时重新感到有趣', '有乐趣', '平淡', '费力', '轻松些']);
   const action = reading(raw.action, 'user', ['平时常做', '做完', '中止或减少']);
   if (!usual && !inclination && !experience && !action) return null;
   const reaction = action?.state === '中止或减少' ? source(raw.stoppedBecause, 'assistant') : null;
   let renewed: ActivityReturn['relation'] | null = null;
   if (action?.state === '做完') {
-    if (inclination?.state === '还想再做' || inclination?.state === '这次主动想做') renewed = inclination.state;
+    if (inclination?.state === '还想再做' || inclination?.state === '当日还想做' || inclination?.state === '这次主动想做') renewed = inclination.state;
     else if (experience?.state === '做时重新感到有趣') renewed = experience.state;
   }
   if (Object.hasOwn(raw, 'returnRelation')) {
     const relation = raw.returnRelation;
-    const willing = (relation === '还想再做' || relation === '这次主动想做') &&
+    const willing = (relation === '当日还想做' && inclination?.state === relation) ||
+      (relation === '还想再做' || relation === '这次主动想做') &&
       (inclination?.state === relation || inclination?.state === '愿意做');
     const enjoying = relation === '做时重新感到有趣' &&
       (experience?.state === relation || experience?.state === '有乐趣');
     renewed = action?.state === '做完' && (willing || enjoying) ? relation : null;
   }
-  return {activity: raw.activity.trim(), usual, inclination, experience, action, reaction, renewed};
+  return {activity: raw.activity.trim(), usual, inclination, ...(outlook && {outlook}), experience, action, reaction, renewed};
 }
 
 function citation(value: Record<string, unknown>, turns: readonly Turn[], roles: readonly string[]) {
@@ -167,7 +169,7 @@ function sustainedEvidence(evidence: readonly Day[], days: readonly Day[]) {
 function linkActivity(value: unknown, today: readonly Observation[], current: readonly Observation[]) {
   if (!value || typeof value !== 'object') return;
   const {completed, interest, relation, meaning} = object(value);
-  if ((relation !== '还想再做' && relation !== '做时重新感到有趣' && relation !== '这次主动想做') ||
+  if ((relation !== '还想再做' && relation !== '当日还想做' && relation !== '做时重新感到有趣' && relation !== '这次主动想做') ||
       typeof meaning !== 'string' || !meaning.trim() || meaning.length > 160) return;
   const find = (ref: unknown, kinds: Observation['kind'][]) => {
     if (!ref || typeof ref !== 'object') return undefined;
@@ -371,7 +373,7 @@ export const instructions = [
   'phase 描述眼下的社交节奏。contact 单独判断。只用 contactTurns 里小鲸鱼本人明确表达、仍适用于此时此事的公开意愿，结合发言顺序，上轮只有在本轮仍延续同一话题且没有被改变时才可引用。主人先提建议、她接受建议、她说拿不准、向人要节目单、承诺以后一起商量，都不表示现在想商量。她问“要是你，会先问哪句？”才是在现在征求意见。她明确请求对方先听、晚点再想办法，才是想有人听。她接受了对方“我在听”的邀请，说“那我先说说”“我想说的话是”或开始叙述自己的犹豫，只是她在讲，没有向对方提出倾听的请求。只说“嗯”不提供新证据，若之前只是要材料也留空；若之前明确说想自己待着或想找对方却难开口且没有改变，就沿用那句。冲突没澄清、不能确定是同一话题或只有日记里的愿望就返回 null。',
   'contact 可为 null 或 {kind,when,turn,line,quote}。kind 限定为 想自己待着/想靠近但难开口/请主人先听自己说/愿意听主人说/想一起商量/想有人陪；when 必须是“现在”。turn 是 contactTurns 的 id，line 为从1起算的发言序号，quote 是能够证明该意愿、逐字连续的原话（最多160字），不用只截取“想”“问”等会改变原意的片段。',
   '先读 contactTurns[0] 双方本轮原话，若谈到她平常在意的某个动作，填 activityEvidence:{activity,usual,inclination,experience,action,stoppedBecause}。activity 写清她亲自动手做的具体活动。以下 quote 都是本轮逐字连续原话，最多160字。可以一栏有据、其余留空。没有活动依据则整个填 null。',
-  'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。前两项专指她明确想再做今天做过的同一动作，或说出了这次主动选择动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
+  'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。已核活动里的“当日还想做”只说明她这一天还想动手，不能据此写她以后仍会继续，也不能把接下来想做的事写成做完了。写手记时保留这个时点：最近常想到某个东西、今天才想动手，分别照原意写。还想再做用于她明确表示以后或下次愿意继续，这次主动想做用于解释动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
   'experience 是她亲口描述动手过程的体验 {state,quote}，state 选“少了乐趣/做时重新感到有趣/有乐趣/平淡/费力/轻松些”。做完后听别人提起才安心、回头觉得成品普通，都不能代替做时的感受。没有说就留空。action 是主人对她实际行动的见证 {state,quote}，state 限“平时常做/做完/中止或减少”。stoppedBecause 只在她解释自己的情绪或乐趣变少让这次行动停下时填她的原句字符串，天气、时间和猜测均留空。observations 只另列当轮低落的自述 {kind:"低落",turn,line,quote}，没有则 []。',
   'moodHistory 是近期按日核过出处的观察。用她原来喜欢和常做的事做比较，结合本轮 observations。longMood 可为 null 或 {state,days}，days 是用于这一判断的日期数组，今天可用 moodDay。用“一时低落”时引用低落和平常兴趣或实际活动的证据；“持续困扰”需要跨两周、在多数观察日反复低落或兴趣减退，且喜欢的活动反复实际受影响。引用此前兴趣和活动作为对照。只有首尾观察、中间空白或没有足够证据则留空。短暂开心仍可持续困扰，后来失望也保留已经发生的陪伴。若已是持续困扰，连续几天重新想做且真的做了自己喜欢的事，才用“逐步恢复”，引用相应真实日子。她可以自己恢复，不需要主人安慰。回到日常后可以留空。不要拿过去推测、手记或向别人要帮助当作心境证据。',
   '先独立检查跨天证据，再决定当轮心情和要不要写手记。判断窗口以首尾均有观察的日历日期计算，例如同月2日至15日包含14天；空白日不用填。给持续困扰的 days 包含变化之前用来比较的普通日、窗口首尾有低落或兴趣变少的日期，以及其间所有能支持变化持续和活动受影响的日期。把本轮已选的 observations 和 moodDay 一并算进去。只列最近三四条代表性证据无法说明跨天持续。先前平常日只用于对照，不能单凭旧时喜欢就把今天判为一时低落。恢复时只列真正又想做也做了的连续日期。去看看船、在码头坐坐且明确说拍不拍再看，都不足以证明想拍照。不再拿其他人的猜测当她自己的兴趣。若她重新在意要留下什么，或重新享受拍摄，允许引用她自己的原话。',
