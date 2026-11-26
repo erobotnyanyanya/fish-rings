@@ -83,7 +83,8 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
      const stored=db.prepare('SELECT at,data FROM journal_turns WHERE id=? AND source=?').get(id,id);
      assert.equal(stored?.at,now);
      assert.equal(entry.user,user);
-     assert.equal(entry.replyOrigin,resumeReplyOrigin);
+     const expectedOrigin=typeof resumeReplyOrigin==='function'?resumeReplyOrigin(day,slot):resumeReplyOrigin;
+     assert.equal(entry.replyOrigin,expectedOrigin);
      assert.equal(entry.appraisalOrigin,provenance);
      assert.deepEqual(JSON.parse(stored.data).page,entry.diary);
      chat.push(msg('user',user),msg('assistant',entry.reply));

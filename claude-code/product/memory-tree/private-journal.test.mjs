@@ -296,6 +296,7 @@ test('见证只读主人原话，两人的选择各自保留到当轮日记评�
   const inputs=[];
   const reading=await readJournalDialogue(turn,wire=>{
    const input=JSON.parse(wire[1].content[0].text);inputs.push(input);
+   if(input.本人原话)return JSON.stringify({choice:1,ref:evidence.stoppedBecause});
    if(input.过程原句)return JSON.stringify({state:'少了乐趣',words:'每一针都像交差'});
    if(input.指定活动)return JSON.stringify({
     usual:{ref:evidence.usual,words:'我一直喜欢自己缝书。'},
@@ -803,29 +804,46 @@ test('回忆的活动有自己的日期，今天仍惦记可以保留',async()=>
  assert.equal(await datedActivityProblem(draft,[old,fresh],()=>JSON.stringify({ref:1})),null);
 });
 
-test('日期错的句子扣住以后，仍能用她自己的原句回答明天的打算',async()=>{
+test('昨天没拍的对象和当时的雨各自需要今天的见证',async()=>{
+ const {datedActivityProblem}=await import('../companion-state/screening-evidence.mjs');
+ const prior=[{role:'user',when:'昨天发言',text:'今天我看见你对着吊桥举起相机又收回去，没有拍。'},
+  {role:'assistant',when:'昨天发言',text:'天在下雨。'}];
+ const silent=[...prior,{role:'user',when:'本轮',text:'我们坐一会儿。'}];
+ assert.ok(await datedActivityProblem('今天没拍吊桥。',silent,()=> '{"ref":null}'));
+ assert.ok(await datedActivityProblem('雨还在下，心里松了些。',silent,()=> '{"judgement":true,"ref":null}'));
+ const observed=[...prior,{role:'user',when:'本轮',text:'我刚从外边进来，雨还在下。'}];
+ assert.equal(await datedActivityProblem('雨还在下，心里松了些。',observed,()=> '{"judgement":true,"ref":1}'),null);
+ assert.equal(await datedActivityProblem('昨天雨没停。',silent,()=> '{"judgement":false}'),null);
+ assert.ok(await datedActivityProblem('今天我没有举相机。',silent,()=>'null'));
+ const current=[...prior,{role:'user',when:'本轮',text:'我今天在你身边看见你没有举相机。'}];
+ assert.equal(await datedActivityProblem('今天我没有举相机。',current,()=>JSON.stringify({ref:1,proof:'没有举相机'})),null);
+});
+
+test('日期错的句子扣住以后，仍能用她自己的原句回答此刻想说什么和明天的打算',async()=>{
  const {generatePublicReply}=await import('../../../integrations/dsh/ordinary-memory.mjs');
- const frame={publicDialogue:[{role:'user',when:'2天前发言',text:'今天我看见你收起相机。'}],
-   currentDialogue:[{role:'user',text:'明天想带相机吗？'}]};
- const good='想带。',bad='今天那根缆绳没拍成。';
- let retainedWasReviewed=false;
- const result=await generatePublicReply(frame,[],async(kind,messages)=>{
-   if(kind==='low')return {text:good+bad};
-   const prompt=messages[0].content[0].text;
-   if(prompt.includes('最能直接回答')){
-     const choices=JSON.parse(messages[1].content[0].text).原句;
-     assert.ok(choices.length&&choices.every(([,q])=>q===good));
-     return {text:'{"ref":1}'};
-   }
-   if(prompt.includes('逐项当前状态')){
-     if(JSON.parse(messages[1].content[0].text).待审回答===good)retainedWasReviewed=true;
-     return {text:'{"problems":[]}'};
-   }
-   return {text:'null'};
- });
- assert.equal(result.text,good);
- assert.equal(result.corrections.length,2);
- assert.equal(retainedWasReviewed,true);
+ for(const [question,good] of [['明天想带相机吗？','想带。'],['你现在最想跟我说什么？','我想和你坐一会儿。']]){
+  const frame={publicDialogue:[{role:'user',when:'2天前发言',text:'今天我看见你收起相机。'}],
+    currentDialogue:[{role:'user',text:question}]};
+  const bad='今天那根缆绳没拍成。';
+  let retainedWasReviewed=false;
+  const result=await generatePublicReply(frame,[],async(kind,messages)=>{
+    if(kind==='low')return {text:good+bad};
+    const prompt=messages[0].content[0].text;
+    if(prompt.includes('最能直接回答')){
+      const choices=JSON.parse(messages[1].content[0].text).原句;
+      assert.ok(choices.length&&choices.every(([,q])=>q===good));
+      return {text:'{"ref":1}'};
+    }
+    if(prompt.includes('逐项当前状态')){
+      if(JSON.parse(messages[1].content[0].text).待审回答===good)retainedWasReviewed=true;
+      return {text:'{"problems":[]}'};
+    }
+    return {text:'null'};
+  });
+  assert.equal(result.text,good);
+  assert.equal(result.corrections.length,2);
+  assert.equal(retainedWasReviewed,true);
+ }
 });
 
 test('另有心事时，收起工具的直接原因可以单独留空',async()=>{
@@ -844,6 +862,43 @@ test('另有心事时，收起工具的直接原因可以单独留空',async()=>
  assert.ok(checked);
  assert.equal(result.activityEvidence.action.quote,observed);
  assert.equal(result.activityEvidence.stoppedBecause,null);
+});
+
+test('仍想做与未能动手分别核对时间和缘由',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [wish,state,cue] of [['我还是想画河岸。','愿意做','还是'],['今晚我想画河岸。','当日还想做','今晚'],['下周我想画河岸。','还想再做','下周']]){
+  const owner='今天我看见你打开画板又合上，最后没有动笔。';
+  const spoken=wish+'我心里有点闷。也可能是风太大，我说不清为什么停手。';
+  const turn={id:'bank',dialogue:[{role:'user',text:owner},{role:'assistant',text:spoken}]};
+  const result=await readJournalDialogue(turn,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(Array.isArray(q))return JSON.stringify({activity:'画河岸',state:'中止或减少',ref:'O1'});
+   if(q.小鲸鱼自己的话)return JSON.stringify({activity:'画河岸',stoppedBecause:'F2'});
+   if(q.指定活动)return JSON.stringify({inclination:{ref:'F1',words:wish,state:'还想再做'}});
+   if(q.她的原句)return JSON.stringify({scope:'以后',cue});
+   if(q.本人原话)return JSON.stringify({choice:0,ref:'F2'});
+   return 'null';
+  });
+  assert.deepEqual(result.activityEvidence.inclination,{state,quote:wish});
+  assert.equal(result.activityEvidence.stoppedBecause,null);
+  assert.equal(result.activityEvidence.action.quote,owner);
+ }
+});
+
+test('原话点明没能做的活动时，把意愿对回那件事',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [outcome,related,activity] of [['拉琴',true,'收琴盒'],['拉琴',true,'拿出琴盒又放回去，没有拉琴'],['说话',false,'收琴盒']]){
+  const owner='我刚才看见你拿出琴盒又放回去，最后没有'+outcome+'。';
+  const turn={id:'case',dialogue:[{role:'user',text:owner},{role:'assistant',text:'我还是想拉那首曲子。'}]};
+  const reading=await readJournalDialogue(turn,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(Array.isArray(q))return JSON.stringify({activity,state:'中止或减少',ref:'O1'});
+   if(q.未完成事项){assert.equal(q.未完成事项,outcome);return JSON.stringify({same:related});}
+   return 'null';
+  });
+  assert.equal(reading.activityEvidence.activity,related?'拉琴':'收琴盒');
+  assert.equal(reading.activityEvidence.action.quote,owner);
+ }
 });
 
 test('已说今天亲眼所见，追问当时感受不改变行动日期',async()=>{
@@ -996,6 +1051,153 @@ test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',
   });
   assert.equal(evidence.down?.quote??null,phrase?text:null);
  }
+});
+
+test('做完任务时，自己的创作用意需要本人另外说出来',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const owner='我今天亲眼看见你画完了那张风景。',assignment='我是为了交记录。',own='我当时也想把暖光留下来。';
+ for(const goal of ['',own]){
+  const turn={id:'drawing',dialogue:[{role:'user',text:owner},{role:'assistant',text:assignment+goal}]};
+  const result=await readJournalDialogue(turn,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(Array.isArray(q))return JSON.stringify({activity:'画画',state:'做完',ref:'O1'});
+   if(q.原句===assignment)return JSON.stringify({choice:1,words:assignment});
+   if(q.乙)return JSON.stringify({same:true,attitude:'本次用意'});
+   if(q.已完成&&goal)return JSON.stringify({ref:'F2',words:goal});
+   return 'null';
+  });
+  assert.equal(result.activityEvidence.action.state,'做完');
+  assert.equal(result.activityEvidence.inclination?.quote??'',goal);
+  assert.equal(result.activityEvidence.returnRelation,goal?'这次主动想做':null);
+ }
+});
+
+test('日记核对主人今天提的话题和自己说过的停手缘由',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const message=(role,text,when='本轮')=>({role,text,when});
+ const previous=message('user','昨天我问过吊桥。','昨天发言');
+ for(const [today,problem] of [['你想聊什么？',true],['我们今天聊聊吊桥好吗？',false]]){
+  const dialogue=[previous,message('user',today)];
+  assert.equal(Boolean(await screeningProblem('今天你又问起吊桥。',dialogue,()=>'null')),problem);
+ }
+ const where='今天主人问我在哪儿聊，我选了就在这儿。';
+ assert.ok(await screeningProblem(where,[message('user','就在这儿聊吧，你想说什么？')],()=>'null'));
+ const visits='这几天你陪我在码头坐了一回又一回，我心里是记着的。';
+ assert.ok(await screeningProblem(visits,[message('user','我可以陪你坐坐。')],()=>'null'));
+ assert.equal(await screeningProblem(visits,[message('user','我陪你在码头坐了三回。')],()=>JSON.stringify({ref:1,words:'坐了三回'})),null);
+ assert.equal(await screeningProblem(where,[message('user','你想在哪儿聊？')],()=>JSON.stringify({ref:1,proof:'在哪儿聊'})),null);
+ const lines=[message('user','我看到你又收起相机。'),message('assistant','我心里闷得很。收相机是怕雨水进机器。')];
+ const added='心里闷，加上雨大，我把相机收了。';
+ assert.ok(await screeningProblem(added,lines,()=>JSON.stringify({ref:1,added})));
+ assert.equal(await screeningProblem(added,lines,()=>JSON.stringify({ref:1,added:'另外的话'})),null);
+ assert.equal(await screeningProblem('我是怕雨水淋湿才收起相机。心里还是闷。',lines,()=>'null'),null);
+ const hidden='说是怕雨水进机器，可心里明白，那点想拍的劲还是被心事压住了。';
+ assert.ok(await screeningProblem(hidden,lines,()=>'null'));
+ const third='心里闷，又怕相机进水，还嫌风太大，所以收相机了。';
+ assert.ok(await screeningProblem(third,lines,()=>'null'));
+ const all=[lines[0],message('assistant','我收相机是因为闷、怕进水，还嫌风太大。')];
+ const given='我收相机是因为心里太闷使不上劲、怕雨水进机器，还有风太大。';
+ const listed='心里闷，加上怕雨水进机器，还嫌这里风太大，所以收相机了。';
+ assert.equal(await screeningProblem(listed,[lines[0],message('assistant',given)],wire=>{
+  const q=JSON.parse(wire[1].content[0].text);
+  if(q.额外理由)return JSON.stringify({ref:1,proof:'风太大'});
+  if(q.本人当时原话)return JSON.stringify({ref:1,added:listed});
+  return 'null';
+ }),null);
+ assert.equal(await screeningProblem(third,all,wire=>{
+  const q=JSON.parse(wire[1].content[0].text);
+  return q.额外理由==='风太大'?JSON.stringify({ref:1,proof:'还嫌风太大'}):'null';
+ }),null);
+});
+
+test('说愿意听对方时，陈述心情的原句不足以说明想让人听',async()=>{
+ const {readContact,pageKeepsSpeakers}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={id:'listens',dialogue:[{role:'user',text:'我可以来坐一会儿。'},
+  {role:'assistant',text:'风吹着没那么难熬了。什么都行，我听着。'}]};
+ const answers=[{act:'请对方先听自己说',ref:'S1'},{choice:1,words:'没那么难熬了'}];
+ assert.equal(await readContact([turn],()=>JSON.stringify(answers.shift())),null);
+ const offer=[{act:'请对方先听自己说',ref:'S2'},{choice:1,words:'什么都行，我听着。'}];
+ assert.equal(await readContact([turn],()=>JSON.stringify(offer.shift())),null);
+ assert.equal(await pageKeepsSpeakers('他们陪了我。',[turn],()=>'null'),false);
+});
+
+test('单次目击能保留完成，猜测能找回乐趣不算决定再做',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const owner='我今天亲眼看见你把石桥画了下来。',future='也许下次我能重新找到调色的乐趣。';
+ const turn={id:'observed-once',dialogue:[{role:'user',text:owner},{role:'assistant',text:future}]};
+ const reading=await readJournalDialogue(turn,wire=>{
+  const q=JSON.parse(wire[1].content[0].text);
+  if(Array.isArray(q))return JSON.stringify({activity:'画石桥',state:'平时常做',ref:'O1'});
+  if(q.原句===future)return JSON.stringify({choice:2,words:future});
+  if(q.乙===future)return JSON.stringify({same:true,attitude:'想做'});
+  return 'null';
+ });
+ assert.deepEqual(reading.activityEvidence.action,{state:'做完',quote:owner});
+ assert.equal(reading.activityEvidence.inclination,null);
+ assert.equal(reading.activityEvidence.returnRelation,null);
+});
+
+test('她说出了两种原因，手记可以都记下，也要逐一核原话',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const original='收相机一半是因为心里太闷，一半是怕机器进水。';
+ const dialogue=[{role:'user',text:'我看见你把相机收起来了。'},{role:'assistant',text:original}];
+ const text='心里闷，加上怕雨，才把相机收了。';
+ for(const proof of ['怕机器进水','风太大']){
+  const problem=await screeningProblem(text,dialogue,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(q.本人当时原话)return JSON.stringify({ref:1,added:'加上怕雨'});
+   if(q.本人解释)return JSON.stringify({all:true,pairs:[{reason:'心里闷',proof:'心里太闷'},{reason:'怕雨',proof}]});
+   return 'null';
+  });
+  assert.equal(Boolean(problem),!original.includes(proof));
+ }
+});
+
+test('画着开心和重新尝到乐趣，按当日原话分别保留',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const general='画着觉得很有意思。';
+ for(const [extra,renewed] of [
+  ['今天画石桥的时候，才又尝到以前调色的乐趣。',true],
+  ['今天画石桥的时候，觉得找颜色很有意思。',false],
+  ['也许下次我能重新找到调色的乐趣。',false],
+  ['今天拉琴的时候，才又尝到以前练琴的乐趣。',false]
+ ]){
+  const turn={id:'painting',dialogue:[{role:'user',text:'我今天亲眼看见你把石桥画了下来。'},
+   {role:'assistant',text:extra+general}]};
+  const reading=await readJournalDialogue(turn,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(Array.isArray(q))return JSON.stringify({activity:'画画',state:'做完',ref:'O1'});
+   if(q.指定活动)return JSON.stringify({experience:{ref:'F2',state:'有乐趣',words:general,phase:'进行中'}});
+   if(q.过程原句)return JSON.stringify({state:'有乐趣',words:general});
+   return 'null';
+  });
+  assert.equal(reading.activityEvidence.experience?.quote,renewed?extra:general);
+  assert.equal(reading.activityEvidence.returnRelation,renewed?'做时重新感到有趣':null);
+ }
+});
+
+test('三天说同样的乐趣，分别核对当日见证与原话',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const phrase='又尝到了调色的乐趣。';
+ const dates=['2026-11-05','2026-11-06','2026-11-07'];
+ function assess(subjects){
+  const timeline=[{day:'2026-10-21',recovered:true,observations:[]}];
+  for(const [index,subject] of subjects.entries()){
+   const day=dates[index],owner='今天我看见你画完了'+subject+'。';
+   const turn={id:day,dialogue:[{role:'user',text:owner},{role:'assistant',text:phrase}]};
+   const reading={activityEvidence:{activity:'画画',action:{state:'做完',quote:owner},
+    experience:{state:'做时重新感到有趣',quote:phrase},returnRelation:'做时重新感到有趣'},observations:[]};
+   const proposal={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:{state:'逐步恢复',days:dates}};
+   const result=parseAppraisal(JSON.stringify(proposal),false,[owner],[turn],day,timeline,null,reading);
+   if(index===2)return result.longMood;
+   assert.equal(result.longMood,null);
+   // Older records may hold the link on just one end of a same-day pair.
+   const observations=result.observations.map(o=>o.kind==='兴趣回归'?{...o,activityReturn:undefined}:o);
+   timeline.push({day,observations});
+  }
+ }
+ assert.deepEqual(assess(['石桥','渡口','河弯']),{state:'逐步恢复',days:dates});
+ assert.equal(assess(['石桥','石桥','石桥']),null);
 });
 
 test('逐步恢复后，新的持续困扰有自己的日期和活动依据',async()=>{

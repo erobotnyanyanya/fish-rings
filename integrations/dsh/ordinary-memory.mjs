@@ -57,7 +57,7 @@ async function retainFeelingAnswer(corrections,source,read){
    const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
    const choices=drafts.flatMap((qs,i)=>qs.filter(q=>!corrections[i].conflicts.some(c=>{
      const issue=c.待核原句??c.草稿所述;
-     return c.核实项==='跨天活动'&&typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
+     return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
    })).map(text=>({draft:i+1,text})));
    if(!choices.length)return null;
    const selected=await readJournalJson(read,[
@@ -124,7 +124,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
      retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
-   }else if(conflicts.some(c=>c.核实项==='跨天活动')&&/明天|以后|今后|下次|往后|怎么想|想什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
+   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点)?什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
      retained=await retainFeelingAnswer(corrections,source,read);
    }
    if(!retained)break;

@@ -134,14 +134,23 @@ function momentary(data: Record<string, unknown>, turns: readonly Turn[], notice
   return {feelingNow: supported ? proposed : '暂未判断', feelingEvidence: {down, up, steady}};
 }
 
+function sameSource(ref: SourceQuote | undefined, observation: Observation) {
+  return ref?.turn === observation.turn && ref.line === observation.line && ref.quote === observation.quote;
+}
+
 function selectedEvidence(days: readonly Day[], dates: unknown) {
   const selected = new Set(Array.isArray(dates) ? dates : []);
-  // A repeated quotation supplies no additional independent observation.
+  // The same feeling can recur during distinct, independently witnessed acts.
+  // Copies of the same event and reaction still count just once.
+  const words = (quote: string) => quote.replace(/[\s\p{P}]/gu, '');
   const unique = new Set<string>();
   return days.filter(item => selected.has(item.day)).map(item => ({
     day: item.day,
     observations: item.observations.filter(o => {
-      const key = JSON.stringify([o.kind, o.quote.replace(/[\s\p{P}]/gu, '')]);
+      const witness = (o.kind === '兴趣回归' || o.kind === '平常兴趣') &&
+        item.observations.find(a => a.kind === '完成活动' &&
+          (sameSource(o.activityReturn?.other, a) || sameSource(a.activityReturn?.other, o)));
+      const key = JSON.stringify([o.kind, words(o.quote), witness ? words(witness.quote) : null]);
       if (unique.has(key)) return false;
       unique.add(key);
       return true;
@@ -152,8 +161,8 @@ function selectedEvidence(days: readonly Day[], dates: unknown) {
 function returnedToActivity(item: Day) {
   return item.observations.some(o => {
     const linked = o.activityReturn?.other;
-    return linked && item.observations.some(other => other.turn === linked.turn && other.line === linked.line &&
-      other.quote === linked.quote && (o.kind === '完成活动' ? other.kind === '平常兴趣' || other.kind === '兴趣回归' : other.kind === '完成活动'));
+    return linked && item.observations.some(other => sameSource(linked, other) &&
+      (o.kind === '完成活动' ? other.kind === '平常兴趣' || other.kind === '兴趣回归' : other.kind === '完成活动'));
   });
 }
 

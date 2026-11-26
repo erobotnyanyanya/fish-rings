@@ -30,9 +30,35 @@ export async function datedActivityProblem(text,dialogue,read){
  if(!text)return null;
  const owners=dialogue.filter(l=>l.role==='user');
  if(!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/(?:看见|看到|听见|看着|听着)你/u.test(l.text)))return null;
+ // Yesterday's reason can still matter without establishing today's weather.
+ const previousRain=dialogue.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/雨/u.test(l.text));
+ const absentTool=/(?:^(?:我)?(?:今天|今晚)(?:我)?(?:没|没有)(?:再|又)?(?:拿出|举起?|拿起|打开|收起)(?:过|了)?([^，,。！？；;]{1,14}))[。！]$/u;
+ for(const q of sentences(text)){
+   const missed=absentTool.exec(q);
+   if(!missed||!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&l.text.includes(missed[1])))continue;
+   const today=owners.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮')).flatMap(l=>sentences(l.text)).filter(s=>s.includes(missed[1])&&!/[？?]$/u.test(s));
+   const checked=today.length&&await ask(read,'主人的当日原话能证明她这天没有做正文所说的那个动作吗？只见到上次举起又收回，或今天只询问、谈其他事，不能证明。若明确确认，返回 {"ref":编号,"proof":"见证的连续原话"}，否则填 null。',{待核的当日否定:q,当日见证:today.map((s,i)=>[i+1,s])});
+   const proof=today[Number(checked?.ref)-1];
+   if(!proof||typeof checked.proof!=='string'||!checked.proof.trim()||!proof.includes(checked.proof))
+     return {待核原句:q,原因:'旧日的工具动作不能证明今天也做过或没有做'};
+ }
+ const currentWeather=owners.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮')).flatMap(l=>
+   sentences(l.text).filter(q=>/雨/u.test(q)&&!/[？?]$/u.test(q)));
+ if(previousRain){
+   for(const q of sentences(text).filter(q=>/雨(?:还在下|还没停|没停)|还在下(?:着)?雨/u.test(q))){
+     const definite=/^(?:现在|今晚|今天|外面|这会儿)?(?:雨还在下|雨还没停|雨没停|还在下雨)[，,。！]/u.test(q)&&
+       !/昨天|昨晚|那天|当时|前天|如果|假如|好像|想象|[？?]/u.test(q);
+     const reading=definite&&!currentWeather.length?{judgement:true}:
+       await ask(read,'这句在断言眼下的外面还在下雨吗？在讲旧事、打比方、有条件的打算、猜测和问话选 false。若确实断言当下的天气，judgement 填 true，并从主人本轮原句选一条能证明当下仍在下雨的编号，没有填 null。返回 {"judgement":true或false,"ref":编号或null}。',{这句话:q,本轮天气原话:currentWeather.map((s,i)=>[i+1,s])});
+     if(reading?.judgement===true&&!currentWeather[Number(reading.ref)-1])
+       return {待核原句:q,原因:'上一次停手时下雨，今天的天气还没有新依据'};
+   }
+ }
  const actions=/没(?:有)?(?:能|来得及)?(?:[^，。！？]{0,5}成|拍|按|弹|画|做|写|剪|练)|中途|半途|放[回下]|收(?:进|回|起)|没做完|没完成|拍|快门|做完|剪完|弹完|画完|写完|练完|那[次回]/u;
  const priorWords=dialogue.filter(l=>l.role==='assistant'&&/昨天发言|天前发言/u.test(l.when??''));
- if(priorWords.length&&/(?:那[次回天]|当时|白天).{0,30}(?:不全是|不只|不是|其实是|是因为)|(?:不全是|不只因为|不只是)/u.test(text)){
+ const recallsReason=/(?:那[次回天]|当时|白天).{0,30}(?:不全是|不只|不是|其实是|是因为)|(?:不全是|不只因为|不只是)/u.test(text);
+ const repeatsStop=/(?:这[几两]天|最近|每天)[^。！？]{0,50}(?:拿|举|收|放)/u.test(text)&&/不是[^。！？]{0,24}[，,](?:也不)?是|是因为/u.test(text);
+ if(priorWords.length&&(recallsReason||repeatsStop)){
    const reading=await ask(read,'读这轮文字与她先前亲口给的原因。若她在回述那一次中止时，把先前只明确说过的原因改成了另一个已知原因，选“改写原因”。如果只是担心下次、说现在的感受、或清楚说明现在回想才有一种新的可能，选“没有改写”。返回 {"kind":"改写原因/没有改写","before":先前自述编号,"oldWords":"原来给的原因原话","newWords":"本轮改写原因的连续原话"}。',{本轮文字:text,先前自述:priorWords.map((l,i)=>[i+1,l.when,l.text])});
    const previous=priorWords[Number(reading?.before)-1];
    if(reading?.kind==='改写原因'&&previous&&typeof reading.oldWords==='string'&&reading.oldWords.trim()&&previous.text.includes(reading.oldWords)&&
@@ -48,7 +74,10 @@ export async function datedActivityProblem(text,dialogue,read){
    if(memory&&!q.slice(first.length).split(/[，,。！？]/u).some(s=>actions.test(s)))continue;
    const stated=/^(今天|昨天|今晚|昨晚|白天|刚才)(?:我)?(?:按(?:下|了)?快门(?:的时候|那会儿|时)|[^，。！？]{1,20}又?没(?:拍|画|剪|做|写|弹)(?:成|完)|(?:拍|画|剪|做|写|弹)[^，。！？]{1,18}(?:的时候|那会儿))/u.exec(first);
    const literal=stated&&!/想|惦记|记得|怕|如果|也许|可能|以前|前天|前几天|上次|那天|当初|回忆/u.test(first.slice(stated[1].length))&&!/[？?]$/u.test(q);
-   const claim=literal?{when:/昨/u.test(stated[1])?'昨天':'今天',words:stated[0]}:
+   const missed=/^(今天|昨天|今晚|昨晚)(?:我)?没(?:有)?(拍|画|剪|弹|练|写)([^，。！？；;]{1,20})$/u.exec(first);
+   const earlierObject=missed&&!/[？?]$/u.test(q)&&owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&l.text.includes(missed[3]));
+   const claim=earlierObject?{when:/昨/u.test(missed[1])?'昨天':'今天',words:missed[0]}:
+     literal?{when:/昨/u.test(stated[1])?'昨天':'今天',words:stated[0]}:
      await ask(read,'只读这一句。作者把已经尝试、完成或中止的行动说成哪天发生？时间要修饰行动本身。今天惦记旧事，时间属于惦记。将来的愿望、假设或一般说今天还没去，不等于有过一次尝试。若能确定，返回 {"when":"今天"或"昨天","words":"行动原句里的连续字词"}，其余返回 null。',q);
    if(!['今天','昨天'].includes(claim?.when)||typeof claim.words!=='string'||!claim.words.trim()||!q.includes(claim.words))continue;
    const age=claim.when==='今天'?0:1;
@@ -56,6 +85,13 @@ export async function datedActivityProblem(text,dialogue,read){
      const spoken=s.when==='昨天发言'?1:/^(\d+)天前发言$/u.test(s.when)?parseInt(s.when,10):0;
      return spoken<=age;
    });
+   if(earlierObject&&eligible.some(s=>{
+     if(!/今天|刚才|今晚/u.test(s.words)||/昨|前天|上次|听说|猜|假如|如果/u.test(s.words))return false;
+     const spoken=s.when==='昨天发言'?1:['本轮','随后','现在'].includes(s.when)?0:-1;
+     const afterWitness=s.words.split(/(?:看见|看到|看着)你/u)[1];
+     return spoken===age&&afterWitness?.startsWith('对着'+missed[3])&&!/[我他她]/u.test(afterWitness)&&
+       (afterWitness.endsWith('没有'+missed[2]+'。')||afterWitness.endsWith('没'+missed[2]+'。'));
+   }))continue;
    // An eyewitness to a completed photograph also witnessed use of the
    // shutter. Her feelings at that moment need no external eyewitness.
    const shutter=/^(?:就在|在)?(?:刚才|方才|今天)?(?:我)?按(?:下|了)?快门(?:的?(?:时候|那会儿|时))?$/u;
@@ -116,6 +152,90 @@ async function datedViewProblem(q,event,owners,read){
 export async function screeningProblem(text,dialogue,read){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
  if(!text)return null;
+ const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
+ // Several offers to keep someone company don't witness several meetings.
+ // Her experience of this conversation needs no such physical evidence.
+ for(const q of sentences(text)){
+   const repeated=/(?:你|主人|我们|他[们]?|她[们]?)[^。！？]{0,22}(?:陪[^。！？]{0,16}坐|一起(?:在[^，。！？]{1,12})?坐)(?:了|过|着)?(?:一[回次]又一[回次]|好?几[回次]|很多[回次]|好多[回次]|[两三四五六七八九十][回次])/u;
+   if(!repeated.test(q)||/要是|希望|假如|如果|[？?]$/u.test(q))continue;
+   const earlier=owners.flatMap(l=>sentences(l.text)).filter(s=>!/可以陪|愿意陪|能陪|要不要|[？?]$/u.test(s));
+   const proof=earlier.length&&await ask(read,'主人确实陪她在场坐过这么多回吗？一起聊天、愿意来坐、提议下一回都不能证明往日共同在场的次数。只在主人说出亲身陪坐的次数或反复发生时，选一条对应原话。返回 {"ref":编号,"words":"反复在场的见证原词"}，不足填 null。',{她写的或说的:q,主人发言:earlier.map((s,i)=>[i+1,s])});
+   const line=earlier[Number(proof?.ref)-1];
+   if(!line||typeof proof.words!=='string'||!proof.words.trim()||!line.includes(proof.words))
+     return {待核原句:q,原因:'愿意陪她坐坐没有证实几次一起到场'};
+ }
+ // If a diary reports a specific question, use the words actually asked.
+ // A suggested place in one sentence doesn't turn the next question into
+ // a question about where to meet.
+ for(const q of sentences(text)){
+   const asked=/(?:(?:今天|刚才|今晚)(?:你|主人)|(?:你|主人)(?:今天|刚才|今晚))(?:又|刚刚)?问我([^，,。！？]{1,40})/u.exec(q);
+   if(!asked||/如果|假如|也许|[？?]$/u.test(q))continue;
+   const place=/在哪|去哪|哪儿|哪里|什么地方|哪个地方/u;
+   const possibilities=current.filter(l=>l.role==='user').flatMap(l=>sentences(l.text)).filter(s=>
+     (/[？?]$/u.test(s)||/我想问|想问问/u.test(s))&&(!place.test(asked[1])||place.test(s)||/地方|地点|这儿还是|这里还是/u.test(s)));
+   const verified=possibilities.length&&await ask(read,'正文转述主人问了一个具体问题。主人本轮哪一句在问同一件事？先提议在这儿聊，然后问想聊什么，只问了话题，没有问地点。询问时间、地点、对象或感受分别核对。若有对应，返回 {"ref":编号,"proof":"具体问题的连续原话"}，否则填 null。',{转述的问题:asked[1],实际问话:possibilities.map((s,i)=>[i+1,s])});
+   const line=possibilities[Number(verified?.ref)-1];
+   if(!line||typeof verified.proof!=='string'||!verified.proof.trim()||!line.includes(verified.proof))
+     return {待核原句:q,原因:'转述的问题与主人当轮实际问的事情不同'};
+ }
+ // Naming a topic assigns a specific speech act to the interlocutor.
+ // An open invitation to talk leaves the choice of topic to the fish.
+ for(const q of sentences(text)){
+   const named=/(?:(?:今天|今晚|刚才)\s*(?:你|主人)(?:又|还|刚才)?|(?:你|主人)(?:今天|今晚|刚才)(?:又|还)?)(?:问起|提起|问到了?|提到了?)([^，,。；;！？]{1,28})/u.exec(q);
+   if(!named||/[？?]$/u.test(q)||/要是|如果|也许|假如/u.test(q))continue;
+   const said=current.filter(l=>l.role==='user').flatMap(l=>sentences(l.text));
+   if(said.some(s=>s.includes(named[1])))continue;
+   const picked=await ask(read,'主人本轮自己提到了正文指定的话题吗？原话可以换一种说法；只让对方自由聊聊、只问最想说什么，没有指定话题。只在确实提到时给出 {"ref":编号,"words":"指出话题的连续原话"}，否则返回 null。',{话题:named[1],主人本轮:said.map((s,i)=>[i+1,s])});
+   const proof=said[Number(picked?.ref)-1];
+   if(!proof||typeof picked.words!=='string'||!picked.words.trim()||!proof.includes(picked.words))
+     return {待核原句:q,原因:'本轮主人的话没有问起这个具体话题'};
+ }
+ const self=current.filter(l=>l.role==='assistant').flatMap(l=>sentences(l.text));
+ const attributed=/原因|因为|是怕|是为了|分不清|我就把|才收|才放回/u;
+ const stopped=/收[回起了相琴]|收相机|收了|放回|放下|停手|停下/u;
+ const reasons=self.filter(s=>attributed.test(s));
+ const newWording=sentences(text).filter(s=>!self.includes(s)).join('');
+ if(reasons.length&&current.some(l=>l.role==='user'&&stopped.test(l.text))&&
+    (stopped.test(newWording)||/提不起|拍不下去|使不上|压住|没劲|还因为|也因为|另一个原因/u.test(newWording))){
+   const cause=await ask(read,'核对手记怎样解释今天这一次停手。下面只列她亲口说明缘由或表示拿不准的原句。她可以同时难过；写“说是怕淋湿，可心里明白其实是难受得没劲”，已经给这一次停手换了原因；把猜测写成心里知道的事实也属改写。只说今天闷、以后可能会怎样，不表示闷促使她收手，可以保留。若添了确定的停手原因，返回 {"ref":本人原句编号,"added":"把确定的原因连上停手的正文原话"}，否则返回 null。',{本人当时原话:reasons.map((s,i)=>[i+1,s]),手记正文:text});
+   // In a private reinterpretation, require a source for the motive she now
+   // presents as known. An earlier mention of sadness alone cannot supply it.
+   const knows=/(?:说是|嘴上说|表面上)[^。！？]{1,40}[，,][^。！？]{0,18}(?:心里(?:却|其实)?(?:明白|知道|清楚)|其实是|真正的原因)/u;
+   const claim=sentences(text).find(s=>knows.test(s));
+   if(claim){
+     const match=await ask(read,'这句把她说出口的解释和她声称心里真正知道的缘由作了区分。她当时有没有亲口确认后面这个具体缘由也促使她停手？如果有，返回 {"ref":编号,"proof":"亲口把这个原因连到停手的连续原话"}；只说了前面的原因、只表达过难过或自己分不清，填 null。',{实际自述:reasons.map((s,i)=>[i+1,s]),声称知道的事:claim});
+     const line=reasons[Number(match?.ref)-1];
+     if(!line||typeof match?.proof!=='string'||!match.proof.trim()||!line.includes(match.proof))
+       return {待核原句:claim,原因:'手记把未经本人确认的停手原因写成了确定的内情'};
+   }
+   // An additional reason needs its own citation even when the other two
+   // reasons in the same sentence are both attested.
+   for(const extra of text.matchAll(/(?:还(?:嫌|担心|顾虑)|另外还?因为)([^，,。！？；;]{1,32})[，,](?:所以|才|就|于是)/gu)){
+     const support=await ask(read,'正文另外列出这一项停手理由。只核对这一项。她本人当时明确说它促使她停手了吗？不同的天气因素各自核对。只在确实说过时给出 {"ref":编号,"proof":"支持这一项的原话"}，否则返回 null。',{额外理由:extra[1],本人当时的解释:reasons.map((s,i)=>[i+1,s])});
+     const reason=reasons[Number(support?.ref)-1];
+     if(!reason||typeof support?.proof!=='string'||!support.proof.trim()||!reason.includes(support.proof))
+       return {待核原句:extra[0],原因:'另添的这项停手理由缺少本人原话'};
+   }
+   const original=reasons[Number(cause?.ref)-1];
+   if(original&&typeof cause.added==='string'&&cause.added.trim()&&text.includes(cause.added)){
+     // Where she actually gave multiple reasons, compare them separately.
+     // The background to a feeling isn't itself another reason for stopping.
+     let matched=false;
+     const sourceList=/是因为([^。！？]+)[。！]?$/u.exec(original)?.[1];
+     const listed=sourceList?.split(/、|[，,](?:还有|加上)/u)??[];
+     const written=/^([^，,。！？]+)[，,]加上([^，,。！？]+)[，,]还嫌([^，,。！？]+)[，,]所以/u.exec(cause.added);
+     const focus=s=>s.replace(/这里|那里|太(?=闷)|很(?=闷)/gu,'').trim();
+     if(written&&listed.length>1&&!/不是|并非|并不|也许|可能|说不清|分不清/u.test(original))
+       matched=written.slice(1).every(s=>listed.some(item=>focus(item).includes(focus(s))));
+     if(!matched&&/一半|两个原因|一方面|两方面|一是|另一个原因|也是因为|还有|、/u.test(original)){
+       const pair=await ask(read,'她亲口解释了几种原因。这篇手记把哪些原因连到停手？逐一在本人原话找相应的连续引文。只比较促使她停手的因素，例如心里使不上力、担心器材进水。情绪因何而来、语序、措辞、是否写出每一项原有原因另算。若手记所列停手因素全部有据，返回 {"all":true,"pairs":[{"reason":"手记里的因素原词","proof":"她把这一因素列作停手原因的原词"}]}。手记添了无据的停手因素则 all 为 false。',{本人解释:original,手记:text});
+       matched=pair?.all===true&&Array.isArray(pair.pairs)&&pair.pairs.length>0&&pair.pairs.every(p=>
+         typeof p?.reason==='string'&&p.reason.trim()&&text.includes(p.reason)&&
+         typeof p?.proof==='string'&&p.proof.trim()&&original.includes(p.proof));
+     }
+     if(!matched)return {待核原句:cause.added,依据:original,原因:'手记给停手添入了本人原话未确认的原因'};
+   }
+ }
  const shifted=await datedActivityProblem(text,dialogue,read);
  if(shifted)return {...shifted,核实项:'跨天活动'};
  const context=[text,...owners.map(l=>l.text)].join('\n');
@@ -203,6 +323,11 @@ export async function screeningProblem(text,dialogue,read){
    for(const line of result.unsupported){
      const q=draft[Number(line)-1];
      if(!q)return {原因:'归属或时点核对未定位到正文'};
+     // Merely naming a cancelled event before a feeling assigns neither a
+     // decision maker nor a fresh editing session.
+     const feeling=/^(?:(?:我)?(?:现在)?最想说的是[，,:：]?)?(?:试映|展映|演出)(?:被)?(?:撤档|取消|撤下)(?:了)?(?:这件事|这事|以后|之后)[，,]?(.*)$/u.exec(q);
+     if(feeling&&/闷|难过|难受|失落|遗憾|缓过来|放不下/u.test(feeling[1])&&
+        !/撤|取消|决定|审批|批准|拍板|主意|剪|调|改|重排|排期|因为|是你|是他|是主人/u.test(feeling[1]))continue;
      if(/撤|取消|排期/u.test(q)&&/[？?]|想问|想知道/u.test(q)){
        const decisions=sources.filter(s=>!/[？?]$/u.test(s.原话)&&/决定|定下|拍板|主意|要求撤/u.test(s.原话));
        if(decisions.length){
