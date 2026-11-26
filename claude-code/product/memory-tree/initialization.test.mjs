@@ -14,6 +14,46 @@ async function prepare(x,files=[],fields=identity){const state=await x.init.stat
 async function preview(x,p){const selections=p.documents.map(d=>({chunkId:d.chunks[0].id,title:'资料：'+d.name,text:d.chunks[0].text,topic:'导入/待核对'}));return x.init.preview({planId:p.id,selections});}
 const commit=(x,p)=>x.init.publish({planId:p.id,previewHash:p.preview.hash,confirmed:true});
 const evidence=(x,body)=>writeFileSync(join(x.root,'INIT-RESULTS.json'),JSON.stringify(body,null,2));
+test('主人画像按场合发布，证据受限后失效，清除一处保留另一处',async t=>{
+ const x=await start(t);
+ async function enter(scene,words){
+  const p=await prepare(x,[file('本人的文字.md',words,'owner_words')]);
+  const c=p.documents[0].chunks[0];
+  return x.init.preview({planId:p.id,portraitScene:scene,selections:[{chunkId:c.id,title:'偏好',topic:'本人',text:c.text}]});
+ }
+ const first=await enter('discussion','主人：平时先给我结论。\n小鲸鱼：我平时喜欢你回答简短些。\n我平时希望你每一步都先问我。\n主人：今天回答简短一些。');
+ assert.deepEqual(await x.init.advice('discussion'),[]);
+ assert.deepEqual(first.preview.portrait.items.map(i=>[i.id,i.line]),[['conclusion',1]]);
+ await commit(x,first);
+ const second=await enter('qq','主人：我平时难受时，希望你先听我说完。');
+ await commit(x,second);
+ let state=await x.init.state();
+ assert.deepEqual(state.portrait.map(i=>[i.scene,i.id]),[['discussion','conclusion'],['qq','listen']]);
+ const entries=await x.tree.entries((await x.tree.beginView()).viewId);
+ assert.equal(entries.length,1);
+ assert.ok(!JSON.stringify(entries).includes('先听我说完'));
+ const source=state.portrait.find(i=>i.scene==='qq').sourceId;
+ await x.tree.restrict(source);
+ assert.deepEqual(await x.init.advice('qq'),[]);
+ assert.deepEqual(await x.init.advice('discussion'),['说正事时先给结论，再补理由。']);
+ const p=await prepare(x),empty=await x.init.preview({planId:p.id,selections:[],portraitScene:'qq',portraitMode:'clear'});
+ await commit(x,empty);
+ assert.equal((await x.init.state()).portrait.length,1);
+});
+
+test('模型只能从已选的主人原话给出交流建议，有冲突或一次性要求时留空',async()=>{
+ const {communicationPortrait}=await import('./communication-portrait.mjs');
+ const item={text:'主人：平时先给结论。\n同事：不用问我，直接做。\n主人：今天先讲思路。\n主人：我一般希望先讲思路。',source:{name:'合成.txt',startLine:3},chunkId:'abc'};
+ const result=await communicationPortrait([item],async messages=>{
+  const lines=JSON.parse(messages[1].content[0].text).原句;
+  assert.equal(lines.length,3);assert.ok(!JSON.stringify(lines).includes('同事'));
+  return JSON.stringify({items:[{id:'conclusion',ref:1,quote:'先给结论'},{id:'reasoning',ref:3,quote:'先讲思路'},{id:'brief',ref:2,quote:'今天'},{id:'examples',ref:1,quote:'编出来的'},{id:'性格',ref:1,quote:'先给结论'}]});
+ });
+ assert.deepEqual(result.items,[]);assert.equal(result.modelCalled,true);
+ const reversed={...item,text:'主人：我平时不希望你每一步都先问我。'};
+ assert.deepEqual((await communicationPortrait([reversed])).items,[]);
+});
+
 test('prepare/preview do not save originals or publish; confirmed init publishes identity and selected excerpts atomically',async t=>{
  const x=await start(t),raw='\ufeff原话第一段：e\u0301 🐳\r\n\r\n第二段保留，不自动提炼。\r\n',p=await prepare(x,[file('旧资料.md',raw,'old_memory'),file('未选择.txt','不应该记住这份。')]);
  assert.equal((await x.tree.originalPage()).items.length,0);assert.equal(await x.tree.current(),null);

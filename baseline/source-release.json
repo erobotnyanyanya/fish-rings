@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-JOURNAL-PROGRAMME-AND-RETURN-2026-11-26",
-  "previousCommit": "522cc4af349b7a80a19b6cf81c4cdc9efce6d891",
+  "exportId": "FISH-RINGS-INIT-COMMUNICATION-PORTRAIT-2026-11-26",
+  "previousCommit": "6c5f35836b596044007ab10d54910e5ebf5b7d6b",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "178b1a1cc9e91954eb28e8a53ef486001f81e75851fbdb10427ea2991ca88f06",
+  "previousManifestSha256": "011308d49453393abc118cd1a02099e4ec9fb713214bff0a898303afeb47e0e0",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "39f8fdb91165086b5ac79d8dc58e54ca6e03a8681bb55a2e294d31fc570daf92"
+      "sha256": "758731f9df8cbf969793d377513b8f6e7002e6f437dd1a15c02037aa5d8fc8e0"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -520,6 +520,10 @@
       "sha256": "25535bb93144660fa90b61aaf75d02bd89aae43303bd3a7a66b5a219eb6bb8db"
     },
     {
+      "path": "claude-code/product/memory-tree/communication-portrait.mjs",
+      "sha256": "22c9fa38538d6b7d8503551006b32d4f487039b4077fe4017bfc1dd095b0c8dd"
+    },
+    {
       "path": "claude-code/product/memory-tree/companion-agency.mjs",
       "sha256": "f307c777f2526ca5541e1b5535de7074140661fc6cde1d8d757befdfd3c460f2"
     },
@@ -657,15 +661,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/init-ui.js",
-      "sha256": "4c94f44614c97b0d8ffbc41c1fd8b08eec9c78c3146fb620ef4f191b6d6311fc"
+      "sha256": "035c137638ade8c486dd510c55d18c7daf749adc1b053c5c800058bc0846c3cd"
     },
     {
       "path": "claude-code/product/memory-tree/initialization.mjs",
-      "sha256": "d4b03bd9aa3e0fa96e0b19149a9661b74113cbd9174bc2c835c0a46e1868dcd1"
+      "sha256": "15a280d5a1ea7a3d993360f447b0e658a3275bb98afea21d92937722fa3ab3ad"
     },
     {
       "path": "claude-code/product/memory-tree/initialization.test.mjs",
-      "sha256": "8842c8695f0bf3cb5c2e10d8e7c6f3b4486be8fcbd1626176bbea70f196e5dc9"
+      "sha256": "cb194ec1e1d8ba35d1685bf6ace7035363cdd65521a009c8f322f25cde31df9c"
     },
     {
       "path": "claude-code/product/memory-tree/knowledge.mjs",
@@ -913,7 +917,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "73e2a0c41862813cb235f33fb0e060c86ee12951aeed836c290f51e8c6586fe9"
+      "sha256": "6441ad0682d7833397c57848342b8f3ccf6489b77ae970c92fbcc8abcdb59f24"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -1029,7 +1033,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workbench.html",
-      "sha256": "aafe57f62282c62cf286d1e3ce341493ab8a79528e4286a947340b7773adf58b"
+      "sha256": "76676ed745ce83df854d83d0aed65f3f30024acc6bec2bae3239ccac130306ae"
     },
     {
       "path": "claude-code/product/memory-tree/workbench.test.mjs",
@@ -1434,6 +1438,10 @@
     {
       "path": "docs/FIRST-USE.md",
       "sha256": "20a6f0ac50e97a95dd90c9bf810ba5718a56361635a0e2a536cee823aba6def5"
+    },
+    {
+      "path": "docs/INIT-COMMUNICATION-PORTRAIT.md",
+      "sha256": "fdc72ed8638b1a3e8fe4c3de05cb5fc03dd65005e990fd4ed301d80b2e9b865f"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
@@ -1893,11 +1901,11 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "65c902f99ec056f075b7728fcede4cd54274dc592bc6617dc9de6fba34dbdf09"
+      "sha256": "cdb4853f528d9ed85a57a95457b63e5bf36ebb90dd9665ff6d75dbb0be59da37"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
-      "sha256": "ee0f1db35538f340c2294f6234ec640df94a06532712184a280e825922c62b08"
+      "sha256": "8f6df7e0f88b1f64b78588ae8e922731929685cac86ba85268bb11fd4c0597cd"
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
@@ -1982,6 +1990,10 @@
     {
       "path": "scripts/fixtures/qq-group-overlap.json",
       "sha256": "5c97e3ef04a5cdbac9e327f159b7859a0b0918eb6a40e19423b1d07e1451d6d3"
+    },
+    {
+      "path": "scripts/init-portrait-probe.mjs",
+      "sha256": "309ef8d42e6428c36526dbe4d30f80381c8936fff7ad5a909563f491b0f558c5"
     },
     {
       "path": "scripts/journal-activity-replay.mjs",
@@ -2645,6 +2657,27 @@
         "第六天询问原因与重看意愿混在同一栏。第十天事后踏实不足以说明动手时有乐趣。"
       ],
       "localProductTests": 296,
+      "localDshTests": 79
+    },
+    "initCommunicationPortrait": {
+      "report": "docs/INIT-COMMUNICATION-PORTRAIT.md",
+      "baseline": "6c5f35836b596044007ab10d54910e5ebf5b7d6b",
+      "isolatedRun": "init-portrait-20261126-scenes-c",
+      "data": "synthetic only",
+      "provider": "DeepSeek Flash via isolated DSH",
+      "conditions": [
+        "owner workbench discussion",
+        "verified owner QQ private fixture"
+      ],
+      "selected": [
+        "options",
+        "listen"
+      ],
+      "peerAndGroupNoGuidance": true,
+      "oneOffRequestOverridesPreference": true,
+      "sourceRestrictionVerified": true,
+      "initializationBrowserVerified": true,
+      "localProductTests": 298,
       "localDshTests": 79
     }
   },
