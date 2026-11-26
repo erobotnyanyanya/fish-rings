@@ -35,7 +35,12 @@ export async function visualOverview(tree,options={}){
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
   const selectedByPath=new Map(selected.map(e=>[e.path,e]));
   return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
-   items:browse.items.map(x=>({...x,browseGroupKey:lookup.get(x.path),characterCount:selectedByPath.get(x.path)?.body?.length??0,kind:selectedByPath.get(x.path)?.identityProfile?'identity':'memory'}))};
+   items:browse.items.map(x=>{
+    const entry=selectedByPath.get(x.path),source=entry?.provenance;
+    return {...x,browseGroupKey:lookup.get(x.path),characterCount:entry?.body?.length??0,kind:entry?.identityProfile?'identity':'memory',
+     fileBytes:entry?.status==='ready'?Buffer.byteLength(entry.text,'utf8'):null,
+     imported:source?.originalChat===false||source?.type==='manual-import'||source?.sourceKind==='external-exported-memory-not-original-chat'};
+   })};
  }catch(e){await tree.release(view.viewId);throw e;}
 }
 

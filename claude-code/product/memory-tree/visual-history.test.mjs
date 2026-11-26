@@ -5,6 +5,10 @@ import {visualOverview,readableHistoryPage} from './visual-memory.mjs';
 test('on-demand history pages stay in the selected version and recheck current source restrictions',async t=>{
  const x=await createOfflineExample();t.after(()=>x.close());
  const initial=await visualOverview(x.tree,{includeHistory:false});assert.deepEqual(initial.history,[]);
+ for(const item of initial.items){
+  const entry=await x.tree.read(initial.viewId,item.path);
+  assert.equal(item.fileBytes,Buffer.byteLength(entry.text,'utf8'));
+ }
  const source=await x.tree.appendOriginal('合成历史：先在公园拍照，再讨论构图。');
  for(const text of ['准备拍照','准备拍照并讨论构图']){const base=await x.tree.current(),d=await x.tree.draftEntry({path:'memories/history.md',title:'摄影散步',text,topic:'兴趣/摄影',sourceIds:[source.eventId]},base.snapshotId);await x.tree.publish((await x.tree.review(d.candidateId)).reviewId,base.generation);}
  const first=await readableHistoryPage(x.tree,{viewId:initial.viewId,limit:1});assert.deepEqual(first.history.map(h=>h.generation),[1]);assert.equal(first.nextOffset,null);

@@ -1,6 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './memory-map.js';
+test('总图按字宽和相邻节点留白排标题，保留完整短名和可辨认的长名',()=>{
+ const measure=text=>Array.from(text).reduce((w,c)=>w+(/[A-Za-z0-9]/.test(c)?.5:1),0);
+ const fit=(title,left,right,font=12)=>FishMemoryMap.fitRowNames([{title,tx:0,labelLeft:left,labelRight:right,
+  group:{x:left-6,width:right-left+12,pitch:right-left}}],font,measure,0)[0];
+ for(const [title,left,right] of [['白鹭等退潮',-30,30],['潮位写进图注',-64,29],['ISO100',-20,20]]){
+  const label=fit(title,left,right);
+  assert.equal(label.text,title);
+  assert.equal(label.width,measure(title)*12);
+  assert.ok(label.x-label.width/2>=left-.001&&label.x+label.width/2<=right+.001);
+ }
+ const crowded=fit('观鸟别放录音',-39,39,14.5);
+ assert.match(crowded.text,/…/);assert.equal(crowded.width,measure(crowded.text)*14.5);
+ assert.equal(fit('观鸟别放录音',-55,55,14.5).text,'观鸟别放录音');
+ const long=fit('上周在河湾拍到的白鹭编号12',-30,30);
+ assert.match(long.text,/….*12$/);assert.ok(long.width<=60);
+ const group={x:0,width:230,pitch:42},centres=[68,110,152];
+ const row=['周日河边观鸟','白鹭等退潮','鸬鹚晾双翅'].map((title,i)=>({
+  title,group,tx:centres[i],labelLeft:i?-21:-62,labelRight:i===2?72:21
+ }));
+ const labels=FishMemoryMap.fitRowNames(row,10,measure,2);
+ assert.deepEqual(labels.map(l=>l.text),row.map(n=>n.title));
+ for(let i=1;i<row.length;i++)assert.ok(centres[i]+labels[i].x-labels[i].width/2>=centres[i-1]+labels[i-1].x+labels[i-1].width/2+3.99);
+});
 test('topic tree preserves every leaf, supports nested collapse and does not invent source relations',()=>{
  const entries=[{path:'a',title:'看海',topic:'生活/旅行',kind:'memory'},{path:'b',title:'相机',topic:'兴趣/摄影',kind:'memory'},{path:'c',title:'另一次看海',topic:'生活/旅行',kind:'memory'}];
  const a=FishMemoryMap.layout(entries);assert.deepEqual(a.nodes.filter(x=>x.path).map(x=>x.path).sort(),['a','b','c']);
@@ -43,13 +66,14 @@ test('selecting a memory retains the user viewport and keyboard focus (DOM contr
  }finally{globalThis.document=oldDocument;}
 });
 
-test('总图以实际分类为节点，同一对分类只展示一条可回查的原始连线',()=>{
- const groups=['甲','乙','丙'].map(key=>({key,name:key,family:'主题',count:3}));
- const link={from:'a.md',to:'b.md',fromGroup:'甲',toGroup:'乙',kind:'shared_source'};
- const view=FishMemoryMap.groupOverview({viewId:'test',groups,links:[link,{...link,from:'c.md'}, {...link,toGroup:'甲'}, {...link,toGroup:'丙',kind:'similar_words'}]});
- assert.deepEqual(view.items.map(n=>n.path),['甲','乙','丙']);assert.equal(view.links.length,1);
- assert.deepEqual([view.links[0].from,view.links[0].to],['甲','乙']);assert.deepEqual(view.links[0].proof,link);
- assert.deepEqual(FishMemoryMap.groupOverview({viewId:'empty',groups:[],links:[]}).items,[]);
+test('大库总图直接保留同组平级的命名记忆，连线仍以两条记忆为端点',()=>{
+ const groups=[{key:'A',family:'兴趣',name:'摄影'},{key:'B',family:'技能',name:'摄影'}];
+ const items=Array.from({length:100},(_,i)=>({path:'memory/'+i,title:'同一地点的记录 '+i,topic:'旧分类',browseGroupKey:i%2?'A':'B'}));
+ const links=[{kind:'shared_source',from:'memory/1',to:'memory/3'},{kind:'reviewed_relation',from:'memory/3',to:'memory/2'}];
+ const m=FishMemoryMap.clusters({items,groups,links});
+ assert.deepEqual(m.groups.map(g=>[g.family,g.name,g.members.length]),[['兴趣','摄影',50],['技能','摄影',50]]);
+ assert.deepEqual(new Map(m.nodes.map(n=>[n.id,n.title])),new Map(items.map(i=>[i.path,i.title])));
+ assert.deepEqual(m.edges.map(e=>[e.a.id,e.b.id]),links.map(e=>[e.from,e.to]));
 });
 test('radial map retains all real topics and memories, including collapsed branches',()=>{const entries=Array.from({length:50},(_,i)=>({path:String(i),title:'合成 '+i,topic:'主题/'+i%5,kind:'memory',characterCount:i*50}));const m=FishMemoryMap.radial(entries);assert.equal(m.nodes.filter(n=>n.path).length,50);assert.equal(m.edges.length,m.nodes.length-1);assert.ok(m.nodes.every(n=>Number.isFinite(n.x)&&Number.isFinite(n.y)&&n.x>=0&&n.x<=m.width&&n.y>=0&&n.y<=m.height));const hidden=FishMemoryMap.radial(entries,new Set(['topic:主题/0']));assert.equal(hidden.nodes.filter(n=>n.path).length,40);});
 
@@ -60,4 +84,44 @@ test('grouped map keeps true topic frames separate from readable-source edges an
  for(let i=0;i<180;i++)FishMemoryMap.relax(m);
  for(const n of m.nodes){assert.ok(Number.isFinite(n.x)&&Number.isFinite(n.y));assert.ok(n.x>=n.group.x&&n.x<=n.group.x+n.group.width);assert.ok(n.y>=n.group.y&&n.y<=n.group.y+n.group.height);assert.ok(Math.hypot(n.vx,n.vy)<.1);}
  const n=m.nodes[1];n.x=n.group.x+25;n.held=true;const x=n.x;FishMemoryMap.relax(m);assert.equal(n.x,x);n.held=false;for(let i=0;i<90;i++)FishMemoryMap.relax(m);assert.ok(Math.abs(n.x-n.tx)<1);
+});
+
+test('圆点尺寸按已发布字节数分档，分类区分身份、外部资料、技能和日常记忆',()=>{
+ const items=[
+  {kind:'identity',fileBytes:511},{imported:true,fileBytes:512},
+  {topic:'技能/构图',fileBytes:2048},{fileBytes:null}
+ ].map((item,i)=>({path:String(i),title:'合成资料',topic:'兴趣/观察',characterCount:5000,...item}));
+ const byPath=new Map(FishMemoryMap.clusters({items}).nodes.map(n=>[n.id,[n.fileKind,n.radius]]));
+ assert.deepEqual(items.map(n=>byPath.get(n.path)),[['identity',7],['imported',11],['skill',16],['memory',8]]);
+});
+test('错落总图在重新排序后仍可找到同一个主题，分类之间留出可点击的空间',()=>{
+ const items=['说话风格','兴趣爱好','厌恶与边界','人格与身份','技能与做法'].map((topic,i)=>({
+  topic,path:'g'+i,title:['解释方式','观鸟','生活边界','做事习惯','照片整理'][i],kind:'memory'
+ }));
+ const first=FishMemoryMap.clusters({items});
+ const again=FishMemoryMap.clusters({items:[...items].reverse()});
+ assert.deepEqual(first.nodes.map(n=>[n.id,n.x,n.y]),again.nodes.map(n=>[n.id,n.x,n.y]));
+ assert.ok(new Set(first.groups.map(g=>g.y)).size>1);
+ for(const [i,a] of first.groups.entries())for(const b of first.groups.slice(i+1)){
+  assert.ok(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y);
+ }
+ assert.equal(first.edges.length,0);
+});
+
+test('大小库图中的分类、记忆和面积都有界，打开单条记忆时也有居中留白',()=>{
+ for(const size of [1,3,2000]){
+  const items=Array.from({length:size},(_,i)=>({path:'p'+i,topic:'主题'+i%37,title:'记忆'+i,characterCount:i*5}));
+  const model=FishMemoryMap.clusters({items});
+  assert.equal(model.nodes.length,size);
+  for(const g of model.groups){
+   assert.ok(g.x>=0&&g.y>=0&&g.x+g.width<=model.width&&g.y+g.height<=model.height);
+   assert.ok(g.members.every(n=>n.x>=g.x&&n.x<=g.x+g.width&&n.y>=g.y+30&&n.y<=g.y+g.height-22));
+  }
+  assert.ok(model.nodes.every(n=>n.x>=0&&n.x<=model.width&&n.y>=0&&n.y<=model.height));
+  if(size===1){
+   const g=model.groups[0];
+   assert.equal(g.x+g.width/2,model.width/2);
+   assert.equal(g.y+g.height/2,model.height/2);
+  }
+ }
 });
