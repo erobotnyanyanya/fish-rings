@@ -1,5 +1,6 @@
+import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
-import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
+import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -92,8 +93,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  }
  function deliver(t){if(deliveries.has(t.id))return deliveries.get(t.id);const p=(async()=>{try{if(!get(t.sessionId)?.enabled||db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(t.sessionId)){t.status='skipped';t.error='memory_paused';}else{const result=await app.recordOrdinaryTurn(t.workspace,t.request);t.jobId=result.id;t.status='accepted';t.error=null;}saveTurn(t);}catch(e){t.status=['post_turn_invalid','evaluation_conflict','continuity_stale','source_erased'].includes(e.message)?'failed':'pending';t.error=e.message;saveTurn(t);}})().finally(()=>deliveries.delete(t.id));deliveries.set(t.id,p);return p;}
  const frames=new Map(),queries=new Map(),handles=new Map(),turnInputs=new Map();let closed=false;
- // A trial is armed in-process for a fresh private session. Reopening a
- // transcript or changing a recorder's selected model cannot arm another call.
+ // Trials require an explicit in-process request. Reopening a transcript or
+ // changing a recorder's selected model cannot arm a provider call.
  const modelTrials=new Map();
  function routeAllowed(id,selection){
   const trial=modelTrials.get(id);
@@ -264,7 +265,20 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        const clarificationOf=previous?.recorded&&previous.enabled&&witness?.turn+1===turn&&witness.bindingHash===bound&&
         witness.workspace===binding.workspace&&witness.messageId===previous.userIds.at(-1)?witness.question:null;
        const narrowed=clarifyTraditionLookback(clarificationOf,line);
-       frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt,clarificationOf}):null;
+       const phrase=traditionQuoteQuestion(line);
+       if(phrase){
+        const prior=canRecall&&lastRecollection(agent.id);
+        const lastReply=agent.session.deriveMessages().findLast(m=>m.role==='assistant');
+        if(prior?.turn+1===turn&&prior.companionState?.agency.bindingRevision===bound&&prior.modelReply===text(lastReply??{})&&
+           calendarDay(prior.observedAt)===calendarDay(frame.observedAt)&&calendarDay(prior.traditionCue.at)+1===calendarDay(frame.observedAt)){
+         try{
+          await app.validateReadings({workspace:'own',sessionId:agent.id,traditionCue:prior.traditionCue});
+          frame.traditionCue=prior.traditionCue;
+          frame.traditionQuoteCheck={phrase,receipt:prior.id,inOriginal:prior.traditionCue.choice?.includes(phrase)??null,inLastReply:prior.modelReply.includes(phrase)};
+         }catch(e){if(e.message!=='source_unavailable')throw e;}
+        }
+        if(!frame.traditionQuoteCheck)frame.traditionQuoteUnavailable=true;
+       }else frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt,clarificationOf}):null;
        if(narrowed&&frame.traditionCue?.kind==='recollection')frame.traditionClarifiedFrom=previous.id;
        if(canRecall&&!frame.traditionCue&&(narrowed||traditionLookback(line,frame.observedAt)))frame.traditionNeedsClarification=true;
       }
@@ -300,7 +314,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(options.purpose||options.sessionId!==agent.id||!frame)throw Error('ordinary_session_required');
    const follow=trial.followUp,last=human.at(-1);
    const history=options.messages.filter(m=>isHuman(m)||m.role==='assistant');
-   const validDialogue=follow
+   const quote=trial.quote;
+   const validDialogue=quote
+    ?frame.turn===quote.turn&&frame.traditionQuoteCheck?.receipt===quote.receipt&&history.length===quote.history.length+1&&
+     history.at(-1)===last&&text(last)===quote.line&&quote.history.every((m,i)=>m.role===history[i].role&&m.text===text(history[i]))
+    :follow
     ?history.length===3&&human.length===2&&frame.turn===follow.turn&&human[0].id===follow.firstId&&
      history[0]===human[0]&&text(human[0])===trial.tradition.line&&history[1].role==='assistant'&&
      text(history[1])===follow.reply&&history[2]===last&&text(last)===trial.tradition.clarificationLine&&frame.traditionClarifiedFrom===follow.receipt
@@ -476,6 +494,28 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(clarificationLine!==undefined&&!matchesTraditionLookback(entry,clarifyTraditionLookback(traditionLookback(line,Date.now()),clarificationLine)))throw Error('ordinary_invalid');
    return startModelTrial(provider,model,{id,line,clarificationLine,state:entry.tradition.state});
   }
+  function lastRecollection(sessionId){
+   const row=db.prepare('SELECT data FROM receipts WHERE session_id=? ORDER BY seq DESC LIMIT 1').get(sessionId);
+   const r=row&&JSON.parse(row.data);
+   return r?.status==='recorded'&&r.enabled&&r.workspace==='own'&&r.rehearsal==='none'&&r.generated&&
+    r.traditionCue?.kind==='recollection'&&r.modelReply?r:null;
+  }
+  // In-process only. A resumed trial needs its recorded route, complete dialogue and a freshly submitted quote question.
+  async function continueTraditionQuoteTrial({sessionId,receiptId,line}){
+   checkSession(sessionId);
+   const agent=ctx.agents.get(sessionId),prior=lastRecollection(sessionId);
+   if(channelBinding||!get(sessionId)?.enabled||!agent||agent.status==='running'||!prior||prior.id!==receiptId||!traditionQuoteQuestion(line)||
+      calendarDay(prior.observedAt)!==calendarDay(Date.now())||calendarDay(prior.traditionCue.at)+1!==calendarDay(Date.now()))throw Error('ordinary_invalid');
+   await app.validateReadings({workspace:'own',sessionId,traditionCue:prior.traditionCue});
+   const history=prior.wire.messages.filter(m=>isHuman(m)||m.role==='assistant').map(m=>({role:m.role,text:text(m)}));
+   history.push({role:'assistant',text:prior.modelReply});
+   const visible=agent.session.deriveMessages().filter(m=>isHuman(m)||m.role==='assistant');
+   if(visible.length!==history.length||visible.some((m,i)=>m.role!==history[i].role||text(m)!==history[i].text))throw Error('ordinary_invalid');
+   const {provider,model}=prior.wire;
+   if(provider===RECORDER||!provider||!model)throw Error('ordinary_invalid');
+   modelTrials.set(sessionId,{provider,model,used:false,quote:{line,history,turn:prior.turn+1,receipt:prior.id}});
+   agent.model.select({provider,model});
+  }
   async function startModelTrial(provider,model,tradition){
    if(channelBinding||![provider,model].every(s=>typeof s==='string'&&s.trim()&&s.length<=200)||provider===RECORDER)throw Error('ordinary_invalid');
    return startSession('own',{provider,model,tradition});
@@ -606,6 +646,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);if(m.planQuotes&&source>=0){const page=await app.readPlanQuote(f.workspace,f.sessionId,m,source,offset);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return page;}return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,continueTraditionQuoteTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }
