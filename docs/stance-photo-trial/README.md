@@ -28,3 +28,5 @@
 2. 在已有的 ENGCORE 隔离验证模板下新建目录，使用独立端口和临时用户目录。沿用 `isolated.cjs`、`journal-probe.mjs` 和测试模型桥。将上一步的 `input.json`、产品文件 `claude-code/product/companion-state/decision-sources.mjs` 与回放脚本放入本轮目录，回放脚本在模板中名为 `worker.mjs`。运行隔离启动器。只需传合成输入和代码。模型配置留在原机。
 3. 回放会先取得初选，以初选的另一张构造主人的偏好。可选的 `previous-initial.json` 用于从已保存的真实初选继续，`drafts.json` 用于复核一次已有的整组答复。两种方式均会核对各自的前情。新回复只写新文件。
 4. 将本轮 `trials.json` 和完成回执取回到有 `input.json` 的新目录。运行 `node scripts/review-stance-photos.mjs <该目录> <两张原图所在目录>`。打开生成的 `review.html`，点回复下的引文即可定位原始发言。页面同时检查两路的共用前情、图像指纹、原话归属和摘录位置。
+
+同一对照片在群聊玩笑、主人私聊和当事人认真表态时的表现，见[三种场合的实际回复与隔离复查](CONVERSATION.md)。
