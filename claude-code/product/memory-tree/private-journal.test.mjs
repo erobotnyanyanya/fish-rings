@@ -647,6 +647,71 @@ test('核对撤档决定与剪辑日期时只使用主人公开说过的话，�
  assert.equal(result.待核原句,draft);
 });
 
+test('同一张节目单：主人告知、亲眼见证她看过，以及只有她自己的旧说法',async()=>{
+ const {programmeProblem,programmeWitnesses}=await import('../companion-state/programme-evidence.mjs');
+ const q='公告栏贴出了节目单。',seen='我亲眼看见你过去看了这张单子。',text='今天那张单子我看了一眼。';
+ const lines=[{role:'user',text:q},{role:'assistant',text:'我亲眼看过。'}];
+ const ask=async(_,input)=>{
+   if(input.正文 instanceof Array)return {claims:[{line:1,state:'看了'}]};
+   if(input.候选)return {visits:[{id:1,state:'看了',words:'过去看了这张单子'}]};
+   if(input.目击)return {ref:1};
+   assert.fail('unexpected reader');
+ };
+ assert.deepEqual(await programmeWitnesses(lines,ask),[]);
+ assert.equal((await programmeProblem(text,lines,ask)).待核原句,text);
+ lines.push({role:'user',text:seen});
+ assert.equal((await programmeWitnesses(lines,ask))[0].q,seen);
+ assert.equal(await programmeProblem(text,lines,ask),null);
+ assert.deepEqual(await programmeWitnesses(lines,async()=>({visits:[{id:1,state:'看了',words:'她读完了节目单'}]})),[]);
+ const review=choice=>async(prompt,input)=>input.目击?{ref:null}:input.句子?{choice,details:['逐行找了三遍']}:ask(prompt,input);
+ assert.equal(await programmeProblem(text,lines,review('A')),null);
+ const embellishment='我对着节目单逐行找了三遍。';
+ assert.ok(await programmeProblem(embellishment,lines,review('B')));
+ const stray='愿意。以后想再看一遍。';
+ assert.equal(await programmeProblem(stray,[{role:'user',text:q}],ask),null);
+ assert.equal(await programmeProblem('我想把剪好的那版从头看一遍。',[{role:'user',text:q}],ask),null);
+ const reflected='也是你看见我走到公告栏前看的。';
+ assert.equal(await programmeProblem(reflected,[{role:'user',text:'刚才我亲眼看见你走到公告栏前，看了今天贴的这张节目单。'}],ask),null);
+ assert.ok(await programmeProblem(reflected,[{role:'user',text:'今天节目单贴出来了。'}],ask));
+ const earlier=lines.map(l=>({...l,when:'昨天发言'}));
+ assert.ok(await programmeProblem(text,earlier,review('A')));
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const mixed='今天节目单贴出来了，我亲眼看见你看完了那段短片。';
+ const r=await readJournalDialogue({id:'mixed',dialogue:[{role:'user',text:mixed}]},wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(Array.isArray(input))return JSON.stringify({ref:'O1',state:'做完',activity:'看完短片'});
+  if(input.候选)return '{"visits":[]}';
+  if(input.所选动作)return '{"target":"别的事物"}';
+  if(input.主人原句)return '{"words":"看完了那段短片"}';
+  assert.fail('unexpected mixed-action reader');
+ });
+ assert.equal(r.activityEvidence.action.quote,mixed);
+ assert.equal(r.activityEvidence.activity,'看完了那段短片');
+});
+
+test('隔天问起节目单不等于重报排期，暂缓剪辑也不用先做过一次',async()=>{
+ const {programmeProblem,programmeReports}=await import('../companion-state/programme-evidence.mjs');
+ const old={role:'user',when:'4天前发言',text:'今天贴出来的节目单还是没排你的短片。'};
+ const now={role:'user',when:'本轮',text:'想到节目单，今天你是什么感觉？'};
+ assert.deepEqual(programmeReports([now]),[]);
+ const answer='节目单的事是你刚告诉我的。';
+ assert.ok(await programmeProblem(answer,[old,now],async()=>({words:'你刚告诉我的'})));
+ assert.equal(await programmeProblem(answer,[{...old,when:'本轮'}],()=>assert.fail()),null);
+ const posting={role:'user',text:'今天那张正式节目单贴出来了。'};
+ const entry='今天新单上没排海浪。';
+ assert.equal((await programmeProblem(entry,[posting],async()=>({claim:entry}))).待核原句,entry);
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const quote='今天我不打算改它，也不想去问场次。';
+ const turn={id:'six',dialogue:[{role:'user',text:'那段海浪你打算怎么办？'},{role:'assistant',text:quote}]};
+ const r=await readJournalDialogue(turn,async wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   return JSON.stringify(input.小鲸鱼原话?{activity:'改短片',state:'暂缓',ref:'F1',words:'今天我不打算改它'}:null);
+ });
+ assert.deepEqual(r.activityEvidence.inclination,{state:'暂缓',quote});
+ assert.equal(r.activityEvidence.action,null);
+ assert.equal(r.activityEvidence.returnRelation,null);
+});
+
 test('平日对照可以单列，多个候选不能替模型选择',async()=>{
  const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
  const date=day=>'2026-10-'+String(day).padStart(2,'0');

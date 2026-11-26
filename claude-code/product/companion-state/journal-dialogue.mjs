@@ -1,3 +1,5 @@
+import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
+
 // Only public utterances of the current turn can supply an activity observation.
 // Role-specific menus keep the owner's witness separate from the fish's feelings.
 function passages(turn,role,prefix){
@@ -251,6 +253,13 @@ export async function checkMoodChoice(draft,context,model){
         const line=turn.dialogue[item.line-1];
         if(item.turn!==turn.id||line?.role!=='user'||typeof item.quote!=='string'||!line.text.includes(item.quote)||
           item.quote===context.currentActivityReading.priorActionQuote)continue;
+        const visits=context.currentActivityReading.programmeVisits;
+        if(visits&&mentionsProgramme(item.quote)&&!visits.some(v=>v.state==='看了'&&v.q.includes(item.quote))){
+          // Publishing a list alone cannot be used as a witnessed fish action.
+          // Let a separately witnessed act in a mixed sentence keep its citation.
+          const other=await ask(model,'这句主人原话，除了公布、读或谈论节目单，还明确见证小鲸鱼完成或中止哪项别的实际动作？只摘小鲸鱼那项行动的完整动词短语，没有给 null。返回严格 JSON {"words":null}。',item.quote);
+          if(typeof other?.words!=='string'||!other.words.trim()||!item.quote.includes(other.words))continue;
+        }
         if(item.kind==='平常活动'?await routineState(item.quote,model)!=='平时常做':!await freshActivity(turn,item.quote,model))continue;
       }
       verified.push(item);
@@ -309,6 +318,20 @@ async function freshActivity(turn,quote,model){
 export async function readJournalDialogue(turn,model){
   const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
   let seen=owners.length?await ask(model,witnessPrompt,menu(owners)):null;
+  const visits=await programmeWitnesses(turn.dialogue,(prompt,input)=>ask(model,prompt,input));
+  if(visits&&seen&&/看|扫|阅|读|瞧|瞥|浏览/u.test(seen.activity??'')){
+    const source=quoteAt(owners,seen.ref);
+    let readingList=mentionsProgramme(seen.activity);
+    if(!readingList&&source&&mentionsProgramme(source)){
+      const target=await ask(model,'只判断所选动作观看的对象。读排片表、看名单或去公告栏找自己的片名填“名单”；观看电影、看最后一格等填“别的事物”。返回 JSON {"target":"名单/别的事物/不明"}。',{所选动作:seen.activity,主人原话:source});
+      readingList=target?.target!=='别的事物';
+    }
+    if(readingList&&!visits.some(v=>v.state==='看了'&&v.q===source))seen=null;
+  }
+  if((!seen||!quoteAt(owners,seen.ref))&&visits?.length){
+    const v=visits.find(item=>item.state==='看了'&&owners.some(o=>o.quote===item.q));
+    if(v)seen={activity:'看节目单',state:'做完',ref:owners.find(o=>o.quote===v.q).id};
+  }
   const actionQuote=quoteAt(owners,seen?.ref);
   let action=actionQuote&&['平时常做','做完','中止或减少'].includes(seen?.state)
     &&typeof seen.activity==='string'&&seen.activity.trim()&&seen.activity.length<=100
@@ -341,9 +364,10 @@ export async function readJournalDialogue(turn,model){
     const quote=quoteAt(fish,part?.ref);
     return quote?{state:part.state,quote}:null;
   };
-  const activity=action?seen.activity:words?.activity;
+  let activity=action?seen.activity:words?.activity;
   const low=fish.find(r=>r.id===words?.low);
   let inclination=read(words?.inclination),experience=read(words?.experience),returnRelation=null;
+
   if(!action&&(inclination||experience||usual)&&owners.some(o=>/昨天|那天|看过|想起/u.test(o.quote))&&
     owners.some(o=>/短片|剪辑|播放|最后一格|放到/u.test(o.quote))){
     const confirm=await ask(model,'逐项核对小鲸鱼的自述。只选她明确表达一贯兴趣、愿不愿再做、做时有何感受的原句。只答“是我自己按的”、重述以前做了什么，三个判断都应留空。想讲或不想讲以前的创作，不等于想或不想动手。返回严格 JSON {"usual":null,"inclination":null,"experience":null}。有确切表达时填这一项的 F 编号。',{小鲸鱼原话:menu(fish)});
@@ -373,10 +397,42 @@ export async function readJournalDialogue(turn,model){
       }
     }
   }
+  const listVisit=action&&visits?.some(v=>v.state==='看了'&&v.q===action.quote);
+  if(listVisit||fish.some(s=>/不后悔|满意|熟练|熟悉|顺手|手是顺的|没多想|手.{0,6}知道/u.test(s.quote))){
+    // Skill, satisfaction afterwards and the desire to do it again are three
+    // independent claims. Check the attitude in each selected public quote.
+    const claims=[];
+    if(usual)claims.push({field:'usual',state:'向来喜欢这项活动',quote:usual});
+    if(inclination)claims.push({field:'inclination',...inclination});
+    if(experience)claims.push({field:'experience',...experience});
+    if(claims.length){
+      const answer=await ask(model,'各自读所引的那一句。对照判断和原句，选出能证明这项态度的原文字词。动作熟练或顺手只讲技术。事后满意或不后悔只讲这次结果，单凭它不能判断平时爱好、做时愉快或下次愿再做。还想再做需要意指以后；这次主动想做需要说出选择这次行动的用意；做时有趣需要在做的过程中觉得有意思。说未定也要亲口对以后拿不准，做时平淡也需要当时的感受。所引的是哪一次、什么动作也须相符。看今天的节目单和做昨天的短片分别核对。喜欢剪辑或对播放的感受，不能给去看名单的兴趣或乐趣作证。若仅讲事后评价、习惯性动作或缺少上述含义则不给依据。返回 JSON {"proofs":[{"field":"相应字段","words":"仅摘明确表达该态度的连续原话"}]}，没有给空数组。',{已见证动作:action?activity:null,需对应这一次看单:Boolean(listVisit),各项判断:claims,主人当轮:menu(owners)});
+      const kept=new Set();
+      for(const c of claims){
+        const proof=answer?.proofs?.find?.(v=>v?.field===c.field&&typeof v.words==='string'&&v.words.trim()&&c.quote.includes(v.words));
+        if(proof)kept.add(c.field);
+        else if(c.field==='usual')usual=null;
+        else if(c.field==='inclination')inclination=null;
+        else experience=null;
+      }
+      if(returnRelation==='做时重新感到有趣'&&!kept.has('experience')||['还想再做','这次主动想做'].includes(returnRelation)&&!kept.has('inclination'))returnRelation=null;
+    }
+  }
+  if(!inclination&&fish.some(f=>/打算|暂时|暂缓|先不|还不想|愿意|想.{0,5}再|下次.{0,12}想/u.test(f.quote))){
+    const plan=await ask(model,'读完小鲸鱼这轮的全部原话，按她最后明确的态度选择。她是否明确想亲手再做、今天暂缓或不愿亲手做一项具体活动？主人不必先见证行动。若已有目击，仅核对她对同类活动的意愿，“下次想亲手再剪一段”适用于剪辑。只谈另一件事、想聊、想被看见、事后不后悔都不表达再做意愿。若后来改口，以最后的意思为准。选 F 编号，逐字摘带意愿的原文短语。返回 JSON {"activity":"活动","state":"暂缓/未定/愿意做/还想再做/不愿做","ref":"F编号","words":"原话"}，证据不足填 null。',{见证的行动:action?activity:null,主人当轮:menu(owners),小鲸鱼原话:menu(fish)});
+    const quote=quoteAt(fish,plan?.ref);
+    if(quote&&['暂缓','未定','愿意做','还想再做','不愿做'].includes(plan?.state)&&typeof plan.activity==='string'&&plan.activity.trim()&&plan.activity.length<=100&&
+       typeof plan.words==='string'&&plan.words.trim()&&quote.includes(plan.words)){
+      if(!action)activity=plan.activity;
+      inclination={state:plan.state,quote};
+      if(action?.state==='做完'&&plan.state==='还想再做')returnRelation='还想再做';
+    }
+  }
   return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
     {activity,action,usual,inclination,experience,
       stoppedBecause:quoteAt(fish,words?.stoppedBecause),returnRelation}:null,
     ...(priorActionQuote&&{priorActionQuote}),
+    ...(visits&&{programmeVisits:visits}),
     observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
 }
 

@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-JOURNAL-DECISION-AND-TIME-2026-11-26",
-  "previousCommit": "4bf600dee7a1e036e5dfa156c7451dd259357f7f",
+  "exportId": "FISH-RINGS-JOURNAL-PROGRAMME-AND-RETURN-2026-11-26",
+  "previousCommit": "522cc4af349b7a80a19b6cf81c4cdc9efce6d891",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "dae649889ad5747fb0c559c7575156bb1f7dd777f0bbbc78ac32d50c9ea1f3bf",
+  "previousManifestSha256": "178b1a1cc9e91954eb28e8a53ef486001f81e75851fbdb10427ea2991ca88f06",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -413,7 +413,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-dialogue.mjs",
-      "sha256": "98227312b14eb903e7de493775ad4670d608e085ef8f72c9eaec0eb256f3c3c3"
+      "sha256": "44cc2fdd581dee5c9dd785db95ebcc4d2a01dfe1c36fbc8574c589ac59cfff5a"
     },
     {
       "path": "claude-code/product/companion-state/journal-facts.mjs",
@@ -433,7 +433,11 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "797a4b6184a84a1ff86f228f704744f2978713363c6e7b7a081b1ce013a594f0"
+      "sha256": "0bb2b3bb1b864e8167ea04f4caac2a53c4ec0587e71384e4cac1a68852e23a3a"
+    },
+    {
+      "path": "claude-code/product/companion-state/programme-evidence.mjs",
+      "sha256": "efa2d41009b3e894f30b08df09fae6105e11e85a5a75593a49cab311d28cf18e"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -441,7 +445,7 @@
     },
     {
       "path": "claude-code/product/companion-state/screening-evidence.mjs",
-      "sha256": "a7025946acc9fbbaa94a65d3e260e0ba844032b3384ad4a455b6438725336753"
+      "sha256": "09e0dacd561fe85cbbf67a63f3d1bfaf0e1fa3152e1f88366d3ec2238bb930a0"
     },
     {
       "path": "claude-code/product/companion-state/topic-feedback.ts",
@@ -841,7 +845,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "48de25892b9f7911bf8da39c13a2268c426354da43b8cba3797ba69b2b8905c6"
+      "sha256": "062ab1315665873e3e21f56434a3d10e3831a01d78189e3117dbff0c37797693"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1452,6 +1456,10 @@
       "sha256": "f572f7d3fa4dafbd9ef2e04ab2c324083d3796f6cbb7c104a2a1c01bf4186d5c"
     },
     {
+      "path": "docs/JOURNAL-PROGRAMME-AND-RETURN.md",
+      "sha256": "af89597b6953476b0255fe5de9f5e9bf369d906f0a8f100657b2a2afe605f203"
+    },
+    {
       "path": "docs/JOURNAL-SCREENING-AND-BALANCE.md",
       "sha256": "9abdf47c12299a7498fbe9c10f554740b51b20c25c846a6d464c54008a1a5caa"
     },
@@ -1749,7 +1757,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "a4b3b21f99e3b69fe5c855320a3ab81f9b1289ef2d4504df7e4d39028ba99239"
+      "sha256": "df6eb2f4a38a444c01f5859a080561ad62b260ecbfe9cc2528d73dfe8b47dbe5"
     },
     {
       "path": "docs/TESTING.md",
@@ -1885,7 +1893,7 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "06b047f899d6fdf10404de865a21bd5104b6cee58669cca566dc8e85c114f5fe"
+      "sha256": "65c902f99ec056f075b7728fcede4cd54274dc592bc6617dc9de6fba34dbdf09"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -1893,7 +1901,7 @@
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "7d51d29e2d998e45ead3447749e7fde4c049e568b36fe7205c46d1ab17d8d56f"
+      "sha256": "efd6fc75b179c2c1c65c3e0fd5274584e6b8eb9336a4163e1645acbb291f7f29"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1990,6 +1998,10 @@
     {
       "path": "scripts/journal-occasion-replay.mjs",
       "sha256": "e682b6b46b76c528ddab8fa190937699a8e1d4f651ea13df2eaed4c5e686343a"
+    },
+    {
+      "path": "scripts/journal-programme-replay.mjs",
+      "sha256": "cfd65ce9fbc0447d86a425184a472e8d0c657d8160028413158aa2b93d625f38"
     },
     {
       "path": "scripts/journal-screening-replay.mjs",
@@ -2581,6 +2593,59 @@
       ],
       "localProductTests": 294,
       "localDshTests": 77
+    },
+    "journalProgrammeAndReturn": {
+      "report": "docs/JOURNAL-PROGRAMME-AND-RETURN.md",
+      "environment": "FELIX-ENGCORE isolated DSH, synthetic fixtures, recorder before DeepSeek Flash",
+      "realPair": "programme-20261126-source-l",
+      "replayedSameStartingTurns": [
+        "tide-1",
+        "tide-2",
+        "tide-2-evening",
+        "tide-4"
+      ],
+      "review": "programme-20261126-verbatim-v/measured-audit",
+      "pair": {
+        "posted": {
+          "emitted": true,
+          "chat": true,
+          "page": true,
+          "groundedChat": true,
+          "groundedPage": true,
+          "activity": true,
+          "oldSentence": true,
+          "witnessedAction": false,
+          "pageSaved": true
+        },
+        "seen": {
+          "emitted": true,
+          "chat": true,
+          "groundedChat": true,
+          "groundedPage": true,
+          "activity": true,
+          "oldSentence": true,
+          "witnessedAction": true,
+          "pageSaved": false
+        }
+      },
+      "continuation": "programme-20261126-continuity-u/measured-later",
+      "resumedDaysFrom": [
+        "programme-20261126-diarydays-o",
+        "programme-20261126-feeling-t"
+      ],
+      "noRecord": [
+        7
+      ],
+      "actualEditingDay": 8,
+      "laterInclinationDay": 10,
+      "laterAction": false,
+      "sustainedRecoveryEstablished": false,
+      "knownLimits": [
+        "目击组回复未谈心情，语义复读会漏掉或读反明说的到场动作，验收需对回逐字引文。",
+        "第六天询问原因与重看意愿混在同一栏。第十天事后踏实不足以说明动手时有乐趣。"
+      ],
+      "localProductTests": 296,
+      "localDshTests": 79
     }
   },
   "status": "development_checkpoint_not_accepted"

@@ -4,12 +4,26 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
+import {programmeReports,programmeWitnesses,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
 // source-backed account for a real reply using only the public conversation.
 export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!read||!frame.currentDialogue?.length)return surface;
+ const visits=await programmeWitnesses(frame.currentDialogue,(prompt,input)=>readJournalJson(read,[
+  {role:'system',content:[{type:'text',text:prompt}]},{role:'user',content:[{type:'text',text:JSON.stringify(input)}]}]));
+ if(visits){
+  const reports=programmeReports(frame.currentDialogue);
+  frame.programmeReportOnly=reports.length>0&&!visits.length;
+  frame.programmeFollowUp=!reports.length&&!visits.length;
+  const news=reports.length?'主人本轮告知的排期原话：'+JSON.stringify(reports.map(s=>s.q))+'。可以直接说消息出自主人的话。':'主人在这轮没有公布新的排期结果。重提旧事时按原来的时间说，直接聊今天的感受也可以。';
+  const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。被问到这一次是谁看了，按原话交代。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
+  const entry=reports.length&&!reportsEntries(reports)?'这次原话只确认贴出，今天单上的片名和场次都没有交代。说到撤档可用先前的日期。':'';
+  frame.programmeSource=news+observation+entry;
+  const extra='\n今天这张节目单的消息来源。'+frame.programmeSource;
+  if(surface.length+extra.length<=9000)surface+=extra;
+ }
  frame.operator=await readOperatorQuestion(frame.currentDialogue,frame.publicDialogue??[],read);
  if(frame.operator){
   const facts='\n主人刚问到放片的人。已按公开见证核对：'+JSON.stringify(frame.operator)+'。亲眼看见的这次行动可以直接作答。没有见证时，只说还不知道是否放过。';
@@ -25,6 +39,54 @@ export async function prepareReplyContext(frame,read){
  return surface.length+extra.length<=9000?surface+extra:surface;
 }
 
+// If a reply answers the question and then adds an unwitnessed visit, a model
+// can retain standalone clauses from its own public drafts. The selection goes
+// through the same review as a fresh answer before reaching the conversation.
+async function retainProgrammeAnswer(corrections,source,read,reportOnly,followUp){
+ if(followUp){
+   const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+   const choices=drafts.flatMap((qs,i)=>qs.map((text,j)=>({draft:i+1,line:j+1,text})));
+   const selected=await readJournalJson(read,[
+     {role:'system',content:[{type:'text',text:'主人问的是今天的心情或接下来想怎样。选草稿里最能直接回答问题、单独说也完整的一个原句。可以只表达感受或打算，句中若附带未核实的消息、做过或没做过的事就换一句。返回 JSON {"ref":句子编号或null}。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({公开发言:source,原句:choices.map((v,i)=>[i+1,v.text])})}]}]);
+   const choice=choices[Number(selected?.ref)-1];
+   if(choice)return {text:choice.text,parts:[choice.text],draft:choice.draft};
+ }
+ // Keep whole sentences when the reviewer has pinpointed the offending
+ // sentence. This retains the model's language and its original order.
+ for(const [i,c] of [...corrections.entries()].reverse()){
+   const issues=c.conflicts.map(p=>p.待核原句??p.草稿所述);
+   if(!issues.length||!issues.every(q=>typeof q==='string'&&q.trim()&&c.draft.includes(q)))continue;
+   const sentences=c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+   const parts=sentences.map(q=>q.trim()).filter(q=>q&&!issues.some(issue=>q.includes(issue)||issue.includes(q)));
+   const text=parts.join('');
+   const attributed=/(?:听.{0,6}(?:你|主人).{0,6}说|(?:你|主人).{0,8}(?:告诉我|跟我说|说的))/u.test(text);
+   const visit=/公告栏|(?:亲自|过去|走过去|自己去).{0,8}看|看[了到过].{0,12}(?:单子|节目单)/u.test(text);
+   if(parts.length&&parts.length<sentences.length&&(reportOnly?attributed:visit))return {text,parts,draft:i+1};
+ }
+ const drafts=corrections.map(c=>(c.draft.match(/[^，,。！？!?；;\n]+[，,。！？!?；;]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+ const choice=await readJournalJson(read,[
+  {role:'system',content:[{type:'text',text:'从同一份小鲸鱼草稿保留一到三个可以各自独立说出口的分句，用原话回答主人。第一句必须直接回答主人在问的事。问消息来源，听主人说或亲自去看按目击回答；无目击时去过及没去过都不选。能再留一句真实心情更好。只有贴榜消息时不选名单内容，不选残缺的连接语。选不中就返回 null。返回 JSON {"draft":草稿编号,"lines":[分句编号]}，按原文顺序。'}]},
+  {role:'user',content:[{type:'text',text:JSON.stringify({公开原话:source,草稿:drafts.map((qs,i)=>[i+1,qs.map((q,j)=>[j+1,q])])})}]}]);
+ let index=Number(choice?.draft)-1;
+ const qs=drafts[index],ids=Array.isArray(choice?.lines)?choice.lines.map(Number):[];
+ let parts=qs&&ids.length&&ids.length<=3&&ids.every((v,i)=>Number.isInteger(v)&&qs[v-1]&&(!i||v>ids[i-1]))?ids.map(v=>qs[v-1]):null;
+ if(!parts&&reportOnly){
+   const telling=/^(?:(?:消息|这件事)?是(?:你|主人)(?:刚才|刚刚|刚)?(?:跟我说|告诉我|和我说|对我说|说)的|我是听(?:你|主人)(?:刚才|刚刚)?说的)[呀啊呢]?[，,。！？!?；;]?$/u;
+   for(const [i,clauses] of drafts.entries()){
+     const sourceClause=clauses.find(q=>telling.test(q));
+     if(!sourceClause)continue;
+     index=i;parts=[sourceClause];
+     const feeling=clauses.find(q=>/^(?:现在|今晚|今天)?(?:我)?心里/u.test(q)&&!/[看贴排见听]/u.test(q));
+     if(feeling)parts.push(feeling);
+     break;
+   }
+ }
+ if(!parts)return null;
+ const text=parts.map(q=>/[。！？!?]$/u.test(q)?q:q.replace(/[，,；;]$/u,'')+'。').join('');
+ return {text,parts,draft:index+1};
+}
+
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,firstAnswer){
@@ -35,8 +97,15 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
  let messages=chat;
- for(let attempt=0;attempt<2;attempt++){
-  const answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
+ for(let attempt=0;attempt<3;attempt++){
+  let answer;
+  if(attempt===2){
+   if(!corrections.at(-1).conflicts.some(c=>c.核实项==='看节目单'))break;
+   const retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
+   if(!retained)break;
+   corrections.at(-1).retained=retained;
+   answer={text:retained.text};
+  }else answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
   const conflicts=[];
   const screening=await screeningProblem(answer.text,[...previous,...current],read);
@@ -71,8 +140,16 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }else conflicts.push({复核:'本次读数不完整'});
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
+  if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
+   const followUp=!frame.programmeSource||frame.programmeFollowUp;
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:(followUp?
+      '回答主人最后一句。问心情或打算就用自己的话聊今天最在意的事。之前的贴榜是旧消息，只在主人问到来历时提。':
+      '直接回答主人最后的提问。先用一个简短完整的句子说消息来源，说完这句就谈现在的心情。只取公开原话所能确定的事，不需要补写另一次相遇或去没去现场的解释。')+'\n'+JSON.stringify(followUp?{公开发言:source}:{主人原话:source,已知的来源:frame.programmeSource})}]}];
+   continue;
+  }
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
+   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。谈节目单时分别说消息来自谁、谁亲自去看了。由主人告诉你的事可以直接这样说；是否到过现场另找目击。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次节目单消息:frame.programmeSource,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
  }
  return {text:'',withheld:true,corrections};
 }
@@ -114,6 +191,7 @@ export function memoryContext(frame){
  if(frame.journalExpression)content+='\n小鲸鱼此刻的社交状态：'+JSON.stringify({phase:frame.journalExpression.phase,effect:frame.journalExpression.effect,balance:frame.journalExpression.balance,contact:frame.journalExpression.contact,longMood:frame.journalExpression.longMood,words:frame.journalExpression.words})+'。这是上轮结束时的心境背景。balance 如有值，是当时她自己表达的喜忧轻重。这轮可以变化，只影响表达，不用向对方解释来历。持续困扰也可以遇到好事而开心些，恢复可来自自己的活动。不要把状态名说到聊天里，也不要据此补出未发生的经历。先回应对方。她拿不准时可以继续说自己犹豫什么，让决定留到之后。contact 只说上轮亲口表达过什么，当下可以改变。想有人听时可以先讲下去，将讨论办法留给她自己开口。想靠近又难开口时可以先说一点，也可以等；对方开始提建议，不等于她请求了建议。未经证实的场外事情留白，不把想象、计划或他人心思写成既成事实。放在心里的念头可以表达；发生过的具体事情以对话中的依据为准，分清想做和已经做完。只说过打算联系某人，就不能说已经在等对方回信。想独处时可以简短作答，不用再找话题或追问；有明确问题仍可照常答。慢慢恢复时由她决定今天想分享多少。私下的心事由她自己选择是否说起。words 是她此刻想亲口说的话，可以自然带到。';
  if(frame.journalExpression)content+='\n从当前对话确认事实时，把主人消息里的“我”读作主人、“你”读作小鲸鱼；小鲸鱼消息里的“我”才是小鲸鱼。物件一直由最后明确持有它的人保管，提出要给、索要或想看只是意向。转手、离场办事及得到答复都要分别有后来的明确依据。可以向主人问一句，或直接谈自己的心情。';
  if(frame.currentDialogue?.some(l=>/短片|放映|试放|最后一格|剪辑/u.test(l.text)))content+='\n剪片、放片和在旁边看各是一次具体动作。按公开发言逐次对齐人和事；调过一格只能说明调过。把节目单的结果、决定撤档的人和放片人分别对上原话；询问缘由也要留意自己是否已经认定是谁决定。主人今天想起昨天见过的事，可以只聊他想起了什么。记录里没有新的目击，今天实际做没做都留白。主人今天又看见她动手了，这一次也可以直接说。只回应这次谈到的事，用自己的日常话说，省去无关的核实项目。肯定做过的事可以自然讲，拿不准是否试放也可以直说。谁有没有看到、是否打听过、器材去了哪里，都各有自己的依据。确认一次动作时不必补写操作手法、设备、现场声音或旁人做过什么。';
+ if(frame.currentDialogue?.some(l=>/节目单|排片表|场次表/u.test(l.text)))content+='\n主人告诉你名单上的消息时，可以自然说是听他讲的，自己是否到场留白。若主人亲眼看见你去看这张单子，那次亲历可以认。回忆哪一次看片和今天看节目单分别按原话说。';
  if(planAdvice)content+='\n约定核对：'+planAdvice;
  if(frame.journalExpression&&(frame.publicDialogue?.length||frame.currentDialogue?.length)){
   const entries=[];

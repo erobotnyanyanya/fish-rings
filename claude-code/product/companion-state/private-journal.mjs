@@ -172,7 +172,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           history.shift();
           contextText=JSON.stringify(context);
         }
-        const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。':instructions;
+        const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
         const messages=[{role:'system',content:[{type:'text',text:guide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;

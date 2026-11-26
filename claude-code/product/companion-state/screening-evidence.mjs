@@ -1,5 +1,6 @@
 import {readJournalJson} from './journal-dialogue.mjs';
 import {withSpeakers} from './journal-facts.mjs';
+import {programmeProblem} from './programme-evidence.mjs';
 
 const media=/短片|影片|片[子尾头段名]|成片|电影|镜头|放映|试[映放]|播[映放]|播完|展映|银幕|最后一格|放完|放到尾/u;
 const sentences=text=>(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(s=>s.trim()).filter(Boolean);
@@ -25,6 +26,8 @@ export async function readOperatorQuestion(current,previous,read){
 // the selected source must support the screening, operator and occasion.
 export async function screeningProblem(text,dialogue,read){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
+ const visit=await programmeProblem(text,owners,(prompt,input)=>ask(read,prompt,input));
+ if(visit)return {...visit,核实项:'看节目单'};
  if(!text||!media.test([text,...owners.map(l=>l.text)].join('\n')))return null;
  const draft=sentences(text);
  // A question can take the author of a scheduling decision for granted.
@@ -75,7 +78,7 @@ export async function screeningProblem(text,dialogue,read){
    if(!negatives[Number(result?.ref)-1])return {待核原句:q,原因:'没有能确认这个时段未再动手剪辑的见证'};
  }
  const claims=await ask(read,[
-   '正文是小鲸鱼自己说或写的话。找出她把一次实际播片、试看、从头看到尾或未曾播放当成已经确定的往事的句子。有时只说“当时把它从头放到尾”“第一版我自己放过”，也在说已经放了。',
+   '正文是小鲸鱼自己说或写的话。找出她把一次实际播片、试看、从头看到尾或未曾播放当成已经确定的往事的句子。节目单或公告栏看完了是在读文字，这种查看已经单独核对；只有确实说影片播过或被观看才选。即使同段还在回忆昨天看片，也要分清每一个“看”的对象。有时只说“当时把它从头放到尾”“第一版我自己放过”，也在说已经放了。',
    '区分调剪辑、想让人看、片子被撤档、如果能放、想象画面、拿不准是否放过，与断言实际放过或断言从来没放过。同时核对关于这次试放的具体旁证：断言自己当时没看到、没问过，或片子、设备后来消失或被取走，同样需要原话支持。仍然分清“我不确定有没有放”和“我确定我没看到或没问过”。说“只记得调过，能否确认放过还说不准”不算断言没有放。一个句子里如有肯定发生的另一场，即使也有感想仍要选。',
    '返回 JSON {claims:[{line,action}]}。line 从正文选句子编号；action 用第三人称简述哪一次、谁播放或观看、是否确实发生。不要把观看者写成操作人。没有这样的事实断言给空数组。'
  ].join('\n'),{正文:draft.map((q,i)=>[i+1,q,withSpeakers(q,false)])});
@@ -132,6 +135,7 @@ export async function screeningProblem(text,dialogue,read){
  }
  for(const claim of pending){
    const quote=claim.quote;
+   if(typeof claim.action==='string'&&/公告栏|节目单|排片表|名单/u.test(claim.action)&&!/放片|播[放映]|放映|片尾|短片|影片|成片/u.test(claim.action)&&!claim.negative)continue;
    if(!quote||typeof claim.action!=='string'||!claim.action.trim())return {原因:'放映断言无法定位'};
    if(reviewed.has(quote)&&!operation.test(quote)&&!claim.negative)continue;
    const permitted=claim.negative?sources.filter(s=>witnesses.has(s.id)):sources;
