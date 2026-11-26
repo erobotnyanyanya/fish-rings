@@ -783,3 +783,87 @@ test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口�
   writeFileSync(join(dataHome,'DATED-PHOTO-RECORDER.json'),JSON.stringify({day16,day17,insufficient,revised,recalled,unavailable,history:opened,historical:{...historical,ticket:undefined}},null,2),{flag:'wx'});
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能留一句或留空',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ const exact='旧灯终于亮了。';
+ const answer='我想记住你按下开关时停了一拍。';
+ const testWire=[];
+ let share=answer;
+ class MomentModel extends LlmAdapter{
+  async listModels(){return [{provider:'moment-test',id:'synthetic',name:'合成纪念'}];}
+  async *stream(request){
+   testWire.push(request.messages);
+   yield {type:'text-delta',text:JSON.stringify({quote:share})};
+   yield {type:'finish',reason:{kind:'stop'}};
+  }
+ }
+ ctx.llm.registerAdapter(['moment-test'],new MomentModel());
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-16T10:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const ordinary=plugin.ordinary,invoke=(path,body)=>plugin.app.invoke('/api/ordinary/'+path,body);
+  const {sessionId:before}=await ordinary.start({workspace:'own'});
+  await send(ctx.agents.get(before),'我们换了接头。'+exact+'我还想试试另一盏。');
+  const receipt=latest(ordinary);
+  assert.equal(receipt.status,'recorded');
+  const saved=await invoke('moment-save',{id:receipt.id,title:'修亮旧灯',quote:exact});
+  assert.equal(saved.owner.quote,exact);
+  assert.ok(saved.owner.sourceId);
+  assert.equal(saved.partner,null);
+  assert.equal(testWire.length,0);
+  assert.equal((await invoke('moment-save',{id:receipt.id,title:'修亮旧灯',quote:exact})).id,saved.id);
+  await assert.rejects(invoke('moment-save',{id:receipt.id,title:'私下字句',quote:'小鲸鱼的手记'}),/ordinary_moment_invalid/);
+  await plugin.app.invoke('/api/talk/link-choose',{provider:'moment-test',model:'synthetic'});
+  t.mock.timers.setTime(Date.parse('2026-11-17T10:00:00+08:00'));
+  const {sessionId:after}=await ordinary.start({workspace:'own'});
+  const list=()=>invoke('moment-list',{sessionId:after});
+  assert.deepEqual((await list()).items.map(item=>item.id),[saved.id]);
+  const shared=await invoke('moment-invite',{sessionId:after,id:saved.id});
+  assert.equal(shared.partner.quote,answer);
+  assert.ok(shared.partner.attempt);
+  assert.equal(testWire.length,1);
+  assert.ok(!JSON.stringify(testWire).includes('我还想试试另一盏'));
+  const future=(action,prompt)=>invoke('moment-question',{sessionId:after,id:saved.id,action,prompt});
+  share='现在我最想记住灯亮起来的那一刻。';
+  const deferred=await future('leave','下次想起这盏灯，你最先记得什么？');
+  assert.equal(deferred.future.earlier,undefined);
+  await assert.rejects(future('revisit'),/ordinary_future_early/);
+  t.mock.timers.setTime(Date.parse('2026-11-18T10:00:00+08:00'));
+  share='今天我先想起的是我们一起等灯亮。';
+  const revisited=await future('revisit');
+  assert.match(revisited.future.earlier.quote,/最想记住/u);
+  assert.equal(revisited.future.current.quote,share);
+  assert.ok(revisited.future.current.at>revisited.future.earlier.at);
+  assert.ok(!JSON.stringify(testWire.at(-1)).includes(revisited.future.earlier.quote));
+  assert.ok(JSON.stringify(testWire.at(-1)).includes(exact));
+  const blank=await invoke('moment-save',{id:receipt.id,title:'换接头',quote:'我们换了接头。'});
+  share=null;
+  const declined=await invoke('moment-invite',{sessionId:after,id:blank.id});
+  assert.equal(declined.partner,null);
+  assert.equal(declined.invited,true);
+  const tradition=(action,options={})=>invoke('tradition-action',{sessionId:after,id:saved.id,action,operationId:randomUUID(),...options});
+  share='我也想偶尔和你交换歌，有兴致再换。';
+  assert.equal((await tradition('start',{activity:'交换歌'})).tradition.state,'active');
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
+  const skipId=randomUUID();
+  await tradition('skip',{note:'今晚早点睡',operationId:skipId});
+  const skipped=await tradition('skip',{note:'今晚早点睡',operationId:skipId});
+  assert.equal(skipped.tradition.state,'active');
+  assert.equal(skipped.tradition.events.length,1);
+  await tradition('join',{note:'今天分享的是一首轻快的歌'});
+  await tradition('pause');
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue,null);
+  const continued=await tradition('resume');
+  assert.equal(continued.tradition.state,'active');
+  assert.deepEqual(continued.tradition.events.map(event=>event.action),['resume','pause','join','skip']);
+  assert.equal(continued.tradition.events.at(-1).note,'今晚早点睡');
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
+  const {sessionId:demo}=await ordinary.start({workspace:'example'});
+  assert.deepEqual(await invoke('moment-list',{sessionId:demo}),{items:[]});
+  await ordinary.setEnabled({sessionId:before,enabled:false});
+  assert.deepEqual(await list(),{items:[]});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});

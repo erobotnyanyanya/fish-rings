@@ -1,0 +1,125 @@
+import {randomUUID} from 'node:crypto';
+import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+
+// Store only the selected slice, as offsets into a checked public chat.
+export function sharedMoments(db,{original,allows,invite}){
+ db.exec(`CREATE TABLE IF NOT EXISTS ordinary_shared_moments(
+  id TEXT PRIMARY KEY, channel TEXT NOT NULL, job TEXT NOT NULL, source TEXT NOT NULL,
+  title TEXT NOT NULL, start INTEGER NOT NULL, length INTEGER NOT NULL, at INTEGER NOT NULL,
+  UNIQUE(channel,job,start,length)
+ );
+ CREATE TABLE IF NOT EXISTS ordinary_shared_moment_replies(
+  moment TEXT PRIMARY KEY, attempt TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS ordinary_moment_questions(
+  moment TEXT PRIMARY KEY, prompt TEXT NOT NULL, a_at INTEGER NOT NULL, a_data TEXT NOT NULL,
+  b_at INTEGER, b_data TEXT
+ );
+ CREATE TABLE IF NOT EXISTS ordinary_moment_traditions(
+  moment TEXT PRIMARY KEY, activity TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS ordinary_tradition_turns(
+  id TEXT PRIMARY KEY, moment TEXT NOT NULL, action TEXT NOT NULL, note TEXT NOT NULL, at INTEGER NOT NULL
+ )`);
+ async function read(row,channel){
+  if(!row||!await allows(channel,row.channel))return null;
+  const owner=await original(row.channel,row.job,channel);
+  if(owner?.sourceId!==row.source)return null;
+  const reply=db.prepare('SELECT * FROM ordinary_shared_moment_replies WHERE moment=?').get(row.id);
+  const partner=reply&&JSON.parse(reply.data);
+  const saved=db.prepare('SELECT * FROM ordinary_moment_questions WHERE moment=?').get(row.id);
+  const future=saved?{prompt:saved.prompt,askedAt:saved.a_at,ready:calendarDay(Date.now())>calendarDay(saved.a_at),
+   ...(saved.b_data?{earlier:{at:saved.a_at,...JSON.parse(saved.a_data)},current:{at:saved.b_at,...JSON.parse(saved.b_data)}}:{})}:null;
+  const tradition=db.prepare('SELECT * FROM ordinary_moment_traditions WHERE moment=?').get(row.id);
+  const events=tradition?db.prepare('SELECT id,action,note,at FROM ordinary_tradition_turns WHERE moment=? ORDER BY rowid DESC LIMIT 20').all(row.id):[];
+  return {future,tradition:tradition?{activity:tradition.activity,state:tradition.state,at:tradition.at,choice:JSON.parse(tradition.data),events}:null,id:row.id,title:row.title,savedAt:row.at,owner:{...owner,channel:row.channel,
+   start:row.start,quote:owner.quote.slice(row.start,row.start+row.length)},partner:partner?.quote?{...partner,attempt:reply.attempt,at:reply.at}:null,invited:!!reply};
+ }
+ async function save({channel,job,title,quote}){
+  if(typeof title!=='string'||!title.trim()||title.trim().length>80||typeof quote!=='string'||!quote.trim()||quote.length>500)throw Error('ordinary_moment_invalid');
+  if(!await allows(channel,channel))throw Error('source_unavailable');
+  const evidence=await original(channel,job,channel);
+  if(!evidence)throw Error('source_unavailable');
+  const start=evidence.quote.indexOf(quote);
+  if(start<0||evidence.quote.indexOf(quote,start+1)>=0)throw Error('ordinary_moment_invalid');
+  const row={id:randomUUID(),channel,job,source:evidence.sourceId,title:title.trim(),start,length:quote.length,at:Date.now()};
+  const persisted=db.prepare(`INSERT INTO ordinary_shared_moments VALUES(@id,@channel,@job,@source,@title,@start,@length,@at)
+   ON CONFLICT(channel,job,start,length) DO UPDATE SET title=ordinary_shared_moments.title RETURNING *`).get(row);
+  const moment=await read(persisted,channel);
+  if(!moment)throw Error('source_unavailable');
+  return moment;
+ }
+ async function list({channel,peers,id}){
+  if(!await allows(channel,channel))return {items:[]};
+  const rows=db.prepare(`SELECT * FROM ordinary_shared_moments WHERE channel IN (SELECT value FROM json_each(?))
+   AND (? IS NULL OR id=?) ORDER BY at DESC,id LIMIT 30`).all(JSON.stringify(peers),id??null,id??null);
+  const items=[];
+  for(const row of rows){
+   const moment=await read(row,channel);
+   if(moment)items.push(moment);
+  }
+  return {items};
+ }
+ async function invitePartner({channel,id}){
+  const row=db.prepare('SELECT * FROM ordinary_shared_moments WHERE id=?').get(id);
+  const moment=await read(row,channel);
+  if(!moment)throw Error('source_unavailable');
+  if(moment.invited)return moment;
+  if(!invite)throw Error('link_route_missing');
+  const answer=await invite(moment);
+  if(!await read(row,channel))throw Error('source_unavailable');
+  db.prepare('INSERT OR IGNORE INTO ordinary_shared_moment_replies VALUES(?,?,?,?)').run(id,answer.attempt,Date.now(),JSON.stringify(answer));
+  return read(row,channel);
+ }
+ async function futureQuestion({channel,id,action,prompt}){
+  const row=db.prepare('SELECT * FROM ordinary_shared_moments WHERE id=?').get(id);
+  const moment=await read(row,channel);
+  if(!moment)throw Error('source_unavailable');
+  if(action==='leave'){
+   if(typeof prompt!=='string'||!prompt.trim()||prompt.trim().length>200)throw Error('ordinary_moment_invalid');
+   if(moment.future)return moment;
+  }else if(action==='revisit'){
+   if(!moment.future?.ready)throw Error('ordinary_future_early');
+   if(moment.future.current)return moment;
+   prompt=moment.future.prompt;
+  }else throw Error('ordinary_moment_invalid');
+  if(!invite)throw Error('link_route_missing');
+  // Only the selected exchange and the question reach the model, including on
+  // a revisit. The original answer is read for display after the new write.
+  const at=Date.now(),answer=await invite({title:moment.title,owner:moment.owner},{kind:'question',prompt:prompt.trim(),at});
+  if(!answer.quote||!await read(row,channel))throw Error('source_unavailable');
+  if(action==='leave')db.prepare('INSERT OR IGNORE INTO ordinary_moment_questions(moment,prompt,a_at,a_data) VALUES(?,?,?,?)').run(id,prompt.trim(),at,JSON.stringify(answer));
+  else db.prepare('UPDATE ordinary_moment_questions SET b_at=?,b_data=? WHERE moment=? AND b_data IS NULL').run(at,JSON.stringify(answer),id);
+  return read(row,channel);
+ }
+ async function traditionAction({channel,id,action,activity,note='',operationId}){
+  const row=db.prepare('SELECT * FROM ordinary_shared_moments WHERE id=?').get(id);
+  const moment=await read(row,channel);
+  if(!moment)throw Error('source_unavailable');
+  if(action==='start'){
+   if(typeof activity!=='string'||activity.trim().length<2||activity.trim().length>80)throw Error('ordinary_moment_invalid');
+   if(moment.tradition)return moment;
+   if(!invite)throw Error('link_route_missing');
+   activity=activity.trim();
+   const choice=await invite({title:moment.title,owner:moment.owner},{kind:'tradition',prompt:activity});
+   if(!await read(row,channel))throw Error('source_unavailable');
+   db.prepare('INSERT OR IGNORE INTO ordinary_moment_traditions VALUES(?,?,?,?,?)').run(id,activity,choice.quote?'active':'declined',Date.now(),JSON.stringify(choice));
+   return read(row,channel);
+  }
+  if(!['join','skip','pause','resume'].includes(action)||typeof note!=='string'||note.length>250||
+    typeof operationId!=='string'||!/^[0-9a-f-]{36}$/u.test(operationId))throw Error('ordinary_moment_invalid');
+  db.transaction(()=>{
+   const current=db.prepare('SELECT state FROM ordinary_moment_traditions WHERE moment=?').get(id)?.state;
+   const event=db.prepare('SELECT moment,action,note FROM ordinary_tradition_turns WHERE id=?').get(operationId);
+   if(event){
+    if(event.moment!==id||event.action!==action||event.note!==note)throw Error('ordinary_moment_invalid');
+    return;
+   }
+   if(current!==(action==='resume'?'paused':'active'))throw Error('ordinary_tradition_state');
+   db.prepare('INSERT INTO ordinary_tradition_turns VALUES(?,?,?,?,?)').run(operationId,id,action,note,Date.now());
+   if(action==='pause'||action==='resume')db.prepare('UPDATE ordinary_moment_traditions SET state=? WHERE moment=?').run(action==='pause'?'paused':'active',id);
+  })();
+  return read(row,channel);
+ }
+ return {save,list,invitePartner,futureQuestion,traditionAction};
+}

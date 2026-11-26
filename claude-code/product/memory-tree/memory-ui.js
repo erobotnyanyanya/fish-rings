@@ -138,7 +138,7 @@ $('detailTab').onclick=()=>reader('detail');$('historyTab').onclick=()=>{reader(
 if(location.hash==="#map")setMode("graph");
 
 const datedHistory=el('section');
-$('history').before(datedHistory);
+($('history').closest('.change-workspace')??$('history')).before(datedHistory);
 async function showDatedChanges(){
  const opened=view,space=workspace;
  datedHistory.replaceChildren();
@@ -168,6 +168,7 @@ async function showDatedChanges(){
    };
    datedHistory.append(entry);
   }
+  if(items.length&&!$('history').children.length)$('historyStatus').textContent='';
  }catch{if(view===opened&&workspace===space)datedHistory.replaceChildren(el('p','暂时没能载入聊天纠正。'));}
 }
 async function showHistory(more=false){
@@ -192,7 +193,8 @@ function renderHistory(){
  reader('history');$('changeDialog').classList.add('hidden');renderHistory();const match=historyRows.find(h=>(!historyPath||h.changes.some(c=>c.path===historyPath))&&(!date||FishHistoryCalendar.key(new Date(h.publishedAt))===date));if(match)showChange(match,false);}});
  const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';$('historyScope').textContent=scopeTitle;$('allMemoryHistory').classList.toggle('hidden',!historyPath);$('historyDateLabel').textContent=historyDate?historyDate+' 的已载入变化':'全部已载入日期';$('clearHistoryDate').classList.toggle('hidden',historyDate===null);$('history').replaceChildren();
  for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.append(el('small','版本创建于 '+formatTime(h.publishedAt)),el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small','第 '+h.generation+' 次发布 · '+h.changes.length+' 条变化'));b.onclick=()=>showChange(h);$('history').append(b);}
- $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=$('history').children.length?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';
+ datedHistory.hidden=!!historyPath;
+ $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=($('history').children.length||!datedHistory.hidden&&datedHistory.children.length)?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
 

@@ -1,5 +1,6 @@
 import {datedPhotoRecall, photoDateRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
+import {sharedMoments} from './shared-moments.mjs';
 import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
@@ -11,7 +12,7 @@ import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingO
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=()=>{throw Error('ordinary_change_stale');};
 const limit=12;
-export function createConversationChanges(tree,db,binding,ownerPlans=null){
+export function createConversationChanges(tree,db,binding,ownerPlans=null,invite){
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_change_reviews(receipt TEXT PRIMARY KEY,candidate TEXT NOT NULL,choice TEXT NOT NULL,published TEXT)');
  async function bound(channel){
   const b=await binding(channel);
@@ -55,6 +56,36 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   });
   if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
   return result;
+ }
+ const moments=ownerPlans&&sharedMoments(db,{original:heard,allows:sameOwner,invite});
+ async function momentSave(input){
+  if(!moments)need();
+  return moments.save(input);
+ }
+ async function momentList({channel,id}){
+  if(!moments)return {items:[]};
+  const who=await binding(channel);
+  return moments.list({channel,id,peers:[channel,...ownerPeers(db,channel,who)]});
+ }
+ async function momentInvite(input){
+  if(!moments)need();
+  return moments.invitePartner(input);
+ }
+ async function momentQuestion(input){
+  if(!moments)need();
+  return moments.futureQuestion(input);
+ }
+ async function traditionAction(input){
+  if(!moments)need();
+  return moments.traditionAction(input);
+ }
+ async function traditionCue({channel,line}){
+  if(!moments||typeof line!=='string'||line.length>240||/(?:不想|不必|不再|先别|停止|暂停|跳过)/u.test(line)||!/[？?]|想|聊/u.test(line))return null;
+  const who=await binding(channel);
+  const {items}=await moments.list({channel,peers:[channel,...ownerPeers(db,channel,who)]});
+  const matches=items.filter(item=>item.tradition?.state==='active'&&line.includes(item.tradition.activity));
+  if(matches.length!==1)return null;
+  return {activity:matches[0].tradition.activity,sourceId:matches[0].owner.sourceId};
  }
  async function catalog(){
   return tree.run(()=>{const row=tree.latest();if(!row)return {base:null,nodes:[]};
@@ -256,5 +287,5 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
    return {items:items.reverse().sort((a,b)=>a.observedAt-b.observedAt),more:more||omittedContext};
   }
  }
- return {propose,review,searchOwnerWords,ownerTimeline,datedRecall};
+ return {propose,review,searchOwnerWords,ownerTimeline,datedRecall,momentSave,momentList,momentInvite,momentQuestion,traditionAction,traditionCue};
 }
