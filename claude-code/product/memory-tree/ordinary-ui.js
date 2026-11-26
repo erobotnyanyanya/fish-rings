@@ -110,16 +110,17 @@ function momentsPanel(receipt){
   box.append(button,body);
   button.onclick=()=>action(button,async()=>{
    body.replaceChildren();
-   const {items}=await api('moment-list',{id,sessionId:receipt.sessionId});
-   const item=items[0],answer=item?.future?.[which];
-   if(!answer){list.replaceChildren();throw Error('source_unavailable');}
-   body.append(node('small','主人选中的原话'),node('blockquote',item.owner.quote,'source'));
-   const chat=node('button','回到这句话的原聊天');chat.onclick=()=>openSession(item.owner.channel);
-   body.append(chat,node('small','小鲸鱼作答时使用的模型：'+answer.model+' · 回执 '+answer.attempt));
+   let checked;
+   try{checked=await api('moment-question',{id,sessionId:receipt.sessionId,action:'read-'+which});}
+   catch(e){list.replaceChildren();throw e;}
+   const {owner,answer}=checked;
+   body.append(node('small','主人选中的原话 · '+new Date(owner.observedAt).toLocaleDateString()),node('blockquote',owner.quote,'source'));
+   const chat=node('button','回到这句话的原聊天');chat.onclick=()=>openSession(owner.channel);
+   body.append(chat,node('small','小鲸鱼 · '+new Date(answer.at).toLocaleString()+' · '+answer.model+' · 回执 '+answer.attempt));
   });
   return box;
  }
- async function refreshMoments(){
+ async function refreshMoments(focusedQuestion){
   if(!panel.open)return;
   const {items}=await api('moment-list',{sessionId:receipt.sessionId});
   list.replaceChildren();
@@ -135,20 +136,33 @@ function momentsPanel(receipt){
     entry.append(invite);
    }
    const future=node('details');future.append(node('summary','给未来留个问题'));
+   if(item.id===focusedQuestion){entry.open=true;future.open=true;}
    if(!item.future){
     const question=node('input');question.maxLength=200;
+    if(full.trim().length<=200&&/[？?]$/u.test(full.trim()))question.value=full.trim();
     const label=node('label','以后想再答什么？');label.append(question);
     const save=node('button','留下问题和她现在的回答（使用已选模型）');
-    save.onclick=()=>action(save,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'leave',prompt:question.value});await refreshMoments();});
+    save.onclick=()=>action(save,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'leave',prompt:question.value});await refreshMoments(item.id);});
     future.append(label,save);
    }else{
     future.append(node('p',item.future.prompt));
     if(item.future.current){
      future.append(node('small','现在的回答 · '+new Date(item.future.current.at).toLocaleString()),node('blockquote',item.future.current.quote,'source'),answerSource(item.id,'current','核对这次回答的依据'));
-     const earlier=node('details');earlier.append(node('summary','揭开旧回答 · '+new Date(item.future.earlier.at).toLocaleString()),node('blockquote',item.future.earlier.quote,'source'),answerSource(item.id,'earlier','核对旧回答的依据'));future.append(earlier);
+     const earlier=node('details'),body=node('div');
+     earlier.append(node('summary','揭开旧回答 · '+new Date(item.future.askedAt).toLocaleString()),body);
+     let request=0;
+     earlier.ontoggle=async()=>{
+      const current=++request;body.replaceChildren();
+      if(!earlier.open)return;
+      try{
+       const {answer}=await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'read-earlier'});
+       if(current===request&&earlier.open&&earlier.isConnected)body.append(node('blockquote',answer.quote,'source'),answerSource(item.id,'earlier','核对旧回答的依据'));
+      }catch{if(current===request&&earlier.open)body.textContent='这条回答暂时无法核对。';}
+     };
+     future.append(earlier);
     }else if(item.future.ready){
      const returnTo=node('button','先记下今天的回答（使用已选模型）');
-     returnTo.onclick=()=>action(returnTo,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'revisit'});await refreshMoments();});
+     returnTo.onclick=()=>action(returnTo,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'revisit'});await refreshMoments(item.id);});
      future.append(returnTo);
     }else future.append(node('small','改天再打开，先留当下的回答。'));
    }

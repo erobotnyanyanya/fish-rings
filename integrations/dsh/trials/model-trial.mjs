@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {LlmAdapter} from '@deepseek-ai/dsh-llm';
 
-export function trialProvider({live,provider,model,fixtures,calls,save}){
+export function trialProvider({live,provider,model,fixtures,calls,save,beforeDispatch}){
  // Relay only the DSH adapter's actual text blocks. The isolated host keeps
  // credentials and normalizes the provider call. The worker has no credentials.
  class TrialProvider extends LlmAdapter{
@@ -13,6 +13,7 @@ export function trialProvider({live,provider,model,fixtures,calls,save}){
    if(options.system)messages.unshift({role:'system',content:[{type:'text',text:options.system}]});
    const index=calls.length;assert.ok(index<fixtures.length);
    const request={attemptId:randomUUID(),provider,model,reasoningEffort:'low',maxTokens:1024,messages,tools:[]};
+   await beforeDispatch?.(request,index);
    const result=live?await new Promise(resolve=>{process.once('message',resolve);process.send(request);}):{ok:true,text:fixtures[index],route:{model,provider}};
    calls.push({request,result});save('call-'+(index+1)+'.json',{origin:live?'model':'fixture',request,result});
    assert.equal(result.ok,true,result.code??result.error);assert.equal(result.route.model,model);

@@ -27,9 +27,9 @@ export function sharedMoments(db,{original,allows,invite}){
   if(owner?.sourceId!==row.source)return null;
   const reply=db.prepare('SELECT * FROM ordinary_shared_moment_replies WHERE moment=?').get(row.id);
   const partner=reply&&JSON.parse(reply.data);
-  const saved=db.prepare('SELECT * FROM ordinary_moment_questions WHERE moment=?').get(row.id);
+  const saved=db.prepare('SELECT prompt,a_at,b_at,b_data FROM ordinary_moment_questions WHERE moment=?').get(row.id);
   const future=saved?{prompt:saved.prompt,askedAt:saved.a_at,ready:calendarDay(Date.now())>calendarDay(saved.a_at),
-   ...(saved.b_data?{earlier:{at:saved.a_at,...JSON.parse(saved.a_data)},current:{at:saved.b_at,...JSON.parse(saved.b_data)}}:{})}:null;
+   ...(saved.b_data?{current:{at:saved.b_at,...JSON.parse(saved.b_data)}}:{})}:null;
   const tradition=db.prepare('SELECT * FROM ordinary_moment_traditions WHERE moment=?').get(row.id);
   const events=tradition?db.prepare('SELECT id,action,note,at FROM ordinary_tradition_turns WHERE moment=? ORDER BY rowid DESC LIMIT 20').all(row.id):[];
   return {future,tradition:tradition?{activity:tradition.activity,state:tradition.state,at:tradition.at,choice:JSON.parse(tradition.data),events}:null,id:row.id,title:row.title,savedAt:row.at,owner:{...owner,channel:row.channel,
@@ -75,6 +75,16 @@ export function sharedMoments(db,{original,allows,invite}){
   const row=db.prepare('SELECT * FROM ordinary_shared_moments WHERE id=?').get(id);
   const moment=await read(row,channel);
   if(!moment)throw Error('source_unavailable');
+  if(action==='read-current'||action==='read-earlier'){
+   if(!moment.future?.current)throw Error('ordinary_future_early');
+   let answer=moment.future.current;
+   if(action==='read-earlier'){
+    const saved=db.prepare('SELECT a_data FROM ordinary_moment_questions WHERE moment=? AND b_data IS NOT NULL').get(id);
+    if(!saved)throw Error('source_unavailable');
+    answer={at:moment.future.askedAt,...JSON.parse(saved.a_data)};
+   }
+   return {id,question:moment.future.prompt,answer,owner:moment.owner};
+  }
   if(action==='leave'){
    if(typeof prompt!=='string'||!prompt.trim()||prompt.trim().length>200)throw Error('ordinary_moment_invalid');
    if(moment.future)return moment;
@@ -84,8 +94,8 @@ export function sharedMoments(db,{original,allows,invite}){
    prompt=moment.future.prompt;
   }else throw Error('ordinary_moment_invalid');
   if(!invite)throw Error('link_route_missing');
-  // Only the selected exchange and the question reach the model, including on
-  // a revisit. The original answer is read for display after the new write.
+  // A revisit uses the same selected utterance. The old answer is read only
+  // on an explicit reveal after the new answer has been committed.
   const at=Date.now(),answer=await invite({title:moment.title,owner:moment.owner},{kind:'question',prompt:prompt.trim(),at});
   if(!answer.quote||!await read(row,channel))throw Error('source_unavailable');
   if(action==='leave')db.prepare('INSERT OR IGNORE INTO ordinary_moment_questions(moment,prompt,a_at,a_data) VALUES(?,?,?,?)').run(id,prompt.trim(),at,JSON.stringify(answer));

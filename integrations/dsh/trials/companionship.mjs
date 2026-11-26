@@ -98,6 +98,8 @@ try{
  assert.equal(left.future.earlier,undefined);await assert.rejects(invoke('moment-question',{...entry,action:'revisit'}),/ordinary_future_early/u);
  mock.timers.setTime(onDay(20));
  const future=(await invoke('moment-question',{...entry,action:'revisit'})).future;
+ assert.equal(future.earlier,undefined);
+ future.earlier=(await invoke('moment-question',{...entry,action:'read-earlier'})).answer;
  assert.ok(future.current.at>future.earlier.at);
  assert.ok(!JSON.stringify(calls[3].request.messages).includes(future.earlier.quote));
  assert.doesNotMatch(future.earlier.quote+future.current.quote,/相视笑|一起松口气/u);
