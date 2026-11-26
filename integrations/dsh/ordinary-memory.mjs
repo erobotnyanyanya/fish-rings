@@ -128,9 +128,10 @@ export function memoryContext(frame){
   content+='\n主人在回问当时的想法，这个称呼还无法唯一定位要核对的提议。请先问主人具体指哪一项，给个名称或线索即可。暂时无法判断昨天留下了多少记录、聊了多久或你当时怎么想。';
  }else if(frame.traditionCue?.kind==='recollection'){
   const cue=frame.traditionCue;
+  const decision=cue.willing===false?'当时婉拒了主人提出的小传统':cue.willing===true?'当时同意了主人提出的小传统':'当时的决定无法核对';
   content+='\n以前谈起活动时双方公开说的话：'+JSON.stringify({日期:dayLabel(calendarDay(cue.at)),主人当时的原话:cue.ownerQuote,
-   小鲸鱼是否愿意延续原提议:cue.willing,小鲸鱼当时的留言:cue.choice})+
-   '。主人问的是你当时的想法，直接贴近你自己的留言来答，把其中的取舍、理由和提议说完整。需要提到主人做了什么时，按原话区分已经做过的事与提议以后一起做的事。说自己曾想过或建议过一个具体做法时，先核对留言里确有这层意思。你另提的做法只代表你当时的建议。今天才想到的细节留到聊今天时再讲。没有留下的理由就说明拿不准。';
+   小鲸鱼对主人原提议的决定:decision,小鲸鱼当时的留言:cue.choice})+
+   '。主人问的是你当时的想法，直接贴近你自己的留言来答，把其中的取舍、理由和提议说完整。需要提到主人做了什么时，按原话区分已经做过的事与提议以后一起做的事。说自己曾想过或建议过一个具体做法时，先核对留言里确有这层意思。先说清你对主人原提议的决定。若当时婉拒，后来在同一句里愿意聊点别的，也保留这次婉拒。另提的做法用你自己的建议来表述，只有双方另一次明确同意才成为约定。从留言能核对到哪一句，就说到哪一句；不要替过去的自己补写心理活动。';
  }else if(frame.traditionCue){
   const cue=frame.traditionCue;
   content+='\n你和主人都愿意偶尔一起做的事：'+JSON.stringify({活动:cue.activity,小鲸鱼当时愿意说的话:cue.choice,

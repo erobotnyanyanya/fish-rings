@@ -1,6 +1,6 @@
 import {datedPhotoRecall, datedRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
-import {sharedMoments,traditionLookback,traditionTopic} from './shared-moments.mjs';
+import {clarifyTraditionLookback,sharedMoments,traditionLookback,traditionTopic} from './shared-moments.mjs';
 import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
@@ -83,9 +83,9 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   if(!moments)need();
   return moments.traditionAction(input);
  }
- async function traditionCue({channel,line,at=Date.now()}){
+ async function traditionCue({channel,line,at=Date.now(),clarificationOf}){
   if(!moments||typeof line!=='string'||line.length>240)return null;
-  const request=traditionLookback(line,at);
+  const request=clarifyTraditionLookback(clarificationOf,line)??traditionLookback(line,at);
   if(!request&&(/不想|不必|不再|先别|停止|暂停|跳过|先不|没心情/u.test(line)||!/[？?]|想|聊|分享|推荐|给你|一起/u.test(line)))return null;
   const who=await binding(channel);
   const peers=[channel,...ownerPeers(db,channel,who)];

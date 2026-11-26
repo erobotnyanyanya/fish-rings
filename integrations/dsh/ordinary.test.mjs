@@ -11,14 +11,14 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
-import {sharedMoments,traditionLookback} from '../../claude-code/product/memory-tree/shared-moments.mjs';
+import {asksWhichTradition,clarifyTraditionLookback,sharedMoments,traditionLookback} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
 
 test('回问那张表按提议和留言的日期核对，两个同名出处不能代选',async t=>{
  const db=new Database(':memory:');t.after(()=>db.close());
  const now=Date.parse('2026-11-27T19:00:00+08:00');t.mock.timers.enable({apis:['Date'],now});
- const available=new Set(['A','B']),proposals={A:'要不要记一张表？',B:'要不要画一张表？'};
+ const available=new Set(['A','B']),proposals={A:'要不要记一张表？',B:'要不要画一张潮汐表？'};
  const moments=sharedMoments(db,{allows:async(_viewer,origin)=>available.has(origin),
   original:async channel=>({sourceId:channel,quote:proposals[channel],observedAt:now}),
   invite:async()=>({attempt:randomUUID(),willing:false,quote:'想偶尔聊聊，先不填表。'})});
@@ -31,8 +31,18 @@ test('回问那张表按提议和留言的日期核对，两个同名出处不�
  const read=at=>moments.recalledChoice('A',['A','B'],traditionLookback(question,at));
  const id=await add('A'),next=now+86400000;
  assert.equal((await read(next)).momentId,id);assert.equal(await read(next+86400000),null);
- await add('B');assert.equal(await read(next),null);
- available.delete('B');const one=await read(next);assert.equal(one.sourceId,'A');assert.equal(one.willing,false);
+ const tideId=await add('B');assert.equal(await read(next),null);
+ const original=traditionLookback(question,next),detail='记录潮汐的那张';
+ const narrowed=clarifyTraditionLookback(original,'潮汐的那张');
+ const lookup=request=>moments.recalledChoice('A',['A','B'],request);
+ assert.equal((await lookup(narrowed)).momentId,tideId);
+ assert.equal(await lookup(clarifyTraditionLookback(original,detail)),null);
+ assert.equal(clarifyTraditionLookback(null,'潮汐的那张'),null);
+ assert.equal(clarifyTraditionLookback(original,'不是潮汐的那张'),null);
+ assert.equal(clarifyTraditionLookback(original,'今天聊点别的吧'),null);
+ assert.equal(asksWhichTradition('能告诉我具体是哪张吗？'),true);
+ assert.equal(asksWhichTradition('我以为你是在说潮汐表。'),false);
+ available.delete('B');assert.equal(await lookup(narrowed),null);const one=await read(next);assert.equal(one.sourceId,'A');assert.equal(one.willing,false);
  available.clear();assert.equal(await read(next),null);
 });
 

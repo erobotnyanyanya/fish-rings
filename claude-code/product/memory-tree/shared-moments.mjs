@@ -12,10 +12,23 @@ export function traditionLookback(line,at){
  const noun=/(?:我|我们|咱们)(?:跟你|向你|和你)?(?:提(?:到|起|过|了)?|说起|问起)的?[那这]?[个件张份项本]?([^，,。！？?\s]{1,40}?)(?:的时候|那会儿|时|[，,。？?])/u.exec(direct)?.[1];
  return noun?{day:calendarDay(at)-(days[0]==='前天'?2:1),noun}:null;
 }
+export function clarifyTraditionLookback(previous,line){
+ if(!previous||typeof line!=='string'||line.length>80)return null;
+ const detail=/^(?:我(?:指|说)的是)?([^，,。！？?；;\s]{1,48}?)(?:的?那(?:一)?[张件份项个本])(?:啊|呀)?[。！!]?$/u.exec(line.trim())?.[1];
+ if(!detail||/不是|别找|不想|别提/u.test(detail))return null;
+ const terms=[...words.segment(detail)].filter(w=>w.isWordLike&&w.segment.length>=2).map(w=>w.segment);
+ return terms.length?{...previous,terms}:null;
+}
+export function asksWhichTradition(reply){
+ return /哪(?:一)?[张件项份个本]|(?:给|说|补|告诉|提醒|叫什么).{0,14}(?:名字|名称|表名|线索)|叫什么/u.test(reply);
+}
 export function matchesTraditionLookback(item,request){
  if(!request||!item?.tradition||calendarDay(item.owner.observedAt)!==request.day||
     calendarDay(item.tradition.choice.at??item.tradition.at)!==request.day)return false;
- return [item.title,item.tradition.activity,item.owner.quote].some(s=>request.noun.length>1?s.includes(request.noun):
+ const subject=[item.title,item.tradition.activity,item.owner.quote];
+ const details=[...subject,item.tradition.choice.quote??''];
+ if(request.terms&&!request.terms.every(term=>details.some(s=>s.includes(term))))return false;
+ return subject.some(s=>request.noun.length>1?s.includes(request.noun):
   [...words.segment(s)].some(word=>word.segment===request.noun));
 }
 export function traditionTopic(activity,line){

@@ -1,5 +1,5 @@
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
-import {matchesTraditionLookback,traditionLookback,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
+import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -146,8 +146,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     typeof captured.userMessageId==='string'&&frame.userIds.at(-1)===captured.userMessageId&&Number.isSafeInteger(frame.turn);
    const continues=privateTurn&&previous&&previous.turn+1===frame.turn&&previous.bindingHash===bindingHash&&
     previous.workspace===frame.workspace&&precedingHuman.get(frame)?.id===previous.messageId&&precedingHuman.get(frame)?.textHash===previous.textHash;
-   if(privateTurn)previousPrivateTurn.set(session,{turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
+   const question=privateTurn&&frame.traditionNeedsClarification&&asksWhichTradition(dialogue[1].text)
+    ?traditionLookback(dialogue[0].text,frame.observedAt):null;
+   if(privateTurn)previousPrivateTurn.set(session,{question,turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
    else previousPrivateTurn.delete(session);
+   const trial=modelTrials.get(session.id);
+   if(question&&frame.generated&&trial?.tradition?.clarificationLine&&!trial.followUp&&trial.used&&dialogue[0].text===trial.tradition.line){
+    trial.followUp={turn:frame.turn+1,firstId:captured.userMessageId,reply:dialogue[1].text,receipt:frame.id};
+    trial.used=false;
+   }
    const assistantKind=frame.generated?'model_reply':frame.rehearsal==='none'?'recorder_ack':'synthetic_reply';
    const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
@@ -253,8 +260,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
       if(binding.workspace==='own'&&app.conversationChange&&fresh&&inbox.length===1&&!frame.datedReply){
        const line=text(inbox[0]),canRecall=!frame.reminderReply&&!frame.timing?.offer&&['respond','consider'].includes(frame.timing?.action);
-       frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt}):null;
-       if(canRecall&&!frame.traditionCue&&traditionLookback(line,frame.observedAt))frame.traditionNeedsClarification=true;
+       const witness=previousPrivateTurn.get(agent.session);
+       const clarificationOf=previous?.recorded&&previous.enabled&&witness?.turn+1===turn&&witness.bindingHash===bound&&
+        witness.workspace===binding.workspace&&witness.messageId===previous.userIds.at(-1)?witness.question:null;
+       const narrowed=clarifyTraditionLookback(clarificationOf,line);
+       frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt,clarificationOf}):null;
+       if(narrowed&&frame.traditionCue?.kind==='recollection')frame.traditionClarifiedFrom=previous.id;
+       if(canRecall&&!frame.traditionCue&&(narrowed||traditionLookback(line,frame.observedAt)))frame.traditionNeedsClarification=true;
       }
      }
     }
@@ -286,13 +298,20 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(!trial){yield* next();return;}
    const frame=frames.get(agent.id),human=options.messages.filter(isHuman);
    if(options.purpose||options.sessionId!==agent.id||!frame)throw Error('ordinary_session_required');
+   const follow=trial.followUp,last=human.at(-1);
+   const history=options.messages.filter(m=>isHuman(m)||m.role==='assistant');
+   const validDialogue=follow
+    ?history.length===3&&human.length===2&&frame.turn===follow.turn&&human[0].id===follow.firstId&&
+     history[0]===human[0]&&text(human[0])===trial.tradition.line&&history[1].role==='assistant'&&
+     text(history[1])===follow.reply&&history[2]===last&&text(last)===trial.tradition.clarificationLine&&frame.traditionClarifiedFrom===follow.receipt
+    :human.length===1&&(trial.tradition?text(last)===trial.tradition.line:frame.ownerTimeline?.dated&&datedRequest(text(last),frame.observedAt));
    if(options.tools?.length||!frame.enabled||
-      frame.rehearsal!=='none'||frame.workspace!=='own'||human.length!==1||human[0].id!==frame.userIds[0]||
-      (trial.tradition?text(human[0])!==trial.tradition.line:!frame.ownerTimeline?.dated||!datedRequest(text(human[0]),frame.observedAt))){
+      frame.rehearsal!=='none'||frame.workspace!=='own'||!validDialogue||frame.userIds.length!==1||last?.id!==frame.userIds[0]){
     save(frame,'blocked',{error:'ordinary_session_required'});
     throw Error('ordinary_session_required');
    }
    trial.used=true;
+   if(follow)precedingHuman.set(frame,{id:human[0].id,textHash:sha(text(human[0]))});
    let complete,ok=false;
    const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:[]});
    const inspection=inspectInput(wire.messages,frame);
@@ -449,12 +468,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function startDatedModelTrial({provider,model}){
    return startModelTrial(provider,model);
   }
-  async function startTraditionModelTrial({provider,model,sessionId,id,line}){
+  async function startTraditionModelTrial({provider,model,sessionId,id,line,clarificationLine}){
    if(channelBinding||typeof id!=='string'||!id)throw Error('ordinary_invalid');
    const [entry]=(await momentList({sessionId,id})).items;
    if(!['active','paused','declined'].includes(entry?.tradition?.state)||
       !(traditionTopic(entry.tradition.activity,line)||matchesTraditionLookback(entry,traditionLookback(line,Date.now()))))throw Error('ordinary_invalid');
-   return startModelTrial(provider,model,{id,line,state:entry.tradition.state});
+   if(clarificationLine!==undefined&&!matchesTraditionLookback(entry,clarifyTraditionLookback(traditionLookback(line,Date.now()),clarificationLine)))throw Error('ordinary_invalid');
+   return startModelTrial(provider,model,{id,line,clarificationLine,state:entry.tradition.state});
   }
   async function startModelTrial(provider,model,tradition){
    if(channelBinding||![provider,model].every(s=>typeof s==='string'&&s.trim()&&s.length<=200)||provider===RECORDER)throw Error('ordinary_invalid');
