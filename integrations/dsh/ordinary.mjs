@@ -13,6 +13,7 @@ import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/produ
 import {prepareReplyContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
+import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
 const RETIRED_SOURCE='fish-rings-memory-retired';
@@ -188,6 +189,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id,frame.reading,frame.wordChoice,localReading&&!channelBinding);signal.throwIfAborted();
      if(continuing&&previous.snapshotId){await app.validateMemory(binding.workspace,previous.snapshotId,previous.controlHead,agent.id,previous.languageRevision,previous.window);if(material.snapshotId!==previous.snapshotId||material.controlHead!==previous.controlHead||material.languageRevision!==previous.languageRevision)throw Error('request_stale');}
      frame.window=material.window;
+     if(material.reflection)frame.reflection=material.reflection;
      if(continuing&&previous.trailLookups?.length){
       frame.trail=previous.trail;frame.trailLookups=previous.trailLookups;
       const deadlines=[frame.window?.validUntil,previous.window?.validUntil].filter(n=>n!=null);
@@ -276,6 +278,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      options.signal?.throwIfAborted();
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
      if(JSON.stringify(wire).length>2000000)throw Error('ordinary_input_limit');
+     if(frame.reflection)frame.reflectionDialogue=visibleReflectionDialogue(wire.messages);
      const inspection=inspectInput(wire.messages,frame),blocked=inspection.diagnostics.some(d=>d.blocking);
      const receipt=save(frame,blocked?'blocked':'recorded',{...inspection,wire,wireSha256:sha(wire),generated:false,scope:'Actual ordinary DSH agent-loop adapter input; no provider HTTP serialization'});
      if(blocked)throw Error('ordinary_input_conflict');

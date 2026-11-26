@@ -14,6 +14,21 @@ import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.m
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
 
+test('回看起点仅在原工作台私聊的回顾问题里，群成员与日常问候不会带出初始介绍',async()=>{
+ const ctx=await testHost();let plugin;
+ try{
+  plugin=await activate(ctx,{dataHome:data()});const app=plugin.app;
+  const prepared=await app.invoke('/api/init/prepare',{identity:{name:'小鲸鱼',role:'只在合成私聊用的身份说明'},files:[],expectedPlanId:null,baseSnapshotId:null});
+  const preview=await app.invoke('/api/init/preview',{planId:prepared.id,selections:[]});
+  await app.invoke('/api/init/publish',{confirmed:true,planId:prepared.id,previewHash:preview.preview.hash});
+  const privateId=(await plugin.ordinary.start({workspace:'own'})).sessionId;
+  await app.registerOrdinary('own',{channel:'synthetic-reflection-group',audience:{kind:'group',key:'7101'},identityKey:'dsh-onebot-recorder'});
+  const material=(channel,query)=>app.memoryMaterial('own',query,channel,'everyday');
+  assert.ok((await material(privateId,'你以前怎么想？')).reflection.origin.text.includes('只在合成私聊用的身份说明'));
+  assert.equal((await material(privateId,'刚吃过饭吗？')).reflection,undefined);
+  assert.equal((await material('synthetic-reflection-group','你以前怎么想？')).reflection,undefined);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
 test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
  const original='我拿着展签。';
  const frame={publicFacts:new Map([['现有持有人 · 展签',{结论:'主人',原话:original}]]),

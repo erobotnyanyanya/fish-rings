@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import {modelBilling} from './model-billing.mjs';
 import {projectRelations} from '../companion-state/relationship-cases.mjs';
 import {checkRelationshipReply} from '../companion-state/relationship-reply.mjs';
+import {asksAboutSelf,reflectionBasis,reflectionCitations,visibleReflectionDialogue} from '../companion-state/self-reflection.mjs';
 import {clipActionQueue} from './clip-action.mjs';
 import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
@@ -25,6 +26,26 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
 test('两个成员和两件误会互不覆盖，模糊的重谈先留待核对',()=>{
  const rows=['关于排练这件事，我有点介意','关于照片这件事，我们有误会','我想接着谈','关于排练这件事，先放一放','关于照片这件事，我觉得被误解','关于照片这件事，现在可以聊','关于照片这件事，误会解开了'].map((quote,i)=>({id:String(i),quote,participant:i===4?'乙':'甲'}));
  const r=projectRelations(rows);assert.deepEqual(r.items.map(x=>[x.participant,x.phase]),[['甲','paused'],['甲','resolved'],['乙','open']]);assert.equal(r.unassigned.length,1);assert.equal(r.items[0].steps[1].quote,rows[3].quote);
+});
+test('回看自己时，身份、本人实答、他人转述和猜测各有出处',async()=>{
+ assert.ok(asksAboutSelf('你以前怎么想？'));assert.ok(!asksAboutSelf('我以前怎么想？'));assert.ok(!asksAboutSelf('今天拍什么？'));
+ const note=(id,role,source,text)=>({id,role,source,content:[{type:'text',text}]});
+ const past=visibleReflectionDialogue([
+  note('1','user',{kind:'user'},'我更喜欢合照。'),
+  note('2','assistant',{kind:'model',provider:'fish-rings-local-recorder',model:'inspect-only'},'记录器回执'),
+  note('3','user',{kind:'recall'},'从另一段聊天带来的材料'),
+  note('4','assistant',{kind:'model',provider:'isolated-test',model:'test'},'我自己这次留码头。')
+ ]);
+ const frame={reflection:{origin:{sourceId:'init',text:'我喜欢看照片。'}},memories:[{reading:'partner-guess',sourceIds:['old'],text:'也许是因为灯影。'}],reflectionDialogue:past};
+ const basis=reflectionBasis(frame,past);
+ assert.deepEqual(basis.map(b=>b.sourceId??b.sourceIds[0]),['init','old','1','4']);
+ const refs=await reflectionCitations(frame,'只是猜测。',async()=>'[2,4]',[{content:basis.map(b=>({type:'text',text:b.text}))}]);
+ assert.deepEqual(refs.map(r=>r.kind),['当时留下的猜测','小鲸鱼亲口说过的话']);
+ assert.equal(refs[1].sourceId,'4');
+ const visible=[{content:[{type:'text',text:basis[3].text}]}];
+ const one=await reflectionCitations(frame,'我留码头。',async()=> '[1]',visible);
+ assert.deepEqual(one.map(r=>r.sourceId),['4']);
+ assert.deepEqual(await reflectionCitations(frame,'我留码头。',async()=>'[1,8]',visible),[]);
 });
 test('只改草稿里确有其文的归属错误，两次重写仍核不过就收住',async()=>{
  const draft='你们昨天和好了。',fixed='我记得你说愿意继续谈。';

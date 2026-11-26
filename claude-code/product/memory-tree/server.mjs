@@ -9,6 +9,7 @@ import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {relationshipCases} from '../companion-state/relationship-cases.mjs';
+import {asksAboutSelf} from '../companion-state/self-reflection.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -799,6 +800,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const lookup=choice?.revision===revision?choice.term+' '+query:query;
    const hints=workspace==='own'&&channel?await knowledge.languageContext(channel,lookup):[];
    const language=appliedMeaning(hints,choice,revision);const expanded=[query,...language.filter(m=>!m.ambiguous).map(m=>m.meanings[0])].join(' ').slice(0,200);let {profile,...material}=await t.requestMaterial(expanded,{related:true,brief:true,injection:options,retrieval:options});
+   if(reading&&workspace==='own'&&channel&&asksAboutSelf(query)&&material.status==='ready'){
+    const bound=await agency.binding(channel);
+    if(bound.audience?.kind==='private'&&bound.audience.key==='local-owner'&&profile?.origin==='owner-confirmed-initialization'){
+     // This excerpt identifies the starting point. Only DSH supplies the persona.
+     const original=await t.original(profile.sourceEventId);
+     if(!original.corrected)material.reflection={origin:{sourceId:profile.sourceEventId,text:original.text.slice(0,450)}};
+    }
+   }
    const day=checkWeekday&&reading!=='verify'&&workspace==='own'&&channel&&planDay(query);
    if(day&&material.status==='ready')material=await checkPlans(t,material,day,await readingSources(workspace,channel));
    if(material.status==='ready'&&!day&&reading&&['own','example'].includes(workspace)){

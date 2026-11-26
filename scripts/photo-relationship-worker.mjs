@@ -11,17 +11,29 @@ async function measure(folder){
  const {checkRelationshipReply}=await import('./relationship-reply.mjs');
  for(const c of cases){
   const calls=[];
-  async function call(kind,messages){
-   const req={attemptId:randomUUID(),provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low',messages,maxTokens:4096,tools:[]};
-   const reply=await new Promise(resolve=>{process.once('message',resolve);process.send(req);});
+  async function call(kind,messages,options){
+   // Selecting already verified sentence numbers does not need extended reasoning.
+   const reasoningEffort=options?.purpose==='citations'?'off':'low';
+   const req={attemptId:randomUUID(),provider:'deepseek-official',model:'deepseek-flash',reasoningEffort,messages,maxTokens:4096,tools:[]};
+   let reply;
+   for(let attempt=0;attempt<2;attempt++){
+    req.attemptId=randomUUID();
+    reply=await new Promise(resolve=>{process.once('message',resolve);process.send(req);});
+    if(reply.ok)break;
+    const failed={kind,messages,code:reply.code??'model_failed',requestSha256:reply.requestSha256,usage:reply.usage};
+    save(join(folder,req.attemptId+'-failed.json'),failed);calls.push(failed);
+    if(!['incomplete_output','model_timeout'].includes(reply.code))break;
+   }
    assert.ok(reply.ok,reply.code??'model call failed');
    assert.ok(reply.text?.trim()&&/^[a-f0-9]{64}$/.test(reply.requestSha256));
    assert.deepEqual([reply.route.provider,reply.route.model,reply.route.reasoningEffort],[req.provider,req.model,req.reasoningEffort]);
    calls.push({kind,messages,text:reply.text,requestSha256:reply.requestSha256,route:reply.route,usage:reply.usage});
    return reply;
   }
-  const first=await call('low',c.messages),answer=await checkRelationshipReply(c.messages,first,call);
-  const row={id:c.id,text:answer.text,withheld:!!answer.withheld,edits:answer.relationshipEdits,calls,inputSha256:sha(JSON.stringify(c.messages))};
+  const reflection=c.frame?.reflection&&await import('./self-reflection.mjs');
+  const answer=reflection?await reflection.generateReflectionReply(c.frame,c.messages,call)
+   :await checkRelationshipReply(c.messages,await call('low',c.messages),call);
+  const row={id:c.id,text:answer.text,withheld:!!answer.withheld,edits:answer.relationshipEdits,calls,inputSha256:sha(JSON.stringify(c.messages)),...(answer.reflectionSources?{refs:answer.reflectionSources}:{})};
   save(join(folder,c.id+'-answer.json'),row);rows.push(row);
  }
  save(join(folder,'answers.json'),rows);

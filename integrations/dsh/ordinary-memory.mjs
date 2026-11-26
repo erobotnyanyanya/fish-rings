@@ -5,6 +5,7 @@ import {checkedDecision,decisionSources} from '../../claude-code/product/compani
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
+import {checkReflectionReply,generateReflectionReply,reflectionBasis,reflectionCitations,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
 // source-backed account for a real reply using only the public conversation.
@@ -30,10 +31,16 @@ export async function generatePublicReply(frame,chat,call){
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
  const isChoice=/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选/u.test(current.at(-1)?.text??'');
+ const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
+ if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
  let messages=chat;
  for(let attempt=0;attempt<2;attempt++){
   let answer=await call('low',messages);
-  if(frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary){
+  if(frame.reflection){
+   answer=await checkReflectionReply(frame,chat,answer,call);
+   if(answer.withheld)return {...answer,corrections};
+  }
+  if(relational){
    answer=await checkRelationshipReply(chat,answer,call);
    if(answer.withheld)return {...answer,corrections};
   }
@@ -68,8 +75,9 @@ export async function generatePublicReply(frame,chat,call){
   if(!conflicts.length){
    if(isChoice){
     const sources=await decisionSources([...previous,...current],answer.text,read);
-    return {...answer,corrections,decisionSources:sources};
+    answer={...answer,decisionSources:sources};
    }
+   if(frame.reflection)return {...answer,corrections,reflectionSources:await reflectionCitations(frame,answer.text,read,chat)};
    return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
@@ -105,8 +113,8 @@ export function memoryContext(frame){
   ...(timing.offer?{share:timing.offer.story??{title:timing.offer.title,note:timing.offer.note}}:{})}):'';
  frame.topicChoices=(compact?.goals??[]).map(g=>({id:g.id,revision:g.topicRevision??0}));
  if(timing?.offer&&!timing.offer.story)frame.topicChoices.push({id:timing.offer.id,revision:timing.offer.revision});
- const memories=frame.memories.map((m,i)=>({ref:m.ref??'M'+(i+1),title:m.title,topic:m.topic,excerpt:m.text,...(m.planQuotes?{attendance:'仅有此前的记录，本次出席待确认',firstPerson:'原话里的第一人称属于原话作者'}:{}),...(m.reading?{reading:m.reading}:{}),truncated:!!m.truncated,sourceCount:m.sourceIds.length}));
- const note=readingNote(frame.reading,memories.some(m=>m.reading==='partner-guess'));
+ const memories=frame.memories.map((m,i)=>({ref:m.ref??'M'+(i+1),title:m.title,topic:m.topic,excerpt:m.text,...(m.planQuotes?{attendance:'仅有此前的记录，本次出席待确认',firstPerson:'原话里的第一人称属于原话作者'}:{}),...(m.reading?{reading:frame.reflection&&m.reading==='partner-guess'?'待核实的猜测':m.reading}:{}),truncated:!!m.truncated,sourceCount:m.sourceIds.length}));
+ const note=readingNote(frame.reading,!frame.reflection&&memories.some(m=>m.reading==='partner-guess'));
  const trail=frame.trail?.map(h=>({from:h.from,ref:h.ref,kind:h.kind,quotes:h.sides}));
  const follow=frame.reading?'需要沿出处核对时可调用 fish_memory_follow，先传 M1 等本轮编号，再传返回的 T 编号。每一步只证明相邻两条有依据。':'';
  const trailText=frame.trailLookups?.length?'\n已沿出处查过 '+frame.trailLookups.join('、')+'，可核对的相邻资料：'+JSON.stringify(trail??[]):'';
@@ -147,6 +155,13 @@ export function memoryContext(frame){
   const kept=[];
   for(const line of lines.reverse())if(line.length+1<=left){kept.unshift(line);left-=line.length+1;}
   if(kept.length)content+=intro+kept.join('\n');
+ }
+ if(frame.reflection){
+  const basis=reflectionBasis(frame,frame.reflectionDialogue);
+  let room=9000-content.length-stanceContext.length-(register?.length||0)-reflectionGuide.length-6;
+  const notes=[];
+  for(const b of basis){const note=JSON.stringify({来源:b.kind,原文:b.text});if(note.length+1<=room){notes.push(note);room-=note.length+1;}}
+  if(room>=0)content+='\n'+reflectionGuide+'\n'+notes.join('\n');
  }
  let history=renderHistory();
  while(history&&content.length+history.length>9000){
