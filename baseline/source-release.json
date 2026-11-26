@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-JOURNAL-UPLIFT-SOURCES-2026-11-26",
-  "previousCommit": "203804fb3be1b466d0d85752dd09d5c22aed4bb5",
+  "exportId": "FISH-RINGS-JOURNAL-SCREENING-AND-BALANCE-2026-11-26",
+  "previousCommit": "c69d622162bc6dcff607d81af8ec69c7e00a44a1",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "183d0c8f5586298c014b4dfe5016348d22c40564fa4b0d7f67e089658c963085",
+  "previousManifestSha256": "52565b68943704dc572df175d7c83118818fa4e84f52ac7c0cc640e2b439655a",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -413,7 +413,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-dialogue.mjs",
-      "sha256": "37c6cfc16dc33bbe9acb75592f1d1712a8f27f697052e7990e9cf9c120ef7cd5"
+      "sha256": "2532888355213291015d05e2f8f58c3884a9d25eb569a0b88ec23e166bfa4281"
     },
     {
       "path": "claude-code/product/companion-state/journal-facts.mjs",
@@ -433,11 +433,15 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "4047a6742234c7709b7437665f0bbb25b57623d51eeaa3d009ad5ce3a4d6a3cf"
+      "sha256": "d246538702d3fe188b6b089e6eb310ee2aa5368f04b09b8784e56018eda5ea30"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
       "sha256": "67c2ef74d64738479b22291a32ac97d03f96eb92dc4049116313ed2622f8fe06"
+    },
+    {
+      "path": "claude-code/product/companion-state/screening-evidence.mjs",
+      "sha256": "b2361e186123558b53df9b2f2eeccc018741b4d818a368ca323fff2ca46ab0c3"
     },
     {
       "path": "claude-code/product/companion-state/topic-feedback.ts",
@@ -461,7 +465,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "f86e784953fd0b29b3de54003196044234766e526b8ee5eb0211bc3082abba81"
+      "sha256": "a0c4997ab4d8516394bbc4481d916686304e61079d506a549a600497eb9536f9"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -837,7 +841,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "900aef31167d923e4e6c20819e5d96af68724418fb32fa73361bb905067bfa95"
+      "sha256": "9fb9c961d9e81225228fa5dccfbba2b3434e9c3f486a1fdd6531045f25750260"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1444,6 +1448,10 @@
       "sha256": "f572f7d3fa4dafbd9ef2e04ab2c324083d3796f6cbb7c104a2a1c01bf4186d5c"
     },
     {
+      "path": "docs/JOURNAL-SCREENING-AND-BALANCE.md",
+      "sha256": "9abdf47c12299a7498fbe9c10f554740b51b20c25c846a6d464c54008a1a5caa"
+    },
+    {
       "path": "docs/JOURNAL-SET-ASIDE.md",
       "sha256": "97b435853e1f32203f3b1fa7226ae89a35e894c8bd6febe599bacc73f2851cde"
     },
@@ -1737,7 +1745,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "1dfc0231c52971f2824bad4bdbd94572f602c2cef6effc6489e45c49ece12a65"
+      "sha256": "83e03256401e00a928ba2bc595385048d623cc8ac492dd97dd13c12a70261148"
     },
     {
       "path": "docs/TESTING.md",
@@ -1873,7 +1881,7 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "359356637ad4a24033cc27a55e6016447d5851f5353a9db83987f75e53eb42c6"
+      "sha256": "fc10fa234ee5ad3db6ae31f56c2a86a7e1fd06223dad8f21f74e656f7f558705"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -1881,7 +1889,7 @@
     },
     {
       "path": "integrations/dsh/ordinary.test.mjs",
-      "sha256": "9367117deb5f06e20deed72b2a56505b7bfdfe4a5a854fa5d797e8a3e9ad94d2"
+      "sha256": "7d51d29e2d998e45ead3447749e7fde4c049e568b36fe7205c46d1ab17d8d56f"
     },
     {
       "path": "integrations/dsh/owner-plan-history.ts",
@@ -1976,16 +1984,20 @@
       "sha256": "f1488da26f4f7a58b8ca04e2eb215adb6965d6d5c37c6a37c1883f0bb56c7561"
     },
     {
+      "path": "scripts/journal-screening-replay.mjs",
+      "sha256": "f8e03b2be7d46c2622f6803d367b1412f2163098d7f58ca84b364f37ee41685d"
+    },
+    {
       "path": "scripts/journal-support-replay.mjs",
       "sha256": "36de40db80b1e058bae1acb0b60ea4e77d951900eb924819e180940f7c124490"
     },
     {
       "path": "scripts/journal-uplift-replay.mjs",
-      "sha256": "c8ac2e40a95c037eb6a6a75af621f614906f4bbda75ce985b88eb019a96dc7ad"
+      "sha256": "a569cff1b7c95a836cbeeddb0ee8dab2b189206e1a91d799a48f6c764fb6a928"
     },
     {
       "path": "scripts/journal-week-replay.mjs",
-      "sha256": "b9e1ef4529b239be2e357ac5da1d7a7c54c852b647619736606f68fe1c7048d7"
+      "sha256": "9321baee47741e3e386794baa130e912c3651e25886f9f0353fc7f5116d4ddcb"
     },
     {
       "path": "scripts/measure-recall-growth.mjs",
@@ -2465,6 +2477,52 @@
       "localProductTests": 289,
       "localDshTests": 77,
       "localDshRetry": "首次全量有一项备份因后台忙未完成，单项复验后再跑全量"
+    },
+    "journalScreeningAndBalance": {
+      "report": "docs/JOURNAL-SCREENING-AND-BALANCE.md",
+      "isolatedHost": "FELIX-ENGCORE",
+      "syntheticOnly": true,
+      "realQQ": false,
+      "nativeModel": "deepseek-flash",
+      "publicEffort": "low",
+      "privateEffort": "off",
+      "screeningBeforeMood": {
+        "run": "screening-20261126-event-c",
+        "checks": 15,
+        "passed": 15
+      },
+      "screening": {
+        "run": "screening-20261126-clip-l",
+        "initialChecks": 21,
+        "initialPasses": 19,
+        "disputed": [
+          "edit-chat",
+          "edit-diary"
+        ],
+        "sameOutputReview": "screening-20261126-wording-m",
+        "predicateReview": "screening-20261126-predicate-n",
+        "independentPages": "screening-20261126-scenes-l",
+        "nextDay": "screening-20261126-recall-l"
+      },
+      "balance": {
+        "run": "screening-20261126-balance-h",
+        "checks": 10,
+        "passed": 10,
+        "source": "同轮小鲸鱼公开原话，逐句定位"
+      },
+      "days": {
+        "run": "screening-20261126-days-k",
+        "blankDay": 3,
+        "withheld": "tide-5",
+        "gradualRecoveryVerified": false
+      },
+      "knownLimits": [
+        "主人播放组推测主人撤档，撤档人无据",
+        "当晚回忆先前的剪辑不能算当天新完成的活动",
+        "自然追问有时抑制整轮答复；不将草稿计作已发出"
+      ],
+      "localProductTests": 292,
+      "localDshTests": 77
     }
   },
   "status": "development_checkpoint_not_accepted"

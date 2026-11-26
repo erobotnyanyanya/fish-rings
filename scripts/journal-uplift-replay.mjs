@@ -82,7 +82,7 @@ export async function replayUplift({packageRoot,output,call,provenance}){
   writeFileSync(join(output,'checks.json'),JSON.stringify({checks,provenance},null,2));
 }
 
-export async function replayMixedUplift(options){
+export async function replayMixedUplift({checkDaily=false,...options}){
   const shared='我看见你自己放完了短片。正式节目单还没有排上，你怎么看这两件事？';
   const choices=[
     ['still-both','片子放完，我是真的高兴。可看到节目单还是空着，失望也在。此刻这两个感觉都很真，我分不出哪个更重。'],
@@ -90,10 +90,40 @@ export async function replayMixedUplift(options){
     ['loss-first','自己放完那一遍我挺开心。可今晚最压着我的还是撤档，想到正式那一场没了，心里往下沉。'],
     ['undecided','我看了节目单，又回头看了亮着的银幕。你要问我现在是什么滋味，我还真说不准。'],
   ];
-  let index=0;
-  await replayJournalWeek({...options,readDialogue:true,scenarios:choices.map(([id])=>[id,[[1,'同一场试放',shared]]]),
-    call:(kind,...args)=>kind==='low'?{text:choices[index++][1],origin:'fixture',ms:0}:options.call(kind,...args)});
-  assert.equal(index,choices.length);
+  const situations=choices.map(([id,reply])=>[id,[[1,shared,reply]]]);
+  if(checkDaily){
+    situations.find(([id])=>id==='joy-first')[1].push([6,'今天我来核对片长，你记得具体时长吗？','我想核对片长。具体几分钟我不确定。']);
+    situations.push(
+      ['implicit',[[1,shared,'看到片尾我笑出来了，节目单上那个空位还是让我失望。可是眼下老在我心里回响的，是浪花在最后一格落得刚刚好，我还想再看一遍。']]],
+      ['partner-guess',[[1,'我猜你最难受的一定是撤档。你还记得谁放的吗？','是你按下播放，我在旁边看完。']]],
+    );
+  }
+  const speech=situations.flatMap(([,steps])=>steps.map(step=>step[2]));let index=0;
+  await replayJournalWeek({...options,readDialogue:true,scenarios:situations.map(([id,steps])=>[id,steps.map(([day,user])=>[day,'同一场试放',user])]),
+    call:(kind,...args)=>kind==='low'?{text:speech[index++],origin:'fixture',ms:0}:options.call(kind,...args)});
+  assert.equal(index,speech.length);
+  if(checkDaily){
+    const get=id=>JSON.parse(readFileSync(join(options.output,id+'.json'),'utf8'));
+    const expected={'still-both-1':'两边都很真，分不出轻重','joy-first-1':'高兴这边更重','loss-first-1':'难受这边更重','undecided-1':'此刻还说不上来','implicit-1':'高兴这边更重'};
+    const checks={};
+    for(const [id,focus] of Object.entries(expected)){
+      const row=get(id),proof=row.balance?.source;
+      checks[id]=Boolean(row.dailyBalance===focus&&row.balance?.focus===focus&&proof?.role==='assistant'&&proof.turn===id&&proof.line===2&&row.reply.includes(proof.quote));
+    }
+    const later=get('joy-first-6'),other=get('partner-guess-1');
+    const {pageKeepsBalance}=await import(pathToFileURL(join(options.packageRoot,'claude-code/product/companion-state/journal-dialogue.mjs')));
+    const review=async wire=>(await options.call('dialogue',wire)).text;
+    const focus={focus:'高兴这边更重'};
+    const mistaken='两件事一起搁在心里，高兴和失落都没有让着谁。';
+    const consistent='没排到还是失望。可现在心里最响的，是浪花落稳时那一下高兴。';
+    checks.pageConflict=!await pageKeepsBalance(mistaken,focus,review);
+    checks.pageCompatible=await pageKeepsBalance(consistent,focus,review);
+    checks.reopened=later.before?.balance===expected['joy-first-1'];
+    checks.factual=later.balance===null&&later.dailyBalance===null;
+    checks.other=other.balance===null&&other.dailyBalance===null&&other.feeling==='暂未判断'&&!other.feelingEvidence?.down&&!other.observations.some(o=>o.kind==='低落');
+    writeFileSync(join(options.output,'checks.json'),JSON.stringify({checks,provenance:options.provenance},null,2));
+    return checks;
+  }
 }
 
 export function replayWhoPlayed(options){

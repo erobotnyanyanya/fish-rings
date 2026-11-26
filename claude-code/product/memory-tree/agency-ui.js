@@ -43,7 +43,7 @@ async function loadJournal(more=false){
  mode.textContent=r.enabled?'暂停模型写手记':'让模型写手记';
  hint.textContent=r.enabled?'小鲸鱼会在聊完后决定要不要写，也会自己决定何时提起一篇被打开的手记。':'开启后，这段私聊的新对话、相关手记和当时心情会交给你在 DSH 中选定的模型。';
  const affect=$('journalAffect');affect.hidden=!r.phase;
- if(r.phase)affect.textContent='手记里的近况 · '+r.phase+'，'+r.feelingNow+'。'+(r.longMood?' 这段时间：'+r.longMood+'。':'')+(r.contact?' 她上次说起的意愿：'+r.contact+'。':'');
+ if(r.phase)affect.textContent='手记里的近况 · '+r.phase+'，'+r.feelingNow+(r.balance?'（'+r.balance+'）':'')+'。'+(r.longMood?' 这段时间：'+r.longMood+'。':'')+(r.contact?' 她上次说起的意愿：'+r.contact+'。':'');
  const diaryAffect=$('journalDiaryAffect');diaryAffect.hidden=!r.longMood;
  if(r.longMood)diaryAffect.textContent='这段时间：'+r.longMood+'。';
  if(!r.routeReady)hint.textContent+=' 请先在模型接入页选择模型。';

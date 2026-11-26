@@ -379,6 +379,9 @@ test('只按本轮句子编号保存喜悦，环境安静不能冒充自己的�
  assert.equal(found.steady,null);assert.equal(answers.length,0);
  const stale=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'F7',meaning:'之前有些开心。'}}));
  assert.equal(stale.up,null);
+ const optional=[{up:{ref:'F2',meaning:'被听懂很开心。',eventRef:'  '}},{subject:'她当下的内心',quote:'我挺高兴的'}];
+ const withoutEvent=await readFeelingEvidence(turn,()=>JSON.stringify(optional.shift()));
+ assert.equal(withoutEvent.up.quote,found.up.quote);assert.equal(withoutEvent.up.event,null);
  const previous={id:'previous',dialogue:[{role:'user',text:'你做完了那段短片。'}]};
  const older=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'P1',meaning:'当时的好消息。'}}),previous);
  assert.equal(older.up,null);
@@ -530,6 +533,7 @@ test('收起归属存疑的手记时仍保存当轮有原话的感受',async t=>
   model:async(wire,id,purpose)=>{
    const data=JSON.parse(wire[1].content[0].text);
    if(purpose==='dialogue'){
+    if(data?.原句===spoken.split('。')[0]+'。')return JSON.stringify({kind:'自己当下的反应',words:'有点失落'});
     if(data?.正文)return JSON.stringify([{clause:body,subject:'主人',act:'发问',topic:'听者是否听到消息'}]);
     if(data?.备查发言)return JSON.stringify({line:'L2',quote:'你听到消息了吗？'});
     return JSON.stringify(data?.待核?[{claim:1,refs:[{line:'L2',quote:'你听到消息了吗？'}]}]:null);
@@ -547,6 +551,61 @@ test('收起归属存疑的手记时仍保存当轮有原话的感受',async t=>
  const visible=await book.publicDialogue('owner',await book.expression('owner'));
  assert.deepEqual(visible,input.dialogue);
  assert.ok(!JSON.stringify(visible).includes(body));
+});
+
+test('保留已经核实的轻微遗憾，旁人猜测不能补成她自己的低落',async()=>{
+ const {readFeelingEvidence,checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={id:'now',dialogue:[{role:'user',text:'你是不是很难受？'},{role:'assistant',text:'没排上还是可惜。'}]};
+ const proof={turn:'now',line:2,quote:'没排上还是可惜。'};
+ const grounds=await readFeelingEvidence(turn,async()=>'null',null,[{kind:'低落',...proof}]);
+ assert.equal(grounds.down.quote,proof.quote);
+ turn.dialogue[1].text='是你放完的。';
+ const guessed={...proof,quote:turn.dialogue[1].text,meaning:'因为在旁边所以低落。'};
+ const raw=JSON.stringify({feelingEvidence:{down:guessed},observations:[{kind:'低落',...guessed}]});
+ const checked=JSON.parse(await checkMoodChoice(raw,{contactTurns:[turn],currentFeelingReading:{down:null}},async()=>'null'));
+ assert.equal(checked.feelingEvidence.down,null);assert.deepEqual(checked.observations,[]);
+});
+
+test('喜忧轻重各自对回本轮自述；不可引用对方、旧句或改写后的话',async()=>{
+ const {readFeelingBalance}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={id:'night',dialogue:[{role:'user',text:'我还是很难过。'},{role:'assistant',text:'没排上还是可惜。眼下更让我高兴的是终于做完了。'}]};
+ const both={up:{},down:{}},focus='高兴这边更重',quote='眼下更让我高兴的是终于做完了。';
+ const read=(evidence,ref,words,choice=focus)=>readFeelingBalance(turn,evidence,async()=>JSON.stringify({ref,words,focus:choice}));
+ assert.deepEqual(await read(both,'F2','更让我高兴'),{focus,source:{role:'assistant',turn:'night',line:2,quote}});
+ for(const ref of ['F3','P2','O1'])assert.equal(await read(both,ref,'更让我高兴'),null);
+ assert.equal(await read(both,'F2','我比昨天开心'),null);
+ const {readJournalJson}=await import('../companion-state/journal-dialogue.mjs');
+ assert.deepEqual(await readJournalJson(async()=>'{choice:"两边都很真，分不出轻重"}',[]),{choice:'两边都很真，分不出轻重'});
+ const paraphrase=[{focus,ref:'F2',words:'眼下高兴的是终于做完了'},{choice:focus}];
+ assert.equal((await readFeelingBalance(turn,both,async()=>JSON.stringify(paraphrase.shift()))).source.quote,quote);
+ assert.equal(paraphrase.length,0);
+ assert.equal(await read({up:{}},'F2','更让我高兴'),null);
+ assert.equal(await read({},'F2','更让我高兴'),null);
+ assert.equal(await read(both,'F2','更让我高兴','快乐七成'),null);
+ const unsure={id:'later',dialogue:[{role:'assistant',text:'具体几分钟我不确定。'}]};
+ const answers=[{focus:'此刻还说不上来',ref:'F1',words:'不确定'},{target:'外部事实或行动'}];
+ assert.equal(await readFeelingBalance(unsure,{},async()=>JSON.stringify(answers.shift())),null);
+ assert.equal(answers.length,0);
+});
+
+test('核对试放时只在公开见证里找出处，疑问和重复自己的草稿不能作证',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const draft='我把短片放到了最后。';
+ const lines=[{role:'assistant',text:'我自己放过一次。'},{role:'user',text:'你试放了吗？我看见你按下播放，一直放到了片尾。'}];
+ const check=support=>screeningProblem(draft,lines,async wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(input.正文)return JSON.stringify({claims:[{line:1,action:'小鲸鱼播放短片'}]});
+  if(input.小鲸鱼各句)return JSON.stringify({sentences:[{line:1,status:'外部事实都有依据',refs:[2]}]});
+  assert.deepEqual(input.主人原话.map(r=>r.原话),['你试放了吗？','我看见你按下播放，一直放到了片尾。']);
+  return JSON.stringify({support});
+ });
+ assert.equal(await check(2),null);
+ for(const missing of [1,null,3])assert.ok(await check(missing));
+ assert.ok(await screeningProblem(draft,lines,async()=> 'null'));
+ const edit=[{role:'user',text:'我只看见你调过短片的最后一格。谁放过它？'}];
+ const omitted=async()=>JSON.stringify({claims:[]});
+ assert.ok(await screeningProblem('后来我按下播放，把它从头放到了片尾。',edit,omitted));
+ assert.equal(await screeningProblem('以后我想把它从头放到尾。',edit,omitted),null);
 });
 
 test('平日对照可以单列，多个候选不能替模型选择',async()=>{

@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsActors,pageKeepsSpeakers,readContact,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
+import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
+import {screeningProblem} from './screening-evidence.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
@@ -45,7 +46,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       if(seenDays.has(day))continue;
       seenDays.add(day);
       const item=JSON.parse(r.data);
-      days.push({at:new Date(r.at).toISOString(),phase:item.phase,feeling:item.feelingNow,continuity:item.continuity??null});
+      days.push({at:new Date(r.at).toISOString(),phase:item.phase,feeling:item.feelingNow,...(item.feelingBalance&&{balance:item.feelingBalance.focus}),continuity:item.continuity??null});
     }
     return days.reverse();
   }
@@ -154,7 +155,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         if(!await current()){forget();continue;}
         if(dialogueReading){
           context.currentActivityReading=dialogueReading;
-          context.currentFeelingReading=await readFeelingEvidence(turns[0],readWords,turns[1]);
+          context.currentFeelingReading=await readFeelingEvidence(turns[0],readWords,turns[1],dialogueReading.observations);
+          context.currentFeelingBalance=await readFeelingBalance(turns[0],context.currentFeelingReading,readWords);
           context.expressedContact=expressedContact;
           context.longMoodChoices=['一时低落','持续困扰'];
           if(['持续困扰','逐步恢复'].includes(context.previousLongMood))context.longMoodChoices.push('逐步恢复');
@@ -165,16 +167,21 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           history.shift();
           contextText=JSON.stringify(context);
         }
-        const guide=dialogueReading?journalInstructions:instructions;
+        const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。':instructions;
         const messages=[{role:'system',content:[{type:'text',text:guide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
           ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
         if(readDialogue)result.contact=expressedContact;
+        if(context.currentFeelingBalance){
+          const {focus}=context.currentFeelingBalance;
+          if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
+        }
         if(readDialogue&&result.page){
           const body=result.page.body;
-          if(!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
+          if(await screeningProblem(body,[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':'上轮'}))),readWords)||
+            !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
             !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
         }
         if(!await current()){forget();continue;}
@@ -202,7 +209,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
-    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
+    return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
     const s=await scope(c),r=row(id);
@@ -237,7 +244,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     }
     // A saved preference without a turn and line has no reviewable provenance.
     const contact=result.contact?.turn&&Number.isInteger(result.contact.line)?result.contact.kind:null;
-    return {phase:result.phase,effect:result.feelingNow,contact,longMood:result.longMood?.state??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
+    return {phase:result.phase,effect:result.feelingNow,...(result.feelingBalance&&{balance:result.feelingBalance.focus}),contact,longMood:result.longMood?.state??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
   function claim(id,key){
     return db.prepare('UPDATE journal_turns SET offered_to=? WHERE id=? AND (offered_to IS NULL OR offered_to=?)').run(key,id,key).changes>0;

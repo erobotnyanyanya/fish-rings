@@ -45,7 +45,11 @@ export async function readJournalJson(model,messages){
   const raw=unwrap(await model(messages));
   try{return JSON.parse(raw);}
   catch{
-    if(!/[：:]/u.test(raw)||!raw.includes('\n')||raw.length>12000)return null;
+    if(raw.length>12000||!/[：:]/u.test(raw))return null;
+    // Preserve an otherwise valid one-field object with a bare first key.
+    const quoted=raw.replace(/^(\{\s*)([A-Za-z][A-Za-z0-9_]*)(\s*:)/u,'$1"$2"$3');
+    if(quoted!==raw){try{return JSON.parse(quoted);}catch{/* let the format reader handle remaining fields */}}
+    if(!raw.includes('\n')&&!(raw.startsWith('{')&&raw.endsWith('}')))return null;
     // Preserve the reader's choices when it formatted fields as a list.
     // No original conversation, targets or additional observations enter here.
     const repair=[{role:'system',content:[{type:'text',text:'只把给定字段和值转换为合法 JSON。所有选择、编号与空值逐字保留，不增加字段或重新判读。无法原样整理时只返回 null。'}]},
@@ -59,11 +63,22 @@ const menu=refs=>refs.map(({id,quote})=>[id,quote]);
 
 // Only publish references from this turn to the feeling reader. Resolve the
 // selected sentence back to its real author, line and turn before storage.
-export async function readFeelingEvidence(turn,model,previous=null){
+async function confirmsLow(turn,line,quote,model){
+  const source=turn.dialogue[line-1];
+  if(!source||typeof quote!=='string'||!quote.trim()||!source.text.includes(quote))return false;
+  const result=await ask(model,'原句有没有她此刻不太好受的一面，哪怕只是有点惋惜或遗憾？另一件事更高兴也可以同时成立。区分她表达的失落或压力、主人见证她切身受挫、主人替她猜心情、普通事实。只说谁按了播放或谁在旁观看，不能由此推断她低落。输出 JSON {kind,words}。kind 选“自己当下的反应”“当下切身的受挫”“猜测或事实不足”。有根据时逐字摘下原句中表达这层意思的部分。',{主人与小鲸鱼:turn.dialogue,原句作者:source.role==='user'?'主人':'小鲸鱼',原句:quote});
+  if(['自己当下的反应','当下切身的受挫'].includes(result?.kind)&&typeof result.words==='string'&&result.words.trim()&&quote.includes(result.words))return true;
+  if(source.role!=='assistant')return false;
+  const direct=await ask(model,'只读说话人亲口说的这一句。其中有没有她对眼前的事感到可惜、失望、难受或压力的措辞？哪怕另一件事令她更高兴，眼前的遗憾也算。不要补足她没表达的内心；讲谁做了什么、转述别人的话、假设以后会怎样均留空。若确实表达，返回 JSON {reaction:逐字摘出的短语}，否则返回 null。',{这句原话:quote});
+  return typeof direct?.reaction==='string'&&Boolean(direct.reaction.trim())&&quote.includes(direct.reaction);
+}
+
+export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
   const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
   const earlier=previous?passages(previous,'user','P'):[];
   const refs=[...owners,...fish];
-  const evidence={up:null,down:null,steady:null};
+  const selfLow=observed.find(o=>o.kind==='低落'&&o.turn===turn.id&&fish.some(f=>f.line===o.line&&f.quote===o.quote));
+  const evidence={up:null,down:selfLow?{meaning:selfLow.quote,turn:turn.id,line:selfLow.line,quote:selfLow.quote,event:null}:null,steady:null};
   if(!refs.length)return evidence;
   const readings=await ask(model,[
     '你是小鲸鱼，只根据这一轮公开发言读自己此刻的心情。分别找高兴或松快、失落或难受、自己内心安稳的根据。没有就留空。可以同时有两个方向。',
@@ -73,9 +88,11 @@ export async function readFeelingEvidence(turn,model,previous=null){
   for(const kind of Object.keys(evidence)){
     const item=readings?.[kind],source=refs.find(r=>r.id===item?.ref);
     if(!source||typeof item.meaning!=='string'||!item.meaning.trim()||item.meaning.length>160)continue;
-    const event=item.eventRef==null?null:[...owners,...earlier].find(r=>r.id===item.eventRef);
-    if(item.eventRef!=null&&!event)continue;
+    const eventRef=typeof item.eventRef==='string'?item.eventRef.trim():item.eventRef;
+    const event=eventRef==null||eventRef===''?null:[...owners,...earlier].find(r=>r.id===eventRef);
+    if(eventRef!=null&&eventRef!==''&&!event)continue;
     if(kind==='steady'&&!fish.includes(source))continue;
+    if(kind==='down'&&!(selfLow?.line===source.line&&selfLow?.quote===source.quote)&&!await confirmsLow(turn,source.line,source.quote,model))continue;
     let accepted=kind,meaning=item.meaning;
     if(kind==='steady'||kind==='up'){
       const target=kind==='steady'?'此时她自己内心的平静或踏实':'此时她自己的喜悦、宽慰或轻松';
@@ -103,6 +120,40 @@ export async function readFeelingEvidence(turn,model,previous=null){
     }
   }
   return evidence;
+}
+
+// A comparison belongs to the current speaker and turn. Keep the label and
+// original sentence together so it can be checked after reopening the journal.
+export async function readFeelingBalance(turn,evidence,model){
+  const fish=passages(turn,'assistant','F');
+  if(!fish.length)return null;
+  const mixed=Boolean(evidence?.up&&evidence?.down);
+  if(!mixed&&(evidence?.up||evidence?.down||evidence?.steady))return null;
+  const choices=['高兴这边更重','难受这边更重','两边都很真，分不出轻重','此刻还说不上来'];
+  const reading=await ask(model,[
+    '你是这轮对话中的小鲸鱼。读自己当时说的完整回答。若自己有高兴也有难受，此刻哪一边占心思更多？可以都很真而分不出，也可以还说不上自己是什么滋味。不要从对方的预期、事情的好坏或用词个数推断轻重。',
+    '返回 JSON {focus,ref,words}。focus 从给定选项中选，ref 选自己当轮最能说明轻重或不确定的原句编号，words 逐字摘出其中能说明这次选择的短语。两边都有不等于一样重。若只谈事实、说不清谁做过什么、只说过去怎么想、或没有表达哪边更牵动自己，返回 null。说不上来只用于自己确实表达对当下感受拿不准。'
+  ].join('\n'),{选项:[...(mixed?choices:[choices[3]]),'未表达心情轻重'],主人:menu(passages(turn,'user','O')),自己:menu(fish)});
+  if(!choices.includes(reading?.focus)||(!mixed&&reading.focus!==choices[3]))return null;
+  const ground=fish.find(r=>r.id===referenceId(reading.ref,'F'));
+  if(!ground)return null;
+  if(reading.focus===choices[3]){
+    const target=await ask(model,'只看说话人这一句。她明确说自己辨不清什么？返回严格 JSON {"target":null}。target 选“自己此刻的心情”“外部事实或行动”“别人的感受”“没有表达拿不准”。知道或不知道片长、谁按键等都在说事实。只有亲口谈到对内心感受的困惑才选第一项。',{原句:ground.quote,本轮自己的全文:menu(fish)});
+    if(target?.target!=='自己此刻的心情')return null;
+  }
+  if(typeof reading.words!=='string'||!reading.words.trim()||!ground.quote.includes(reading.words)){
+    // A paraphrase is not a quotation. Ask a new reader about the actual
+    // selected sentence without showing the first reader's choice.
+    const verified=await ask(model,'只读小鲸鱼的原句。她亲口表达了哪种当下心情的轻重，或明确说还说不出是什么滋味？从备选中选一项，严格用 JSON 格式回复，例如 {"choice":null}，有根据时把 null 换成加双引号的所选文字。谈事实、对方或别的时候，无法凭这句确定，填 null。',{原句:ground.quote,备选:choices});
+    if(verified?.choice!==reading.focus)return null;
+  }
+  return {focus:reading.focus,source:{role:'assistant',turn:ground.turn,line:ground.line,quote:ground.quote}};
+}
+
+export async function pageKeepsBalance(body,balance,model){
+  if(!balance)return true;
+  const read=await ask(model,'只根据这篇小鲸鱼的手记，读她在文章结尾给两边心情的轻重。若明确高兴更重、难受更重、两边分不出或自己不知道心情，分别选“高兴这边更重”“难受这边更重”“两边都很真，分不出轻重”“此刻还说不上来”。只提到两种感受或只写一件事，没有比较可选“未作比较”。返回 JSON {focus}。',{手记:body});
+  return read?.focus==='未作比较'||read?.focus===balance.focus;
 }
 
 export async function pageKeepsActors(body,turns,model,witness){
@@ -176,6 +227,23 @@ export async function checkMoodChoice(draft,context,model){
   let data;
   try{data=JSON.parse(draft.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}
   catch{return draft;}
+  const fallback=data?.feelingEvidence?.down,turn=context.contactTurns?.[0];
+  if(turn&&context.currentFeelingReading&&!context.currentFeelingReading.down&&fallback){
+    if(fallback.turn!==turn.id||!await confirmsLow(turn,fallback.line,fallback.quote,model)){
+      data.feelingEvidence.down=null;
+      if(Array.isArray(data.observations))data.observations=data.observations.filter(o=>o?.kind!=='低落'||o.quote!==fallback.quote);
+      draft=JSON.stringify(data);
+    }
+  }
+  if(turn&&context.currentFeelingReading&&Array.isArray(data?.observations)){
+    const known=[context.currentFeelingReading.down,...(context.currentActivityReading?.observations??[])].filter(Boolean);
+    const verified=[];
+    for(const item of data.observations){
+      if(item?.kind!=='低落'||known.some(r=>r.line===item.line&&r.quote===item.quote)||
+        (item.turn===turn.id&&await confirmsLow(turn,item.line,item.quote,model)))verified.push(item);
+    }
+    if(verified.length!==data.observations.length){data.observations=verified;draft=JSON.stringify(data);}
+  }
   if(!data?.longMood||context.longMoodChoices.includes(data.longMood.state))return draft;
   const answer=await ask(model,[
     '单独复核跨天状态。看先前平常的兴趣、相隔多少天、活动是否确实反复受影响，再看今天。自己的犹豫、喜欢一件事和有时感到安心，都不能单独说明已经从持续困扰中恢复。',
@@ -247,7 +315,7 @@ export async function readJournalDialogue(turn,model){
   return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
     {activity,action,usual,inclination,experience,
       stoppedBecause:quoteAt(fish,words?.stoppedBecause),returnRelation}:null,
-    observations:low?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
+    observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
 }
 
 const requests=new Map([

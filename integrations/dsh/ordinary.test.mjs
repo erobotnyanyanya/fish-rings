@@ -21,7 +21,13 @@ test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>
  for(const corrected of [true,false]){
   let attempts=0;
   const answer=await generatePublicReply(frame,[],async(kind,wire)=>{
-   if(kind==='low')return {text:++attempts===2&&corrected?'展签在你手里。':'展签在我手里。'};
+   if(kind==='low'){
+    if(attempts===1){
+     assert.ok(!JSON.stringify(wire).includes('展签在我手里。'));
+     assert.ok(JSON.stringify(wire).includes(original));
+    }
+    return {text:++attempts===2&&corrected?'展签在你手里。':'展签在我手里。'};
+   }
    if(Array.isArray(JSON.parse(wire[1].content[0].text)))return {text:JSON.stringify([{line:1,topic:'展签',kind:'持有',who:attempts===2&&corrected?'主人':'小鲸鱼'}])};
    return {text:'{"problems":[]}'};
   });
