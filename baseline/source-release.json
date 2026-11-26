@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-PRIVATE-JOURNAL-PUBLIC-EVIDENCE-2026-11-26",
-  "previousCommit": "75a4c2ad60df01658681ae2ca136dddecfa714eb",
+  "exportId": "FISH-RINGS-JOURNAL-UPLIFT-SOURCES-2026-11-26",
+  "previousCommit": "203804fb3be1b466d0d85752dd09d5c22aed4bb5",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "07499791a2d9c9be8ef4e9c18ec2f96829d31a4616da15ba50034bb9a48e60e9",
+  "previousManifestSha256": "183d0c8f5586298c014b4dfe5016348d22c40564fa4b0d7f67e089658c963085",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -409,11 +409,11 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-appraisal.ts",
-      "sha256": "75822f980764e84f8233c3cc23ebdafec2d904c2a00460fdf298d3137cfaa015"
+      "sha256": "5fce12ef214575401aeb5c73b9deee0428df821b779a02eadaa2f4aab15e0d50"
     },
     {
       "path": "claude-code/product/companion-state/journal-dialogue.mjs",
-      "sha256": "2a856f6e43c174e6d32e5d8a496c06a6b2d6c89e158d7a66f050145f42d5b17f"
+      "sha256": "37c6cfc16dc33bbe9acb75592f1d1712a8f27f697052e7990e9cf9c120ef7cd5"
     },
     {
       "path": "claude-code/product/companion-state/journal-facts.mjs",
@@ -433,7 +433,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "11bc083dc6992544cf308fbba81fa0046f4789fa5527895002acceb6d2d50696"
+      "sha256": "4047a6742234c7709b7437665f0bbb25b57623d51eeaa3d009ad5ce3a4d6a3cf"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -837,7 +837,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "2bfdcb7f1aaf5edca2de779085d5a3196047c0f135d5b112e3dbb5ec871a906c"
+      "sha256": "900aef31167d923e4e6c20819e5d96af68724418fb32fa73361bb905067bfa95"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1452,6 +1452,10 @@
       "sha256": "3b0cc83ab1a6c7df8067cc0425d3bf0fc07b3a13fa97e1664faa9efa0a48ac02"
     },
     {
+      "path": "docs/JOURNAL-UPLIFT-SOURCES.md",
+      "sha256": "bf1142ec62f5f360d44b5bd1ca1b93145a6db29c96001740eaef79349839b82d"
+    },
+    {
       "path": "docs/JOURNAL-WEEK.md",
       "sha256": "6daae48ba28ce2a4ce03f45c7b9e3d2c9477e9004d74d054b04fa2f2f24a9c93"
     },
@@ -1733,7 +1737,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "c3b82adb4183e1290250c47aaa264a7b185a9a5ebe42b89c3e0435998a1a16ae"
+      "sha256": "1dfc0231c52971f2824bad4bdbd94572f602c2cef6effc6489e45c49ece12a65"
     },
     {
       "path": "docs/TESTING.md",
@@ -1974,6 +1978,10 @@
     {
       "path": "scripts/journal-support-replay.mjs",
       "sha256": "36de40db80b1e058bae1acb0b60ea4e77d951900eb924819e180940f7c124490"
+    },
+    {
+      "path": "scripts/journal-uplift-replay.mjs",
+      "sha256": "c8ac2e40a95c037eb6a6a75af621f614906f4bbda75ce985b88eb019a96dc7ad"
     },
     {
       "path": "scripts/journal-week-replay.mjs",
@@ -2430,6 +2438,33 @@
       "localProductTests": 287,
       "localDshTests": 77,
       "realQQ": false
+    },
+    "journalUplift": {
+      "report": "docs/JOURNAL-UPLIFT-SOURCES.md",
+      "isolatedHost": "FELIX-ENGCORE",
+      "syntheticOnly": true,
+      "realQQ": false,
+      "nativeModel": "deepseek-flash",
+      "publicEffort": "low",
+      "privateEffort": "off",
+      "acceptedRuns": [
+        "uplift-20261126-combined-k",
+        "uplift-20261126-checked-m",
+        "uplift-20261126-final-o"
+      ],
+      "sourceAndCalmChecks": 6,
+      "diaryActorChecks": 9,
+      "independentBalanceRead": "uplift-20261126-weight-reading",
+      "freeOperatorDialogue": "uplift-20261126-fresh-pages",
+      "publicReplyOrigins": "原话回放、预置自述和全新模型回复逐条标记",
+      "balanceStudyOnly": true,
+      "exploratoryLimits": [
+        "当轮状态在三种轻重下都可能取喜忧参半；四路轻重判断为研究复读",
+        "自由回复可添加无见证的场外事件，记录中有一次把调片与试放错联"
+      ],
+      "localProductTests": 289,
+      "localDshTests": 77,
+      "localDshRetry": "首次全量有一项备份因后台忙未完成，单项复验后再跑全量"
     }
   },
   "status": "development_checkpoint_not_accepted"

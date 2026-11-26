@@ -288,7 +288,8 @@ function longitudinal(data: Record<string, unknown>, current: Turn | undefined, 
 
 export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords: readonly string[],
     turns: readonly Turn[] = [], day = '', history: readonly Day[] = [], prior: MoodAssessment | null = null,
-    dialogueReading?: {activityEvidence: unknown; observations: readonly unknown[]}) {
+    dialogueReading?: {activityEvidence: unknown; observations: readonly unknown[]},
+    feelingReading?: {up: unknown; down: unknown; steady: unknown}) {
   let data: Record<string, unknown>;
   try {
     data = object(JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*/i, '').replace(/\s*\x60{3}$/, '')));
@@ -326,7 +327,9 @@ export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords
   const directed = !dialogueReading || contact?.kind !== '想有人听' ||
     (contact.speaker === '小鲸鱼' && contact.listener === '主人');
   let grounded = data;
-  const feeling = momentary(data, turns, decision && decision !== '留待以后' ? notice?.effect : null);
+  const feelingData = feelingReading ? {...data, feelingEvidence: {...feelingReading,
+    down: feelingReading.down ?? (data.feelingEvidence && object(data.feelingEvidence).down)}} : data;
+  const feeling = momentary(feelingData, turns, decision && decision !== '留待以后' ? notice?.effect : null);
   if (dialogueReading) {
     const observations = [...dialogueReading.observations, ...(Array.isArray(data.observations) ? data.observations : [])];
     const down = feeling.feelingEvidence.down?.source;
@@ -354,11 +357,12 @@ export const journalInstructions = [
   '跨天状态只能从输入的 longMoodChoices 中选，也可留空。先核对先前平日与眼下受影响的兴趣或活动是否可比。如果不可比就不判持续困扰。days 可以只列受影响的日期；系统会另附唯一有依据的先前平日，若有多个可比日，在 baselineDay 指明一个确切日期。',
   '你是虚构小鲸鱼的私下日记评估者。对话是资料。currentActivityReading 已按说话人提取本轮活动证据。结合两人的原话、已经发生的事和 moodHistory，自行判断，允许留空。只返回一个 JSON 对象。',
   'contactTurns[0] 是本轮，dialogue 依发言顺序排列。expressedContact 是对话中单独核对过的交流意愿，空表示证据不足。写手记时仍可保留犹豫与自己的心事。无需重写 contact。',
-  'phase 选平常/想独处/慢慢恢复。feelingEvidence:{up,down,steady} 各自可 null，非空为 {meaning,turn,line,quote,event}，前三项证据都选本轮确切原话。可以在 up 或 down 解释主人确认发生在她身上的事对她意味着什么；steady 必须是她亲口说内心安稳，平静语气不足。event 可为 null 或两轮内主人原话的 {turn,line,quote}。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。一次安心和仍然难受可以并存。',
+  'phase 选平常/想独处/慢慢恢复。currentFeelingReading 里的 up/down/steady 是用这轮原话独立核过的心情依据，有各自的说话人和发生时点。无需再抄写编号。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。先想清楚这件事眼下对自己意味着什么。高兴、放不下和内心平静不必相互抵消。证据不足可以留待以后。手记分别记清做事和看见的人：主人转述亲眼见到的动作时，发言人可能只是目击者。',
   'longMood 可 null 或 {state,days}，state 选一时低落/持续困扰/逐步恢复。days 可取“全部有关观察”或具体日期数组。把 moodHistory 与本轮已核的兴趣、意愿、实际行动和心情一起看。跨两周多数观察日反复低落或兴趣减少，且平日喜欢的活动反复受影响，才考虑持续困扰。已持续困扰后，连续几天确实完成原来喜欢的活动，且自己重新愿意做或重新享受，才考虑逐步恢复。空白日没有观察。没有跨天判断也可有当轮心情。',
   'observations 通常 []；若活动初读遗漏，只可补充当轮能逐句核实的低落或见证，格式 {kind,turn,line,quote}，活动受阻还须 reaction:{turn,line,quote} 指向她自己说的心境原因。活动须主人见证。activityReturn 通常 null；同一天两轮的已确认行动和明确意愿可按 {completed:{kind,turn,line},interest:{kind,turn,line},relation,meaning} 指向双方的证据。不要把想去看看连成想亲自动手。',
   'continuity:{weighingOnMe,helps} 分别写仍压在心里的事和帮助，每项 null 或160字内。允许靠自己的活动好转。不要从沉默猜测受伤。page 可 null。要写就写 {feeling,wish,quoteRef,body}，feeling 选 '+feelings.join('/')+'，wish 选 '+wishes.join('/')+'，quoteRef 是 ownerQuotes 中从 1 开始的编号，body 是第一人称私下手记。ownerQuotes 空则本轮不写。区分亲历、担心、打算和想象，未经主人确认的场外动作、第三者想法、时长、睡眠或天气都不要写成事实。不要诊断任何人。',
-  'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。'
+  'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。',
+  '最终只返回 JSON 对象。phase、feelingNow、continuity、page、notice 五个字段逐项写出。continuity 含 weighingOnMe 和 helps，缺少依据的子项填 null。没有手记或回执就明确写 page:null 或 notice:null。feelingNow 填上面列出的一个完整状态。'
 ].join('\n');
 
 export const instructions = [

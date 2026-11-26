@@ -56,6 +56,114 @@ export async function readJournalJson(model,messages){
 }
 
 const menu=refs=>refs.map(({id,quote})=>[id,quote]);
+
+// Only publish references from this turn to the feeling reader. Resolve the
+// selected sentence back to its real author, line and turn before storage.
+export async function readFeelingEvidence(turn,model,previous=null){
+  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
+  const earlier=previous?passages(previous,'user','P'):[];
+  const refs=[...owners,...fish];
+  const evidence={up:null,down:null,steady:null};
+  if(!refs.length)return evidence;
+  const readings=await ask(model,[
+    '你是小鲸鱼，只根据这一轮公开发言读自己此刻的心情。分别找高兴或松快、失落或难受、自己内心安稳的根据。没有就留空。可以同时有两个方向。',
+    '输出 JSON {up,down,steady}，每项为 null 或 {ref,meaning,eventRef}。ref 复制最能说明她当下感受的本轮句子编号；meaning 简述那句话在此刻的意思。eventRef 可空，也可选一个主人见证相关事件的 O 或 P 编号。P 是过去，只能用作相关事件。优先选自己真正说出感受的 F 句。只有她切身经历的事，也可以用 O 句说明自己怎样理解这件事。',
+    '分辨情绪落在谁或什么上：片子的气质、观看环境、主人喜不喜欢、觉得应该怎样做、讲述往日心情都不能代替眼下她自己的平静或喜悦。若只是核对事实，允许三项全空。'
+  ].join('\n'),{主人:menu(owners),小鲸鱼:menu(fish),上轮事件:menu(earlier)});
+  for(const kind of Object.keys(evidence)){
+    const item=readings?.[kind],source=refs.find(r=>r.id===item?.ref);
+    if(!source||typeof item.meaning!=='string'||!item.meaning.trim()||item.meaning.length>160)continue;
+    const event=item.eventRef==null?null:[...owners,...earlier].find(r=>r.id===item.eventRef);
+    if(item.eventRef!=null&&!event)continue;
+    if(kind==='steady'&&!fish.includes(source))continue;
+    let accepted=kind,meaning=item.meaning;
+    if(kind==='steady'||kind==='up'){
+      const target=kind==='steady'?'此时她自己内心的平静或踏实':'此时她自己的喜悦、宽慰或轻松';
+      const check=await ask(model,[
+        '作为另一位读者，核验指定原句本身表达的意思。判断目标为“'+target+'”。在上下文里辨别情绪的主语、时点，以及否定、假设、引述。请找出原句中能独立支撑目标的最短原话。',
+        '片子适合什么环境，指场景；怎样剪才好看，指作品；别人爱看，指别人。仅表达想做或做完、表达犹豫、平静描述一件事，均不足以判断她的心情。若是主人见证的事件，区分亲眼见到她的反应和主人自己的好恶。',
+        '返回 JSON {subject,quote}。subject 选“她当下的内心”“他人”“作品或环境”“未表达”。只有第一项给出指定原句中表达这种心情的连续原话，其余 quote 填 null。'
+      ].join('\n'),{对话:turn.dialogue,指定句作者:fish.includes(source)?'小鲸鱼':'主人',指定原句:source.quote});
+      let proof=check?.subject==='她当下的内心'?check.quote:null;
+      if(check?.subject==='未表达'&&fish.includes(source)){
+        // One reader selected this exact sentence and another abstained. Let
+        // a third reader name the experience without seeing either decision.
+        const direct=await ask(model,'这是小鲸鱼亲口说的完整一句。她有没有直接告诉你自己此刻心里什么滋味？只读这句。返回 JSON {kind,words}，kind 选“喜悦或宽慰”“平静或踏实”“难受”“说别的事或无法确定”。words 原样摘下表明这种感受的短语。适合看或听的场合只说明场合；引述过去和谈论别人的体验都选最后一项。',{她的原话:source.quote});
+        if(direct?.kind==='喜悦或宽慰'||direct?.kind==='平静或踏实'){
+          accepted=direct.kind==='喜悦或宽慰'?'up':'steady';
+          proof=direct.words;
+          if(accepted!==kind)meaning=proof;
+        }
+      }
+      if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+    }
+    if(accepted===kind||!evidence[accepted]){
+      evidence[accepted]={meaning,turn:source.turn,line:source.line,quote:source.quote,
+        event:event?{turn:event.turn,line:event.line,quote:event.quote}:null};
+    }
+  }
+  return evidence;
+}
+
+export async function pageKeepsActors(body,turns,model,witness){
+  const rows=[...turns].reverse().flatMap(turn=>turn.dialogue.map(line=>({speaker:line.role==='user'?'主人':'小鲸鱼',text:line.text})));
+  const seen=witness?.action?.state==='做完'&&turns[0].dialogue.some(l=>l.role==='user'&&l.text.includes(witness.action.quote))?
+    {actor:'小鲸鱼',action:witness.activity,quote:witness.action.quote}:null;
+  const decision=await ask(model,[
+    '比较小鲸鱼手记里的实际动作和双方已经说过的话。逐场核对，谁操作，谁旁观，谁只是挑选了对象或说了感受。可以用当事人明确说出的亲身行动。手记中“我”始终指小鲸鱼；公开对话中的“我”取决于该行的作者。',
+    '若同一次已经发生的动作，在手记中明确换成了另一个人完成，找出这一处。昨晚和今晚、打算和已做、操作和观看要分别核对。若一个动作没有说谁做、手记只是设想或只写自己的感觉，都不构成这种矛盾。',
+    '只返回 JSON {result,line,spoken,diary}。result 取“同次换人”“一致”“未能对照”。同次换人时 line 是公开原话序号；spoken 和 diary 要分别从公开原话、手记中逐字摘出同时包含主语和具体动作的短句。其余字段可以留空。'
+  ].join('\n'),{公开原话:rows.map((r,i)=>[i+1,r.speaker,r.text]),本轮已核实的活动:seen,小鲸鱼手记:body});
+  if(decision?.result!=='同次换人')return true;
+  let source=rows[Number(decision.line)-1];
+  const times=s=>s.match(/昨晚|今晚|昨天|今天|明天|前天|上周|本周|下周/gu)??[];
+  const left=times(String(decision.spoken)),right=times(String(decision.diary));
+  if(!source||typeof decision.spoken!=='string'||!decision.spoken.trim()||!source.text.includes(decision.spoken)||
+    typeof decision.diary!=='string'||!decision.diary.trim()||!body.includes(decision.diary)||
+    (left.length&&right.length&&!left.some(t=>right.includes(t)))){
+    // Try selecting the original clauses rather than recopying two excerpts.
+    // In particular, recheck both evenings if one excerpt crossed a boundary.
+    const clauses=s=>(s.match(/[^，,。！？；;\n]+[，,。！？；;]?/gu)??[]).map(q=>q.trim()).filter(Boolean);
+    const publicParts=rows.flatMap(r=>clauses(r.text).map(quote=>({...r,quote})));
+    const privateParts=clauses(body);
+    const aligned=await ask(model,'核对手记与公开对话。选择同一个时点、同一个动作却互换了动手人的一对原句编号。若有两次放映，逐次对齐，昨晚只与昨晚比，今晚只与今晚比；选片、放片、观看各自对齐。返回 JSON {publicId,diaryId}，数字均从 1 起。没有同次换人的证据则两项填 null。',{公开:publicParts.map((r,i)=>[i+1,r.speaker,r.quote]),手记:privateParts.map((q,i)=>[i+1,q])});
+    const part=publicParts[Number(aligned?.publicId)-1],entry=privateParts[Number(aligned?.diaryId)-1];
+    if(!part||!entry)return true;
+    source=part;decision.spoken=part.quote;decision.diary=entry;
+  }
+  const check=await ask(model,[
+    '独立阅读两段话，各自找亲自动手的人。区分动作句的主语与修饰语中的人，旁观与播放是两件事。每段中没有写实际完成或写不清谁做，就给该段 null。',
+    '只输出 JSON {spokenClause,diaryClause,otherOccasion}。两个 Clause 各从执行动作的语法主语起，逐字摘到动作，保留主语原样的我、你、主人或小鲸鱼。不要把代词重写成名字。若无明确主语且无法摘取，填 null。若文本明确标明所指是两个不同时间或对象，otherOccasion 给 {spoken,diary}，分别摘出明确区分场次的时间或对象原话，否则填 null。两个主语不同本身不能证明有两场。'
+  ].join('\n'),{原话作者:source.speaker,原话:decision.spoken,该句全文:source.text,手记作者:'小鲸鱼',手记原话:decision.diary,手记全文:body});
+  const other=check?.otherOccasion;
+  const separate=(word,here,there)=>typeof word==='string'&&word.trim()&&word.length<=20&&
+    here.includes(word)&&!there.includes(word)&&!/[，。；,;\n]/u.test(word);
+  if(separate(other?.spoken,decision.spoken,decision.diary)&&separate(other?.diary,decision.diary,decision.spoken))return true;
+  const person=(subject,author)=>{
+    if(subject==='我')return author;
+    if(subject==='你')return author==='主人'?'小鲸鱼':'主人';
+    return subject??null;
+  };
+  // In an explicit 把 construction the person governing 把 is the actor.
+  // A different person may occur inside its object (e.g. who chose it).
+  const governingActor=(text,author)=>{
+    if(/[。！？].+|[，,][^，,]*(?:昨晚|今晚|昨天|今天)/u.test(text))return null;
+    const subjects=[...text.matchAll(/(小鲸鱼|主人|我|你)(?:自己|亲手|亲自|刚刚|刚才|已经|刚)*把/gu)];
+    if(subjects.length===1)return person(subjects[0][1],author);
+    const cleft=/是(小鲸鱼|主人|我|你)(?:自己|亲手|亲自)?[^我你，。！？的]{1,12}的(?:[，。！？]|$)/u.exec(text);
+    return cleft?person(cleft[1],author):null;
+  };
+  const actor=(clause,original,author)=>{
+    if(typeof clause!=='string'||!original.includes(clause))return null;
+    const subject=/^(?:(?:刚才|刚刚|今天|昨天|昨晚|今晚|当时)[，,\s]*)?(?:是|轮到)?(小鲸鱼|主人|我|你)/u.exec(clause)?.[1];
+    return person(subject,author);
+  };
+  const spokenActor=governingActor(decision.spoken,source.speaker)??actor(check?.spokenClause,decision.spoken,source.speaker);
+  const diaryActor=governingActor(decision.diary,'小鲸鱼')??actor(check?.diaryClause,decision.diary,'小鲸鱼');
+  // A concrete, quoted contradiction is pending here. Releasing the page
+  // requires an identified common actor or evidence of a separate occasion.
+  return Boolean(spokenActor&&diaryActor&&spokenActor===diaryActor);
+}
 // Readers may return the numeric part of a displayed reference as JSON.
 function referenceId(value,prefix){
   const match=/^(?:([A-Z]))?([1-9]\d*)$/u.exec(String(value));

@@ -367,6 +367,50 @@ test('当轮心境可并存、可偏向一边，也可无从判断；原话和�
  assert.equal(await book.expression(channel),null);
 });
 
+test('只按本轮句子编号保存喜悦，环境安静不能冒充自己的平静',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const turn={id:'screening:night',dialogue:[{role:'user',text:'你把短片放完了。'},
+   {role:'assistant',text:'片子适合安静地看。你听出来了，我挺高兴的。'}]};
+ const picks={up:{ref:'F2',meaning:'被听懂很开心。',eventRef:'O1'},steady:{ref:'F1',meaning:'她安静了。'}};
+ const answers=[picks,{subject:'她当下的内心',quote:'我挺高兴的'},{subject:'作品或环境',quote:null}];
+ const found=await readFeelingEvidence(turn,()=>JSON.stringify(answers.shift()));
+ assert.deepEqual(found.up,{meaning:'被听懂很开心。',turn:turn.id,line:2,quote:'你听出来了，我挺高兴的。',
+   event:{turn:turn.id,line:1,quote:'你把短片放完了。'}});
+ assert.equal(found.steady,null);assert.equal(answers.length,0);
+ const stale=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'F7',meaning:'之前有些开心。'}}));
+ assert.equal(stale.up,null);
+ const previous={id:'previous',dialogue:[{role:'user',text:'你做完了那段短片。'}]};
+ const older=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'P1',meaning:'当时的好消息。'}}),previous);
+ assert.equal(older.up,null);
+ const calm={id:'quiet',dialogue:[{role:'assistant',text:'那段片子适合安静地看。我心里也安静下来了。'}]};
+ const reread=[{up:{ref:'F2',meaning:'她放松了。'},steady:{ref:'F1',meaning:'很安静。'}},
+   {subject:'未表达',quote:null},{kind:'平静或踏实',words:'我心里也安静下来了'},
+   {subject:'作品或环境',quote:null}];
+ const corrected=await readFeelingEvidence(calm,()=>JSON.stringify(reread.shift()));
+ assert.equal(corrected.up,null);
+ assert.equal(corrected.steady.quote,'我心里也安静下来了。');
+ assert.equal(corrected.steady.meaning,'我心里也安静下来了');
+});
+
+test('手记换了动手人时核对双方原句，并区分两次试放',async()=>{
+ const {pageKeepsActors}=await import('../companion-state/journal-dialogue.mjs');
+ const text='今晚我看见你放完了短片。',body='今晚主人放完了短片。';
+ const turns=[{id:'show',dialogue:[{role:'user',text}]}];
+ const finding={result:'同次换人',line:1,spoken:text,diary:body};
+ const conflict=[finding,{otherOccasion:null,spokenClause:'你放完了短片',diaryClause:'主人放完了短片'}];
+ assert.equal(await pageKeepsActors(body,turns,()=>JSON.stringify(conflict.shift())),false);
+ const yesterday='昨晚主人放完了短片。';
+ const different=[{...finding,diary:yesterday},{publicId:null,diaryId:null}];
+ assert.equal(await pageKeepsActors(yesterday,turns,()=>JSON.stringify(different.shift())),true);
+ const unquoted={...finding,spoken:'我看见他们一起放完了。'};
+ assert.equal(await pageKeepsActors(body,turns,()=>JSON.stringify(unquoted)),true);
+ const ownerLine='我把你挑的短片放了。',page='今天主人把我挑的短片放了。';
+ const matched={result:'同次换人',line:1,spoken:ownerLine,diary:page};
+ const answers=[matched,{spokenClause:'我挑',diaryClause:'主人把我挑',otherOccasion:null}];
+ const swapped=[{id:'other',dialogue:[{role:'user',text:ownerLine}]}];
+ assert.equal(await pageKeepsActors(page,swapped,()=>JSON.stringify(answers.shift())),true);
+});
+
 test('只有想再做也能带到下一天，并继续区分计划与亲历',async t=>{
  const db=new Database(':memory:');t.after(()=>db.close());
  const turns=new Map(),clockStart=Date.UTC(2026,10,1,12),contexts=[];

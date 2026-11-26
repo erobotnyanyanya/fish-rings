@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsSpeakers,readContact,readJournalDialogue} from './journal-dialogue.mjs';
+import {checkMoodChoice,pageKeepsActors,pageKeepsSpeakers,readContact,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
@@ -154,6 +154,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         if(!await current()){forget();continue;}
         if(dialogueReading){
           context.currentActivityReading=dialogueReading;
+          context.currentFeelingReading=await readFeelingEvidence(turns[0],readWords,turns[1]);
           context.expressedContact=expressedContact;
           context.longMoodChoices=['一时低落','持续困扰'];
           if(['持续困扰','逐步恢复'].includes(context.previousLongMood))context.longMoodChoices.push('逐步恢复');
@@ -169,11 +170,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
-          ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading);
+          ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
         if(readDialogue)result.contact=expressedContact;
         if(readDialogue&&result.page){
           const body=result.page.body;
-          if(!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords))result.page=null;
+          if(!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
+            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
         }
         if(!await current()){forget();continue;}
         db.transaction(()=>{
