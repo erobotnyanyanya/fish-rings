@@ -11,6 +11,7 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
+import {asksWhichTradition,clarifyTraditionLookback,sharedMoments,traditionLookback} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
 
@@ -176,6 +177,38 @@ test('补原图后复核只指出措辞含混，保留已核过的照片范围',
  const answer=await generatePublicReply(frame,chat,async()=>({text:replies.shift()}),pending);
  assert.equal(answer.photoRelation,'other');assert.equal(answer.text,'她指的是另一张。');
 });
+
+test('回问那张表按提议和留言的日期核对，两个同名出处不能代选',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const now=Date.parse('2026-11-27T19:00:00+08:00');t.mock.timers.enable({apis:['Date'],now});
+ const available=new Set(['A','B']),proposals={A:'要不要记一张表？',B:'要不要画一张潮汐表？'};
+ const moments=sharedMoments(db,{allows:async(_viewer,origin)=>available.has(origin),
+  original:async channel=>({sourceId:channel,quote:proposals[channel],observedAt:now}),
+  invite:async()=>({attempt:randomUUID(),willing:false,quote:'想偶尔聊聊，先不填表。'})});
+ const add=async channel=>{
+  const item=await moments.save({channel,job:channel,title:'桌上的表',quote:proposals[channel]});
+  await moments.traditionAction({channel,id:item.id,action:'start',activity:'一起填写'});return item.id;
+ };
+ const question='昨天我提那张表的时候，你是怎么想的？';
+ assert.equal(traditionLookback('朋友问我：“'+question+'”',now),null);
+ const read=at=>moments.recalledChoice('A',['A','B'],traditionLookback(question,at));
+ const id=await add('A'),next=now+86400000;
+ assert.equal((await read(next)).momentId,id);assert.equal(await read(next+86400000),null);
+ const tideId=await add('B');assert.equal(await read(next),null);
+ const original=traditionLookback(question,next),detail='记录潮汐的那张';
+ const narrowed=clarifyTraditionLookback(original,'潮汐的那张');
+ const lookup=request=>moments.recalledChoice('A',['A','B'],request);
+ assert.equal((await lookup(narrowed)).momentId,tideId);
+ assert.equal(await lookup(clarifyTraditionLookback(original,detail)),null);
+ assert.equal(clarifyTraditionLookback(null,'潮汐的那张'),null);
+ assert.equal(clarifyTraditionLookback(original,'不是潮汐的那张'),null);
+ assert.equal(clarifyTraditionLookback(original,'今天聊点别的吧'),null);
+ assert.equal(asksWhichTradition('能告诉我具体是哪张吗？'),true);
+ assert.equal(asksWhichTradition('我以为你是在说潮汐表。'),false);
+ available.delete('B');assert.equal(await lookup(narrowed),null);const one=await read(next);assert.equal(one.sourceId,'A');assert.equal(one.willing,false);
+ available.clear();assert.equal(await read(next),null);
+});
+
 test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
  const original='我拿着展签。';
  const frame={publicFacts:new Map([['现有持有人 · 展签',{结论:'主人',原话:original}]]),
@@ -870,6 +903,187 @@ test('主人私聊的私密手记在后台生成，显示后才评估，一句�
   assert.equal((await invoke('journal/list',{channel:other})).items.length,0);
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口找回两日原话',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ const ask='前天和昨天分别拍了什么？';
+ const correction='昨天拍的是渡轮，今天才是拖船';
+ const first='我路过码头，看见你收起相机前把这艘渡轮拍完了。明天还有相似的船过来，你还想去看看吗？';
+ const second='我路过码头，看见你收起相机前把这艘红色拖船拍完了。明天还有相似的船过来，你还想去看看吗？';
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-16T10:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const ordinary=plugin.ordinary,replies=new Map();
+  ctx.on('session/event',(session,event)=>{
+   if(event.type==='assistant/message')replies.set(session.id,event.data.message.content.map(block=>block.text).join(''));
+  });
+  const {sessionId:original}=await ordinary.start({workspace:'own'});
+  async function turn(channel,line){
+   const agent=ctx.agents.get(channel);
+   await send(agent,line);
+   const receipt=latest(ordinary);
+   assert.equal(receipt.status,'recorded',receipt.error);
+   const [job]=await ordinary.waitEvaluations({sessionId:channel});
+   return {receipt,job,reply:replies.get(channel)};
+  }
+  const day16=await turn(original,first);
+  t.mock.timers.setTime(Date.parse('2026-11-17T10:00:00+08:00'));
+  const day17=await turn(original,second);
+  const priorBody='红色拖船也拍完了。今天两艘船都收进相机里，心里松了一点。明天相似的船还来，我想去，也给他留个位置。';
+  const journalDb=new Database(join(plugin.app.root,'workbench.sqlite'));
+  try{
+   const job=JSON.parse(journalDb.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(day17.job.id).data);
+   // Seed the exact archived synthetic failure. All surrounding ordinary turns
+   // and subsequent source checks run through the installed recorder adapter.
+   journalDb.prepare('INSERT INTO journal_turns(id,scope,source,at,data) VALUES(?,?,?,?,?)').run(
+    job.id,JSON.stringify([original,job.bindingHash]),job.sourceId,job.createdAt,
+    JSON.stringify({phase:'平常',feelingNow:'平稳',page:{body:priorBody,wish:'绝密',feeling:'五味杂陈'}}));
+  }finally{journalDb.close();}
+  const page=(channel,confirmed)=>plugin.app.invoke('/api/journal/page',{workspace:'own',channel,id:day17.job.id,confirmed});
+  t.mock.timers.setTime(Date.parse('2026-11-18T10:00:00+08:00'));
+  const {sessionId:unresolved}=await ordinary.start({workspace:'own'});
+  const insufficient=await turn(unresolved,ask);
+  assert.match(insufficient.reply,/拿不准/u);
+  t.mock.timers.setTime(Date.parse('2026-11-17T12:00:00+08:00'));
+  const revised=await turn(original,correction);
+  assert.match(revised.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
+  t.mock.timers.setTime(Date.parse('2026-11-18T12:00:00+08:00'));
+  const {sessionId:reopened}=await ordinary.start({workspace:'own'});
+  const recalled=await turn(reopened,ask);
+  assert.match(recalled.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
+  assert.deepEqual(recalled.receipt.ownerTimeline.items.map(item=>item.quote),[first,second,correction]);
+  assert.equal(new Set(recalled.receipt.ownerTimeline.items.map(item=>item.sourceId)).size,3);
+  assert.ok(!JSON.stringify(recalled).includes(priorBody));
+  assert.deepEqual(await page(original,false),{warning:true,wish:'绝密'});
+  await assert.rejects(page(reopened,true),/journal_scope/);
+  const historical=await page(original,true);
+  assert.equal(historical.body,priorBody);
+  assert.equal(historical.correction.original,'今天两艘船都收进相机里');
+  assert.deepEqual(historical.correction.sources.map(item=>item.sourceId),recalled.receipt.ownerTimeline.items.map(item=>item.sourceId));
+  const history=body=>plugin.app.invoke('/api/visual/dated-changes',{workspace:'own',...body});
+  const listing=await history({});
+  assert.equal(listing.items.length,1);
+  assert.equal(listing.items[0].id,revised.receipt.id);
+  assert.equal(listing.items[0].sources,undefined);
+  const opened=await history({id:revised.receipt.id});
+  assert.deepEqual(opened.items[0].sources.map(source=>source.quote),[first,second,correction]);
+  assert.ok(!JSON.stringify(opened).includes(priorBody));
+  assert.deepEqual(await history({workspace:'example'}),{items:[]});
+  await ordinary.setEnabled({sessionId:original,enabled:false});
+  const {sessionId:afterPause}=await ordinary.start({workspace:'own'});
+  const unavailable=await turn(afterPause,ask);
+  assert.match(unavailable.reply,/拿不准/u);
+  assert.deepEqual(unavailable.receipt.ownerTimeline.items,[]);
+  await assert.rejects(page(original,true),/journal_scope/);
+  assert.deepEqual(await history({id:revised.receipt.id}),{items:[]});
+  writeFileSync(join(dataHome,'DATED-PHOTO-RECORDER.json'),JSON.stringify({day16,day17,insufficient,revised,recalled,unavailable,history:opened,historical:{...historical,ticket:undefined}},null,2),{flag:'wx'});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能留一句或留空',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ const exact='旧灯终于亮了。';
+ const answer='我想记住你按下开关时停了一拍。';
+ const testWire=[];
+ let willing;
+ let share=answer;
+ class MomentModel extends LlmAdapter{
+  async listModels(){return [{provider:'moment-test',id:'synthetic',name:'合成纪念'}];}
+  async *stream(request){
+   testWire.push(request.messages);
+   yield {type:'text-delta',text:JSON.stringify({quote:share,willing})};
+   yield {type:'finish',reason:{kind:'stop'}};
+  }
+ }
+ ctx.llm.registerAdapter(['moment-test'],new MomentModel());
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-16T10:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const ordinary=plugin.ordinary,invoke=(path,body)=>plugin.app.invoke('/api/ordinary/'+path,body);
+  const {sessionId:before}=await ordinary.start({workspace:'own'});
+  await send(ctx.agents.get(before),'我们换了接头。'+exact+'我还想试试另一盏。');
+  const receipt=latest(ordinary);
+  assert.equal(receipt.status,'recorded');
+  const saved=await invoke('moment-save',{id:receipt.id,title:'修亮旧灯',quote:exact});
+  assert.equal(saved.owner.quote,exact);
+  assert.ok(saved.owner.sourceId);
+  assert.equal(saved.partner,null);
+  assert.equal(testWire.length,0);
+  assert.equal((await invoke('moment-save',{id:receipt.id,title:'修亮旧灯',quote:exact})).id,saved.id);
+  await assert.rejects(invoke('moment-save',{id:receipt.id,title:'私下字句',quote:'小鲸鱼的手记'}),/ordinary_moment_invalid/);
+  await plugin.app.invoke('/api/talk/link-choose',{provider:'moment-test',model:'synthetic'});
+  t.mock.timers.setTime(Date.parse('2026-11-17T10:00:00+08:00'));
+  const {sessionId:after}=await ordinary.start({workspace:'own'});
+  const list=()=>invoke('moment-list',{sessionId:after});
+  assert.deepEqual((await list()).items.map(item=>item.id),[saved.id]);
+  const shared=await invoke('moment-invite',{sessionId:after,id:saved.id});
+  assert.equal(shared.partner.quote,answer);
+  assert.ok(shared.partner.attempt);
+  assert.equal(testWire.length,1);
+  assert.ok(!JSON.stringify(testWire).includes('我还想试试另一盏'));
+  const future=(action,prompt)=>invoke('moment-question',{sessionId:after,id:saved.id,action,prompt});
+  share='现在我最想记住灯亮起来的那一刻。';
+  const deferred=await future('leave','下次想起这盏灯，你最先记得什么？');
+  assert.equal(deferred.future.earlier,undefined);
+  await assert.rejects(future('read-earlier'),/ordinary_future_early/);
+  await assert.rejects(future('revisit'),/ordinary_future_early/);
+  t.mock.timers.setTime(Date.parse('2026-11-18T10:00:00+08:00'));
+  share=undefined;
+  await assert.rejects(future('revisit'),/ordinary_moment_reply/);
+  assert.equal((await list()).items[0].future.current,undefined);
+  await assert.rejects(future('read-earlier'),/ordinary_future_early/);
+  share='今天我先想起的是我们一起等灯亮。';
+  const revisited=await future('revisit');
+  assert.equal(revisited.future.earlier,undefined);
+  assert.equal((await list()).items[0].future.earlier,undefined);
+  const {answer:earlier}=await future('read-earlier');
+  assert.match(earlier.quote,/最想记住/u);
+  assert.equal(revisited.future.current.quote,share);
+  assert.ok(revisited.future.current.at>earlier.at);
+  assert.ok(!JSON.stringify(testWire.at(-1)).includes(earlier.quote));
+  assert.ok(JSON.stringify(testWire.at(-1)).includes(exact));
+  const blank=await invoke('moment-save',{id:receipt.id,title:'换接头',quote:'我们换了接头。'});
+  share=undefined;
+  await assert.rejects(invoke('moment-invite',{sessionId:after,id:blank.id}),/ordinary_moment_reply/);
+  assert.equal((await invoke('moment-list',{sessionId:after,id:blank.id})).items[0].invited,false);
+  share=null;
+  const declined=await invoke('moment-invite',{sessionId:after,id:blank.id});
+  assert.equal(declined.partner,null);
+  assert.equal(declined.invited,true);
+  const tradition=(action,options={})=>invoke('tradition-action',{sessionId:after,id:saved.id,action,operationId:randomUUID(),...options});
+  share='我也想偶尔和你交换歌，有兴致再换。';
+  await assert.rejects(tradition('start',{activity:'交换歌'}),/ordinary_moment_reply/);
+  willing=true;
+  assert.equal((await tradition('start',{activity:'交换歌'})).tradition.state,'active');
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
+  const skipId=randomUUID();
+  await tradition('skip',{note:'今晚早点睡',operationId:skipId});
+  const skipped=await tradition('skip',{note:'今晚早点睡',operationId:skipId});
+  assert.equal(skipped.tradition.state,'active');
+  assert.equal(skipped.tradition.events.length,1);
+  await send(ctx.agents.get(after),'我在歌单里加了一首新歌，你想一起听听吗？');
+  assert.equal(latest(ordinary).traditionCue,null);
+  await send(ctx.agents.get(after),'我改主意了，还是想交换歌，可以吗？');
+  assert.equal(latest(ordinary).traditionCue?.activity,'交换歌');
+  await tradition('join',{note:'今天分享的是一首轻快的歌'});
+  await tradition('pause');
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue,null);
+  const continued=await tradition('resume');
+  assert.equal(continued.tradition.state,'active');
+  assert.deepEqual(continued.tradition.events.map(event=>event.action),['resume','pause','join','skip']);
+  assert.equal(continued.tradition.events.at(-1).note,'今晚早点睡');
+  share='我这次可以听一下，先不约以后。';willing=false;
+  const declinedTradition=await invoke('tradition-action',{sessionId:after,id:blank.id,action:'start',activity:'听新歌'});
+  assert.equal(declinedTradition.tradition.state,'declined');assert.equal(declinedTradition.tradition.choice.quote,share);
+  await send(ctx.agents.get(after),'今天想交换歌吗？');
+  assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
+  const {sessionId:demo}=await ordinary.start({workspace:'example'});
+  assert.deepEqual(await invoke('moment-list',{sessionId:demo}),{items:[]});
+  await assert.rejects(invoke('moment-source',{sessionId:demo,id:saved.id,speaker:'partner'}),/source_unavailable/);
+  await ordinary.setEnabled({sessionId:before,enabled:false});
+  assert.deepEqual(await list(),{items:[]});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
 
 test('两张照片的提问从普通聊天送入记录器，立场与公开边界同轮可见',async()=>{
  const ctx=await testHost(),plugin=await activate(ctx,{dataHome:data()});
@@ -941,4 +1155,51 @@ test('群友叫主人也沿用群的说话场合，已绑定的主人私聊才�
  assert.ok(direct.includes(privateCue)&&!direct.includes(cue));
  const contact=memoryContext({...frame,workspace:'onebot:private:7101',speaker:{...speaker,relation:'private-contact'}});
  assert.ok(!contact.includes(privateCue));
+});
+
+test('隔离模型复测只许新会话问一次，普通入口保留记录器并按来源注明回复',async t=>{
+ const ctx=await testHost(),home=data();let plugin;
+ let calls=0;
+ class Trial extends LlmAdapter{
+  async listModels(){return [{provider:'test-dated',id:'test-model',name:'隔离合成模型'}];}
+  async *stream(options){
+   calls++;
+   assert.ok(!options.tools?.length);
+   yield {type:'block-start',index:0,blockType:'text'};
+   yield {type:'text-delta',index:0,text:'这两天我都拿不准。'};
+   yield {type:'block-end',index:0,block:{type:'text',text:'这两天我都拿不准。'}};
+   yield {type:'finish',reason:{kind:'stop'}};
+  }
+ }
+ const route={provider:'test-dated',model:'test-model'};
+ ctx.llm.registerAdapter([route.provider],new Trial());
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-18T12:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome:home});
+  const o=plugin.ordinary;
+  const normal=await plugin.app.invoke('/api/ordinary/start',{workspace:'own',...route});
+  const ask='前天和昨天分别拍了什么？';
+  await send(ctx.agents.get(normal.sessionId),ask);
+  assert.equal(latest(o).generated,false);assert.equal(calls,0);
+  const inadmissible=await o.startDatedModelTrial(route);
+  await send(ctx.agents.get(inadmissible.sessionId),'给我讲个故事。');
+  assert.equal(latest(o).status,'blocked');
+  assert.equal(calls,0);
+  const fresh=await o.startDatedModelTrial(route),agent=ctx.agents.get(fresh.sessionId);
+  await send(agent,ask);
+  const delivered=latest(o);
+  assert.equal(delivered.generated,true);assert.equal(calls,1);
+  assert.equal(delivered.modelReply,'这两天我都拿不准。');
+  assert.deepEqual(delivered.ownerTimeline.items,[]);
+  const [job]=await o.waitEvaluations({sessionId:agent.id});
+  assert.equal(job.input.assistantKind,'model_reply');
+  assert.equal(job.input.dialogue[1].text,delivered.modelReply);
+  const moment=await o.momentSave({id:delivered.id,title:'问起拍照',quote:ask});
+  const source=await o.momentSource({id:moment.id,sessionId:normal.sessionId,speaker:'owner'});
+  assert.equal(source.quote,ask);assert.equal(source.sourceId,job.sourceId);
+  await assert.rejects(o.momentSave({id:delivered.id,title:'错署名',quote:delivered.modelReply}),/ordinary_moment_invalid/);
+  await send(agent,ask);assert.equal(calls,1);
+  assert.equal(latest(o).status,'blocked');
+  assert.equal(agent.session.deriveMessages().filter(m=>m.role==='assistant').length,1);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
