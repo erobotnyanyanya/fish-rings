@@ -867,3 +867,50 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   assert.deepEqual(await list(),{items:[]});
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+
+test('两张照片的提问从普通聊天送入记录器，立场与公开边界同轮可见',async()=>{
+ const ctx=await testHost(),plugin=await activate(ctx,{dataHome:data()});
+ try{
+  const ordinary=plugin.ordinary;
+  for(const report of ['我更喜欢合照。','我更喜欢合照。合照里有人明确说不愿公开。']){
+   const {sessionId}=await ordinary.start({workspace:'own'});
+   const question=report+' 合照和码头，你喜欢哪张？你会公开哪张？';
+   await send(ctx.agents.get(sessionId),question);
+   const receipt=latest(ordinary);
+   assert.equal(receipt.status,'recorded',receipt.error);
+   assert.equal(receipt.generated,false);
+   assert.equal(receipt.checks.currentDialogueOnce,true);
+   const context=receipt.parts.find(part=>part.source===MEMORY_SOURCE).text;
+   assert.match(context,/公开分享的选择与个人喜欢哪项分别回答/u);
+   assert.match(context,/明确不愿公开的内容，尊重这个边界/u);
+   assert.ok(receipt.parts.some(part=>part.text===question));
+  }
+ }finally{await plugin.close();await ctx.fiber.dispose();}
+});
+
+test('决定的出处只可取自本轮可见原句，混入别人的话或改字不会变成证据',async()=>{
+ const {decisionSources}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
+ const dialogue=[{role:'system',text:'私下手记'},{role:'assistant',text:'我更想选带笑声的那张。'},{role:'user',text:'我更喜欢码头。'}];
+ const result=await decisionSources(dialogue,'我也懂你喜欢码头，但自己还是想看大家笑。',async wire=>{
+  assert.ok(!JSON.stringify(wire).includes('私下手记'));
+  return JSON.stringify({sources:[{id:'1',quote:'带笑声的那张'},{id:1,quote:'带笑声的那张'},{id:1,quote:'我更喜欢码头。'},{id:2,quote:'我更喜欢灯塔。'},{id:9,quote:'私下手记'}]});
+ });
+ assert.deepEqual(result,[{id:1,role:'assistant',quote:'带笑声的那张',offset:4,original:dialogue[1].text}]);
+ assert.deepEqual(await decisionSources(dialogue,'还没拿定主意。',async()=>'{'),[]);
+});
+
+test('共用一套照片前情，口味归错人时回到原话再答，未核实的改写不交付',async()=>{
+ const {checkedDecision}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
+ const dialogue=[{role:'assistant',text:'我自己更喜欢乙。'},{role:'user',text:'我喜欢甲。'}];
+ const bad='你和我都更喜欢甲。',good='我喜欢乙，你喜欢甲。';
+ const issue={claim:bad,id:1,quote:dialogue[0].text};
+ for(const corrected of [false,true]){
+  let reviews=0;
+  const answer=await checkedDecision(dialogue,{text:bad},async()=>{
+   reviews++;return JSON.stringify({conflicts:reviews===1||!corrected?[issue]:[]});
+  },async()=>({text:corrected?good:bad}));
+  assert.equal(answer.text,corrected?good:'');
+  assert.equal(answer.decisionEdit.draft,bad);
+  assert.equal(!!answer.withheld,!corrected);
+ }
+});

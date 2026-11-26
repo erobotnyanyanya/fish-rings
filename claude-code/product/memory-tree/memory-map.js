@@ -111,17 +111,31 @@
   const model=clusters(view),frame=document.createElement('div');frame.className='branch-frame cluster-frame';
   const svg=s('svg',{role:'group','aria-label':'按主题分组的记忆图，节点可拖动，Tab 和 Enter 查看内容'}),world=s('g');svg.append(world);frame.append(svg);parent.append(frame);
   for(const g of model.groups){const box=s('g',{class:'memory-group'}),label=s('text',{x:g.x+12,y:g.y-12,role:view.overview?'img':'button',tabindex:view.overview?-1:0,'aria-label':'集中浏览主题：'+g.key},g.key+' · '+g.count);const choose=()=>{if(!view.group&&!view.overview)selectTopic?.(g.topic);};label.addEventListener('click',e=>{e.stopPropagation();choose();});label.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});box.append(s('rect',{x:g.x,y:g.y,width:g.width,height:g.height,rx:4}),label,s('title',{},g.key+' · '+g.count+(view.overview?' 个分类':' 条记忆')));world.append(box);}
-  const edgeElements=model.edges.map(e=>{const line=s('line',{class:'memory-reference '+e.kind});line.append(s('title',{},relationDescription(e)));line.classList.add('inspect-edge');line.setAttribute('role','button');line.setAttribute('aria-label','核对依据：'+relationDescription(e));line.onclick=ev=>{ev.stopPropagation();selectEdge?.(e.proof??e);};line.setAttribute('tabindex','0');line.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectEdge?.(e.proof??e);}}; world.append(line);return {e,line};});
+  let selectedEdge=null;
+  const edgeElements=model.edges.map(e=>{const line=s('line',{class:'memory-reference '+e.kind});const hit=s('line',{class:'inspect-edge',role:'button',tabindex:0,'aria-label':'核对依据：'+relationDescription(e)});hit.append(s('title',{},relationDescription(e)));const open=()=>{selectedEdge?.classList.remove('selected-edge');selectedEdge=line;line.classList.add('selected-edge');selectEdge?.(e.proof??e);};hit.onclick=ev=>{ev.stopPropagation();open();};hit.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();open();}}; world.append(hit,line);return {e,line,hit};});
   const elementById=new Map();let selectedPath=selected,hover=null,animation=null,remaining=0,drag=null,pan=null,stopped=false;
-  const reducedQuery=matchMedia('(prefers-reduced-motion: reduce)');let reduced=reducedQuery.matches,moving=motion&&!reduced,onscreen=true,lastFrame=0,phase=0;const activeNodes=new Set();
+  const reducedQuery=matchMedia('(prefers-reduced-motion: reduce)');
+  let onscreen=true,lastFrame=0;
   let box={x:0,y:0,w:model.width,h:model.height};
-  const paint=(time=0)=>{let count=0;activeNodes.clear();for(const [i,n]of model.nodes.entries()){const visible=n.x>=box.x&&n.x<=box.x+box.w&&n.y>=box.y&&n.y<=box.y+box.h;const drift=moving&&time&&visible&&count++<120&&!n.held&&!drag&&!pan;const amplitude=view.overview?Math.min(4,box.w/320):Math.min(12,box.w/180);n.px=n.x+(drift?Math.sin(time/2100+i*1.7)*amplitude:0);n.py=n.y+(drift?Math.cos(time/2600+i*.9)*amplitude:0);const node=elementById.get(n.id),transform='translate('+n.px+','+n.py+')';if(node?.getAttribute('transform')!==transform)node?.setAttribute('transform',transform);if(drift)activeNodes.add(n.id);}for(const {e,line}of edgeElements){if(time&&!activeNodes.has(e.a.id)&&!activeNodes.has(e.b.id))continue;line.setAttribute('x1',e.a.px);line.setAttribute('y1',e.a.py);line.setAttribute('x2',e.b.px);line.setAttribute('y2',e.b.py);}};
+  const paint=()=>{
+   for(const n of model.nodes)elementById.get(n.id).setAttribute('transform','translate('+n.x+','+n.y+')');
+   for(const {e,line,hit}of edgeElements)for(const target of [line,hit]){
+    target.setAttribute('x1',e.a.x);target.setAttribute('y1',e.a.y);
+    target.setAttribute('x2',e.b.x);target.setAttribute('y2',e.b.y);
+   }
+  };
   const emphasize=()=>{const active=hover??selectedPath,neighbors=new Set([active]);for(const {e,line}of edgeElements){const hit=e.a.id===active||e.b.id===active;line.classList.toggle('connected',hit);line.classList.toggle('dimmed',!!active&&!hit);if(hit){neighbors.add(e.a.id);neighbors.add(e.b.id);}}for(const [id,node]of elementById){node.classList.toggle('selected',id===selectedPath);node.classList.toggle('neighbor',!!active&&neighbors.has(id));node.classList.toggle('dimmed',!!active&&!neighbors.has(id));node.setAttribute('aria-pressed',String(id===selectedPath));}};
-  const tick=time=>{animation=null;if(stopped||document.hidden||!onscreen)return;if(time-lastFrame>=32){lastFrame=time;if(remaining>0){relax(model);remaining--;}paint(moving?time:0);}if(remaining>0||moving)animation=requestAnimationFrame(tick);};
-  const schedule=()=>{if(animation===null&&!stopped&&!document.hidden&&onscreen&&(moving||remaining>0))animation=requestAnimationFrame(tick);};
-  const settle=()=>{if(reduced||!moving){for(let i=0;i<45;i++)relax(model);remaining=0;paint();return;}remaining=24;schedule();};
-  const visibility=()=>{if(document.hidden&&animation!==null){cancelAnimationFrame(animation);animation=null;}else schedule();};document.addEventListener('visibilitychange',visibility);
-  const media=()=>{reduced=reducedQuery.matches;moving=motion&&!reduced;if(!moving){if(animation!==null)cancelAnimationFrame(animation);animation=null;settle();}else schedule();};reducedQuery.addEventListener('change',media);
+  const tick=time=>{animation=null;if(stopped||document.hidden||!onscreen)return;if(time-lastFrame>=32){lastFrame=time;relax(model);remaining--;paint();}if(remaining>0)schedule();};
+  const schedule=()=>{if(animation===null&&!stopped&&!document.hidden&&onscreen&&remaining>0)animation=requestAnimationFrame(tick);};
+  const settle=()=>{
+   if(motion&&!reducedQuery.matches&&model.nodes.length<=120){remaining=24;schedule();return;}
+   if(animation!==null){cancelAnimationFrame(animation);animation=null;}
+   for(let i=0;i<45;i++)relax(model);
+   remaining=0;paint();
+  };
+  const visibility=()=>{if((document.hidden||!onscreen)&&animation!==null){cancelAnimationFrame(animation);animation=null;}else schedule();};
+  document.addEventListener('visibilitychange',visibility);
+  const media=()=>{if(remaining>0)settle();};reducedQuery.addEventListener('change',media);
   const point=e=>{const matrix=svg.getScreenCTM();if(!matrix)return null;return new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());};
   for(const n of model.nodes){
    const node=s('g',{class:'cluster-node '+(n.item.kind==='identity'?'identity':'memory'),role:'button',tabindex:0,'aria-label':n.item.title+'，'+n.group.key+'，查看内容和原话'});node.dataset.memoryPath=n.id;
@@ -141,7 +155,7 @@
   svg.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.1:1/1.1,point(e));},{passive:false});
   const controls=document.createElement('div');controls.className='map-controls';for(const[label,action]of [['放大',()=>zoom(.8)],['缩小',()=>zoom(1.25)],['适合窗口',()=>{box={x:0,y:0,w:model.width,h:model.height};apply();}]]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;controls.append(b);}frame.append(controls);
   const legend=document.createElement('p');legend.className='map-legend';legend.textContent=view.overview?'点分类看记忆 · 连线可核对本页两端原话':'框：主题 · 节点大小：字数\n蓝线：共源或已核对的关联 · 金色虚线：词语线索' ;frame.append(legend);
-  const observer=new ResizeObserver(apply);observer.observe(frame);const visibilityObserver=new IntersectionObserver(entries=>{onscreen=entries[0]?.isIntersecting??false;visibility();if(onscreen)schedule();else if(animation!==null){cancelAnimationFrame(animation);animation=null;}});visibilityObserver.observe(frame);parent.fishCluster={key,selection:path=>{selectedPath=path;emphasize();},motion:value=>{motion=value;media();},stop:()=>{stopped=true;if(animation!==null)cancelAnimationFrame(animation);observer.disconnect();visibilityObserver.disconnect();document.removeEventListener('visibilitychange',visibility);reducedQuery.removeEventListener('change',media);}};
+  const observer=new ResizeObserver(apply);observer.observe(frame);const visibilityObserver=new IntersectionObserver(entries=>{onscreen=entries[0]?.isIntersecting??false;visibility();if(onscreen)schedule();else if(animation!==null){cancelAnimationFrame(animation);animation=null;}});visibilityObserver.observe(frame);parent.fishCluster={key,selection:path=>{selectedPath=path;selectedEdge?.classList.remove('selected-edge');selectedEdge=null;emphasize();},motion:value=>{motion=value;media();},stop:()=>{stopped=true;if(animation!==null)cancelAnimationFrame(animation);observer.disconnect();visibilityObserver.disconnect();document.removeEventListener('visibilitychange',visibility);reducedQuery.removeEventListener('change',media);}};
   paint();apply();emphasize();settle();
  }
  globalThis.FishMemoryMap={layout,radial,render,clusters,relax,relationDescription,groupOverview};

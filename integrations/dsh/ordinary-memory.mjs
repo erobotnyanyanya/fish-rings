@@ -1,6 +1,7 @@
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
+import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 
@@ -27,9 +28,14 @@ export async function generatePublicReply(frame,chat,call){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
+ const isChoice=/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选/u.test(current.at(-1)?.text??'');
  let messages=chat;
  for(let attempt=0;attempt<2;attempt++){
-  const answer=await call('low',messages);
+  let answer=await call('low',messages);
+  if(isChoice){
+   answer=await checkedDecision([...previous,...current],answer,read,wire=>call('low',wire));
+   if(answer.withheld)return {...answer,corrections};
+  }
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
   const conflicts=[];
   for(const [key,proposed] of claims){
@@ -54,7 +60,13 @@ export async function generatePublicReply(frame,chat,call){
     if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
    }
   }else conflicts.push({复核:'本次读数不完整'});
-  if(!conflicts.length)return {...answer,corrections};
+  if(!conflicts.length){
+   if(isChoice){
+    const sources=await decisionSources([...previous,...current],answer.text,read);
+    return {...answer,corrections,decisionSources:sources};
+   }
+   return {...answer,corrections};
+  }
   corrections.push({draft:answer.text,conflicts});
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
    {role:'user',content:[{type:'text',text:'根据公开发言与按时点核实的结果，直接用小鲸鱼的第一人称简短回应主人刚说的话。只说当下能答的部分。\n'+JSON.stringify({原话:source,各项已有依据:Object.fromEntries(facts)})}]}];
@@ -113,6 +125,7 @@ export function memoryContext(frame){
   }
   if(entries.length)content+='\n按先后次序读下面几行。为帮助辨认，行内的第一、第二人称已换成人名，仅供静默核对。问句是提问。当事人描述自己刚做过的事、现场的人描述亲眼见到的事，都是当前进展的直接依据。今天先说还没做，稍后做完，两句可以同时为真。回复要按最后一个有依据的时点说，尚未知晓的部分留白。不要额外设想目击者认错人、自己一直没离开或曾说错话。\n'+entries.join('\n');
  }
+ const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。';
  let history=renderHistory();
  while(history&&content.length+history.length>9000){
   const removed=frame.ownerTimeline.items[0];
@@ -120,6 +133,7 @@ export function memoryContext(frame){
   history=renderHistory();
  }
  content+=history;
+ if(content.length+stanceContext.length+1<=9000)content+='\n'+stanceContext;
  if(content.length>9000)throw Error('ordinary_memory_budget');
  frame.contextBudget={unit:'UTF-16 characters, not tokens',characters:content.length,max:9000,excerptLimit:frame.retrieval?.injectionBudget?.maxCharacters??1200,candidateLimit:frame.retrieval?.candidateLimit??128,readLimit:4000,toolCalls:frame.memoryCalls??0};
  return content;
