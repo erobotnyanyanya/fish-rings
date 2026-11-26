@@ -252,8 +252,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        }
       }
       if(binding.workspace==='own'&&app.conversationChange&&fresh&&inbox.length===1&&!frame.datedReply){
-       frame.traditionCue=!frame.reminderReply&&!frame.timing?.offer&&['respond','consider'].includes(frame.timing?.action)
-        ?await app.conversationChange('own','traditionCue',{channel:agent.id,line:text(inbox[0]),at:frame.observedAt}):null;
+       const line=text(inbox[0]),canRecall=!frame.reminderReply&&!frame.timing?.offer&&['respond','consider'].includes(frame.timing?.action);
+       frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt}):null;
+       if(canRecall&&!frame.traditionCue&&traditionLookback(line,frame.observedAt))frame.traditionNeedsClarification=true;
       }
      }
     }
@@ -401,7 +402,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
      }
      if(frame.datedReply)question+='\n'+frame.datedReply;
-    if(frame.traditionCue?.kind==='recollection')question+='\n'+(frame.traditionCue.choice?'我当时说：“'+frame.traditionCue.choice+'”':'当时我没有留下说明。');
+    if(frame.traditionNeedsClarification)question+='\n你指的是哪一项？能告诉我它叫什么吗？';
+    else if(frame.traditionCue?.kind==='recollection')question+='\n'+(frame.traditionCue.choice?'我当时说：“'+frame.traditionCue.choice+'”':'当时我没有留下说明。');
     else if(frame.traditionCue)question+='\n我们说好有兴致时可以一起'+frame.traditionCue.activity+'。今天想做就做，也可以跳过。';
      if(frame.ownerTimeline?.items.length)question+='\n本轮找到 '+frame.ownerTimeline.items.length+' 段当时的原话，可以打开回执按时间核对。'+(frame.ownerTimeline.more?'较早的记录还可以继续查找。':'');
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
