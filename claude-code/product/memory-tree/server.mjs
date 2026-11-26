@@ -142,7 +142,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
   return repair?.phase==='close'?null:repair;
  }
- async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant,query):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function companionContext(workspace,c='local',query='',participant,imageReceipt){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant,query,imageReceipt):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const billing=modelBilling(accountingDb??db);
  const simulation=simulatedQq && {...simulatedQq,async write(turnId,messages,signal){
   // The stable key also protects a restarted workbench from buying a second draft.
@@ -176,17 +176,17 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const interest=await checked();
   return accounts.action({op:b.op,site:b.site,confirm:b.confirm,owner:JSON.stringify([resolve(dataHome),binding.hash]),interest,guard:checked});
  }
- const relations=async(channel,participant,query)=>{
+ const relations=async(channel,participant,query,imageTurn)=>{
   const empty={items:[],unassigned:[],waiting:false,invited:false};
   if(!diaryEnabled(channel,'own'))return empty;
-  const head=await tree.head(),result=await relationshipCases(db,agency,tree,channel,participant,query);
+  const head=await tree.head(),result=await relationshipCases(db,agency,tree,channel,participant,query,imageTurn);
   return diaryEnabled(channel,'own')&&head===await tree.head()?result:empty;
  };
- async function relationView(channel,participant,query=''){
+ async function relationView(channel,participant,query='',imageReceipt){
   const bound=await agency.binding(channel);
   if(!participant&&(bound.audience?.kind!=='private'||bound.audience.key!=='local-owner'))return null;
   const speaker=participant??'local-owner',shared=bound.audience?.kind==='group'&&!!query;
-  const result=await relations(channel,shared?undefined:speaker,query);
+  const result=await relations(channel,shared?undefined:speaker,query,shared&&imageReceipt?{participant:speaker,receipt:imageReceipt}:null);
   const own=result.items.filter(c=>c.participant===speaker);
   const incidents=own.filter(c=>c.phase!=='resolved').slice(-5).map(({id,topic,phase})=>({id,topic,phase}));
   const matches=topic=>topic&&query.includes(topic);
@@ -197,7 +197,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
   for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
-  return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence}:{})}:null;
+  return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
  const journal=privateJournal(db,{
@@ -291,7 +291,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const repair=view.agency.paused?null:await activeRepair(workspace,view.agency.channel,current?null:view.repair?.id);
    if(JSON.stringify(repair)!==JSON.stringify(view.repair))throw Error('agency_stale');
   }if(view.relationsView){
-   const saved=view.relationsView,live=await relationView(view.agency.channel,saved.participant,saved.query);
+   const saved=view.relationsView,live=await relationView(view.agency.channel,saved.participant,saved.query,saved.imageReceipt);
    if(!live||!saved.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase))||
     (saved.evidence&&JSON.stringify(saved.evidence)!==JSON.stringify(live.evidence)))throw Error('agency_stale');
   }if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}

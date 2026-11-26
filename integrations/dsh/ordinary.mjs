@@ -23,6 +23,11 @@ const text=m=>(m.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n
 
 // Observe the actual adapter input. Structural checks are deliberately distinct
 // from a human's semantic review; arbitrary prose conflicts cannot be proved away.
+// An explicit present-tense question about this frame. A quotation, denial,
+// hypothetical or a different topic cannot silently attach old pixels.
+export function asksToSharePhoto(words){
+ return /想问|能不能|可不可以|吗|么|[?？]/u.test(words)&&/^(?:(?:嗯|对|是的|没错)[，,。！! ]*)?(?:(?:我)?(?:就是|是)?想问(?:一下|问)?[，,：: ]*)?(?:刚才(?:那|这)张|这张)(?:照片|合照|图)?(?:能不能|可不可以|可以|能)(?:公开(?:发(?:出去)?)?|发到公开相册)(?:吗|么|呢)?[。？?！! ]*$/u.test(words.trim());
+}
 export function inspectInput(messages,frame){
  const ids=messages.map(m=>m.id),own=messages.filter(m=>m.source?.kind===MEMORY_SOURCE);
  const diagnostics=[];
@@ -185,6 +190,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      frame.previousPhotoQuestion={receiptId:previous.id,question:previous.photoQuestion};
     }
     if(frame.incomingPhoto&&input&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(input))frame.photoQuestion=input;
+    // A sender can name the purpose of their own immediately preceding image.
+    // Keep the new receipt text-only. The image still belongs to its own turn.
+    if(!channel?.image&&frame.workspace.startsWith('onebot:group:')&&human.length===1&&
+       previous?.recorded&&previous.turn+1===turn&&previous.workspace===frame.workspace&&
+       previous.incomingPhoto?.imageOnly&&frame.speaker?.participantId===previous.speaker?.participantId&&
+       frame.speaker?.participantId&&human[0].source?.kind==='plugin:dsh-onebot'&&asksToSharePhoto(input)){
+     frame.referredPhoto={receiptId:previous.id,image:previous.incomingPhoto,question:input};
+    }
+    if(localReading&&human.length)frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
     const recallQuery=frame.previousPhotoQuestion?.question??input;
     const reading=readingRequest(input);
     if(localReading){
@@ -214,7 +228,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
-     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId);
+     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId);
      if(localReading&&frame.rehearsal==='none'&&app.chatShare&&frame.companionState?.agency.bindingRevision){
       const view=frame.companionState.agency,bound=view.bindingRevision;
       // DSH claims inbox messages before pre-step and emits user/message afterwards.

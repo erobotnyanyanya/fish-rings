@@ -1,12 +1,9 @@
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
-import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
-import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
-import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
-import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
-import {checkReflectionReply,generateReflectionReply,reflectionBasis,reflectionCitations,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
+import {readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
+import {reflectionBasis,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
+export {generatePublicReply} from './ordinary-reply.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
 // source-backed account for a real reply using only the public conversation.
@@ -20,95 +17,6 @@ export async function prepareReplyContext(frame,read){
  if(!updates.size)return surface;
  const extra='\n当前对话中分项有据的状态。最新已知持有人一直沿用到确有交接或失去下落。物品原先从谁手上递出，即使下一位持有人不明也有自己的依据。每个人是否做过一件事分别记录。面前的是主人，小鲸鱼用第一人称自然回答。回应现在的事就够了，先前的动机或当时是否又做过别的都需另有依据。\n'+JSON.stringify(Object.fromEntries(updates));
  return surface.length+extra.length<=9000?surface+extra:surface;
-}
-
-// Explicit model generation only. The local recorder neither calls this
-// function nor publishes a draft. Check before a reply can enter the journal.
-export async function generatePublicReply(frame,chat,call,pendingPhoto){
- const before=frame.previousPhotoQuestion;
- const photoSources=(frame.companionState?.relationsView?.evidence??[]).filter(e=>e.kind?.startsWith('photo-')).map(e=>e.sourceId);
- const followUp=frame.incomingPhoto?.imageOnly&&before?.receiptId&&pendingPhoto?.receiptId===before.receiptId&&
-  pendingPhoto.sessionId===frame.sessionId&&pendingPhoto.user===frame.incomingPhoto.user&&pendingPhoto.question===before.question&&
-  photoSources.length&&JSON.stringify(pendingPhoto.sourceIds)===JSON.stringify(photoSources)
-  ?{question:before.question,reply:pendingPhoto.reply}:null;
- if(frame.incomingPhoto?.imageOnly&&frame.workspace?.startsWith('onebot:group:')&&!followUp&&
-    (!pendingPhoto||!before&&pendingPhoto.sessionId===frame.sessionId)){
-  const answer=await askAboutPhoto(chat,call,frame.incomingPhoto.attachment);
-  return {...answer,corrections:[]};
- }
- if(pendingPhoto&&frame.incomingPhoto?.imageOnly&&!followUp)throw Error('photo_followup_mismatch');
- const imageQuestion=frame.incomingPhoto&&chat.at(-1)?.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');
- if((followUp||imageQuestion&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(imageQuestion))&&frame.companionState?.relationsView?.evidence?.some(e=>e.kind==='photo-reference')){
-  const current=chat.at(-1)?.content.find(b=>b.type==='image');
-  if(current?.attachment?.attachmentId!==frame.incomingPhoto.attachment.attachmentId)throw Error('current_photo_required');
-  const answer=await generatePhotoReply(chat,call,frame.companionState.relationsView.evidence,followUp);
-  if(answer.photoRelation==='unsure'&&frame.id&&frame.photoQuestion&&answer.text?.trim()&&photoSources.every(id=>typeof id==='string'&&id.length)){
-   answer.pendingPhoto={receiptId:frame.id,sessionId:frame.sessionId,user:frame.incomingPhoto.user,question:frame.photoQuestion,reply:answer.text,sourceIds:photoSources};
-  }
-  return {...answer,corrections:[]};
- }
- const read=async wire=>(await call('dialogue',wire)).text;
- const facts=frame.publicFacts??new Map();
- const previous=(frame.publicDialogue??[]).map(l=>({...l,when:'先前'}));
- const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
- const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
- const corrections=[];
- const isChoice=/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选/u.test(current.at(-1)?.text??'');
- const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
- if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
- let messages=chat;
- for(let attempt=0;attempt<2;attempt++){
-  let answer=await call('low',messages);
-  if(frame.reflection){
-   answer=await checkReflectionReply(frame,chat,answer,call);
-   if(answer.withheld)return {...answer,corrections};
-  }
-  if(relational){
-   const photos=frame.companionState?.relationsView?.evidence?.some(e=>e.kind?.startsWith('photo-'));
-   answer=await checkRelationshipReply(chat,answer,call,photos);
-   if(answer.withheld)return {...answer,corrections};
-  }
-  if(isChoice){
-   answer=await checkedDecision([...previous,...current],answer,read,wire=>call('low',wire));
-   if(answer.withheld)return {...answer,corrections};
-  }
-  const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
-  const conflicts=[];
-  for(const [key,proposed] of claims){
-   const observed=facts.get(factKey(facts,key));
-   if(observed?.结论&&proposed.结论&&observed.结论!==proposed.结论)conflicts.push({草稿所述:proposed.原话,核实项:key,依据:observed});
-  }
-  const recent=[...facts].filter(([key,item])=>key.includes('本人是否问过')&&item.时点==='随后'&&item.结论==='已询问');
-  for(const [key,item] of recent){
-   if(claims.get(factKey(claims,key))?.结论==='已询问')continue;
-   const coverage=await readJournalJson(read,[
-    {role:'system',content:[{type:'text',text:'对方在本轮讲了一项新进展，又说了自己关心什么。只判断这项进展与问题的关系。若对方问的包括此事或总体进展，而且草稿遗漏了已经做过的事，选 1。若已交代（哪怕没有结果），或对方另问了无关的事，选 0。表示还在犹豫去不去，不能交代已经做过。返回 JSON {"choice":数字}。'}]},
-    {role:'user',content:[{type:'text',text:JSON.stringify({新进展:key,进展依据:item,本轮发言:current,回答草稿:answer.text})}]}]);
-   if(coverage?.choice===1)conflicts.push({遗漏事项:key,依据:item});
-  }
-  const review=await readJournalJson(read,[
-   {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'}]},
-   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:answer.text})}]}]);
-  if(Array.isArray(review?.problems)){
-   for(const p of review.problems){
-    if(!['另添既成事实','声称先前说错'].includes(p?.issue)||typeof p.draft!=='string'||!p.draft.trim()||!answer.text.includes(p.draft)||typeof p.source!=='string'||!p.source.trim())continue;
-    const cited=source.find(s=>s.原话.includes(p.source));
-    if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
-   }
-  }else conflicts.push({复核:'本次读数不完整'});
-  if(!conflicts.length){
-   if(isChoice){
-    const sources=await decisionSources([...previous,...current],answer.text,read);
-    answer={...answer,decisionSources:sources};
-   }
-   if(frame.reflection)return {...answer,corrections,reflectionSources:await reflectionCitations(frame,answer.text,read,chat)};
-   return {...answer,corrections};
-  }
-  corrections.push({draft:answer.text,conflicts});
-  messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-   {role:'user',content:[{type:'text',text:'根据公开发言与按时点核实的结果，直接用小鲸鱼的第一人称简短回应主人刚说的话。只说当下能答的部分。\n'+JSON.stringify({原话:source,各项已有依据:Object.fromEntries(facts)})}]}];
- }
- return {text:'',withheld:true,corrections};
 }
 
 // Only this turn's authorized references are executable. Tool results contain
@@ -169,7 +77,8 @@ export function memoryContext(frame){
   :room.startsWith('onebot:private:')&&frame.speaker?.relation==='owner-private'?'这是主人私聊。被问到自己怎么想时，可以亲近、坦白地讲自己的选择和具体理由。对方明确只想听这一次的看法，讲到心意就够了。'
   :'';
  const register=audience&&audience+' 留意这一句是否已经转为认真。有人表明自己的边界时，简短回应那个人和具体请求，承诺限于自己能做到的事。对方已经说清意愿，可以让话停在这里，不必用俏皮话收尾或为自己辩解。保持自己的眼光，用词和长短随当下的话变。';
- const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。';
+ const everyday=room==='own'&&frame.currentDialogue?.length&&!frame.currentDialogue.some(m=>/照片|相片|合照|相册|公开|哪张|那张|这张/u.test(m.text));
+ const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。'+(everyday?'顺着眼下这句聊。问你个人口味就只说自己的；说到这一次能做什么，再考虑眼下的实际情况。自己的往事要有出处，此刻的感受可以随口说。':'公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。');
  if(frame.journalExpression?.pageBoundary)content+='\n对方提到最近写的那篇日记。小鲸鱼写完时为这一篇选的分享意愿是“'+frame.journalExpression.pageBoundary.wish+'”。按自己的意愿回应，也可以接着聊对方提的别的事。';
  const evidence=p?.relationsView?.evidence??[];
  if(evidence.length){

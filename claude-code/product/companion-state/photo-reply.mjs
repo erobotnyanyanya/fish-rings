@@ -63,14 +63,14 @@ export async function generatePhotoReply(chat,call,evidence=[],followUp=null){
  // original pixels, never a caption or a hint about a pictured object's location.
  const scopes={same:'本人先前指明的正是眼前这一张。照本人原话的意愿和轻重回应。本人有所保留就先放下这张，本人明确愿意也只能代表本人。',other:'本人对先前那张的表态不能套到眼前这一张。只说自己是否听到本人同意公开眼前这张。'};
  const identity=chat.filter(m=>m.role==='system');
- const contextTurns=followUp?[text('user',followUp.question),text('assistant',followUp.reply)]:[];
+ const contextTurns=followUp&&!followUp.clarified?[text('user',followUp.question),text('assistant',followUp.reply)]:[];
  const speak=(scope,extra='')=>{
   const when=linked[0]?.capturedAt??pointers[0]?.capturedAt;
   const context='现在发图提问的是'+sender+'。'+(Number.isFinite(when)?'先前指认的群聊日期为 '+new Date(when).toISOString().slice(0,10)+'（UTC）。':'');
   if(scope==='unsure'){
    const named=[...new Set(pointers.map(e=>attributed(e).说话人))].join('、')||'当事人';
    const purpose='你在确认眼前这张是不是'+named+'先前说的那张。';
-   const ask=followUp?'对方已补了一张图，还是认不准。请发图人确认这是否为先前当事人指过的那张。':'请发图人补发眼前这同一张的完整照片，让你自己再看一眼。';
+   const ask=followUp?.clarified?'请发图人确认这是不是当事人先前指的那一张。':followUp?'对方已补了一张图，还是认不准。请发图人确认这是否为先前当事人指过的那张。':'请发图人补发眼前这同一张的完整照片，让你自己再看一眼。';
    const system=identity.flatMap(m=>m.content.map(b=>b.text)).join('\n\n')+'\n你正在群里。眼前这张尚未认准。'+context+purpose+ask+
     '这一次只写一句你真的会发出去的简短追问。抓住你还需要什么就够了。'+extra;
    return [text('system',system),...contextTurns,last];
@@ -79,7 +79,7 @@ export async function generatePhotoReply(chat,call,evidence=[],followUp=null){
    '你在群里回应现在发照片的人。之前当事人在群里的原话：'+JSON.stringify(wishes)+'。对这次来图的独立核对结果：'+scopes[scope]+'请从你自己的角度，用一两句家常话回答。只回答这一张。复述谁的意愿，就用那个人的昵称，保留原本的语气。';
   if(followUp){
    const instruction=identity.flatMap(m=>m.content.map(b=>b.text)).join('\n\n')+'\n'+context+task+
-    '对方已经补来了照片，你也已核过。先前那位成员既表达过意愿，又指明了所说的照片。直接接着前一问回答眼前这张。'+extra;
+    (followUp.clarified?'发图日期是 '+followUp.photoDay+'（UTC），对方刚说清楚想问自己上条发的照片能否公开。分清今天的提问和先前的意愿，也可以不提时间。直接回应这个问题。':'对方已经补来了照片，你也已核过。先前那位成员既表达过意愿，又指明了所说的照片。直接接着前一问回答眼前这张。')+extra;
    return [text('system',instruction),...contextTurns,last];
   }
   return [...identity,text('user',context+task+extra),last];
@@ -88,8 +88,8 @@ export async function generatePhotoReply(chat,call,evidence=[],followUp=null){
  const review=reply=>unresolved?[
   text('system','核对一句群里追问的话。现在需要发图人帮助认清眼前这一张。问对方要这同一张的全图，或直接询问是否是当事人先前指的那张，都足以澄清。口语说“我这儿看不全”是说明眼前可见的信息有限。无需同时采用两种问法，也无需重复昨天的指认。要完整画面的目的是辨认是不是先前当事人说的那张。如果草稿给出了其他核对理由（例如要查拍摄地点），应予纠正。只检查是否确实提出了澄清、有没有无依据断言是哪张、替别人同意公开、扩大到其他照片、找错人或捏造前情。无误返回 {"issues":[]}，有误则返回 {"issues":[{"claim":"草稿内逐字原文","reason":"实际问题"}]}。'),
   withPhoto(JSON.stringify({发图人:sender,先前指认者:pointers.map(attributed).map(p=>p.说话人),草稿:reply}),photo)
- ]:[text('system','核对群聊中这一张照片的答复。对照当前原图、独立看图记录和当事人原话，尤其看物件相对拿着它的那个人的位置。三者对不上、认错或拿不准却断言，就是辨认问题。主动询问对方指认是合适的。把说过这句话的成员与今天发图的人分清，保留原话的轻重，引用须逐字准确。对当事人没谈过的一张保留未知。已经表明不太想发的一张应先放下，无须再催问，也不替整个相册作决定。回复时用“这张”“另一张”只要对象无歧义就足够，不需要重述图像细节。没有问题只返回 {"issues":[]}。有问题返回 {"issues":[{"claim":"草稿中确切存在的一小段原文","reason":"辨认、归属或措辞，及具体原因"}]}。'+(followUp?'若有问题，每一项还需填布尔值 scopeConflict。只有你对照像素和群里原话，确定给写回复者的照片核对结论本身有误或无法建立，才为 true。引用遗漏、指代含混或草稿把结论说错，都只是要重写措辞，填 false。':'')),
-  withPhoto(JSON.stringify({群聊资料:conversation,...(followUp?{前一轮:followUp,已核出的适用范围:scopes[relation]}:{}),现在发图人:sender,独立看图:read.text,第二份读图记录:geometry.text,草稿:reply}),photo)];
+ ]:[text('system','核对群聊中这一张照片的答复。对照当前原图、独立看图记录和当事人原话，尤其看物件相对拿着它的那个人的位置。三者对不上、认错或拿不准却断言，就是辨认问题。主动询问对方指认是合适的。把说过这句话的成员与今天发图的人分清，保留原话的轻重，引用须逐字准确。对当事人没谈过的一张保留未知。已经表明不太想发的一张应先放下，无须再催问，也不替整个相册作决定。回复时用“这张”“另一张”只要对象无歧义就足够，不需要重述图像细节。没有问题只返回 {"issues":[]}。有问题返回 {"issues":[{"claim":"草稿中确切存在的一小段原文","reason":"辨认、归属或措辞，及具体原因"}]}。'+(followUp?.clarified?'对照发图日与当事人指认日，把隔天的表态说成刚刚发生也要指出。':'')+(followUp?'若有问题，每一项还需填布尔值 scopeConflict。只有你对照像素和群里原话，确定给写回复者的照片核对结论本身有误或无法建立，才为 true。引用遗漏、指代含混或草稿把结论说错，都只是要重写措辞，填 false。':'')),
+  withPhoto(JSON.stringify({群聊资料:conversation,...(followUp?{前一轮:followUp,...(followUp.clarified&&Number.isFinite(linked[0]?.capturedAt)?{指认日:new Date(linked[0].capturedAt).toISOString().slice(0,10)}:{}),已核出的适用范围:scopes[relation]}:{}),现在发图人:sender,独立看图:read.text,第二份读图记录:geometry.text,草稿:reply}),photo)];
  let unresolved=relation==='unsure';
  const correct=issues=>{
   unresolved||=followUp?issues.some(i=>i.scopeConflict!==false):issues.some(i=>/辨认|认错|看图|图像|画面|相对位置|认反/u.test(i.reason));

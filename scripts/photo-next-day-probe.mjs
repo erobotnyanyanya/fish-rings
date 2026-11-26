@@ -23,11 +23,17 @@ async function run(ctx,root){
     const images=wire.flatMap(m=>m.content.filter(b=>b.type==='image'));
     assert.deepEqual(images,[{type:'image',attachment}]);assert.equal(wire.at(-1).content.at(-1).type,'image');
     const request=wire.map(m=>({...m,content:m.content.filter(b=>b.type!=='image')}));
-    const attemptId=randomUUID();
-    const result=await bridge.callWithImage({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low',maxTokens:6144,messages:request,tools:[]},png);
-    calls.push({kind,request,result,attemptId});count++;
-    save(join(root,id+'-'+calls.length+'.json'),calls.at(-1));assert.ok(result.ok,result.code);
-    return result;
+    for(let retry=0;;retry++){
+     const attemptId=randomUUID();
+     const result=await bridge.callWithImage({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:retry?'off':'low',maxTokens:6144,messages:request,tools:[]},png);
+     const measured={kind,request,result,attemptId};
+     if(!result.ok){
+      save(join(root,id+'-'+attemptId+'-failed.json'),measured);
+      if(!retry&&['incomplete_output','model_timeout'].includes(result.code))continue;
+      throw Error(result.code);
+     }
+     calls.push(measured);count++;save(join(root,id+'-'+calls.length+'.json'),measured);return result;
+    }
    };
    const reply=askIntent?await askAboutPhoto(chat,call,attachment):await generatePhotoReply(chat,call,evidence,followUp);
    rows.push({id,messages,reply:reply.text,withheld:!!reply.withheld,photoRelation:reply.photoRelation,calls});

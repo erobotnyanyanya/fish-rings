@@ -102,7 +102,7 @@ function recentPhotoExchange(turns){
  }
  return evidence;
 }
-async function photoEvidence(db,agency,sources,channel,bound){
+async function photoEvidence(db,agency,sources,channel,bound,imageTurn){
  const rows=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=?
  AND json_extract(data,'$.bindingHash')=? ORDER BY rowid DESC LIMIT 24`).all(channel,bound.hash).reverse();
  const jobs=new Map();
@@ -115,6 +115,13 @@ async function photoEvidence(db,agency,sources,channel,bound){
   const name=j.input.dialogue.find(l=>l.role==='user').text.match(/<user_message qq="\d+" nickname="([^"<>]{1,64})"/u)?.[1];
   return {id:j.id,participant:j.input.participant,sourceId:j.sourceId,quote,...(name?{name}:{})};
  });
+ // A bare image normally ends this exchange. Only look through the exact
+ // native-image turn that the recorder bound to this sender's clarification.
+ const last=turns.at(-1),job=last&&jobs.get(last.id);
+ if(imageTurn&&last?.quote==='[图片]'&&last.participant===imageTurn.participant&&
+    job.turnKey?.endsWith(':'+imageTurn.receipt)&&await observedOriginal(sources,c=>agency.binding(c),channel,last.id,job)){
+  turns.pop();
+ }
  const exchange=recentPhotoExchange(turns);
  for(const e of exchange){
   const verified=await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id));
@@ -123,7 +130,7 @@ async function photoEvidence(db,agency,sources,channel,bound){
  }
  return {multiple:exchange.length>0,photos:exchange};
 }
-export async function relationshipCases(db,agency,sources,channel,participant,query=''){
+export async function relationshipCases(db,agency,sources,channel,participant,query='',imageTurn=null){
  const bound=await agency.binding(channel),group=bound.audience?.kind==='group';
  if(!indexed.has(db)){
   db.exec("CREATE INDEX IF NOT EXISTS relation_source_channel ON companion_evaluations(json_extract(data,'$.channel'),json_extract(data,'$.bindingHash')) WHERE json_extract(data,'$.sourceId') IS NOT NULL");indexed.add(db);
@@ -139,7 +146,7 @@ export async function relationshipCases(db,agency,sources,channel,participant,qu
   events.push({id:job.id,sourceId:job.sourceId,at:job.createdAt,participant:who,quote:line});
   if(await observedOriginal(sources,c=>agency.binding(c),channel,job.id,job))visible.add(job.id);
  }
- const recent=group&&!participant&&photoMention.test(query)&&!photoPair(query)?await photoEvidence(db,agency,sources,channel,bound):null;
+ const recent=group&&!participant&&photoMention.test(query)&&!photoPair(query)?await photoEvidence(db,agency,sources,channel,bound,imageTurn):null;
  const photos=recent?.photos??[];
  if((await agency.binding(channel)).hash!==bound.hash)throw Error('continuity_stale');
  const grouped=projectRelations(events),items=grouped.items.filter(c=>c.steps.every(s=>visible.has(s.id)));

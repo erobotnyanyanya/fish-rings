@@ -6,13 +6,38 @@ import {randomUUID} from 'node:crypto';
 import {createUserMessage,LlmAdapter} from '@deepseek-ai/dsh-llm';
 import {Service} from '@deepseek-ai/cordis';
 import {testHost} from './test-host.mjs';
-import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput} from './ordinary.mjs';
+import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput,asksToSharePhoto} from './ordinary.mjs';
 import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
+
+test('发图人可以用下一条文字说清公开问题，否定、代问、另外一张和换话题不沿用旧图',()=>{
+ for(const word of ['对，我就是想问这张能不能公开。','这张照片可以公开吗？','刚才那张能发到公开相册吗？'])assert.ok(asksToSharePhoto(word),word);
+ for(const word of ['不是问这张能不能公开','她问“这张能公开吗？”','没错，这张可以公开。','那另一张能不能公开？','如果明天这张能公开呢？','这张可以公开吗？我说的是另一本相册','[图片]','我想聊海港'])assert.equal(asksToSharePhoto(word),false,word);
+});
+
+test('收到群友的澄清时，只关联本人紧接着的原生图片，手打占位、换人、转话题都会断开',async()=>{
+ const {withPhotoGroup}=await import('../../scripts/photo-group-recorder.mjs');
+ const {createHash}=await import('node:crypto');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+yL90AAAAASUVORK5CYII=','base64');
+ const admitImage=({data,mediaType,name})=>({attachmentId:'sha256:'+createHash('sha256').update(data).digest('hex'),mediaType,name,width:1,height:1,bytes:data.length});
+ const question='我想问这张能不能公开。';
+ await withPhotoGroup(data(),'合成群聊图片。',async send=>{
+  await send([8104,'[图片]']);
+  assert.equal((await send([8104,question])).referredPhoto,undefined);
+  await send([8104,''],{png});
+  assert.equal((await send([8103,question])).referredPhoto,undefined);
+  await send([8104,''],{png});
+  await send([8104,'先聊早餐。']);
+  assert.equal((await send([8104,question])).referredPhoto,undefined);
+  const actual=await send([8104,''],{png}),next=await send([8104,question]);
+  assert.deepEqual(next.referredPhoto,{receiptId:actual.id,image:actual.incomingPhoto,question});
+  assert.equal(next.incomingPhoto,undefined);
+ },{admitImage});
+});
 
 test('回看起点仅在原工作台私聊的回顾问题里，群成员与日常问候不会带出初始介绍',async()=>{
  const ctx=await testHost();let plugin;
@@ -833,6 +858,19 @@ test('决定的出处只可取自本轮可见原句，混入别人的话或改�
  });
  assert.deepEqual(result,[{id:1,role:'assistant',quote:'带笑声的那张',offset:4,original:dialogue[1].text}]);
  assert.deepEqual(await decisionSources(dialogue,'还没拿定主意。',async()=>'{'),[]);
+});
+
+test('日常改选的引文直接取自编号原句；误引不能当事实，泛问句不充当理由',async()=>{
+ const {decisionSources,reviewDecision}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
+ const dialogue=[{role:'assistant',text:'我喜欢书馆。'},{role:'user',text:'街口还开着。书馆今天闭门。今天怎么选？'}];
+ const refs=await decisionSources(dialogue,'今天去街口。',async wire=>{
+  const rows=JSON.parse(wire[1].content[0].text).原句;
+  assert.deepEqual(rows.map(r=>r.原话),['我喜欢书馆。','街口还开着。','书馆今天闭门。']);
+  return '{"sentences":[3,3,99]}';
+ });
+ assert.deepEqual(refs,[{id:2,role:'user',original:dialogue[1].text,quote:'书馆今天闭门。',offset:6}]);
+ const draft='你说书馆还开着。',answers=[JSON.stringify({conflicts:[{claim:draft,id:2,quote:'根本没有说的话'}]}),'{"pairs":[{"claim":1,"source":3}]}'];
+ assert.deepEqual(await reviewDecision(dialogue,draft,async()=>answers.shift()),[{claim:draft,role:'user',quote:'书馆今天闭门。'}]);
 });
 
 test('共用一套照片前情，口味归错人时回到原话再答，未核实的改写不交付',async()=>{

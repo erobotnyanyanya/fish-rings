@@ -22,9 +22,9 @@ const names={小汐:8102,阿远:8103,小林:8104};
 const changedTopic='先聊点别的吧，我明早想去吃豆花。';
 const interrupted=mode=>mode==='sender'||mode==='topic';
 
-async function prepare(folder,prior,attachmentModule,mode,cropFolder){
- assert.ok([undefined,'crop','follow','sender','topic'].includes(mode));
- const first=mode==='follow'||interrupted(mode)?json(join(cropFolder,'answers.json')):null;
+async function prepare(folder,prior,attachmentModule,mode,cropFolder,senderFolder){
+ assert.ok([undefined,'crop','follow','sender','topic','clarified'].includes(mode));
+ const first=mode==='follow'||interrupted(mode)||mode==='clarified'?json(join(cropFolder,'answers.json')):null;
  const crop=mode==='crop'? (await import('./photo-crop.mjs')).cropHarbor:null;
  const {saveImageFile}=await import(pathToFileURL(resolve(attachmentModule)));
  const old=json(join(prior,'lowered-point-record.json'));
@@ -82,19 +82,40 @@ async function prepare(folder,prior,attachmentModule,mode,cropFolder){
      const t=await send([8103,changedTopic],{time:Math.floor(Date.now()/1000)});
      intervening={sourceId:t.capturedSourceId,name:'阿远',quote:changedTopic,receiptId:t.id};
     }
-    const fresh=interrupted(mode),name=mode==='sender'?'小林':'阿远';
+    const fresh=interrupted(mode)||mode==='clarified',name=mode==='sender'||mode==='clarified'?'小林':'阿远';
     const words=first?'':question,{r,c}=await capture(words,png,names[name],fresh);
     if(first){
      assert.equal(r.sessionId,pending.sessionId);assert.ok(r.incomingPhoto.imageOnly);
      if(fresh){
       assert.equal(r.previousPhotoQuestion,undefined);
-      assert.equal(r.incomingPhoto.mid,mode==='sender'?5:6);
+      assert.equal(r.incomingPhoto.mid,name==='小林'?5:6);
       assert.equal(r.incomingPhoto.user===pending.user,mode==='topic');
       c.askIntent=true;
      }else{
       assert.deepEqual(r.previousPhotoQuestion,{receiptId:pending.receiptId,question});
       c.followUp={question,reply:pending.reply};
      }
+    }
+    if(mode==='clarified'){
+     const priorAnswer=json(join(senderFolder,'answers.json'))[index];
+     const asked=await replayPhoto(c,priorAnswer,r,pending);
+     assert.ok(asked.text&&!asked.withheld);
+     const clarified='对，我就是想问这张能不能公开。';
+     const t=await send([names.小林,clarified],{time:Math.floor(Date.now()/1000)});
+     assert.equal(t.incomingPhoto,undefined);
+     assert.deepEqual(t.referredPhoto,{receiptId:r.id,image:r.incomingPhoto,question:clarified});
+     assert.equal(t.companionState.relationsView.imageReceipt,r.id);
+     const evidence=t.companionState.relationsView.evidence;
+     assert.deepEqual(evidence.map(e=>e.sourceId),past.map(e=>e.sourceId));
+     const messages=t.wire.messages.filter(m=>m.role==='system'||m.source.kind==='fish-rings-memory').map(({role,content})=>({role,content:content.filter(b=>b.type==='text')}));
+     messages.push({role:'user',content:[{type:'text',text:clarified}]});
+     const updated={...c,askIntent:false,followUp:{clarified:true,photoDay:new Date(r.incomingPhoto.receivedAt).toISOString().slice(0,10)},messages,evidence};
+     cases.push(updated);
+     save(join(folder,id+'-record.json'),{id:t.id,sessionId:t.sessionId,workspace:t.workspace,wire:t.wire,wireSha256:t.wireSha256,
+      referredPhoto:t.referredPhoto,companionState:{relationsView:t.companionState.relationsView},past,
+      bare:{receipt:r.id,sourceId:r.capturedSourceId,quote:'[图片]',name,reply:asked.text,replySha256:priorAnswer.calls.findLast(k=>k.kind==='low').result.requestSha256},
+      current:{sourceId:t.capturedSourceId,quote:clarified,name}});
+     return;
     }
     if(cases.length)assert.deepEqual(c.messages,cases[0].messages);
     cases.push(c);
@@ -111,7 +132,7 @@ async function replayPhoto(c,a,frame,pending){
   // For an unlinked image, replay the ordinary transport's entire transcript,
   // including the earlier picture and other speaker. The normal entry point
   // must yield exactly the reduced request measured in isolated DSH.
-  const chat=c.askIntent?frame.wire.messages:[...a.messages.slice(0,-1),{...current,content:[...current.content,image]}];
+  const chat=c.askIntent||c.followUp?.clarified?frame.wire.messages:[...a.messages.slice(0,-1),{...current,content:[...current.content,image]}];
   let n=0;
   const replay=await generatePublicReply(frame,chat,async(kind,wire)=>{
    const {request,result,kind:measured}=a.calls[n++];
@@ -121,7 +142,7 @@ async function replayPhoto(c,a,frame,pending){
     assert.doesNotMatch(JSON.stringify(request),/风筝|头顶|胸前|小汐|阿远|sample-[12]|\.png/u);
    }
    if(kind==='low'){
-    assert.deepEqual(request.at(-1).content,c.followUp||c.askIntent?[]:[{type:'text',text:question}]);
+    assert.deepEqual(request.at(-1).content,c.followUp?.clarified?c.messages.at(-1).content:c.followUp||c.askIntent?[]:[{type:'text',text:question}]);
     assert.doesNotMatch(JSON.stringify(request),/风筝|头顶|胸前|sample-[12]|\.png/u);
    }
    if(c.askIntent){
@@ -219,6 +240,11 @@ async function report(folder,mode){
  verifyOrCreate(join(folder,'回放.html'),'<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>隔天再看这张</title><style>body{max-width:75rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui;color:#19343c}main{display:grid;grid-template-columns:1fr 1fr;gap:1.5rem}img{width:100%}blockquote{margin:0;padding:1rem;background:#e9f3f3;white-space:pre-line}a{color:#14687b}h2{font-size:1rem}@media(max-width:650px){main{grid-template-columns:1fr}}</style><h1>'+heading+'</h1><main>'+cards.join('')+'</main><footer><a href="answers.json">模型请求、图片凭据和两条实答</a> · <a href="low-moved.json">ENGCORE 隔离 DSH 回执</a></footer></html>');
 }
 if(process.argv[2]==='--prepare')await prepare(...process.argv.slice(3));
+else if(process.argv[2]==='--clarified'){
+ const [folder,senderFolder]=process.argv.slice(3);
+ const {verifyClarified}=await import('./photo-clarified-report.mjs');
+ await verifyClarified(folder,senderFolder,{replayPhoto,verifyOrCreate,pictures});
+}
 else if(process.argv[2]==='--report')await report(process.argv[3],process.argv[4]);
 else if(process.argv[2]==='--sequence'){
  const [before,after]=process.argv.slice(3);
@@ -231,4 +257,4 @@ else if(process.argv[2]==='--sequence'){
  await report(sender,'sender');await report(topic,'topic');
  const {interruptedPhotoPage}=await import('./photo-intent-report.mjs');
  verifyOrCreate(join(topic,'群聊补图回放.html'),interruptedPhotoPage(before,control,sender,topic));
-}else throw Error('Use --prepare <new folder> <burst evidence> <attachment module> [crop | follow/sender/topic <crop folder>], --report <folder> [mode], --sequence <crop> <follow>, or --interruptions <crop> <follow> <sender> <topic>.');
+}else throw Error('Use --prepare <new folder> <burst evidence> <attachment module> [crop | follow/sender/topic <crop folder> | clarified <crop folder> <sender folder>], --report <folder> [mode], --clarified <folder> <sender folder>, --sequence <crop> <follow>, or --interruptions <crop> <follow> <sender> <topic>.');
