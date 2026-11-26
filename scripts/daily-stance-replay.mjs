@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {cpSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
 import {mock} from 'node:test';
 import {testHost} from '../integrations/dsh/test-host.mjs';
 import {activate} from '../integrations/dsh-plugin/index.mjs';
@@ -23,16 +23,17 @@ function verifyOrCreate(path,contents){
  try{writeFileSync(path,contents,{flag:'wx'});}
  catch(error){if(error.code!=='EEXIST')throw error;assert.equal(readFileSync(path,'utf8'),contents);}
 }
-async function prepare(folder){
+export async function prepare(folder,conversation=turns,prior){
  mkdirSync(folder);const home=join(folder,'local-only'),cases=[],records=[];
+ if(prior)cpSync(join(prior,'local-only'),home,{recursive:true,errorOnExist:true,force:false});
  const ctx=await testHost('你是小鲸鱼。和熟悉的人聊天，你常留意一个让自己想多停一会儿的小细节。用你自己的口吻，随意聊一两句。');
  let plugin,tick;
- mock.timers.enable({apis:['Date'],now:Date.UTC(2026,10,25,10)});
+ mock.timers.enable({apis:['Date'],now:Date.UTC(2026,10,conversation[0][0],10)});
  try{
   tick=setInterval(()=>mock.timers.tick(50),50);
   plugin=await activate(ctx,{dataHome:home});const o=plugin.ordinary;
   const {sessionId}=await o.start({workspace:'own'}),agent=ctx.agents.get(sessionId);
-  for(const [i,[day,words]] of turns.entries()){
+  for(const [i,[day,words]] of conversation.entries()){
    mock.timers.setTime(Date.UTC(2026,10,day,10,i));
    agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:words}]}),'next-turn',true);await agent.whenIdle();
    const r=o.inspect({id:o.state().recent[0].id});assert.equal(r.status,'recorded');assert.equal(r.sessionId,sessionId);assert.equal(r.generated,false);
@@ -104,6 +105,8 @@ async function report(folder){
  const html='<!doctype html><meta charset="utf-8"><title>三天的小馆之约</title><style>body{max-width:49rem;margin:3rem auto;padding:0 1rem;font:17px/1.7 system-ui;color:#173640}blockquote{margin:0;padding:1rem;background:#ebf5f4}section{padding:1rem 0;border-bottom:1px solid #ddd}</style><h1>三天的小馆之约</h1>'+rows.join('')+'<p><a href="answers.json">逐次模型实答与请求</a> · <a href="record.json">本地聊天记录</a></p>';
  verifyOrCreate(join(folder,'三天私聊与原话.html'),html);
 }
-if(process.argv[2]==='--prepare')await prepare(process.argv[3]);
-else if(process.argv[2]==='--report')await report(process.argv[3]);
-else throw Error('Use --prepare <new folder> or --report <evidence folder>.');
+if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
+ if(process.argv[2]==='--prepare')await prepare(process.argv[3]);
+ else if(process.argv[2]==='--report')await report(process.argv[3]);
+ else throw Error('Use --prepare <new folder> or --report <evidence folder>.');
+}

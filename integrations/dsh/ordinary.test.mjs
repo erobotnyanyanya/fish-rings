@@ -48,11 +48,64 @@ test('另开主人私聊回问上次改选，只读本轮可见的出处；没�
   const chat=[message('system','合成身份'),message('user','鱼的年轮 · 本轮相关记忆\n'+visible),message('user',words)];
   let count=0;
   const result=await generatePublicReply(frame,chat,async(kind,wire)=>{
-   if(!count++){assert.equal(kind,'low');assert.equal(JSON.stringify(wire).includes(a.text),!!expected.length);assert.equal(wire.at(-1).content[0].text,words);return {text:'记不太清。'};}
+   if(kind==='dialogue'&&!count&&items.length>1)return {text:'{"cues":[]}'};
+   if(!count++){assert.equal(kind,'low');assert.equal(JSON.stringify(wire).includes(a.text),!!expected.length);assert.equal(wire.at(-1).content[0].text===words,items.length<=1);return {text:'记不太清。'};}
    return {text:'{"issues":[]}'};
   });
   assert.deepEqual(result.consultedMemories,expected);assert.equal(count,2);
  }
+});
+
+test('两次改选只按问题里有、且本轮笔记确实能唯一对上的细节定位，不按笔记顺序猜',async()=>{
+ const notes=[
+  {ref:'M1',title:'去小馆',text:'先选甲馆。那次有旧地图，甲馆停电后改选乙馆。',sourceIds:['one']},
+  {ref:'M2',title:'去小馆',text:'先选乙馆。那次想听钟声，预约取消后改选甲馆。',sourceIds:['two']}
+ ];
+ const message=(role,text)=>({role,content:[{type:'text',text}]});
+ for(const [hint,cues,chosen] of [
+  ['有钟声',['钟声'],'M2'],['有旧地图',['旧地图'],'M1'],['有甲馆',['甲馆'],null],
+  ['有钟声和旧地图',['钟声','旧地图'],null],['有钟声',['预约取消'],null],
+  ['有钟声',['钟声','不存在的线索'],null],['有钟声',null,null]
+ ]){
+  const text=hint+'那次，上次你本来想去哪家，后来为什么改了？';
+  for(const memories of [notes,notes.toReversed()]){
+   const frame={workspace:'own',memories,currentDialogue:[{role:'user',text}]};
+   const chat=[message('system','合成人格'),message('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify(memories)),message('user',text)];
+   const kinds=[];
+   const result=await generatePublicReply(frame,chat,async(kind,wire)=>{
+    kinds.push(kind);
+    if(kinds.length===1)return {text:cues?JSON.stringify({cues}):'malformed'};
+    if(kind==='low'){
+     for(const m of notes)assert.equal(JSON.stringify(wire).includes(m.text),m.ref===chosen);
+     return {text:'我记得一点。'};
+    }
+    return {text:'{"issues":[]}'};
+   });
+   assert.deepEqual(kinds,['dialogue','low','dialogue']);assert.deepEqual(result.consultedMemories,chosen?[chosen]:[]);
+  }
+ }
+});
+
+test('两份笔记都可能时，保留求提示的问句并拿掉草稿里新编的例子',async()=>{
+ const text='上次你本来想去哪家，后来为什么改了？';
+ const memories=['甲馆修灯','乙馆停电'].map((text,i)=>({ref:'M'+i,text,sourceIds:['s'+i]}));
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ const chat=[msg('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify(memories)),msg('user',text)];
+ const drafts=['{"cues":[]}','你给我个提示吧，比如当时坐在哪张桌子旁？','{"issues":[]}','你能给我个小提示吗？','{"issues":[]}'];
+ const answer=await generatePublicReply({workspace:'own',memories,currentDialogue:[{role:'user',text}]},chat,async()=>({text:drafts.shift()}));
+ assert.equal(answer.text,'你能给我个小提示吗？');assert.deepEqual(answer.consultedMemories,[]);
+ assert.match(answer.relationshipEdits[0].issues[0].claim,/坐在哪张桌子旁/u);
+});
+
+test('隔月提起自己的提议时，笔记里的今晚留在当时',async()=>{
+ const text='钟声那次，上次你本来想去哪家，后来为什么改了？';
+ const memories=['想听钟声，改提议今晚去甲馆。','想去乙馆，后来决定改选甲馆。'].map((text,i)=>({ref:'M'+(i+1),text,sourceIds:['s'+i]}));
+ const frame={workspace:'own',memories,currentDialogue:[{role:'user',text}]};
+ const message=(role,text)=>({role,content:[{type:'text',text}]});
+ const chat=[message('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify(memories)),message('user',text)];
+ const replies=['{"cues":["钟声"]}','我提议今晚去甲馆。','{"issues":[]}','我提议那晚去甲馆。','{"issues":[]}'];
+ const answer=await generatePublicReply(frame,chat,async()=>({text:replies.shift()}));
+ assert.equal(answer.text,'我提议那晚去甲馆。');assert.equal(answer.relationshipEdits[0].issues[0].claim,'今晚去');assert.equal(replies.length,0);
 });
 
 test('改了打算没有到访凭据时重写成行措辞，即使模型复核漏看；保留原稿与原因',async()=>{

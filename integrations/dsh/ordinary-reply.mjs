@@ -16,6 +16,22 @@ function asksAboutEarlierChoice(line){
  return /(?:上次|上回|那次|上个月|先前|之前|以前).{0,20}(?:本来|原本|最初|一开始).{0,20}(?:想|选|打算).{0,30}(?:为什么|怎么|什么让).{0,8}(?:改|换|变)/u.test(line);
 }
 
+// Extract the identifying detail from the question. Require literal support in
+// every selected excerpt. A shared place, conflicting clues or a missing cue
+// must not silently select whichever memory happened to rank first.
+async function distinguishOutings(notes,question,call){
+ const wire=(role,text)=>({role,content:[{type:'text',text}]});
+ const result=await call('dialogue',[
+  wire('system','摘出对方用来指认某一次往事的具体物件、场所或活动。只摘问题中连续的原文，留下名词本身，去掉“说的是”“那次”。分别列出每个线索。没有给细节，或对方自己说线索混在一起、被否定、记不清属于哪回，返回空数组。“上次”“本来”“后来”“想去哪家”只是问题。只输出 {"cues":["原文"]}。'),
+  wire('user',question)
+ ]);
+ let cues;
+ try{({cues}=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')));}catch{return null;}
+ if(!Array.isArray(cues)||!cues.length||!cues.every(c=>typeof c==='string'&&c.trim().length>=2&&question.includes(c)))return null;
+ const compatible=notes.filter(n=>cues.every(c=>n.text.includes(c)||n.title?.includes(c)));
+ return compatible.length===1?compatible[0]:null;
+}
+
 // A fresh private chat can consult its authorized memory surface. Never
 // reinterpret the persona as an event or join several outings on a vague cue.
 async function recallEarlierChoice(frame,chat,question,call){
@@ -23,26 +39,54 @@ async function recallEarlierChoice(frame,chat,question,call){
  const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text)).join('\n\n');
  const visible=chat.filter(m=>m.role==='user'&&(m.source?.kind==='fish-rings-memory'||!m.source&&m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'))).flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text));
  const matches=(frame.memories??[]).filter(m=>m.text?.trim()&&m.sourceIds?.length&&visible.some(s=>s.includes(JSON.stringify(m.text).slice(1,-1))||s.includes(m.text)));
- const note=matches.length===1?matches[0]:null;
+ const note=matches.length>1?await distinguishOutings(matches,question,call):matches[0];
  const evidence=note?{标题:note.title,保存的片段:note.text,读法:note.reading??'记忆摘要'}:null;
  const directions=note?'你找到了一条以前留下的笔记。只用笔记里确有的内容回答，分清当时想做什么、听到什么消息、后来怎么决定。摘要用来转述，不是逐字引语。若笔记只是猜测、缺一段，或和问题对不上，坦白说出记得多少。知道一条笔记的内容，并不能据此断言谁写了它或为何记下它。当时只定了去处，就说到当时的打算为止。':
-  matches.length?'有好几条可能的记忆，凭这句话分不清哪一次。可以请主人给个线索。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
- const request=extra=>[message('system',identity+'\n'+directions+' 你的身份介绍只提供说话口吻。别补写往事、当时的心情或今天的新解释。一两句家常话就好。'+extra),
-  ...(note?[message('user',JSON.stringify(evidence))]:[]),message('user',question)];
+  matches.length?'你分不清主人在说哪一回。就像平常接不上话的时候，向眼前的人讨个小提示，一句话就够了。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
+ const telling=note&&matches.length>1?' 像在跟当时一起商量的人说话，用“我”回想自己，用“你”指眼前的主人。笔记里的今晚是当时那个晚上，若当时只是提议，就说到提议为止。':'';
+ // The reader above has already seen the actual question. With no selected
+ // event the writing task is only to ask for clarification. Showing names
+ // again here let the writer invent a plausible history around those names.
+ const ambiguous=matches.length>1&&!note;
+ const writingTurn=ambiguous?JSON.stringify({本轮来意:'主人想回顾以前的一次改选。',辨认结果:'可能对应好几次，想请主人提醒是哪回。'}):question;
+ const request=extra=>[message('system',identity+'\n'+directions+telling+' 你的身份介绍只提供说话口吻。别补写往事、当时的心情或今天的新解释。一两句家常话就好。'+extra),
+  ...(note?[message('user',JSON.stringify(evidence))]:[]),message('user',writingTurn)];
  const review=(draft)=>[message('system','核对一条跨会话的回忆。只采信提供的这条笔记。空笔记不能支持任何过去的去处、动机或经历。追问中若预设两人常提某处、有过某个约定，也属于无据的回忆。能说眼下没找到，不需要解释当初有没有记下。已有笔记时，检查是否把来源说成角色设定、把听说当目击、把计划当成行，或者补了私下动机。若写得像已经去了，而笔记只到改选那一步，应改写为当时决定去哪里。允许承认拿不准。笔记明确写出了改选依据时，一面复述这个原因一面说原因没写是矛盾的；仅有事情的先后顺序则保留未知。若能核对最初选择和改选经过，应直接回应。无误只返回 {"issues":[]}；有误返回 {"issues":[{"claim":"答复中的确切原文","reason":"具体问题"}]}。'),message('user',JSON.stringify({笔记:evidence,问题:question,答复:draft}))];
+ const checkDraft=draft=>{
+  if(ambiguous)return [
+   message('system','检查这句小鲸鱼向主人求提示的答复。允许说分不清、询问是哪一回、要一个小提示。这里对具体事件一无所知。凡是猜测去处、名称、理由、人物和往事的句子都需要去掉，问“是不是……”也算猜测；保证给提示就能想起也需要改。只检查收到的这一句。没有问题返回 {"issues":[]}，有则返回 {"issues":[{"claim":"答复里确有的连续原文","reason":"原因"}]}。'),
+   message('user',draft)
+  ];
+  const wire=review(draft);
+  if(matches.length>1)wire[0].content[0].text+=' 注意“改去某处了”可能把打算说成已经成行。若最后一句是在征询主人，请保留提议的语气。转述获知的新情况可以用“听说”或“得知”，不能仅因用了这种说法判定她在指未经证实的传闻。是谁告诉她的、她是否在场，才需要相应依据。';
+  return wire;
+ };
  const draft=await call('low',request(''));
  // This question asks about a decision. Without evidence of an actual visit,
  // a completed movement verb can silently turn the decision into a trip.
  const checkScope=words=>{
   if(!note){
+   if(matches.length>1){
+    const example=words.match(/(?:比如|例如|别举例|别补地点)[^。！？\n]*/u)?.[0];
+    if(example)return [{claim:example,reason:'这句额外的举例或写作指示可以整段省去，保留向主人要提示的那句话就好。'}];
+   }
    const denial=words.match(/(?:没(?:有)?|不曾|从未)(?:这回事|发生过(?:这种事|这样的事)?|谈过这事)/u)?.[0];
    return denial?[{claim:denial,reason:'眼下想不起来，不能据此判定以前是否发生过。只从自己的记忆说起。'}]:[];
+  }
+  if(matches.length>1){
+   const outingTime=words.match(/(?:今天|今晚|今早)(?:[的要就先再一起临时被]{0,4}(?:去|约|闭馆|取消|不开|听不)|[^，。！？\n]{0,14}(?:预约取消|临时闭馆|停止开放))/u)?.[0];
+   if(outingTime&&!question.includes(outingTime.slice(0,2)))return [{claim:outingTime,reason:'正在回想先前的一回。把这处转述改用“那天”“那晚”等当时的说法，免得听起来像在约今天。'}];
   }
   if(!/(?:打算|计划|决定|改选)/u.test(note.text)||/去了|去过|到场|到过|抵达|参观了/u.test(note.text))return [];
   const claim=words.match(/(?:改|就|又|已经|后来)去了/u)?.[0];
   return claim?[{claim,reason:'笔记记到决定为止，这个动词却像已经成行。请说当时决定去哪，保留行程是否成行的未知。'}]:[];
  };
- const checked=await checkSourcedDraft(request(''),draft,call,review,issues=>request('重新回答，去掉这些无法核对的说法：'+JSON.stringify(issues)),checkScope);
+ const revise=(issues,words,earlier)=>{
+  if(ambiguous)return request('简短地问一句，请对方给一个提示。');
+  if(matches.length<=1)return request('重新回答，去掉这些无法核对的说法：'+JSON.stringify(issues));
+  return request('只修订草稿中有问题的措辞，把说对的部分保留下来。用自己的口吻直接回答，无需解释自己如何修订。\n'+JSON.stringify({草稿:words,待改:issues,前面已改过:earlier.flatMap(e=>e.issues.map(i=>i.reason))}));
+ };
+ const checked=await checkSourcedDraft(request(''),draft,call,checkDraft,revise,checkScope);
  return {...checked,consultedMemories:note?[note.ref]:[],corrections:[]};
 }
 

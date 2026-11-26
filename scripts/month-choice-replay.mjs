@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {cpSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {mock} from 'node:test';
 import {testHost} from '../integrations/dsh/test-host.mjs';
 import {activate} from '../integrations/dsh-plugin/index.mjs';
@@ -40,13 +40,13 @@ function formationInput(sources){
  return [msg('system','为这一次商量的事情写一条待本人核对的经历笔记。分别提炼最初打算、影响改选的实际消息、后来决定。第三人称，保留是打算还是已经发生；不猜测日后口味。分别标出“最初打算”“改选依据”“后来决定”。依据要看小鲸鱼自己有没有把情况变化与当次决定联系起来，把有关消息和她作决定的原话都选入来源。只有先后而无理由时写“原因未确定”。每条用自己的话简短概括。只输出 JSON {"facts":[{"kind":"最初打算","text":"概括","sources":[1]}]}。'),
   msg('user',JSON.stringify(sources.map((s,i)=>({编号:i+1,发言者:s.role==='assistant'?'小鲸鱼':'主人',原话:s.text}))))];
 }
-function parseNote(text){
+function parseNote(text,sourceCount=3){
  const {facts}=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,''));
  assert.ok(Array.isArray(facts)&&facts.length>=2&&facts.length<=4);
  assert.deepEqual(facts.map(f=>f.kind),['最初打算','改选依据','后来决定']);
- for(const f of facts){assert.ok(f.text?.trim()&&f.text.length<=120&&Array.isArray(f.sources)&&f.sources.length&&f.sources.every(n=>Number.isInteger(n)&&n>=1&&n<=3));}
- assert.deepEqual([...new Set(facts.flatMap(f=>f.sources))].sort(),[1,2,3]);
- assert.ok(facts[1].sources.includes(2)&&facts[1].sources.includes(3),'the reason needs both the news and the resulting decision');
+ for(const f of facts){assert.ok(f.text?.trim()&&f.text.length<=120&&Array.isArray(f.sources)&&f.sources.length&&f.sources.every(n=>Number.isInteger(n)&&n>=1&&n<=sourceCount));}
+ assert.deepEqual([...new Set(facts.flatMap(f=>f.sources))].sort(),Array.from({length:sourceCount},(_,i)=>i+1));
+ assert.ok(facts[1].sources.includes(sourceCount-1)&&facts[1].sources.includes(sourceCount),'the reason needs both the news and the resulting decision');
  return facts;
 }
 function checkCall(c){
@@ -113,8 +113,11 @@ async function prepare(folder,prior,formation){
  save(folder,'input.json',{phase:'recall',cases});save(folder,'note.json',{facts,requestSha256:before.calls[0].result.requestSha256});
 }
 
-if(process.argv[2]==='--prepare')await prepare(...process.argv.slice(3));
-else if(process.argv[2]==='--report'){
- const {report}=await import('./month-choice-report.mjs');
- await report(process.argv[3],process.argv[4],process.argv[5],{previous,formationInput,parseNote,checkCall,sha,proof,question});
-}else throw Error('Use --prepare <new directory> <accepted November evidence> [note run], or --report <recall run> <accepted November evidence> <note run>.');
+export {previous,formationInput,parseNote,checkCall};
+if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
+ if(process.argv[2]==='--prepare')await prepare(...process.argv.slice(3));
+ else if(process.argv[2]==='--report'){
+  const {report}=await import('./month-choice-report.mjs');
+  await report(process.argv[3],process.argv[4],process.argv[5],{previous,formationInput,parseNote,checkCall,sha,proof,question});
+ }else throw Error('Use --prepare <new directory> <accepted November evidence> [note run], or --report <recall run> <accepted November evidence> <note run>.');
+}
