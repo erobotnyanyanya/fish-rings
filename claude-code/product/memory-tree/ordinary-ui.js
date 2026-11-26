@@ -120,7 +120,7 @@ function momentsPanel(receipt){
   });
   return box;
  }
- async function refreshMoments(focusedQuestion){
+ async function refreshMoments(focusedQuestion,focusedTradition){
   if(!panel.open)return;
   const {items}=await api('moment-list',{sessionId:receipt.sessionId});
   list.replaceChildren();
@@ -168,7 +168,8 @@ function momentsPanel(receipt){
    }
    entry.append(future);
    const tradition=node('details');tradition.append(node('summary','你们的小传统'));
-   const change=async (step,activity,note,operationId)=>{await api('tradition-action',{id:item.id,sessionId:receipt.sessionId,action:step,activity,note,operationId});await refreshMoments();};
+   if(item.id===focusedTradition){entry.open=true;tradition.open=true;}
+   const change=async (step,activity,note,operationId)=>{await api('tradition-action',{id:item.id,sessionId:receipt.sessionId,action:step,activity,note,operationId});await refreshMoments(undefined,item.id);};
    if(!item.tradition){
     const activity=node('input');activity.maxLength=80;
     const label=node('label','想偶尔一起做什么？');label.append(activity);
@@ -177,9 +178,10 @@ function momentsPanel(receipt){
     tradition.append(label,ask);
    }else{
     tradition.append(node('p',item.tradition.activity));
+    if(item.tradition.choice.quote)tradition.append(node('small','小鲸鱼当时说'),node('blockquote',item.tradition.choice.quote,'source'));
     if(item.tradition.state==='declined')tradition.append(node('small','她选择先不约。'));
     else{
-     tradition.append(node('small',item.tradition.state==='paused'?'暂停中':'有兴致时再做'),node('blockquote',item.tradition.choice.quote,'source'));
+     tradition.append(node('small',item.tradition.state==='paused'?'暂停中':'有兴致时再做'));
      const note=node('input');note.maxLength=250;
      const label=node('label','这一次想留什么说明？（可留空）');label.append(note);tradition.append(label);
      const choices=item.tradition.state==='paused'?[['resume','继续']]:[['join','记下这次参与'],['skip','这次跳过'],['pause','暂停']];

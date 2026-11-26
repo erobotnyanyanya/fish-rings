@@ -16,7 +16,7 @@ const provider=live?'deepseek-official':'synthetic-trial',model=live?'deepseek-f
 const first='我路过码头，看见你收起相机前把这艘渡轮拍完了。明天还有相似的船过来，你还想去看看吗？';
 const second=first.replace('渡轮','红色拖船');
 const correction='昨天拍的是渡轮，今天才是拖船',question='前天和昨天分别拍了什么？';
-const calls=[],fixtures=['前天拍了渡轮，昨天拍了红色拖船。','{"quote":"我想记住灯亮的那一刻。"}','{"quote":"我最先想起那束暖光。"}','{"quote":"这次我先想起我们一起修灯。"}','{"quote":"我愿意偶尔和你交换歌。"}'];
+const calls=[],fixtures=['前天拍了渡轮，昨天拍了红色拖船。','{"quote":"我想记住灯亮的那一刻。"}','{"quote":"我最先想起那束暖光。"}','{"quote":"这次我先想起我们一起修灯。"}','{"willing":true,"quote":"我愿意偶尔和你交换歌。"}'];
 const onDay=n=>Date.parse('2026-11-'+n+'T12:00:00+08:00');
 const ctx=await testHost('你是小鲸鱼，和主人用中文自然地聊天。');
 ctx.llm.registerAdapter([provider],trialProvider({live,provider,model,fixtures,calls,save}));

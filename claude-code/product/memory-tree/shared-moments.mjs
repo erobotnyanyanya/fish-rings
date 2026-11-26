@@ -1,5 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+import {recallQueryTerms} from './recall.mjs';
+
+const activityVerbs=new Set(['偶尔','一起','交换','互换','分享','推荐','各自','互相','彼此','喜欢','一首']);
+export function traditionTopic(activity,line){
+ if(typeof line!=='string'||!line.trim()||line.length>240)return false;
+ if(line.includes(activity))return true;
+ if(!/一起|分享|推荐|给你|想听|听听|你呢|你想|你最近/u.test(line))return false;
+ if([...recallQueryTerms(activity)].some(term=>!activityVerbs.has(term)&&line.includes(term)))return true;
+ return /(?:换|分享|推荐|听).*歌/u.test(activity)&&/歌单|首歌|听歌|歌曲|新歌/u.test(line);
+}
 
 // Store only the selected slice, as offsets into a checked public chat.
 export function sharedMoments(db,{original,allows,invite}){
@@ -49,10 +59,11 @@ export function sharedMoments(db,{original,allows,invite}){
   if(!moment)throw Error('source_unavailable');
   return moment;
  }
- async function list({channel,peers,id}){
+ async function list({channel,peers,id,activeTraditions=false}){
   if(!await allows(channel,channel))return {items:[]};
   const rows=db.prepare(`SELECT * FROM ordinary_shared_moments WHERE channel IN (SELECT value FROM json_each(?))
-   AND (? IS NULL OR id=?) ORDER BY at DESC,id LIMIT 30`).all(JSON.stringify(peers),id??null,id??null);
+   AND (? IS NULL OR id=?) ${activeTraditions?"AND id IN (SELECT moment FROM ordinary_moment_traditions WHERE state='active')":''}
+   ORDER BY at DESC,id LIMIT 30`).all(JSON.stringify(peers),id??null,id??null);
   const items=[];
   for(const row of rows){
    const moment=await read(row,channel);
@@ -113,7 +124,8 @@ export function sharedMoments(db,{original,allows,invite}){
    activity=activity.trim();
    const choice=await invite({title:moment.title,owner:moment.owner},{kind:'tradition',prompt:activity});
    if(!await read(row,channel))throw Error('source_unavailable');
-   db.prepare('INSERT OR IGNORE INTO ordinary_moment_traditions VALUES(?,?,?,?,?)').run(id,activity,choice.quote?'active':'declined',Date.now(),JSON.stringify(choice));
+   const at=Date.now();
+   db.prepare('INSERT OR IGNORE INTO ordinary_moment_traditions VALUES(?,?,?,?,?)').run(id,activity,choice.willing?'active':'declined',at,JSON.stringify({...choice,at}));
    return read(row,channel);
   }
   if(!['join','skip','pause','resume'].includes(action)||typeof note!=='string'||note.length>250||

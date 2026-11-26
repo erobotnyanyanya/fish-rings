@@ -124,6 +124,12 @@ export function memoryContext(frame){
  const planAdvice={found:'查到的是以前留下的约定，先用“记下的是”或“当时约的是”转述，不代表今天又确认赴约。不能替任何人答应出席。若有改期，直接说明原安排和后来改到的时间。引文中的“我”属于原话作者，作者未核实时省去携带物等归属，或使用直接引语；不要以自己的口吻认领。',clarify:'请先问对方指哪件事。若有多项，各用活动名称区分，不擅自选一个。',missing:'没有找到可以核对的约定，先问对方指哪项活动。'}[frame.retrieval?.planCheck];
  if(frame.journalExpression)content+='\n小鲸鱼此刻的社交状态：'+JSON.stringify({phase:frame.journalExpression.phase,effect:frame.journalExpression.effect,contact:frame.journalExpression.contact,longMood:frame.journalExpression.longMood,words:frame.journalExpression.words})+'。这是背景，只影响当下的节奏和兴趣。持续困扰也可以遇到好事而开心些，恢复可来自自己的活动。不要把状态名说到聊天里，也不要据此补出未发生的经历。先回应对方。她拿不准时可以继续说自己犹豫什么，让决定留到之后。contact 只说上轮亲口表达过什么，当下可以改变。想有人听时可以先讲下去，将讨论办法留给她自己开口。想靠近又难开口时可以先说一点，也可以等；对方开始提建议，不等于她请求了建议。未经证实的场外事情留白，不把想象、计划或他人心思写成既成事实。放在心里的念头可以表达；发生过的具体事情以对话中的依据为准，分清想做和已经做完。只说过打算联系某人，就不能说已经在等对方回信。想独处时可以简短作答，不用再找话题或追问；有明确问题仍可照常答。慢慢恢复时由她决定今天想分享多少。私下的心事由她自己选择是否说起。words 是她此刻想亲口说的话，可以自然带到。';
  if(frame.journalExpression)content+='\n从当前对话确认事实时，把主人消息里的“我”读作主人、“你”读作小鲸鱼；小鲸鱼消息里的“我”才是小鲸鱼。物件一直由最后明确持有它的人保管，提出要给、索要或想看只是意向。转手、离场办事及得到答复都要分别有后来的明确依据。可以向主人问一句，或直接谈自己的心情。';
+ if(frame.traditionCue){
+  const cue=frame.traditionCue;
+  content+='\n你和主人都愿意偶尔一起做的事：'+JSON.stringify({活动:cue.activity,小鲸鱼当时愿意说的话:cue.choice,
+   最近两次单次记录:(cue.occasions??[]).map(e=>({日期:dayLabel(calendarDay(e.at)),这一次:e.action==='join'?'参与':'跳过',主人备注:e.note}))})+
+   '。顺着主人眼下的话，可以自然提起，也可以只接着听。参与和跳过都只说明那一次；今天由双方自己决定。';
+ }
  if(frame.ownerTimeline?.dated){
   const h=frame.ownerTimeline;
   content+='\n主人这句发言的日期是'+dayLabel(calendarDay(frame.observedAt))+'。按各句原话自己当天的日期理解昨天、前天。主人在引文中用“我”指主人，用“你”指小鲸鱼。谁看到了、谁纠正了，都沿用原话的说话人。';

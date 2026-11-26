@@ -1,4 +1,5 @@
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
+import {traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -93,9 +94,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const frames=new Map(),queries=new Map(),handles=new Map(),turnInputs=new Map();let closed=false;
  // A trial is armed in-process for a fresh private session. Reopening a
  // transcript or changing a recorder's selected model cannot arm another call.
- const datedTrials=new Map();
+ const modelTrials=new Map();
  function routeAllowed(id,selection){
-  const trial=datedTrials.get(id);
+  const trial=modelTrials.get(id);
   return trial ? selection.provider===trial.provider&&selection.model===trial.model&&!trial.used
    : selection.provider===RECORDER&&selection.model===MODEL;
  }
@@ -120,7 +121,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
  const disposers=[];
  try{
-  if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:id=>datedTrials.has(id)?undefined:get(id),frames,app,save,isClosed:()=>closed}));
+  if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:id=>modelTrials.has(id)?undefined:get(id),frames,app,save,isClosed:()=>closed}));
   disposers.push(ctx.on('session/event',(session,event)=>{
    if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
    if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
@@ -222,7 +223,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
          if(dated.kind==='correction'&&dated.items.length>=2)frame.datedCorrection=true;
         }
        }
-       if(fresh&&inbox.length===1&&!frame.datedReply)frame.traditionCue=await app.conversationChange('own','traditionCue',{channel:agent.id,line:text(inbox[0])});
        const subject=fresh&&inbox.length===1&&historySubject(text(inbox[0]));
        if(subject&&!frame.datedReply)frame.ownerTimeline=await app.conversationChange('own','ownerTimeline',{channel:agent.id,query:subject});
        else if(continuing&&!inbox.length)frame.ownerTimeline=previous.ownerTimeline;
@@ -251,6 +251,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
         if(selected.offer)frame.timing.offer=selected.offer;
        }
       }
+      if(binding.workspace==='own'&&app.conversationChange&&fresh&&inbox.length===1&&!frame.datedReply){
+       frame.traditionCue=!frame.reminderReply&&!frame.timing?.offer&&['respond','consider'].includes(frame.timing?.action)
+        ?await app.conversationChange('own','traditionCue',{channel:agent.id,line:text(inbox[0])}):null;
+      }
      }
     }
     if(closed||get(agent.id)?.enabled!==binding.enabled)throw Error('ordinary_binding_changed');
@@ -277,13 +281,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(agent)checkSession(agent.id);
    if(!agent||!get(agent.id)){yield* next();return;}
    if(!routeAllowed(agent.id,options))throw Error('ordinary_recorder_only');
-   const trial=datedTrials.get(agent.id);
+   const trial=modelTrials.get(agent.id);
    if(!trial){yield* next();return;}
    const frame=frames.get(agent.id),human=options.messages.filter(isHuman);
    if(options.purpose||options.sessionId!==agent.id||!frame)throw Error('ordinary_session_required');
    if(options.tools?.length||!frame.enabled||
-      frame.rehearsal!=='none'||frame.workspace!=='own'||!frame.ownerTimeline?.dated||
-      human.length!==1||human[0].id!==frame.userIds[0]||!datedRequest(text(human[0]),frame.observedAt)){
+      frame.rehearsal!=='none'||frame.workspace!=='own'||human.length!==1||human[0].id!==frame.userIds[0]||
+      (trial.tradition?text(human[0])!==trial.tradition.line:!frame.ownerTimeline?.dated||!datedRequest(text(human[0]),frame.observedAt))){
     save(frame,'blocked',{error:'ordinary_session_required'});
     throw Error('ordinary_session_required');
    }
@@ -295,6 +299,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    async function verify(){
     options.signal?.throwIfAborted();checkSession(agent.id);
     if(closed||!get(agent.id)?.enabled||frames.get(agent.id)!==frame)throw Error('ordinary_binding_changed');
+    if(trial.tradition){
+     const [entry]=(await momentList({sessionId:agent.id,id:trial.tradition.id})).items;
+     if(entry?.tradition?.state!==trial.tradition.state||frame.traditionCue&&frame.traditionCue.momentId!==entry.id)throw Error('source_unavailable');
+    }
     if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision,frame.window);
     if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
     if(frame.journalExpression)await app.validateJournal?.(frame);
@@ -393,7 +401,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
      }
      if(frame.datedReply)question+='\n'+frame.datedReply;
-     if(frame.traditionCue)question+='\n你提到我们说好偶尔一起'+frame.traditionCue.activity+'。今天想做就做，也可以跳过。';
+    if(frame.traditionCue)question+='\n我们说好有兴致时可以一起'+frame.traditionCue.activity+'。今天想做就做，也可以跳过。';
      if(frame.ownerTimeline?.items.length)question+='\n本轮找到 '+frame.ownerTimeline.items.length+' 段当时的原话，可以打开回执按时间核对。'+(frame.ownerTimeline.more?'较早的记录还可以继续查找。':'');
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
      if(!question&&frame.reading&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&!['defer','listen'].includes(frame.timing?.action)){
@@ -436,25 +444,34 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   }),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
   async function start({workspace='example'}={}){return startSession(workspace);}
   async function startDatedModelTrial({provider,model}){
+   return startModelTrial(provider,model);
+  }
+  async function startTraditionModelTrial({provider,model,sessionId,id,line}){
+   if(channelBinding||typeof id!=='string'||!id)throw Error('ordinary_invalid');
+   const [entry]=(await momentList({sessionId,id})).items;
+   if(!['active','paused'].includes(entry?.tradition?.state)||!traditionTopic(entry.tradition.activity,line))throw Error('ordinary_invalid');
+   return startModelTrial(provider,model,{id,line,state:entry.tradition.state});
+  }
+  async function startModelTrial(provider,model,tradition){
    if(channelBinding||![provider,model].every(s=>typeof s==='string'&&s.trim()&&s.length<=200)||provider===RECORDER)throw Error('ordinary_invalid');
-   return startSession('own',{provider,model});
+   return startSession('own',{provider,model,tradition});
   }
   async function startSession(workspace,trial){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
    db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(id,workspace,new Date().toISOString());
-   if(trial)datedTrials.set(id,{...trial,used:false});
+   if(trial)modelTrials.set(id,{...trial,used:false});
    try{
     // DSH's blank Conversation needs workspace membership before the user can
     // send. Otherwise its workspace picker opens a different, unbound session.
     const dshWorkspace=await ctx.get('workspaceRegistry')?.create(dataHome,'鱼的年轮 · 记忆测试');
     const presets=ctx.get('agentPresets'),selected=presets?await presets.resolve():undefined;
-    handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:trial?{...trial,maxTokens:1024}:{provider:RECORDER,model:MODEL},setup:setupPersona}));
+    handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:trial?{provider:trial.provider,model:trial.model,maxTokens:1024}:{provider:RECORDER,model:MODEL},setup:setupPersona}));
     await app.registerOrdinary?.(workspace,{channel:id,audience:{kind:'private',key:'local-owner'},identityKey:selected?.id??'default'});
     await dshWorkspace?.attachSession(id);
-    return {sessionId:id,workspace,mode:trial?'dated-model-trial':'local-recorder-only'};
+    return {sessionId:id,workspace,mode:trial?.tradition?'tradition-model-trial':trial?'dated-model-trial':'local-recorder-only'};
    }
-   catch(e){datedTrials.delete(id);db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);const handle=handles.get(id);handles.delete(id);await handle?.dispose();throw e;}
+   catch(e){modelTrials.delete(id);db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);const handle=handles.get(id);handles.delete(id);await handle?.dispose();throw e;}
   }
   async function setupPersona(agentCtx,agent){
    installModelSelection(agentCtx);
@@ -483,7 +500,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    const workspace=await ctx.get('workspaceRegistry')?.create(agent.session.header.cwd??dataHome,'鱼的年轮 · 记忆测试');
    await workspace?.attachSession(sessionId);
    await app.registerOrdinary?.(get(sessionId).workspace,{channel:sessionId,audience:{kind:'private',key:'local-owner'},identityKey:ctx.get('agentPresets')?.presetForSession(agent.session)??'default'});
-   datedTrials.delete(sessionId);agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
+   modelTrials.delete(sessionId);agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
   }
   function setRehearsal({sessionId,rehearsal}){if(!get(sessionId)||!rehearsalModes.includes(rehearsal))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...sessionOptions(sessionId),rehearsal}));return state();}
   async function waitEvaluations({sessionId}={}){await Promise.all([...deliveries.values()]);const rows=db.prepare('SELECT data FROM ordinary_completed_turns WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 50').all(sessionId??null,sessionId??null);const result=[];for(const row of rows){const t=JSON.parse(row.data);if(t.jobId)result.push(await app.waitOrdinaryEvaluation(t.workspace,t.jobId));}return result;}
@@ -565,6 +582,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);if(m.planQuotes&&source>=0){const page=await app.readPlanQuote(f.workspace,f.sessionId,m,source,offset);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return page;}return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

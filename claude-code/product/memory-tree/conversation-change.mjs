@@ -1,6 +1,7 @@
 import {datedPhotoRecall, datedRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
-import {sharedMoments} from './shared-moments.mjs';
+import {sharedMoments,traditionTopic} from './shared-moments.mjs';
+import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
@@ -83,12 +84,17 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   return moments.traditionAction(input);
  }
  async function traditionCue({channel,line}){
-  if(!moments||typeof line!=='string'||line.length>240||/(?:不想|不必|不再|先别|停止|暂停|跳过)/u.test(line)||!/[？?]|想|聊/u.test(line))return null;
+  if(!moments||typeof line!=='string'||line.length>240||/不想|不必|不再|先别|停止|暂停|跳过|先不|没心情/u.test(line)||!/[？?]|想|聊|分享|推荐|给你|一起/u.test(line))return null;
   const who=await binding(channel);
-  const {items}=await moments.list({channel,peers:[channel,...ownerPeers(db,channel,who)]});
-  const matches=items.filter(item=>item.tradition?.state==='active'&&line.includes(item.tradition.activity));
+  const {items}=await moments.list({channel,peers:[channel,...ownerPeers(db,channel,who)],activeTraditions:true});
+  const named=items.filter(item=>line.includes(item.tradition.activity));
+  const matches=named.length?named:items.filter(item=>traditionTopic(item.tradition.activity,line));
   if(matches.length!==1)return null;
-  return {activity:matches[0].tradition.activity,sourceId:matches[0].owner.sourceId};
+  const {id,owner,tradition}=matches[0],last=tradition.events[0];
+  if(!named.length&&last?.action==='skip'&&calendarDay(last.at)===calendarDay(Date.now()))return null;
+  return {momentId:id,sourceId:owner.sourceId,activity:tradition.activity,choice:tradition.choice.quote,
+   attempt:tradition.choice.attempt,lastEventId:last?.id??null,
+   occasions:tradition.events.filter(e=>e.action==='join'||e.action==='skip').slice(0,2).map(({action,note,at})=>({action,note,at}))};
  }
  async function catalog(){
   return tree.run(()=>{const row=tree.latest();if(!row)return {base:null,nodes:[]};

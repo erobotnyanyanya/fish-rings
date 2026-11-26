@@ -788,12 +788,13 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
  const exact='旧灯终于亮了。';
  const answer='我想记住你按下开关时停了一拍。';
  const testWire=[];
+ let willing;
  let share=answer;
  class MomentModel extends LlmAdapter{
   async listModels(){return [{provider:'moment-test',id:'synthetic',name:'合成纪念'}];}
   async *stream(request){
    testWire.push(request.messages);
-   yield {type:'text-delta',text:JSON.stringify({quote:share})};
+   yield {type:'text-delta',text:JSON.stringify({quote:share,willing})};
    yield {type:'finish',reason:{kind:'stop'}};
   }
  }
@@ -854,6 +855,8 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   assert.equal(declined.invited,true);
   const tradition=(action,options={})=>invoke('tradition-action',{sessionId:after,id:saved.id,action,operationId:randomUUID(),...options});
   share='我也想偶尔和你交换歌，有兴致再换。';
+  await assert.rejects(tradition('start',{activity:'交换歌'}),/ordinary_moment_reply/);
+  willing=true;
   assert.equal((await tradition('start',{activity:'交换歌'})).tradition.state,'active');
   await send(ctx.agents.get(after),'今天想交换歌吗？');
   assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
@@ -862,6 +865,10 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   const skipped=await tradition('skip',{note:'今晚早点睡',operationId:skipId});
   assert.equal(skipped.tradition.state,'active');
   assert.equal(skipped.tradition.events.length,1);
+  await send(ctx.agents.get(after),'我在歌单里加了一首新歌，你想一起听听吗？');
+  assert.equal(latest(ordinary).traditionCue,null);
+  await send(ctx.agents.get(after),'我改主意了，还是想交换歌，可以吗？');
+  assert.equal(latest(ordinary).traditionCue?.activity,'交换歌');
   await tradition('join',{note:'今天分享的是一首轻快的歌'});
   await tradition('pause');
   await send(ctx.agents.get(after),'今天想交换歌吗？');
@@ -870,6 +877,9 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   assert.equal(continued.tradition.state,'active');
   assert.deepEqual(continued.tradition.events.map(event=>event.action),['resume','pause','join','skip']);
   assert.equal(continued.tradition.events.at(-1).note,'今晚早点睡');
+  share='我这次可以听一下，先不约以后。';willing=false;
+  const declinedTradition=await invoke('tradition-action',{sessionId:after,id:blank.id,action:'start',activity:'听新歌'});
+  assert.equal(declinedTradition.tradition.state,'declined');assert.equal(declinedTradition.tradition.choice.quote,share);
   await send(ctx.agents.get(after),'今天想交换歌吗？');
   assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
   const {sessionId:demo}=await ordinary.start({workspace:'example'});
