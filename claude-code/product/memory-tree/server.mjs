@@ -278,17 +278,24 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    catch(e){if(e.message==='source_unavailable')return null;throw e;}
   };
  }
+ async function traditionRecord(f){
+  const cue=f.traditionCue;
+  const [moment]=(await ordinary.momentList({sessionId:f.sessionId,id:cue.momentId})).items,t=moment?.tradition;
+  if(!t||moment.owner.sourceId!==cue.sourceId||t.choice.attempt!==cue.attempt)throw Error('source_unavailable');
+  if(cue.kind==='recollection'){
+   if(moment.owner.quote!==cue.ownerQuote||t.choice.quote!==cue.choice||(t.choice.willing??null)!==cue.willing||
+      (t.choice.at??t.at)!==cue.at)throw Error('source_unavailable');
+  }else if(t.state!=='active'||(t.events[0]?.id??null)!==cue.lastEventId)throw Error('source_unavailable');
+  return moment;
+ }
  async function validateReadings(f){
   if(f.timing?.offer?.story){if(f.workspace!=='own')throw Error('source_unavailable');await exploration.shareEvidence(f.sessionId,f.timing.offer);}
   if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
   const relevant=f.memories?.filter(m=>m.reading||m.planQuotes);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
   for(const x of f.ownerTimeline?.items??[])sources.add(x.sourceId);
-  if(f.traditionCue?.momentId){
-   const cue=f.traditionCue;
-   const [moment]=(await ordinary.momentList({sessionId:f.sessionId,id:cue.momentId})).items,t=moment?.tradition;
-   if(t?.state!=='active'||moment.owner.sourceId!==cue.sourceId||t.choice.attempt!==cue.attempt||(t.events[0]?.id??null)!==cue.lastEventId)throw Error('source_unavailable');
-  }else if(f.traditionCue)sources.add(f.traditionCue.sourceId);
+  if(f.traditionCue?.momentId)await traditionRecord(f);
+  else if(f.traditionCue)sources.add(f.traditionCue.sourceId);
   if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
   for(const id of sources)if(!await read(id,!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id)))throw Error('source_unavailable');
@@ -359,6 +366,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
+   if(route==='/api/ordinary/tradition-source'){
+    const r=ordinary.inspect({id:b.id});
+    if(r.workspace!=='own'||r.status!=='recorded'||!r.enabled||r.traditionCue?.kind!=='recollection')throw Error('source_unavailable');
+    const {owner,tradition}=await traditionRecord(r);
+    const {quote,channel,sourceId,ref,start,observedAt}=owner;
+    return {owner:{speaker:'owner',quote,channel,sourceId,ref,start,observedAt},choice:{...tradition.choice,at:tradition.choice.at??tradition.at}};
+   }
    if(route==='/api/ordinary/dated-source'){
     const r=await action('/api/ordinary/inspect',{id:b.id});
     const item=r.ownerTimeline?.dated&&r.ownerTimeline.items.find(i=>i.sourceId===b.sourceId);

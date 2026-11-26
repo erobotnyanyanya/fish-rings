@@ -206,6 +206,18 @@ async function inspect(id,openSource=false){closePlan();const r=await api('inspe
  $('recall').replaceChildren();
  if(r.contentUnavailable)$('note').textContent=r.note;
  if(r.generated&&r.modelReply){$('note').textContent='本轮由 '+r.wire.model+' 在普通聊天中作答。';$('recall').append(node('h3','小鲸鱼当时的回答'),node('blockquote',r.modelReply,'source'));}
+ if(r.traditionCue?.kind==='recollection'){
+  const box=node('section'),open=node('button','核对这次回答的两边原话'),body=node('div');
+  open.onclick=()=>action(open,async()=>{
+   body.replaceChildren();
+   const {owner,choice}=await api('tradition-source',{id:r.id});
+   const chat=node('button','回到主人的原聊天');chat.onclick=()=>openSession(owner.channel);
+   body.append(node('small','主人 · '+new Date(owner.observedAt).toLocaleString()),node('blockquote',owner.quote,'source'),chat,
+    node('small','小鲸鱼 · '+new Date(choice.at).toLocaleString()+' · '+choice.model),
+    choice.quote?node('blockquote',choice.quote,'source'):node('p','她当时选择留空。'),node('small','回执 '+choice.attempt));
+  });
+  box.append(open,body);$('recall').append(box);
+ }
  if(r.workspace==='own'&&r.status==='recorded'&&r.rehearsal==='none'&&r.enabled&&!r.contentUnavailable)$('recall').append(momentsPanel(r));
  const planGroup=!r.contentUnavailable && r.retrieval?.method==='confirmed-plan-weekday' ? showPlanReceipt(r) : null;
  if(planGroup)$('recall').append(planGroup);

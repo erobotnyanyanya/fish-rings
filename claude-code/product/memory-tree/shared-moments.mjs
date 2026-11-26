@@ -1,8 +1,23 @@
 import {randomUUID} from 'node:crypto';
-import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {recallQueryTerms} from './recall.mjs';
 
 const activityVerbs=new Set(['偶尔','一起','交换','互换','分享','推荐','各自','互相','彼此','喜欢','一首']);
+const words=new Intl.Segmenter('zh-CN',{granularity:'word'});
+export function traditionLookback(line,at){
+ if(typeof line!=='string'||line.length>240||!Number.isFinite(at))return null;
+ const direct=line.replace(/“[^”]*”|「[^」]*」|"[^"]*"/gu,'');
+ const days=direct.match(/昨天|昨儿|昨日|前天/gu);
+ if(days?.length!==1||!/你(?:当时|那会儿|心里|是|自己|还记得|那时|有)*(?:怎么想|怎么说|怎么答|怎么看|什么想法|什么感觉|怎么回)/u.test(direct))return null;
+ const noun=/(?:我|我们|咱们)(?:跟你|向你|和你)?(?:提(?:到|起|过|了)?|说起|问起)的?[那这]?[个件张份项本]?([^，,。！？?\s]{1,40}?)(?:的时候|那会儿|时|[，,。？?])/u.exec(direct)?.[1];
+ return noun?{day:calendarDay(at)-(days[0]==='前天'?2:1),noun}:null;
+}
+export function matchesTraditionLookback(item,request){
+ if(!request||!item?.tradition||calendarDay(item.owner.observedAt)!==request.day||
+    calendarDay(item.tradition.choice.at??item.tradition.at)!==request.day)return false;
+ return [item.title,item.tradition.activity,item.owner.quote].some(s=>request.noun.length>1?s.includes(request.noun):
+  [...words.segment(s)].some(word=>word.segment===request.noun));
+}
 export function traditionTopic(activity,line){
  if(typeof line!=='string'||!line.trim()||line.length>240)return false;
  if(line.includes(activity))return true;
@@ -70,6 +85,22 @@ export function sharedMoments(db,{original,allows,invite}){
    if(moment)items.push(moment);
   }
   return {items};
+ }
+ async function recalledChoice(channel,peers,request){
+  const from=Date.parse(dayLabel(request.day)+'T00:00:00+08:00');
+  const rows=db.prepare(`SELECT m.* FROM ordinary_shared_moments m JOIN ordinary_moment_traditions t ON t.moment=m.id
+   WHERE m.channel IN (SELECT value FROM json_each(?)) AND t.at>=? AND t.at<?`).all(JSON.stringify(peers),from,from+86400000);
+  let match;
+  for(const row of rows){
+   const item=await read(row,channel);
+   if(!matchesTraditionLookback(item,request))continue;
+   if(match)return null;
+   match=item;
+  }
+  if(!match)return null;
+  const {id,owner,tradition}=match,{choice}=tradition;
+  return {kind:'recollection',momentId:id,sourceId:owner.sourceId,attempt:choice.attempt,at:choice.at??tradition.at,
+   ownerQuote:owner.quote,choice:choice.quote,willing:choice.willing??null};
  }
  async function invitePartner({channel,id}){
   const row=db.prepare('SELECT * FROM ordinary_shared_moments WHERE id=?').get(id);
@@ -143,5 +174,5 @@ export function sharedMoments(db,{original,allows,invite}){
   })();
   return read(row,channel);
  }
- return {save,list,invitePartner,futureQuestion,traditionAction};
+ return {save,list,recalledChoice,invitePartner,futureQuestion,traditionAction};
 }

@@ -11,8 +11,30 @@ import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
+import {sharedMoments,traditionLookback} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {evidencedLinks,explainEdge} from '../../claude-code/product/memory-tree/visual-links.mjs';
 import {generatePublicReply,memoryContext,prepareReplyContext} from './ordinary-memory.mjs';
+
+test('回问那张表按提议和留言的日期核对，两个同名出处不能代选',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const now=Date.parse('2026-11-27T19:00:00+08:00');t.mock.timers.enable({apis:['Date'],now});
+ const available=new Set(['A','B']),proposals={A:'要不要记一张表？',B:'要不要画一张表？'};
+ const moments=sharedMoments(db,{allows:async(_viewer,origin)=>available.has(origin),
+  original:async channel=>({sourceId:channel,quote:proposals[channel],observedAt:now}),
+  invite:async()=>({attempt:randomUUID(),willing:false,quote:'想偶尔聊聊，先不填表。'})});
+ const add=async channel=>{
+  const item=await moments.save({channel,job:channel,title:'桌上的表',quote:proposals[channel]});
+  await moments.traditionAction({channel,id:item.id,action:'start',activity:'一起填写'});return item.id;
+ };
+ const question='昨天我提那张表的时候，你是怎么想的？';
+ assert.equal(traditionLookback('朋友问我：“'+question+'”',now),null);
+ const read=at=>moments.recalledChoice('A',['A','B'],traditionLookback(question,at));
+ const id=await add('A'),next=now+86400000;
+ assert.equal((await read(next)).momentId,id);assert.equal(await read(next+86400000),null);
+ await add('B');assert.equal(await read(next),null);
+ available.delete('B');const one=await read(next);assert.equal(one.sourceId,'A');assert.equal(one.willing,false);
+ available.clear();assert.equal(await read(next),null);
+});
 
 test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
  const original='我拿着展签。';
