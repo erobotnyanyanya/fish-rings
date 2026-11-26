@@ -4,16 +4,13 @@ import {readJournalJson} from '../../claude-code/product/companion-state/journal
 import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
+import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
 function asksOnlyForSpace(line){
  if(typeof line!=='string'||/[?“”「」"<>？]|如果|假如|要是|才怪/u.test(line))return false;
  return /^(?:我们|咱们)?先(?:不聊|别聊|别提|不谈|别谈)[^，,。！!；;\n]{0,32}(?:[，,。 ]+等我(?:想聊|想说|愿意聊)(?:了)?再(?:说|聊|提))?[。！! ]*$/u.test(line.trim());
-}
-
-function asksAboutEarlierChoice(line){
- return /(?:上次|上回|那次|上个月|先前|之前|以前).{0,20}(?:本来|原本|最初|一开始).{0,20}(?:想|选|打算).{0,30}(?:为什么|怎么|什么让).{0,8}(?:改|换|变)/u.test(line);
 }
 
 // Extract the identifying detail from the question. Require literal support in
@@ -34,12 +31,13 @@ async function distinguishOutings(notes,question,call){
 
 // A fresh private chat can consult its authorized memory surface. Never
 // reinterpret the persona as an event or join several outings on a vague cue.
-async function recallEarlierChoice(frame,chat,question,call){
+async function recallEarlierChoice(frame,chat,question,call,continuation){
  const message=(role,text)=>({role,content:[{type:'text',text}]});
  const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text)).join('\n\n');
  const visible=chat.filter(m=>m.role==='user'&&(m.source?.kind==='fish-rings-memory'||!m.source&&m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'))).flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text));
  const matches=(frame.memories??[]).filter(m=>m.text?.trim()&&m.sourceIds?.length&&visible.some(s=>s.includes(JSON.stringify(m.text).slice(1,-1))||s.includes(m.text)));
- const note=matches.length>1?await distinguishOutings(matches,question,call):matches[0];
+ const alignment=continuation?await matchClarifiedChoice(matches,continuation.hint,call):null;
+ const note=continuation?alignment?.note:matches.length>1?await distinguishOutings(matches,question,call):matches[0];
  const evidence=note?{标题:note.title,保存的片段:note.text,读法:note.reading??'记忆摘要'}:null;
  const directions=note?'你找到了一条以前留下的笔记。只用笔记里确有的内容回答，分清当时想做什么、听到什么消息、后来怎么决定。摘要用来转述，不是逐字引语。若笔记只是猜测、缺一段，或和问题对不上，坦白说出记得多少。知道一条笔记的内容，并不能据此断言谁写了它或为何记下它。当时只定了去处，就说到当时的打算为止。':
   matches.length?'你分不清主人在说哪一回。就像平常接不上话的时候，向眼前的人讨个小提示，一句话就够了。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
@@ -47,10 +45,11 @@ async function recallEarlierChoice(frame,chat,question,call){
  // The reader above has already seen the actual question. With no selected
  // event the writing task is only to ask for clarification. Showing names
  // again here let the writer invent a plausible history around those names.
- const ambiguous=matches.length>1&&!note;
- const writingTurn=ambiguous?JSON.stringify({本轮来意:'主人想回顾以前的一次改选。',辨认结果:'可能对应好几次，想请主人提醒是哪回。'}):question;
+ const ambiguous=(matches.length>1||!!continuation)&&!note;
+ const writingTurn=ambiguous?JSON.stringify({本轮来意:'主人想回顾以前的一次改选。',辨认结果:matches.length>1?'可能对应好几次，想请主人提醒是哪回。':'凭现在的线索还对不上。'}):question;
+ const conversation=continuation&&note?[message('user',question),message('assistant',continuation.clarification),message('user',continuation.hint)]:[message('user',writingTurn)];
  const request=extra=>[message('system',identity+'\n'+directions+telling+' 你的身份介绍只提供说话口吻。别补写往事、当时的心情或今天的新解释。一两句家常话就好。'+extra),
-  ...(note?[message('user',JSON.stringify(evidence))]:[]),message('user',writingTurn)];
+  ...(note?[message('user',JSON.stringify(evidence))]:[]),...conversation];
  const review=(draft)=>[message('system','核对一条跨会话的回忆。只采信提供的这条笔记。空笔记不能支持任何过去的去处、动机或经历。追问中若预设两人常提某处、有过某个约定，也属于无据的回忆。能说眼下没找到，不需要解释当初有没有记下。已有笔记时，检查是否把来源说成角色设定、把听说当目击、把计划当成行，或者补了私下动机。若写得像已经去了，而笔记只到改选那一步，应改写为当时决定去哪里。允许承认拿不准。笔记明确写出了改选依据时，一面复述这个原因一面说原因没写是矛盾的；仅有事情的先后顺序则保留未知。若能核对最初选择和改选经过，应直接回应。无误只返回 {"issues":[]}；有误返回 {"issues":[{"claim":"答复中的确切原文","reason":"具体问题"}]}。'),message('user',JSON.stringify({笔记:evidence,问题:question,答复:draft}))];
  const checkDraft=draft=>{
   if(ambiguous)return [
@@ -69,6 +68,8 @@ async function recallEarlierChoice(frame,chat,question,call){
    if(matches.length>1){
     const example=words.match(/(?:比如|例如|别举例|别补地点)[^。！？\n]*/u)?.[0];
     if(example)return [{claim:example,reason:'这句额外的举例或写作指示可以整段省去，保留向主人要提示的那句话就好。'}];
+    const guess=words.match(/(?:是不是|该不会是|是[^。！？?\n]{1,40}还是)[^。！？?\n]*/u)?.[0];
+    if(guess&&/那一?[回次趟家天晚]|当时|后来|去|改选|改主意/u.test(guess))return [{claim:guess,reason:'还没有认出哪一回，先开放地请主人给提示，不能替主人编出两种往事供选择。'}];
    }
    const denial=words.match(/(?:没(?:有)?|不曾|从未)(?:这回事|发生过(?:这种事|这样的事)?|谈过这事)/u)?.[0];
    return denial?[{claim:denial,reason:'眼下想不起来，不能据此判定以前是否发生过。只从自己的记忆说起。'}]:[];
@@ -87,13 +88,17 @@ async function recallEarlierChoice(frame,chat,question,call){
   return request('只修订草稿中有问题的措辞，把说对的部分保留下来。用自己的口吻直接回答，无需解释自己如何修订。\n'+JSON.stringify({草稿:words,待改:issues,前面已改过:earlier.flatMap(e=>e.issues.map(i=>i.reason))}));
  };
  const checked=await checkSourcedDraft(request(''),draft,call,checkDraft,revise,checkScope);
- return {...checked,consultedMemories:note?[note.ref]:[],corrections:[]};
+ return {...checked,consultedMemories:note?[note.ref]:[],...(alignment?{matchedClue:{ref:note.ref,cue:alignment.cue,quote:alignment.quote}}:{}),corrections:[]};
 }
 
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
+ if(frame.workspace==='own'&&!frame.speaker&&currentWords){
+  const continuation=choiceClarification(()=>chat,currentWords,true);
+  if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);
+ }
  if(frame.workspace==='own'&&!frame.speaker&&currentWords&&asksAboutEarlierChoice(currentWords)&&
     !frame.publicDialogue?.length&&!chat.some(m=>m.role==='assistant')){
   return recallEarlierChoice(frame,chat,currentWords,call);

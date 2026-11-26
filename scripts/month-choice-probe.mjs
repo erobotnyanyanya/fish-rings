@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 export const name='month-choice-acceptance';
@@ -12,8 +13,9 @@ async function measure(ctx,root){
  const {generatePublicReply}=await load('integrations/dsh/ordinary-reply.mjs');
  const bridge=await startBridge(ctx.llm,{listen:false,pairCode:randomBytes(32).toString('hex'),timeoutMs:110000,maxOutputTokens:4096});
  const input=JSON.parse(readFileSync(join(root,'input.json'),'utf8')),rows=[];let count=0;
- try{
-  for(const c of input.cases){
+ const sessionRun=input.phase==='choice-opening'?randomUUID():null;
+ async function run(cases){
+  for(const c of cases){
    const calls=[];
    async function call(kind,messages){
     const attemptId=randomUUID(),result=await bridge.call({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:kind==='low'?'low':'off',maxTokens:4096,messages,tools:[]});
@@ -21,7 +23,30 @@ async function measure(ctx,root){
    }
    const answer=input.phase==='formation'?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
    assert.ok(answer.text?.trim()&&!answer.withheld,'no grounded reply');
-   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,calls});save(join(root,c.id+'-reply.json'),rows.at(-1));
+   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
+  }
+ }
+ try{
+  await run(input.cases);
+  if(sessionRun){
+   assert.equal(rows.length,1);const [first]=rows,[start]=input.cases;
+   assert.ok(first.sessionId&&first.id==='opening');assert.deepEqual(first.consultedMemories,[]);
+   const openingCalls=count;
+   save(join(root,'opening-answers.json'),rows);save(join(root,'opening-moved.json'),{ok:true,count});
+   // Keep this same DSH host and provider bridge alive while the local recorder
+   // makes two copies of the completed first turn. Only accept its continuations.
+   const file=join(root,'continuation.json'),deadline=Date.now()+110000;
+   while(!existsSync(file)){if(Date.now()>deadline)throw Error('continuation_timeout');await delay(200);}
+   const next=JSON.parse(readFileSync(file,'utf8')),spoken=first.calls.findLast(c=>c.kind==='low'&&c.result.text===first.text);
+   assert.equal(next.openingRequest,spoken.result.requestSha256);assert.equal(next.sessionRun,sessionRun);
+   assert.deepEqual(next.cases.map(c=>c.id),['books','ferry']);
+   for(const c of next.cases){
+    assert.equal(c.frame.sessionId,first.sessionId);
+    const history=c.messages.filter(m=>m.role==='assistant'||m.role==='user'&&!m.content[0].text.startsWith('鱼的年轮 · 本轮相关记忆\n'));
+    assert.deepEqual(history.map(m=>[m.role,m.content[0].text]),[['user',start.frame.currentDialogue[0].text],['assistant',first.text],['user',c.frame.currentDialogue[0].text]]);
+   }
+   await run(next.cases);
+   save(join(root,'branch-answers.json'),rows.slice(1));save(join(root,'branch-moved.json'),{ok:true,count:count-openingCalls});
   }
   save(join(root,'answers.json'),rows);save(join(root,'model-accepted/low-moved.json'),{ok:true,count});
  }finally{await bridge.close();}

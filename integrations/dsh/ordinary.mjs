@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
+import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {planIntent,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
@@ -222,6 +223,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(localReading&&human.length)frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
     const recallQuery=frame.previousPhotoQuestion?.question??input;
     const reading=readingRequest(input);
+    const clarified=localReading&&binding.enabled&&binding.workspace==='own'&&human.length===1&&reading.mode==='everyday'
+     ?choiceClarification(()=>agent.session.deriveMessages(),input):null;
     if(localReading){
      frame.reading=continuing?previous.reading:reading.mode;
      if(frame.reading==='verify')frame.readingRequestedBy=continuing?previous.readingRequestedBy:'user';
@@ -233,7 +236,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     if(human.length){
      const followUp=localReading&&reading.mode==='verify'&&!reading.query;
-     if(!followUp)queries.set(agent.id,localReading?reading.query.replace(/^沿出处查[：:]\s*/u,''):recallQuery.slice(0,200));
+     if(!followUp){
+      const query=localReading?(clarified?.question??reading.query.replace(/^沿出处查[：:]\s*/u,'')):recallQuery;
+      queries.set(agent.id,query.slice(0,200));
+     }
     }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
