@@ -91,6 +91,14 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  }
  function deliver(t){if(deliveries.has(t.id))return deliveries.get(t.id);const p=(async()=>{try{if(!get(t.sessionId)?.enabled||db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(t.sessionId)){t.status='skipped';t.error='memory_paused';}else{const result=await app.recordOrdinaryTurn(t.workspace,t.request);t.jobId=result.id;t.status='accepted';t.error=null;}saveTurn(t);}catch(e){t.status=['post_turn_invalid','evaluation_conflict','continuity_stale','source_erased'].includes(e.message)?'failed':'pending';t.error=e.message;saveTurn(t);}})().finally(()=>deliveries.delete(t.id));deliveries.set(t.id,p);return p;}
  const frames=new Map(),queries=new Map(),handles=new Map(),turnInputs=new Map();let closed=false;
+ // A trial is armed in-process for a fresh private session. Reopening a
+ // transcript or changing a recorder's selected model cannot arm another call.
+ const datedTrials=new Map();
+ function routeAllowed(id,selection){
+  const trial=datedTrials.get(id);
+  return trial ? selection.provider===trial.provider&&selection.model===trial.model&&!trial.used
+   : selection.provider===RECORDER&&selection.model===MODEL;
+ }
  function save(frame,status,extra={}){const record={...frame,...extra,status,recordedAt:new Date().toISOString()};db.prepare('INSERT INTO receipts(id,session_id,status,data) VALUES(?,?,?,?)').run(frame.id,frame.sessionId,status,JSON.stringify(record));return record;}
  // A process restart never retries or sends a stored prompt. Preserve interrupted
  // preparations as evidence and let the user send a new ordinary message.
@@ -112,7 +120,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
  const disposers=[];
  try{
-  if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:get,frames,app,save,isClosed:()=>closed}));
+  if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:id=>datedTrials.has(id)?undefined:get(id),frames,app,save,isClosed:()=>closed}));
   disposers.push(ctx.on('session/event',(session,event)=>{
    if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
    if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
@@ -139,7 +147,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     previous.workspace===frame.workspace&&precedingHuman.get(frame)?.id===previous.messageId&&precedingHuman.get(frame)?.textHash===previous.textHash;
    if(privateTurn)previousPrivateTurn.set(session,{turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
    else previousPrivateTurn.delete(session);
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const assistantKind=frame.generated?'model_reply':frame.rehearsal==='none'?'recorder_ack':'synthetic_reply';
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -162,7 +171,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.
-    if(modelSelection.provider!==RECORDER||modelSelection.model!==MODEL)throw Error('ordinary_recorder_only');
+    if(!routeAllowed(agent.id,modelSelection))throw Error('ordinary_recorder_only');
     const decision=await next();if(decision.kind!=='enter')return decision;
     const human=decision.messages.filter(isHuman);frame.userIds=human.map(m=>m.id);
     if(human.some(m=>m.content.some(b=>b.type!=='text')))throw Error('ordinary_text_only');
@@ -263,8 +272,53 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   disposers.push(ctx.on('llm/stream',async function*(options,next){
    const agent=ctx.agents.currentInitiator();
    if(agent)checkSession(agent.id);
-   if(agent&&get(agent.id)&&(options.provider!==RECORDER||options.model!==MODEL))throw Error('ordinary_recorder_only');
-   yield* next();
+   if(!agent||!get(agent.id)){yield* next();return;}
+   if(!routeAllowed(agent.id,options))throw Error('ordinary_recorder_only');
+   const trial=datedTrials.get(agent.id);
+   if(!trial){yield* next();return;}
+   const frame=frames.get(agent.id),human=options.messages.filter(isHuman);
+   if(options.purpose||options.sessionId!==agent.id||!frame)throw Error('ordinary_session_required');
+   if(options.tools?.length||!frame.enabled||
+      frame.rehearsal!=='none'||frame.workspace!=='own'||!frame.ownerTimeline?.dated||
+      human.length!==1||human[0].id!==frame.userIds[0]||photoDateRequest(text(human[0]),frame.observedAt)?.kind!=='question'){
+    save(frame,'blocked',{error:'ordinary_session_required'});
+    throw Error('ordinary_session_required');
+   }
+   trial.used=true;
+   let complete,ok=false;
+   const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:[]});
+   const inspection=inspectInput(wire.messages,frame);
+   const evidence={...inspection,wire,wireSha256:sha(wire),scope:'Ordinary DSH model adapter input'};
+   async function verify(){
+    options.signal?.throwIfAborted();checkSession(agent.id);
+    if(closed||!get(agent.id)?.enabled||frames.get(agent.id)!==frame)throw Error('ordinary_binding_changed');
+    if(frame.snapshotId)await app.validateMemory(frame.workspace,frame.snapshotId,frame.controlHead,frame.sessionId,frame.languageRevision,frame.window);
+    if(frame.companionState)await app.validateCompanion(frame.workspace,frame.companionState);
+    if(frame.journalExpression)await app.validateJournal?.(frame);
+    await app.validateReadings?.(frame);
+   }
+   try{
+    if(inspection.diagnostics.some(d=>d.blocking))throw Error('ordinary_input_conflict');
+    complete=await app.admitChat?.(options.signal,[frame.id]);
+    await verify();
+    save(frame,'dispatching',evidence);
+    let reply='',finish;
+    for await(const chunk of next()){
+     if(chunk.type==='text-delta')reply+=chunk.text;
+     if(chunk.type==='tool-call-delta'||chunk.blockType==='tool-call'||reply.length>8000)throw Error('ordinary_text_only');
+     if(chunk.type==='finish')finish=chunk.reason;
+    }
+    if(!reply.trim()||!['completed','stop'].includes(finish?.kind??finish))throw Error('ordinary_model_incomplete');
+    await verify();
+    // DSH attests the provider selection. Transport is known to the adapter.
+    frame.recorded=true;frame.generated=true;frame.networkUsed=null;
+    frame.identity=wire.messages.filter(m=>m.role==='system').map(text).join('\n');
+    save(frame,'recorded',{...evidence,modelReply:reply});
+    yield {type:'block-start',index:0,blockType:'text'};
+    yield {type:'text-delta',index:0,text:reply};
+    yield {type:'block-end',index:0,block:{type:'text',text:reply}};
+    ok=true;yield {type:'finish',reason:'stop'};
+   }catch(e){save(frame,'blocked',{error:e.message});throw e;}finally{complete?.(ok);}
   }));
   class Recorder extends LlmAdapter{
    providerInfo(){return {id:RECORDER,name:'鱼的年轮 · 本地记录器'};}
@@ -377,21 +431,27 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    const frame=JSON.parse(data);
    return {...r,time:frame.recordedAt,planChange:!!(frame.changeHint||frame.changeSelection),sharedSource:r.status==='recorded'&&!!frame.timing?.offer?.story&&!frame.timing.withheld};
   }),limitations:['semantic_conflicts_require_review','text_only','no_qq','no_real_model']};}
-  async function start({workspace='example'}={}){
+  async function start({workspace='example'}={}){return startSession(workspace);}
+  async function startDatedModelTrial({provider,model}){
+   if(channelBinding||![provider,model].every(s=>typeof s==='string'&&s.trim()&&s.length<=200)||provider===RECORDER)throw Error('ordinary_invalid');
+   return startSession('own',{provider,model});
+  }
+  async function startSession(workspace,trial){
    if(!['own','example'].includes(workspace)||closed)throw Error('ordinary_invalid');
    const id='fish-rings-'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,6);
    db.prepare('INSERT INTO bindings VALUES(?,?,1,?)').run(id,workspace,new Date().toISOString());
+   if(trial)datedTrials.set(id,{...trial,used:false});
    try{
     // DSH's blank Conversation needs workspace membership before the user can
     // send. Otherwise its workspace picker opens a different, unbound session.
     const dshWorkspace=await ctx.get('workspaceRegistry')?.create(dataHome,'鱼的年轮 · 记忆测试');
     const presets=ctx.get('agentPresets'),selected=presets?await presets.resolve():undefined;
-    handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:{provider:RECORDER,model:MODEL},setup:setupPersona}));
+    handles.set(id,await ctx.agents.create({sessionId:id,meta:{cwd:dataHome,...(selected?{agentPreset:selected.id}:{})},agentOptions:trial?{...trial,maxTokens:1024}:{provider:RECORDER,model:MODEL},setup:setupPersona}));
     await app.registerOrdinary?.(workspace,{channel:id,audience:{kind:'private',key:'local-owner'},identityKey:selected?.id??'default'});
     await dshWorkspace?.attachSession(id);
-    return {sessionId:id,workspace,mode:'local-recorder-only'};
+    return {sessionId:id,workspace,mode:trial?'dated-model-trial':'local-recorder-only'};
    }
-   catch(e){db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);const handle=handles.get(id);handles.delete(id);await handle?.dispose();throw e;}
+   catch(e){datedTrials.delete(id);db.prepare('UPDATE bindings SET enabled=0 WHERE id=?').run(id);const handle=handles.get(id);handles.delete(id);await handle?.dispose();throw e;}
   }
   async function setupPersona(agentCtx,agent){
    installModelSelection(agentCtx);
@@ -420,7 +480,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    const workspace=await ctx.get('workspaceRegistry')?.create(agent.session.header.cwd??dataHome,'鱼的年轮 · 记忆测试');
    await workspace?.attachSession(sessionId);
    await app.registerOrdinary?.(get(sessionId).workspace,{channel:sessionId,audience:{kind:'private',key:'local-owner'},identityKey:ctx.get('agentPresets')?.presetForSession(agent.session)??'default'});
-   agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
+   datedTrials.delete(sessionId);agent.model.select({provider:RECORDER,model:MODEL});return {sessionId};
   }
   function setRehearsal({sessionId,rehearsal}){if(!get(sessionId)||!rehearsalModes.includes(rehearsal))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...sessionOptions(sessionId),rehearsal}));return state();}
   async function waitEvaluations({sessionId}={}){await Promise.all([...deliveries.values()]);const rows=db.prepare('SELECT data FROM ordinary_completed_turns WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 50').all(sessionId??null,sessionId??null);const result=[];for(const row of rows){const t=JSON.parse(row.data);if(t.jobId)result.push(await app.waitOrdinaryEvaluation(t.workspace,t.jobId));}return result;}
@@ -488,6 +548,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);if(m.planQuotes&&source>=0){const page=await app.readPlanQuote(f.workspace,f.sessionId,m,source,offset);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return page;}return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

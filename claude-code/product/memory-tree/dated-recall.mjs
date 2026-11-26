@@ -66,7 +66,7 @@ export async function datedPhotoRecall({line, at, list, read, correctionSource})
   const reply = !complete
     ? '我还拿不准这两天分别拍了什么，能核对的原话不够。'
     : request.kind === 'correction'
-      ? '我把两天分开核对了。' + description + '。'
+      ? '我改的是拍摄日期：把'+items[0].name+'那张从今天移回昨天，今天拍的是'+items[1].name+'。'+description+'。'
       : description + '。';
   return {kind: request.kind, reply, items: complete ? [...items, ...(correction ? [correction] : [])] : []};
 }

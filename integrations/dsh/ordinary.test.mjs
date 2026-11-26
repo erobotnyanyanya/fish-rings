@@ -926,3 +926,46 @@ test('群友叫主人也沿用群的说话场合，已绑定的主人私聊才�
  const contact=memoryContext({...frame,workspace:'onebot:private:7101',speaker:{...speaker,relation:'private-contact'}});
  assert.ok(!contact.includes(privateCue));
 });
+
+test('隔离模型复测只许新会话问一次，普通入口保留记录器并按来源注明回复',async t=>{
+ const ctx=await testHost(),home=data();let plugin;
+ let calls=0;
+ class Trial extends LlmAdapter{
+  async listModels(){return [{provider:'test-dated',id:'test-model',name:'隔离合成模型'}];}
+  async *stream(options){
+   calls++;
+   assert.ok(!options.tools?.length);
+   yield {type:'block-start',index:0,blockType:'text'};
+   yield {type:'text-delta',index:0,text:'这两天我都拿不准。'};
+   yield {type:'block-end',index:0,block:{type:'text',text:'这两天我都拿不准。'}};
+   yield {type:'finish',reason:{kind:'stop'}};
+  }
+ }
+ const route={provider:'test-dated',model:'test-model'};
+ ctx.llm.registerAdapter([route.provider],new Trial());
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-18T12:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome:home});
+  const o=plugin.ordinary;
+  const normal=await plugin.app.invoke('/api/ordinary/start',{workspace:'own',...route});
+  const ask='前天和昨天分别拍了什么？';
+  await send(ctx.agents.get(normal.sessionId),ask);
+  assert.equal(latest(o).generated,false);assert.equal(calls,0);
+  const inadmissible=await o.startDatedModelTrial(route);
+  await send(ctx.agents.get(inadmissible.sessionId),'给我讲个故事。');
+  assert.equal(latest(o).status,'blocked');
+  assert.equal(calls,0);
+  const fresh=await o.startDatedModelTrial(route),agent=ctx.agents.get(fresh.sessionId);
+  await send(agent,ask);
+  const delivered=latest(o);
+  assert.equal(delivered.generated,true);assert.equal(calls,1);
+  assert.equal(delivered.modelReply,'这两天我都拿不准。');
+  assert.deepEqual(delivered.ownerTimeline.items,[]);
+  const [job]=await o.waitEvaluations({sessionId:agent.id});
+  assert.equal(job.input.assistantKind,'model_reply');
+  assert.equal(job.input.dialogue[1].text,delivered.modelReply);
+  await send(agent,ask);assert.equal(calls,1);
+  assert.equal(latest(o).status,'blocked');
+  assert.equal(agent.session.deriveMessages().filter(m=>m.role==='assistant').length,1);
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});

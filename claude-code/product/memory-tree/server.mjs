@@ -786,13 +786,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(!selected||typeof configuredLink.call!=='function')throw Error('link_route_missing');
     const attempt=randomUUID();
     const messages=task?.kind==='question'?[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。仅根据这次交给你的共同事件依据，在当前日期用自己的话回答问题。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。用当前日期和自己的口吻回答。主人选中的原话是这件事的依据。可以说今天读到它有什么感受。回忆当时，只讲原话能确认的事，其他人在想什么、双方做了什么、在什么地方都需要各自的依据。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({日期:new Date(task.at).toISOString(),题目:moment.title,主人原话:moment.owner.quote,问题:task.prompt})}]}
     ]:task?.kind==='tradition'?[
      {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人自愿提议偶尔一起做这件事。你可以自由接受或留空，不必答应固定频率。只返回 JSON 对象，quote 是你明确愿意偶尔做这件事时的一句最多 150 字的话，或 null。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
     ]:[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人选了一句公开聊天原话纪念这一刻。你可以自愿留一句自己的感受，也可以留空。不要编造没说过的经历，不要代替主人说话。只返回 JSON 对象，quote 为一句最多 150 字的中文，或 null。'}]},
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人选了一句公开聊天原话纪念这一刻。可以说此刻重读这句话带给你的感受。当时的动作和场景只取自所给原话。你可以自愿留一句自己的感受，也可以留空。不要编造没说过的经历，不要代替主人说话。只返回 JSON 对象，quote 为一句最多 150 字的中文，或 null。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
     ];
     const result=await configuredLink.call({id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));

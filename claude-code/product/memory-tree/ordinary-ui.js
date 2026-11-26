@@ -77,7 +77,7 @@ function momentsPanel(receipt){
  panel.append(node('summary','这一刻，我们各记一句'));
  const original=receipt.wire?.messages?.findLast(m=>m.id===receipt.userIds?.at(-1)&&m.source?.kind==='user');
  const full=original?.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')??'';
- if(full){
+ if(full&&!receipt.generated){
   title.maxLength=80;quote.maxLength=500;quote.value=full.length<=500?full:'';
   const titleLabel=node('label','给这一刻取个名字'),quoteLabel=node('label','选一句自己的原话');
   titleLabel.append(title);quoteLabel.append(quote);
@@ -86,6 +86,20 @@ function momentsPanel(receipt){
   panel.append(titleLabel,quoteLabel,save);
  }
  panel.append(list);
+ function answerSource(id,which,label){
+  const box=node('div'),button=node('button',label),body=node('div');
+  box.append(button,body);
+  button.onclick=()=>action(button,async()=>{
+   body.replaceChildren();
+   const {items}=await api('moment-list',{id,sessionId:receipt.sessionId});
+   const item=items[0],answer=which==='partner'?item?.partner:item?.future?.[which];
+   if(!answer){list.replaceChildren();throw Error('source_unavailable');}
+   body.append(node('small','主人选中的原话'),node('blockquote',item.owner.quote,'source'));
+   const chat=node('button','回到这句话的原聊天');chat.onclick=()=>openSession(item.owner.channel);
+   body.append(chat,node('small','小鲸鱼作答时使用的模型：'+answer.model+' · 回执 '+answer.attempt));
+  });
+  return box;
+ }
  async function refreshMoments(){
   if(!panel.open)return;
   const {items}=await api('moment-list',{sessionId:receipt.sessionId});
@@ -94,7 +108,7 @@ function momentsPanel(receipt){
    const entry=node('details');entry.append(node('summary',item.title),node('small','主人'),node('blockquote',item.owner.quote,'source'));
    const source=node('button','回到主人的原聊天');source.onclick=()=>openSession(item.owner.channel);entry.append(source);
    if(item.partner){
-    const reply=node('details');reply.append(node('summary','小鲸鱼 · 查看她留下的原话'),node('blockquote',item.partner.quote,'source'),node('small',new Date(item.partner.at).toLocaleString()));entry.append(reply);
+    const reply=node('details');reply.append(node('summary','小鲸鱼 · 查看她留下的原话'),node('blockquote',item.partner.quote,'source'),node('small',new Date(item.partner.at).toLocaleString()),answerSource(item.id,'partner','核对留言的出处'));entry.append(reply);
    }else if(item.invited){entry.append(node('small','小鲸鱼选择留空'));}
    else{
     const invite=node('button','邀请小鲸鱼留一句（使用已选模型）');
@@ -111,8 +125,8 @@ function momentsPanel(receipt){
    }else{
     future.append(node('p',item.future.prompt));
     if(item.future.current){
-     future.append(node('small','现在的回答 · '+new Date(item.future.current.at).toLocaleString()),node('blockquote',item.future.current.quote,'source'));
-     const earlier=node('details');earlier.append(node('summary','揭开旧回答 · '+new Date(item.future.earlier.at).toLocaleString()),node('blockquote',item.future.earlier.quote,'source'));future.append(earlier);
+     future.append(node('small','现在的回答 · '+new Date(item.future.current.at).toLocaleString()),node('blockquote',item.future.current.quote,'source'),answerSource(item.id,'current','核对这次回答的依据'));
+     const earlier=node('details');earlier.append(node('summary','揭开旧回答 · '+new Date(item.future.earlier.at).toLocaleString()),node('blockquote',item.future.earlier.quote,'source'),answerSource(item.id,'earlier','核对旧回答的依据'));future.append(earlier);
     }else if(item.future.ready){
      const returnTo=node('button','先记下今天的回答（使用已选模型）');
      returnTo.onclick=()=>action(returnTo,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'revisit'});await refreshMoments();});
@@ -155,6 +169,8 @@ function momentsPanel(receipt){
 }
 async function inspect(id,openSource=false){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ if(r.contentUnavailable)$('note').textContent=r.note;
+ if(r.generated&&r.modelReply){$('note').textContent='本轮由 '+r.wire.model+' 在普通聊天中作答。';$('recall').append(node('h3','小鲸鱼当时的回答'),node('blockquote',r.modelReply,'source'));}
  if(r.workspace==='own'&&r.status==='recorded'&&r.rehearsal==='none'&&r.enabled&&!r.contentUnavailable)$('recall').append(momentsPanel(r));
  const planGroup=!r.contentUnavailable && r.retrieval?.method==='confirmed-plan-weekday' ? showPlanReceipt(r) : null;
  if(planGroup)$('recall').append(planGroup);
