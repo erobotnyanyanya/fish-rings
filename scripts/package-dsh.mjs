@@ -1,4 +1,4 @@
-import {mkdirSync,readFileSync,writeFileSync,copyFileSync,readdirSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,copyFileSync,readdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join,dirname,resolve,relative,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
@@ -36,11 +36,33 @@ const bridgePeers=JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.js
 main.overrides={...rootPackage.overrides,'dsh-onebot-qq':Object.fromEntries(
  Object.entries(bridgePeers).map(([name,version])=>[name,name.startsWith('@deepseek-ai/dsh-')?hostRange:version]))};
 main.engines.node='>=24 <25';main.license='UNLICENSED';
-main.files=[...files,'PACKAGE-MANIFEST.json','README.md'];
+// Generate the shipped example solely from the built-in synthetic text. Never
+// package a developer's working library, logs, Git hooks or coordinator locks.
+const {createOfflineExample}=await import('../claude-code/product/memory-tree/offline-example.mjs');
+const scratch=mkdtempSync(join(ROOT,'runs','example-package-'));
+try{
+ const example=await createOfflineExample({dataHome:scratch,usePackagedSeed:false});
+ await example.close();
+ const seed='claude-code/product/memory-tree/example-seed/';
+ const entries=['prototype.json','archive.sqlite','publication.sqlite','workbench.sqlite','memory.git/HEAD','memory.git/config'];
+ for(const dir of ['candidates','reviews','memory.git/objects','memory.git/refs']){
+  for(const path of readdirSync(join(example.root,dir),{recursive:true,withFileTypes:true})){
+   if(path.isFile())entries.push(relative(example.root,join(path.parentPath,path.name)).replaceAll('\\','/'));
+  }
+ }
+ for(const entry of entries){
+  const dest=join(output,seed,entry);
+  mkdirSync(dirname(dest),{recursive:true});
+  copyFileSync(join(example.root,entry),dest);
+ }
+ main.files=[...files,...entries.map(entry=>seed+entry),'PACKAGE-MANIFEST.json','README.md'];
+}finally{
+ rmSync(scratch,{recursive:true,force:true});
+}
 writeFileSync(join(output,'package.json'),JSON.stringify(main,null,2)+'\n',{flag:'wx'});
 copyFileSync(join(ROOT,'integrations/dsh-plugin/README.md'),join(output,'README.md'));
 for(const file of files){const target=resolve(output,file);const rel=relative(output,target);if(isAbsolute(rel)||rel.startsWith('..'))throw Error('package_path_escape');mkdirSync(dirname(target),{recursive:true});copyFileSync(join(ROOT,file),target);}
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const manifest={label:'DSH-FISH-RINGS-P0-86',dsh:main.engines.dsh,isolatedRecorderDsh:supportedDshVersions,sourceOnly:false,formalAcceptance:'not_run',files:[...files,'package.json','README.md'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
+const manifest={label:'DSH-FISH-RINGS-P0-86',dsh:main.engines.dsh,isolatedRecorderDsh:supportedDshVersions,sourceOnly:false,formalAcceptance:'not_run',files:[...main.files.filter(path=>path!=='PACKAGE-MANIFEST.json'),'package.json'].sort().map(path=>({path,sha256:sha(readFileSync(join(output,path)))}))};
 writeFileSync(join(output,'PACKAGE-MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
 console.log(output);

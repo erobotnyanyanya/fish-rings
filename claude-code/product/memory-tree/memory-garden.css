@@ -199,3 +199,30 @@
  max-height:clamp(280px,64dvh,740px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
  padding-inline-end:4px;
 }
+
+/* Task navigation is shared by the DSH panel and the standalone workbench. */
+.garden { background-color:#0b1424; }
+.garden .rail .nav-toggle { display:none; }
+.garden .rail nav.task-nav { display:flex;flex-direction:column;gap:18px;overflow:visible; }
+.nav-group { min-width:0; }
+.nav-group>span { display:block;padding:0 10px 4px;font-size:12px;font-weight:600;color:#a6bed6; }
+.nav-links { display:flex;flex-direction:column;gap:2px; }
+.garden .rail .nav-links a { line-height:1.4;padding:7px 10px;color:#c1d1e0; }
+.garden .rail .nav-links a[aria-current="page"] { background:#233e5b;color:#f1f6fb;font-weight:650;text-decoration:underline;text-underline-offset:4px; }
+.garden[data-fish-hosted] .rail nav.task-nav { flex-direction:row;align-items:start;gap:clamp(12px,2vw,28px);flex-wrap:wrap; }
+.garden[data-fish-hosted] .nav-links { flex-direction:row;flex-wrap:wrap;gap:2px; }
+.garden[data-fish-hosted] .nav-group>span { padding-bottom:0; }
+.garden:not(.memory-library) .main { min-width:0; }
+.garden:not(.memory-library) .main .panel { background:#101e31;border-color:#30465d; }
+.garden:not(.memory-library) .manage-tabs { display:flex;gap:4px;flex-wrap:wrap;background:#101c2d;border-block:1px solid #30465d;padding:6px; }
+.garden:not(.memory-library) .manage-tabs button[aria-pressed="true"] { background:#274360;color:#f3f7fd;text-decoration:underline;text-underline-offset:4px; }
+.garden.workbench-page #writing { border-color:#344c65;background:#0c1828; }
+@media(max-width:900px){
+ .garden .rail,.garden[data-fish-hosted] .rail { display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px 16px; }
+ .garden .rail .brand,.garden[data-fish-hosted] .rail .brand { margin:0; }
+ .garden .rail .nav-toggle { display:block;margin-left:auto;min-height:40px;color:#dae8f4;background:#162942;border-color:#395671; }
+ .garden .rail .nav-toggle[aria-expanded="false"]+nav.task-nav { display:none; }
+ .garden .rail nav.task-nav,.garden[data-fish-hosted] .rail nav.task-nav { display:grid;flex:1 0 100%;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:12px;padding:12px 0 0;border-top:1px solid #30465d; }
+ .garden .rail .nav-links { flex-direction:column; }
+ .garden .rail .nav-links a { min-height:40px;display:flex;align-items:center;white-space:normal; }
+}

@@ -1,4 +1,14 @@
 (()=>{
+ const toggle=document.getElementById('navToggle');
+ if(toggle){
+  const nav=document.getElementById('taskNav');
+  toggle.onclick=()=>toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'));
+  nav.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&toggle.getAttribute('aria-expanded')==='true'&&toggle.getClientRects().length){
+    toggle.setAttribute('aria-expanded','false');toggle.focus();
+   }
+  });
+ }
  const supported=new Set(['/','/memory','/manage','/agency','/companion','/talk','/dsh']);
  const params=new URLSearchParams((window.FISH_ROUTE_HASH||location.hash).slice(1));
  let selected=params.get('workspace')==='example'?'example':'own';

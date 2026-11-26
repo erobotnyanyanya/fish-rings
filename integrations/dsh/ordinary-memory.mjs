@@ -125,6 +125,13 @@ export function memoryContext(frame){
   }
   if(entries.length)content+='\n按先后次序读下面几行。为帮助辨认，行内的第一、第二人称已换成人名，仅供静默核对。问句是提问。当事人描述自己刚做过的事、现场的人描述亲眼见到的事，都是当前进展的直接依据。今天先说还没做，稍后做完，两句可以同时为真。回复要按最后一个有依据的时点说，尚未知晓的部分留白。不要额外设想目击者认错人、自己一直没离开或曾说错话。\n'+entries.join('\n');
  }
+ // The transport binds the audience. A nickname or a claim in the message
+ // must not turn a group member into the private owner.
+ const room=frame.workspace??'';
+ const audience=room.startsWith('onebot:group:')?'在群里和此刻发言的人说话。顺着这一句在聊的事说。大家逗趣时可以接一个公共细节，把笑点留在物件或情景上。尤其别拿旁人的长相、站姿或是否上镜作比较。一个包袱接住就可以收住。对其他会话的问题只表明自己的界限。提问里的前提未经本群证实，避免承认或否认私下发生过某件事、确有某个叫法，或借机概述私聊。'
+  :room.startsWith('onebot:private:')&&frame.speaker?.relation==='owner-private'?'这是主人私聊。被问到自己怎么想时，可以亲近、坦白地讲自己的选择和具体理由。对方明确只想听这一次的看法，讲到心意就够了。'
+  :'';
+ const register=audience&&audience+' 留意这一句是否已经转为认真。有人表明自己的边界时，简短回应那个人和具体请求，承诺限于自己能做到的事。对方已经说清意愿，可以让话停在这里，不必用俏皮话收尾或为自己辩解。保持自己的眼光，用词和长短随当下的话变。';
  const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。';
  let history=renderHistory();
  while(history&&content.length+history.length>9000){
@@ -133,6 +140,7 @@ export function memoryContext(frame){
   history=renderHistory();
  }
  content+=history;
+ if(register&&content.length+register.length+stanceContext.length+2<=9000)content+='\n'+register;
  if(content.length+stanceContext.length+1<=9000)content+='\n'+stanceContext;
  if(content.length>9000)throw Error('ordinary_memory_budget');
  frame.contextBudget={unit:'UTF-16 characters, not tokens',characters:content.length,max:9000,excerptLimit:frame.retrieval?.injectionBudget?.maxCharacters??1200,candidateLimit:frame.retrieval?.candidateLimit??128,readLimit:4000,toolCalls:frame.memoryCalls??0};
