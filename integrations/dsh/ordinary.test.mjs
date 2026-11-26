@@ -837,6 +837,9 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   assert.ok(!JSON.stringify(testWire.at(-1)).includes(revisited.future.earlier.quote));
   assert.ok(JSON.stringify(testWire.at(-1)).includes(exact));
   const blank=await invoke('moment-save',{id:receipt.id,title:'换接头',quote:'我们换了接头。'});
+  share=undefined;
+  await assert.rejects(invoke('moment-invite',{sessionId:after,id:blank.id}),/ordinary_moment_reply/);
+  assert.equal((await invoke('moment-list',{sessionId:after,id:blank.id})).items[0].invited,false);
   share=null;
   const declined=await invoke('moment-invite',{sessionId:after,id:blank.id});
   assert.equal(declined.partner,null);
@@ -863,6 +866,7 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
   const {sessionId:demo}=await ordinary.start({workspace:'example'});
   assert.deepEqual(await invoke('moment-list',{sessionId:demo}),{items:[]});
+  await assert.rejects(invoke('moment-source',{sessionId:demo,id:saved.id,speaker:'partner'}),/source_unavailable/);
   await ordinary.setEnabled({sessionId:before,enabled:false});
   assert.deepEqual(await list(),{items:[]});
  }finally{await plugin?.close();await ctx.fiber.dispose();}
@@ -964,6 +968,10 @@ test('隔离模型复测只许新会话问一次，普通入口保留记录器�
   const [job]=await o.waitEvaluations({sessionId:agent.id});
   assert.equal(job.input.assistantKind,'model_reply');
   assert.equal(job.input.dialogue[1].text,delivered.modelReply);
+  const moment=await o.momentSave({id:delivered.id,title:'问起拍照',quote:ask});
+  const source=await o.momentSource({id:moment.id,sessionId:normal.sessionId,speaker:'owner'});
+  assert.equal(source.quote,ask);assert.equal(source.sourceId,job.sourceId);
+  await assert.rejects(o.momentSave({id:delivered.id,title:'错署名',quote:delivered.modelReply}),/ordinary_moment_invalid/);
   await send(agent,ask);assert.equal(calls,1);
   assert.equal(latest(o).status,'blocked');
   assert.equal(agent.session.deriveMessages().filter(m=>m.role==='assistant').length,1);

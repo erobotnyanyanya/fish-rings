@@ -77,7 +77,7 @@ function momentsPanel(receipt){
  panel.append(node('summary','这一刻，我们各记一句'));
  const original=receipt.wire?.messages?.findLast(m=>m.id===receipt.userIds?.at(-1)&&m.source?.kind==='user');
  const full=original?.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')??'';
- if(full&&!receipt.generated){
+ if(full){
   title.maxLength=80;quote.maxLength=500;quote.value=full.length<=500?full:'';
   const titleLabel=node('label','给这一刻取个名字'),quoteLabel=node('label','选一句自己的原话');
   titleLabel.append(title);quoteLabel.append(quote);
@@ -86,13 +86,32 @@ function momentsPanel(receipt){
   panel.append(titleLabel,quoteLabel,save);
  }
  panel.append(list);
+ function momentSource(id,speaker,label){
+  const box=node('div'),button=node('button',label),body=node('div');
+  box.append(button,body);
+  button.onclick=()=>action(button,async()=>{
+   body.replaceChildren();
+   let source;
+   try{source=await api('moment-source',{id,sessionId:receipt.sessionId,speaker});}
+   catch(e){list.replaceChildren();throw e;}
+   if(speaker==='owner'){
+    body.append(node('small','主人 · '+new Date(source.observedAt).toLocaleDateString()),node('blockquote',source.quote,'source'));
+    const chat=node('button','回到主人的原聊天');chat.onclick=()=>openSession(source.channel);
+    body.append(chat);
+   }else{
+    body.append(node('small','小鲸鱼 · 邀请时的留言'),node('blockquote',source.quote,'source'),
+     node('small',new Date(source.at).toLocaleString()+' · '+source.model+' · 回执 '+source.attempt));
+   }
+  });
+  return box;
+ }
  function answerSource(id,which,label){
   const box=node('div'),button=node('button',label),body=node('div');
   box.append(button,body);
   button.onclick=()=>action(button,async()=>{
    body.replaceChildren();
    const {items}=await api('moment-list',{id,sessionId:receipt.sessionId});
-   const item=items[0],answer=which==='partner'?item?.partner:item?.future?.[which];
+   const item=items[0],answer=item?.future?.[which];
    if(!answer){list.replaceChildren();throw Error('source_unavailable');}
    body.append(node('small','主人选中的原话'),node('blockquote',item.owner.quote,'source'));
    const chat=node('button','回到这句话的原聊天');chat.onclick=()=>openSession(item.owner.channel);
@@ -106,9 +125,9 @@ function momentsPanel(receipt){
   list.replaceChildren();
   for(const item of items){
    const entry=node('details');entry.append(node('summary',item.title),node('small','主人'),node('blockquote',item.owner.quote,'source'));
-   const source=node('button','回到主人的原聊天');source.onclick=()=>openSession(item.owner.channel);entry.append(source);
+   entry.append(momentSource(item.id,'owner','核对主人选的原话'));
    if(item.partner){
-    const reply=node('details');reply.append(node('summary','小鲸鱼 · 查看她留下的原话'),node('blockquote',item.partner.quote,'source'),node('small',new Date(item.partner.at).toLocaleString()),answerSource(item.id,'partner','核对留言的出处'));entry.append(reply);
+    const reply=node('details');reply.append(node('summary','小鲸鱼 · 查看她留下的原话'),node('blockquote',item.partner.quote,'source'),node('small',new Date(item.partner.at).toLocaleString()),momentSource(item.id,'partner','核对留言的出处'));entry.append(reply);
    }else if(item.invited){entry.append(node('small','小鲸鱼选择留空'));}
    else{
     const invite=node('button','邀请小鲸鱼留一句（使用已选模型）');

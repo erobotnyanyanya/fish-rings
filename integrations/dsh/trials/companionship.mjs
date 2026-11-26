@@ -131,7 +131,7 @@ try{
    await button.click();
    const source=button.locator('..');
    await source.getByText(new RegExp(answer.attempt)).waitFor();
-   assert.equal(await source.locator('blockquote').innerText(),line);
+   assert.equal(await source.locator('blockquote').innerText(),answer===shared.partner?answer.quote:line);
   }
   await tab.locator('#recall').screenshot({path:join(out,'moment-sources.png')});
  }

@@ -60,7 +60,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
   return result;
  }
- const moments=ownerPlans&&sharedMoments(db,{original:heard,allows:sameOwner,invite});
+ const moments=ownerPlans&&sharedMoments(db,{original:(channel,job,viewer)=>heard(channel,job,viewer,true),allows:sameOwner,invite});
  async function momentSave(input){
   if(!moments)need();
   return moments.save(input);

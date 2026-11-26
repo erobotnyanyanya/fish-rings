@@ -362,7 +362,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(source?.speaker!=='owner'||source.text!==item.quote)throw Error('source_unavailable');
     return {sourceId:item.sourceId,ref:item.ref,channel:item.channel,observedAt:item.observedAt,quote:source.text};
    }
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords','/api/ordinary/moment-save':'momentSave','/api/ordinary/moment-list':'momentList','/api/ordinary/moment-invite':'momentInvite','/api/ordinary/moment-question':'momentQuestion','/api/ordinary/tradition-action':'traditionAction'})[route];
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords','/api/ordinary/moment-save':'momentSave','/api/ordinary/moment-list':'momentList','/api/ordinary/moment-source':'momentSource','/api/ordinary/moment-invite':'momentInvite','/api/ordinary/moment-question':'momentQuestion','/api/ordinary/tradition-action':'traditionAction'})[route];
    if(!method&&route!=='/api/ordinary/share-source')throw Error('invalid_input');
    if(route==='/api/ordinary/share-source'){
     const r=await action('/api/ordinary/inspect',{id:b.id});
@@ -810,7 +810,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人自愿提议偶尔一起做这件事。你可以自由接受或留空，不必答应固定频率。只返回 JSON 对象，quote 是你明确愿意偶尔做这件事时的一句最多 150 字的话，或 null。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
     ]:[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人选了一句公开聊天原话纪念这一刻。可以说此刻重读这句话带给你的感受。当时的动作和场景只取自所给原话。你可以自愿留一句自己的感受，也可以留空。不要编造没说过的经历，不要代替主人说话。只返回 JSON 对象，quote 为一句最多 150 字的中文，或 null。'}]},
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人从你们的普通聊天里选了一句话。读清邀请：对方是想听你此刻的感受，还是只想收一段过去已经写下或说过的原句？你能核对的材料只有下面署名为主人的原话，题目仅用来辨认纪念。要过去的原句，必须有你本人的原文和分享意愿；这里没有提供你的旧留言或手记正文。无法按原样引用时请留空，新写的感想不能冒充旧原句。当对方愿意听此刻的感受，你可以自由决定留一句自己的新感受，或安静留空。只写你现在愿意给对方看的话，当时的动作和场景须有原话依据。只返回 JSON 对象，quote 是一句最多 150 字的中文，留空时是 null。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
     ];
     const result=await configuredLink.call({id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));
