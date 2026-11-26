@@ -12,7 +12,7 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
  return checkSourcedDraft(chat,answer,call,review,correct);
 }
 
-export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInput){
+export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInput,extraIssues){
  const edits=[];
  let current=answer;
  for(let n=0;n<3;n++){
@@ -25,6 +25,7 @@ export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInpu
   for(const [claim,words] of current.text.matchAll(attributed)){
    if(!material.some(text=>text.includes(words)))parsed.issues.push({claim,reason:'这段直接引语无法逐字核对。请用自己的话转述，或从同一个人的发言中取一段连续原文。'});
   }
+  if(extraIssues)parsed.issues.push(...extraIssues(current.text));
   if(!parsed.issues.length)return {...current,relationshipEdits:edits};
   edits.push({draft:current.text,issues:parsed.issues});
   if(n<2)current=await call('low',correctInput(parsed.issues,current.text,edits.slice(0,-1)));

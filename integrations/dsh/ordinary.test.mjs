@@ -39,6 +39,48 @@ test('收到群友的澄清时，只关联本人紧接着的原生图片，手�
  },{admitImage});
 });
 
+test('另开主人私聊回问上次改选，只读本轮可见的出处；没有或不唯一就保留未知',async()=>{
+ const words='上次你本来想去哪家，后来为什么改了？',message=(role,text)=>({role,content:[{type:'text',text}]});
+ const a={ref:'M1',text:'上次换了地方。',title:'春游',sourceIds:['archive-one']};
+ const b={...a,ref:'M2',text:'后来又换过一次。'};
+ for(const [items,visible,expected] of [[[a],a.text,['M1']],[[a],'',[]],[[a,b],a.text+b.text,[]],[[],'',[]]]){
+  const frame={workspace:'own',memories:items,currentDialogue:[{role:'user',text:words}]};
+  const chat=[message('system','合成身份'),message('user','鱼的年轮 · 本轮相关记忆\n'+visible),message('user',words)];
+  let count=0;
+  const result=await generatePublicReply(frame,chat,async(kind,wire)=>{
+   if(!count++){assert.equal(kind,'low');assert.equal(JSON.stringify(wire).includes(a.text),!!expected.length);assert.equal(wire.at(-1).content[0].text,words);return {text:'记不太清。'};}
+   return {text:'{"issues":[]}'};
+  });
+  assert.deepEqual(result.consultedMemories,expected);assert.equal(count,2);
+ }
+});
+
+test('改了打算没有到访凭据时重写成行措辞，即使模型复核漏看；保留原稿与原因',async()=>{
+ const q='上次你本来想去哪家，后来为什么改了？',note='先打算去甲馆，后来决定去乙馆。';
+ const frame={workspace:'own',currentDialogue:[{role:'user',text:q}],memories:[{ref:'M1',text:note,sourceIds:['s']}]};
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ const chat=[msg('system','小鲸鱼'),msg('user','鱼的年轮 · 本轮相关记忆\n'+note),msg('user',q)];
+ const texts=['我改去了乙馆。','{"issues":[]}','我决定改去乙馆。','{"issues":[]}'];
+ const a=await generatePublicReply(frame,chat,async()=>({text:texts.shift()}));
+ assert.equal(a.text,'我决定改去乙馆。');assert.equal(a.relationshipEdits[0].draft,'我改去了乙馆。');assert.equal(texts.length,0);
+});
+test('没找回上次的去处也不能说这件事没有发生',async()=>{
+ const text='上回我原本想去哪家，后来为什么换了？',frame={workspace:'own',currentDialogue:[{role:'user',text}],memories:[]};
+ const chat=[{role:'user',content:[{type:'text',text}]}];
+ const replies=['好像没有这回事。','{"issues":[]}','我记不清是哪次了。','{"issues":[]}'];
+ const answer=await generatePublicReply(frame,chat,async()=>({text:replies.shift()}));
+ assert.equal(answer.text,'我记不清是哪次了。');assert.deepEqual(answer.consultedMemories,[]);assert.equal(replies.length,0);
+});
+test('跨月问句在群里、其他工作台和已有小鲸鱼发言的聊天里沿用当轮上下文',async()=>{
+ const line='上次你本来想去哪家，后来为什么改了？';
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ for(const [workspace,speaker,history] of [['onebot:group:7101',{},[]],['example',null,[]],['own',null,[msg('assistant','之前已在这个会话说过的话。')]]]){
+  const frame={workspace,speaker,currentDialogue:[{role:'user',text:line}]};
+  const chat=[msg('system','合成人格'),...history,msg('user',line)],stop=Error('checked first request');
+  await assert.rejects(generatePublicReply(frame,chat,async(kind,wire)=>{assert.equal(kind,'low');assert.deepEqual(wire,chat);throw stop;}),e=>e===stop);
+ }
+});
+
 test('回看起点仅在原工作台私聊的回顾问题里，群成员与日常问候不会带出初始介绍',async()=>{
  const ctx=await testHost();let plugin;
  try{

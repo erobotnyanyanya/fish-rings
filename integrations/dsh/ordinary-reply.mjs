@@ -1,7 +1,7 @@
 import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
+import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 
@@ -12,9 +12,48 @@ function asksOnlyForSpace(line){
  return /^(?:我们|咱们)?先(?:不聊|别聊|别提|不谈|别谈)[^，,。！!；;\n]{0,32}(?:[，,。 ]+等我(?:想聊|想说|愿意聊)(?:了)?再(?:说|聊|提))?[。！! ]*$/u.test(line.trim());
 }
 
+function asksAboutEarlierChoice(line){
+ return /(?:上次|上回|那次|上个月|先前|之前|以前).{0,20}(?:本来|原本|最初|一开始).{0,20}(?:想|选|打算).{0,30}(?:为什么|怎么|什么让).{0,8}(?:改|换|变)/u.test(line);
+}
+
+// A fresh private chat can consult its authorized memory surface. Never
+// reinterpret the persona as an event or join several outings on a vague cue.
+async function recallEarlierChoice(frame,chat,question,call){
+ const message=(role,text)=>({role,content:[{type:'text',text}]});
+ const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text)).join('\n\n');
+ const visible=chat.filter(m=>m.role==='user'&&(m.source?.kind==='fish-rings-memory'||!m.source&&m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'))).flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text));
+ const matches=(frame.memories??[]).filter(m=>m.text?.trim()&&m.sourceIds?.length&&visible.some(s=>s.includes(JSON.stringify(m.text).slice(1,-1))||s.includes(m.text)));
+ const note=matches.length===1?matches[0]:null;
+ const evidence=note?{标题:note.title,保存的片段:note.text,读法:note.reading??'记忆摘要'}:null;
+ const directions=note?'你找到了一条以前留下的笔记。只用笔记里确有的内容回答，分清当时想做什么、听到什么消息、后来怎么决定。摘要用来转述，不是逐字引语。若笔记只是猜测、缺一段，或和问题对不上，坦白说出记得多少。知道一条笔记的内容，并不能据此断言谁写了它或为何记下它。当时只定了去处，就说到当时的打算为止。':
+  matches.length?'有好几条可能的记忆，凭这句话分不清哪一次。可以请主人给个线索。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
+ const request=extra=>[message('system',identity+'\n'+directions+' 你的身份介绍只提供说话口吻。别补写往事、当时的心情或今天的新解释。一两句家常话就好。'+extra),
+  ...(note?[message('user',JSON.stringify(evidence))]:[]),message('user',question)];
+ const review=(draft)=>[message('system','核对一条跨会话的回忆。只采信提供的这条笔记。空笔记不能支持任何过去的去处、动机或经历。追问中若预设两人常提某处、有过某个约定，也属于无据的回忆。能说眼下没找到，不需要解释当初有没有记下。已有笔记时，检查是否把来源说成角色设定、把听说当目击、把计划当成行，或者补了私下动机。若写得像已经去了，而笔记只到改选那一步，应改写为当时决定去哪里。允许承认拿不准。笔记明确写出了改选依据时，一面复述这个原因一面说原因没写是矛盾的；仅有事情的先后顺序则保留未知。若能核对最初选择和改选经过，应直接回应。无误只返回 {"issues":[]}；有误返回 {"issues":[{"claim":"答复中的确切原文","reason":"具体问题"}]}。'),message('user',JSON.stringify({笔记:evidence,问题:question,答复:draft}))];
+ const draft=await call('low',request(''));
+ // This question asks about a decision. Without evidence of an actual visit,
+ // a completed movement verb can silently turn the decision into a trip.
+ const checkScope=words=>{
+  if(!note){
+   const denial=words.match(/(?:没(?:有)?|不曾|从未)(?:这回事|发生过(?:这种事|这样的事)?|谈过这事)/u)?.[0];
+   return denial?[{claim:denial,reason:'眼下想不起来，不能据此判定以前是否发生过。只从自己的记忆说起。'}]:[];
+  }
+  if(!/(?:打算|计划|决定|改选)/u.test(note.text)||/去了|去过|到场|到过|抵达|参观了/u.test(note.text))return [];
+  const claim=words.match(/(?:改|就|又|已经|后来)去了/u)?.[0];
+  return claim?[{claim,reason:'笔记记到决定为止，这个动词却像已经成行。请说当时决定去哪，保留行程是否成行的未知。'}]:[];
+ };
+ const checked=await checkSourcedDraft(request(''),draft,call,review,issues=>request('重新回答，去掉这些无法核对的说法：'+JSON.stringify(issues)),checkScope);
+ return {...checked,consultedMemories:note?[note.ref]:[],corrections:[]};
+}
+
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
+ const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
+ if(frame.workspace==='own'&&!frame.speaker&&currentWords&&asksAboutEarlierChoice(currentWords)&&
+    !frame.publicDialogue?.length&&!chat.some(m=>m.role==='assistant')){
+  return recallEarlierChoice(frame,chat,currentWords,call);
+ }
  const referred=frame.referredPhoto;
  if(referred&&frame.companionState?.relationsView?.imageReceipt===referred.receiptId&&
     frame.companionState.relationsView.evidence?.some(e=>e.kind==='photo-reference')){
