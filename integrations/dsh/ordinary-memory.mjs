@@ -41,7 +41,8 @@ export async function generatePublicReply(frame,chat,call){
    if(answer.withheld)return {...answer,corrections};
   }
   if(relational){
-   answer=await checkRelationshipReply(chat,answer,call);
+   const photos=frame.companionState?.relationsView?.evidence?.some(e=>e.kind?.startsWith('photo-'));
+   answer=await checkRelationshipReply(chat,answer,call,photos);
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){
@@ -150,7 +151,11 @@ export function memoryContext(frame){
  const evidence=p?.relationsView?.evidence??[];
  if(evidence.length){
   const intro='\n下面是同一段聊天里核过的原话。说话人标为“现在正和你说话的人”时，面对本人用“你”接这一句；在场的其他成员另算。按最后能核实的那一步说，分清愿意重谈、已经说开以及同意另一件事。记录只到那一句时，可以说“我记得你最后说的是……”；你没听到后续，就把后来聊过没有留给当事人。称呼沿用当事人给出的信息。下回的习惯可以记着，具体哪天和谁去要有约定才算数。用平时聊天的口吻回答。\n';
-  const lines=evidence.map(({speaker,topic,quote})=>JSON.stringify({说话人:speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+speaker,所谈的事:topic,当时原话:quote}));
+  const render=({speaker,name,topic,quote})=>JSON.stringify({说话人:speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+(name??speaker),所谈的事:topic,当时原话:quote});
+  const isPhoto=e=>e.kind?.startsWith('photo-');
+  const lines=evidence.filter(e=>!isPhoto(e)).map(render);
+  const photos=evidence.filter(isPhoto);
+  if(photos.length)lines.push('下列是本群谈同一组照片时各人说过的话。先看对方这次问的哪张。指代还含糊时先搁下，用画面上的区别轻轻问一句；听清后记住本人指的那张和原本的语气。如果眼前问的正是本人刚说不太想公开的那张，接住这次的意愿，先不选它，让事情停在这里。若问的是另外一张，用第一人称说清自己有没有听到对这张的许可。可以建议问那位当事人。复述本人的话，保留原话里表示程度或时间的词；也可以直接说这次你自己怎么选。用昵称或“本人”指人。只回答眼下这一问，一两句就可以收住。\n'+photos.map(render).join('\n'));
   let left=9000-content.length-intro.length-stanceContext.length-(register?.length||0)-4;
   const kept=[];
   for(const line of lines.reverse())if(line.length+1<=left){kept.unshift(line);left-=line.length+1;}

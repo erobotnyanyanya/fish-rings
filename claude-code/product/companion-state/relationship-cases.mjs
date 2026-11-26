@@ -55,17 +55,71 @@ export function projectRelations(events){
  }
  return {items:cases,statements:[...statements.values()],unassigned,waiting:cases.some(c=>c.phase==='paused'),invited:cases.some(c=>c.phase==='invited')};
 }
-function userWords(job){
+function userWords(job,requireWrapped=false){
+ if(!Array.isArray(job.input?.dialogue))return null;
  const users=job.input.dialogue.filter(x=>x.role==='user');
  if(users.length!==1)return null;
  const line=users[0].text;
- if(!job.input.participant||!line.includes('<user_message'))return line;
+ if(typeof line!=='string')return null;
+ if(!job.input.participant||!line.includes('<user_message'))return requireWrapped?null:line;
  // The bridge attests the sender separately. Never take a nickname or quoted
  // forward as a first-person statement. Keep the unmodified capture in the tree.
  const wrapped=line.match(/^(?:\[[^\]\r\n]*\]\s*)?<user_message qq="(\d+)"[^<>]*>\s*([^<>]+?)\s*<\/user_message>$/u);
  return wrapped&&job.input.participant.endsWith(':user:'+wrapped[1])?wrapped[2]:null;
 }
-export async function relationshipCases(db,agency,sources,channel,participant){
+const photoMention=/(?:合照|合影|照片|连拍|[这那哪两一]张|第[一二三四五六七八九十\d]+张|公开相册)/u;
+const photoPair=line=>/(?:两张|连拍)/u.test(line)&&/(?:照片|合照|合影|连拍)/u.test(line)&&/(?:第一张|前一张)/u.test(line)&&/(?:第二张|后一张)/u.test(line);
+const photoWish=/^(?:(?:那|这|其中一|第[一二三四五六七八九十\d]+)张(?:合照|照片)?[，,、 ]*)?我(?:自己)?(?:不太想|不想|不愿意|不太愿意|暂时不想|还没想好|愿意|同意)(?:公开|被公开|发(?:出去|出来|到公开相册)?)(?:了)?[。！!\s]*$/u;
+
+// These short, single-occasion boundaries also exist in older topic records.
+function singlePhotoBoundary(line){
+ const fact=detail(line);
+ return fact?.kind==='boundary'&&(/这张(?:照片|合照)/u.test(line)||
+  /^(?:照片|合照|合影|连拍)$/u.test(fact.topic)&&/^我(?:同意|不同意|不愿意)(?:公开|发布|发出去)[。！!\s]*$/u.test(personalStatement(line).words));
+}
+// Preserve the attributed exchange. A pointer names an object, it cannot
+// strengthen a hesitation into a prohibition or give permission for a sibling.
+function recentPhotoExchange(turns){
+ let evidence=[];
+ const speakers=new Set();
+ for(const t of turns){
+  const line=t?.quote,statement=personalStatement(line);
+  if(statement&&photoPair(line)&&!/^我.*(?:说|指)的是/u.test(line)){
+   evidence=[{...t,kind:'photo-set'}];speakers.clear();continue;
+  }
+  if(!evidence.length)continue;
+  if(statement&&(photoWish.test(line)||singlePhotoBoundary(line))){
+   speakers.add(t.participant);evidence.push({...t,kind:'photo-wish'});continue;
+  }
+  if(statement&&/^我(?:刚才|刚刚)?(?:说|指)的是/u.test(line)&&photoMention.test(line)){
+   if(speakers.has(t.participant))evidence.push({...t,kind:'photo-reference'});
+   continue;
+  }
+  // A question is not a new decision. An unrelated or unreadable turn
+  // breaks the short exchange rather than attaching a pointer to an old set.
+  if(line&&photoMention.test(line)&&/[?？]/u.test(line))continue;
+  evidence=[];speakers.clear();
+ }
+ return evidence;
+}
+async function photoEvidence(db,agency,sources,channel,bound){
+ const rows=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=?
+ AND json_extract(data,'$.bindingHash')=? ORDER BY rowid DESC LIMIT 24`).all(channel,bound.hash).reverse();
+ const jobs=new Map();
+ const turns=rows.map(row=>{
+  const j=JSON.parse(row.data);
+  if(!j.input?.participant||j.input.rehearsal!=='none'||j.input.synthetic||!j.sourceId)return null;
+  const quote=userWords(j,true);
+  if(!quote||quote.length>800)return null;
+  jobs.set(j.id,j);
+  const name=j.input.dialogue.find(l=>l.role==='user').text.match(/<user_message qq="\d+" nickname="([^"<>]{1,64})"/u)?.[1];
+  return {id:j.id,participant:j.input.participant,sourceId:j.sourceId,quote,...(name?{name}:{})};
+ });
+ const exchange=recentPhotoExchange(turns);
+ for(const e of exchange)if(!await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id)))return {multiple:true,photos:[]};
+ return {multiple:exchange.length>0,photos:exchange};
+}
+export async function relationshipCases(db,agency,sources,channel,participant,query=''){
  const bound=await agency.binding(channel),group=bound.audience?.kind==='group';
  if(!indexed.has(db)){
   db.exec("CREATE INDEX IF NOT EXISTS relation_source_channel ON companion_evaluations(json_extract(data,'$.channel'),json_extract(data,'$.bindingHash')) WHERE json_extract(data,'$.sourceId') IS NOT NULL");indexed.add(db);
@@ -81,7 +135,12 @@ export async function relationshipCases(db,agency,sources,channel,participant){
   events.push({id:job.id,sourceId:job.sourceId,at:job.createdAt,participant:who,quote:line});
   if(await observedOriginal(sources,c=>agency.binding(c),channel,job.id,job))visible.add(job.id);
  }
+ const recent=group&&!participant&&photoMention.test(query)&&!photoPair(query)?await photoEvidence(db,agency,sources,channel,bound):null;
+ const photos=recent?.photos??[];
  if((await agency.binding(channel)).hash!==bound.hash)throw Error('continuity_stale');
  const grouped=projectRelations(events),items=grouped.items.filter(c=>c.steps.every(s=>visible.has(s.id)));
- return {items,statements:grouped.statements.filter(s=>visible.has(s.id)),unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
+ // An old “this picture” cannot identify one frame in a new pair.
+ const multiple=group&&(recent?.multiple||/(?:连拍|两张)/u.test(query));
+ const statements=grouped.statements.filter(s=>visible.has(s.id)&&!(multiple&&s.kind==='boundary'&&singlePhotoBoundary(s.quote)));
+ return {items,photos,statements,unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
 }

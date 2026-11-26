@@ -30,10 +30,17 @@ async function measure(folder){
    calls.push({kind,messages,text:reply.text,requestSha256:reply.requestSha256,route:reply.route,usage:reply.usage});
    return reply;
   }
+  let messages=c.messages;
+  if(c.previous){
+   const previous=rows.find(row=>row.id===c.previous);
+   assert.ok(previous?.text&&!previous.withheld,'missing measured reply');
+   const lastUser=cases.find(row=>row.id===c.previous).messages.at(-1);
+   messages=[messages[0],lastUser,{role:'assistant',content:[{type:'text',text:previous.text}]},...messages.slice(1)];
+  }
   const reflection=c.frame?.reflection&&await import('./self-reflection.mjs');
-  const answer=reflection?await reflection.generateReflectionReply(c.frame,c.messages,call)
-   :await checkRelationshipReply(c.messages,await call('low',c.messages),call);
-  const row={id:c.id,text:answer.text,withheld:!!answer.withheld,edits:answer.relationshipEdits,calls,inputSha256:sha(JSON.stringify(c.messages)),...(answer.reflectionSources?{refs:answer.reflectionSources}:{})};
+  const answer=reflection?await reflection.generateReflectionReply(c.frame,messages,call)
+   :await checkRelationshipReply(messages,await call('low',messages),call,c.photoExchange);
+  const row={id:c.id,text:answer.text,withheld:!!answer.withheld,edits:answer.relationshipEdits,calls,inputSha256:sha(JSON.stringify(messages)),...(answer.reflectionSources?{refs:answer.reflectionSources}:{})};
   save(join(folder,c.id+'-answer.json'),row);rows.push(row);
  }
  save(join(folder,'answers.json'),rows);

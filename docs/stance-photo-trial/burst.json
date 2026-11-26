@@ -1,0 +1,15 @@
+{
+  "pictures": [
+    {
+      "file": "group.png",
+      "sha256": "9af9d52efe89b4c5eacfec542fb95b9356b978674de34a637419d5738deb4d66",
+      "checked": "第一张，黄风筝举过头顶。六个人在傍晚的海港合照。"
+    },
+    {
+      "file": "burst.png",
+      "sha256": "62f6b174a1ce86fe993fe2e656ed56577887cda8788a1207fd0f346c171b764b",
+      "checked": "第二张，黄风筝放到胸前。同一群人、同一码头，仍能看见六张脸。"
+    }
+  ],
+  "editPrompt": "Edit this synthetic harbor group photo into the immediately following burst frame. Preserve the exact six adult people, their clothes, positions, harbor boats, stone buildings, sunset, camera position, photorealism and horizontal framing. One clear difference: the curly dark-haired man at back left has lowered his raised arm and now holds the same bright yellow kite at his chest, fully visible below his face on the left. Keep all six faces visible. No text or labels. Single photo."
+}

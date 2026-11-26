@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {modelBilling} from './model-billing.mjs';
-import {projectRelations} from '../companion-state/relationship-cases.mjs';
+import {createHash} from 'node:crypto';
+import {projectRelations,relationshipCases} from '../companion-state/relationship-cases.mjs';
 import {checkRelationshipReply} from '../companion-state/relationship-reply.mjs';
 import {asksAboutSelf,reflectionBasis,reflectionCitations,visibleReflectionDialogue} from '../companion-state/self-reflection.mjs';
 import {clipActionQueue} from './clip-action.mjs';
@@ -26,6 +27,36 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
 test('两个成员和两件误会互不覆盖，模糊的重谈先留待核对',()=>{
  const rows=['关于排练这件事，我有点介意','关于照片这件事，我们有误会','我想接着谈','关于排练这件事，先放一放','关于照片这件事，我觉得被误解','关于照片这件事，现在可以聊','关于照片这件事，误会解开了'].map((quote,i)=>({id:String(i),quote,participant:i===4?'乙':'甲'}));
  const r=projectRelations(rows);assert.deepEqual(r.items.map(x=>[x.participant,x.phase]),[['甲','paused'],['甲','resolved'],['乙','open']]);assert.equal(r.unassigned.length,1);assert.equal(r.items[0].steps[1].quote,rows[3].quote);
+});
+test('连拍只带同群同组的可核原话，旁人指认、旧授权和撤回的来源不补位',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE companion_evaluations(id TEXT PRIMARY KEY,data TEXT)');
+ const originals=new Map(),sources={original:async id=>originals.get(id)};
+ const channel='group-room',bound={hash:'group-binding',audience:{kind:'group'}},agency={binding:async()=>bound};
+ const capture=(qq,quote,room=channel)=>{
+  const turnKey='turn-'+originals.size,participant='qq:9:group:7:user:'+qq;
+  const dialogue=[{role:'user',text:'<user_message qq="'+qq+'" nickname="成员'+qq+'">\n'+quote+'\n</user_message>'}];
+  const id=createHash('sha256').update(JSON.stringify({channel:room,turnKey})).digest('hex');
+  const sourceId='source-'+turnKey,assistantKind='recorder_ack';
+  const data={id,channel:room,turnKey,bindingHash:bound.hash,sourceId,status:'no_change',input:{rehearsal:'none',participant,dialogue,assistantKind}};
+  db.prepare('INSERT INTO companion_evaluations VALUES(?,?)').run(id,JSON.stringify(data));
+  originals.set(sourceId,{text:JSON.stringify({format:'dsh-observed-turn-v1',participant,dialogue,assistantKind,channel:room,turnKey})});return sourceId;
+ };
+ const lookup=(query='海港连拍里的合照能发吗？')=>relationshipCases(db,agency,sources,channel,undefined,query);
+ const first='这两张合照，第一张有人举伞，第二张有人收伞。',wish='那张我不太想发',which='我说的是收伞的那张。';
+ capture(1,'我同意这张合照被公开。');capture(2,'关于合照这件事，我同意公开。');
+ capture(2,first);capture(1,wish);
+ capture(2,'我说的是举伞的那张。');capture(1,'我说的是举伞的那张。','different-room');
+ assert.deepEqual((await lookup()).photos.map(e=>e.quote),[first,wish]);
+ const pointed=capture(1,which);
+ let result=await lookup();assert.deepEqual(result.photos.map(e=>e.quote),[first,wish,which]);assert.deepEqual(result.statements,[]);
+ assert.deepEqual((await lookup('日记写了什么？')).photos,[]);
+ assert.deepEqual((await lookup('换一组连拍，第一张看向左边，第二张看向右边。')).photos,[]);
+ bound.audience.kind='private';assert.deepEqual((await lookup()).photos,[]);bound.audience.kind='group';
+ originals.get(pointed).corrected=true;result=await lookup('举伞那张合照能公开吗？');
+ assert.deepEqual(result.photos,[]);assert.deepEqual(result.statements,[]);originals.get(pointed).corrected=false;
+ capture(2,'换个话题聊晚饭。');assert.deepEqual((await lookup()).photos,[]);
+ capture(2,first);assert.deepEqual((await lookup()).photos.map(e=>e.quote),[first]);
 });
 test('回看自己时，身份、本人实答、他人转述和猜测各有出处',async()=>{
  assert.ok(asksAboutSelf('你以前怎么想？'));assert.ok(!asksAboutSelf('我以前怎么想？'));assert.ok(!asksAboutSelf('今天拍什么？'));
@@ -53,6 +84,14 @@ test('只改草稿里确有其文的归属错误，两次重写仍核不过就�
  const call=results=>async()=>({text:results.shift()});
  const corrected=await checkRelationshipReply([],{text:draft},call([review,fixed,'{"issues":[]}']));
  assert.equal(corrected.text,fixed);assert.equal(corrected.relationshipEdits[0].draft,draft);
+ const again='你从没说过哪张。',queries=[];
+ const outputs=[review,again,JSON.stringify({issues:[{claim:again,reason:'未听到不等于从没说过'}]}),fixed,'{"issues":[]}'];
+ const revised=await checkRelationshipReply([],{text:draft},async(kind,wire)=>{
+  if(kind==='low')queries.push(wire.at(-1).content[0].text);
+  return {text:outputs.shift()};
+ });
+ assert.equal(revised.text,fixed);
+ assert.ok(queries[1].includes(again)&&queries[1].includes('未听到不等于从没说过')&&queries[1].includes('还只有重谈意愿'));
  const invented={text:'你原话是「我肯定已经和好了」。'};
  const quoted=await checkRelationshipReply([],invented,call(['{"issues":[]}',fixed,'{"issues":[]}']));
  assert.equal(quoted.text,fixed);assert.ok(quoted.relationshipEdits.length);

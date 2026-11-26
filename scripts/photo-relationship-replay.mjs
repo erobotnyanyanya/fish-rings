@@ -1,3 +1,4 @@
+import {persona,publishPhotoText,withPhotoGroup} from './photo-group-recorder.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -6,8 +7,6 @@ import {join} from 'node:path';
 const json=f=>JSON.parse(readFileSync(f,'utf8'));
 const save=(f,obj)=>writeFileSync(f,JSON.stringify(obj,null,2)+'\n',{flag:'wx'});
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const persona='你是小鲸鱼。你爱看照片，也会留意画面里一个让你多看一眼的小东西。和人说话，用你自己的口吻。';
-const names={8102:'小汐',8103:'阿远',8104:'小林'};
 const common=[
  [8102,'关于取景这件事，我们约好先看水面倒影，再决定站哪边。'],
  [8103,'关于取景这件事，我习惯先找栏杆的线条，再挑角度。'],
@@ -40,31 +39,11 @@ function capture(folder,id,query,r,photos,evidence){
  save(join(folder,'receipt-'+id+'.json'),{receipt:r.id,wire:r.wire,sha256:r.wireSha256,evidence});
  return {id,query,messages,wireSha256:r.wireSha256};
 }
-async function photoMemory(app,photos){
- const text='海港照片\n'+photos.map((p,i)=>(i?'乙，码头。':'甲，合照。')+p.checked).join('\n');
- const p=await app.invoke('/api/init/prepare',{identity:{name:'小鲸鱼',role:'摄影伙伴'},files:[{name:'合成照片记录.txt',kind:'reference',bytesBase64:Buffer.from(text).toString('base64')}],expectedPlanId:null,baseSnapshotId:null});
- const chunk=p.documents[0].chunks[0];
- const preview=await app.invoke('/api/init/preview',{planId:p.id,selections:[{chunkId:chunk.id,title:'海港照片',topic:'摄影',text:chunk.text}]});
- await app.invoke('/api/init/publish',{confirmed:true,planId:p.id,previewHash:preview.preview.hash});
+function photoText(photos){
+ return '海港照片\n'+photos.map((p,i)=>(i?'乙，码头。':'甲，合照。')+p.checked).join('\n');
 }
 async function groupCases(folder,branch,photos){
- const {testHost}=await import('../integrations/dsh/test-host.mjs');
- const {startOneBotLab}=await import('../integrations/dsh/onebot-lab.mjs');
- const {startWorkbench}=await import('../claude-code/product/memory-tree/server.mjs');
- const ctx=await testHost(persona),home=join(folder,'local-only',branch),room='group:7101';
- const app=await startWorkbench({root:join(home,'owner'),dataHome:home,listen:false});
- let lab,mid=0;
- try{
-  await photoMemory(app,photos);
-  lab=await startOneBotLab(ctx,{dataHome:join(home,'bridge'),channels:new Map([[room,app]])});
-  async function send([user,text]){
-   const event={post_type:'message',message_type:'group',sub_type:'normal',self_id:900000,user_id:user,group_id:7101,message_id:++mid,time:1805472000+mid,message:[{type:'text',data:{text}}],raw_message:text,sender:{user_id:user,nickname:names[user]}};
-   await lab.event(event);assert.deepEqual(lab.failures,[]);
-   const r=lab.ordinary.inspect({id:lab.decisions.at(-1).receiptId});
-   const jobs=await lab.ordinary.waitEvaluations({sessionId:r.sessionId});
-   assert.ok(jobs.some(j=>j.sourceId&&j.input.dialogue.some(x=>x.text.includes(text))),'turn missing '+text);
-   return r;
-  }
+ return withPhotoGroup(join(folder,'local-only',branch),photoText(photos),async(send,app)=>{
   for(const line of common)await send(line);
   const cases=[];
   async function ask(id,user,q,phase){
@@ -87,7 +66,7 @@ async function groupCases(folder,branch,photos){
    assert.ok(cases.at(-1).messages.some(m=>JSON.stringify(m).includes(resolved[1])));
   }
   return cases;
- }finally{await lab?.close();await app.close();await ctx.fiber.dispose();}
+ });
 }
 async function diaryCase(folder,photos){
  const {testHost}=await import('../integrations/dsh/test-host.mjs');
@@ -111,7 +90,7 @@ async function diaryCase(folder,photos){
  }
  ctx.llm.registerAdapter(['journal-test'],new JournalRecorder());
  try{
-  plugin=await activate(ctx,{dataHome:home});await photoMemory(plugin.app,photos);
+  plugin=await activate(ctx,{dataHome:home});await publishPhotoText(plugin.app,photoText(photos));
   const session=(await plugin.ordinary.start({workspace:'own'})).sessionId;
   const agent=ctx.agents.get(session),invoke=(route,body={})=>plugin.app.invoke('/api/'+route,{workspace:'own',channel:session,...body});
   const send=async text=>{agent.send(createUserMessage({content:[{type:'text',text}],source:{kind:'user'}}),'next-turn',true);await agent.whenIdle();};
