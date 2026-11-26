@@ -11,6 +11,11 @@ import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObje
 export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!read||!frame.currentDialogue?.length)return surface;
+ const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ if(/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
+   const guidance='\n主人这次问到往后的打算。先说自己现在愿不愿意、有什么条件或还拿不准。旧聊天中说的“今天”指那句话发出的日子。回想一次实际行动时沿用当时说的日期与原因；如果今天有新想法，可以把它说成现在的感受。';
+   if(surface.length+guidance.length<=9000)surface+=guidance;
+ }
  frame.viewRecall=recallViewedObject(frame.currentDialogue,frame.publicDialogue??[]);
  if(frame.viewRecall){
   const witness=frame.viewRecall;
@@ -48,15 +53,24 @@ export async function prepareReplyContext(frame,read){
 // If a reply answers the question and then adds an unwitnessed visit, a model
 // can retain standalone clauses from its own public drafts. The selection goes
 // through the same review as a fresh answer before reaching the conversation.
-async function retainProgrammeAnswer(corrections,source,read,reportOnly,followUp){
- if(followUp){
+async function retainFeelingAnswer(corrections,source,read){
    const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
-   const choices=drafts.flatMap((qs,i)=>qs.map((text,j)=>({draft:i+1,line:j+1,text})));
+   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>!corrections[i].conflicts.some(c=>{
+     const issue=c.待核原句??c.草稿所述;
+     return c.核实项==='跨天活动'&&typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
+   })).map(text=>({draft:i+1,text})));
+   if(!choices.length)return null;
    const selected=await readJournalJson(read,[
      {role:'system',content:[{type:'text',text:'主人问的是今天的心情或接下来想怎样。选草稿里最能直接回答问题、单独说也完整的一个原句。可以只表达感受或打算，句中若附带未核实的消息、做过或没做过的事就换一句。返回 JSON {"ref":句子编号或null}。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({公开发言:source,原句:choices.map((v,i)=>[i+1,v.text])})}]}]);
    const choice=choices[Number(selected?.ref)-1];
-   if(choice)return {text:choice.text,parts:[choice.text],draft:choice.draft};
+   return choice?{text:choice.text,parts:[choice.text],draft:choice.draft}:null;
+}
+
+async function retainProgrammeAnswer(corrections,source,read,reportOnly,followUp){
+ if(followUp){
+   const answer=await retainFeelingAnswer(corrections,source,read);
+   if(answer)return answer;
  }
  // Keep whole sentences when the reviewer has pinpointed the offending
  // sentence. This retains the model's language and its original order.
@@ -106,8 +120,13 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  for(let attempt=0;attempt<3;attempt++){
   let answer;
   if(attempt===2&&!frame.viewRecall){
-   if(!corrections.at(-1).conflicts.some(c=>c.核实项==='看节目单'))break;
-   const retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
+   const conflicts=corrections.at(-1).conflicts;
+   let retained;
+   if(conflicts.some(c=>c.核实项==='看节目单')){
+     retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
+   }else if(conflicts.some(c=>c.核实项==='跨天活动')&&/明天|以后|今后|下次|往后|怎么想|想什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
+     retained=await retainFeelingAnswer(corrections,source,read);
+   }
    if(!retained)break;
    corrections.at(-1).retained=retained;
    answer={text:retained.text};
@@ -155,6 +174,11 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。如果提起以前的行动，只按那次的日期和双方当时讲的原因来讲。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
+   continue;
+  }
   if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
    const followUp=!frame.programmeSource||frame.programmeFollowUp;
    messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
-import {screeningProblem} from './screening-evidence.mjs';
+import {datedActivityProblem,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView} from './programme-evidence.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
@@ -88,10 +88,11 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       // Keep those private readings available on later days without counting
       // them as completed activity or copying any part of the diary page.
       if(data.activityEvidence)entry.activityReadings.unshift(data.activityEvidence);
+      if(data.longMood?.state==='逐步恢复'&&data.longMood.days?.at(-1)===day)entry.recovered=true;
       if(recent.length||entry.activityReadings.length)days.set(day,entry);
     }
-    return [...days.values()].reverse().map(({day,observations,activityReadings})=>
-      ({day,observations,...(activityReadings.length&&{activityReadings})}));
+    return [...days.values()].reverse().map(({day,observations,activityReadings,recovered})=>
+      ({day,observations,...(activityReadings.length&&{activityReadings}),...(recovered&&{recovered:true})}));
   }
   async function contactTurns(previous,job,input,c){
     const current={id:job.id,at:new Date(job.at).toISOString(),dialogue:input.dialogue};
@@ -165,7 +166,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           context.currentFeelingBalance=await readFeelingBalance(turns[0],context.currentFeelingReading,readWords);
           context.expressedContact=expressedContact;
           context.longMoodChoices=['一时低落','持续困扰'];
-          if(['持续困扰','逐步恢复'].includes(context.previousLongMood))context.longMoodChoices.push('逐步恢复');
+          const recovered=history.findLast(d=>d.recovered);
+          if(['持续困扰','逐步恢复'].includes(context.previousLongMood)||recovered)context.longMoodChoices.push('逐步恢复');
+          if(recovered){
+            const since=history.filter(d=>d.day>recovered.day&&d.day<moodDay);
+            const affected=since.filter(d=>d.observations.some(o=>o.kind==='低落'||o.kind==='兴趣降低'));
+            context.afterRecovery={lastVerifiedDay:recovered.day,observedBeforeToday:since.map(d=>d.day),
+              lowOrLostInterestBeforeToday:affected.map(d=>d.day),
+              interruptedWithReasonBeforeToday:since.filter(d=>d.observations.some(o=>o.kind==='活动受阻'&&o.reaction)).map(d=>d.day),
+              daysFromFirstLowThroughToday:affected.length?(Date.parse(moodDay)-Date.parse(affected[0].day))/86400000+1:null};
+          }
         }
         // Leave room for the bridge envelope even when both turns are long.
         let contextText=JSON.stringify(context);
@@ -194,9 +204,15 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           const {focus}=context.currentFeelingBalance;
           if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
         }
+        const datedDialogue=readDialogue?[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))):[];
+        if(readDialogue&&result.continuity){
+          for(const key of ['weighingOnMe','helps']){
+            if(await datedActivityProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
+          }
+        }
         if(readDialogue&&result.page){
           const body=result.page.body;
-          if(await screeningProblem(body,[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))),readWords)||
+          if(await screeningProblem(body,datedDialogue,readWords)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
             !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
             !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;

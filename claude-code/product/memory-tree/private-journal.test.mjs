@@ -786,6 +786,78 @@ test('核对试放时只在公开见证里找出处，疑问和重复自己的�
  assert.equal(await screeningProblem('以后我想把它从头放到尾。',edit,omitted),null);
 });
 
+test('回忆的活动有自己的日期，今天仍惦记可以保留',async()=>{
+ const {datedActivityProblem}=await import('../companion-state/screening-evidence.mjs');
+ const old={role:'user',when:'2天前发言',text:'今天我看见你举起了相机，最后没有拍。'};
+ const today={role:'user',when:'本轮',text:'明天想去码头吗？'};
+ const draft='今天那根缆绳没拍成，心里还惦记着。';
+ const claimed=()=>JSON.stringify({when:'今天',words:'那根缆绳没拍成'});
+ assert.ok(await datedActivityProblem(draft,[old,today],claimed));
+ assert.equal(await datedActivityProblem('今天还在想前天没拍成的那根缆绳。',[old,today],()=>assert.fail('想起旧事的日期清楚')),null);
+ const witnessed={role:'user',when:'本轮',text:'今天我亲眼看见你把水闸拍了下来。'};
+ assert.equal(await datedActivityProblem('刚才按快门的时候，我其实没想太多。',[old,witnessed],
+   ()=>assert.fail('刚才按快门的时点和这轮目击均已明确')),null);
+ assert.ok(await datedActivityProblem('今天拍花圃的时候，那种感觉还在。',[old,witnessed],()=>JSON.stringify({ref:null})));
+ assert.equal(await datedActivityProblem(draft,[{...old,when:'本轮'}],()=>assert.fail('没有跨天回忆')),null);
+ const fresh={role:'user',when:'本轮',text:'今天我又看见你在缆绳边举起相机，没有拍。'};
+ assert.equal(await datedActivityProblem(draft,[old,fresh],()=>JSON.stringify({ref:1})),null);
+});
+
+test('日期错的句子扣住以后，仍能用她自己的原句回答明天的打算',async()=>{
+ const {generatePublicReply}=await import('../../../integrations/dsh/ordinary-memory.mjs');
+ const frame={publicDialogue:[{role:'user',when:'2天前发言',text:'今天我看见你收起相机。'}],
+   currentDialogue:[{role:'user',text:'明天想带相机吗？'}]};
+ const good='想带。',bad='今天那根缆绳没拍成。';
+ let retainedWasReviewed=false;
+ const result=await generatePublicReply(frame,[],async(kind,messages)=>{
+   if(kind==='low')return {text:good+bad};
+   const prompt=messages[0].content[0].text;
+   if(prompt.includes('最能直接回答')){
+     const choices=JSON.parse(messages[1].content[0].text).原句;
+     assert.ok(choices.length&&choices.every(([,q])=>q===good));
+     return {text:'{"ref":1}'};
+   }
+   if(prompt.includes('逐项当前状态')){
+     if(JSON.parse(messages[1].content[0].text).待审回答===good)retainedWasReviewed=true;
+     return {text:'{"problems":[]}'};
+   }
+   return {text:'null'};
+ });
+ assert.equal(result.text,good);
+ assert.equal(result.corrections.length,2);
+ assert.equal(retainedWasReviewed,true);
+});
+
+test('另有心事时，收起工具的直接原因可以单独留空',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const observed='今天我在河边看见你把画板收起来，最后没有画。';
+ const spoken='展览撤了，我心里有些闷。收画板只因为雨太大，我怕纸湿。';
+ const turn={id:'rain',dialogue:[{role:'user',text:observed},{role:'assistant',text:spoken}]};
+ let checked=false;
+ const result=await readJournalDialogue(turn,wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(Array.isArray(input))return JSON.stringify({activity:'画画',state:'中止或减少',ref:'O1'});
+  if(input.小鲸鱼自己的话)return JSON.stringify({activity:'画画',stoppedBecause:'F1'});
+  if(input.主人见证&&input.本人原话){checked=true;return JSON.stringify({choice:2,ref:'F2'});}
+  return 'null';
+ });
+ assert.ok(checked);
+ assert.equal(result.activityEvidence.action.quote,observed);
+ assert.equal(result.activityEvidence.stoppedBecause,null);
+});
+
+test('已说今天亲眼所见，追问当时感受不改变行动日期',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const witness='我今天在排练室看见你拿起琴，又放回了琴盒。';
+ const turn={id:'today',dialogue:[{role:'user',text:witness+'你当时是怎么想的？'}]};
+ const reading=await readJournalDialogue(turn,wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  assert.ok(!input.用于登记的原话);
+  return JSON.stringify({activity:'拉琴',state:'中止或减少',ref:'O1'});
+ });
+ assert.deepEqual(reading.activityEvidence.action,{state:'中止或减少',quote:witness});
+});
+
 test('旧事在今晚提起，日记作者补提的完成活动仍核对同一次行动',async()=>{
  const {readJournalDialogue,checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
  const old='我看过你调最后一格时花的工夫。',now='今晚我看见你又动手调了最后一格。';
@@ -924,6 +996,38 @@ test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',
   });
   assert.equal(evidence.down?.quote??null,phrase?text:null);
  }
+});
+
+test('逐步恢复后，新的持续困扰有自己的日期和活动依据',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const date=n=>new Date(Date.UTC(2026,9,n)).toISOString().slice(0,10);
+ const trouble=n=>{
+  const turn=date(n),self={turn,line:2,role:'assistant',quote:'今天看到第'+n+'艘船也提不起劲。'};
+  return {day:turn,observations:[{kind:'低落',...self},{kind:'活动受阻',turn,line:1,role:'user',quote:'你收起相机没拍第'+n+'艘船。',reaction:self}]};
+ };
+ const act={turn:date(21),line:1,role:'user',quote:'我看见你拍下了蓝船。'};
+ const wish={turn:date(21),line:2,role:'assistant',quote:'今天我还想拍。'};
+ const recovery={day:date(21),recovered:true,observations:[{kind:'完成活动',...act,activityReturn:{other:wish,relation:'当日还想做'}},
+  {kind:'兴趣回归',...wish},{kind:'低落',...wish,quote:'今天我也有点闷。'}]};
+ const old=[{day:date(1),observations:[{kind:'平常兴趣',turn:date(1),line:2,role:'assistant',quote:'我喜欢拍船。'}]},
+  ...Array.from({length:14},(_,i)=>trouble(i+2)),recovery];
+ const assess=(timeline,n,propose=true,prior=null)=>{
+  const day=date(n),observation=trouble(n).observations[0];
+  const turn={id:day,dialogue:[{role:'user',text:'今天怎样？'},{role:'assistant',text:observation.quote}]};
+  const data={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:propose?{state:'持续困扰',days:'全部有关观察'}:null};
+  return parseAppraisal(JSON.stringify(data),false,[],[turn],day,timeline,prior,{activityEvidence:null,observations:[observation]});
+ };
+ const one=assess(old,22);
+ assert.equal(one.longMood,null);
+ assert.equal(one.observations[0].kind,'低落');
+ assert.equal(assess([...old,trouble(22)],25).longMood,null);
+ const newer=[...old,...Array.from({length:13},(_,i)=>trouble(i+22))];
+ assert.equal(assess(newer,35,false).longMood,null);
+ const fresh=assess(newer,35).longMood;
+ assert.equal(fresh.state,'持续困扰');
+ assert.deepEqual(fresh.days,Array.from({length:15},(_,i)=>date(i+21)));
+ const unwitnessed={...recovery,observations:recovery.observations.filter(o=>o.kind!=='完成活动')};
+ assert.equal(assess([...old.slice(0,-1),unwitnessed,...newer.slice(old.length)],35).longMood,null);
 });
 
 test('平日对照可以单列，多个候选不能替模型选择',async()=>{

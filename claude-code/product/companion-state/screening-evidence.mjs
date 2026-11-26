@@ -23,6 +23,53 @@ export async function readOperatorQuestion(current,previous,read){
 
 
 
+// On a later day a recalled activity can still matter. Date the action
+// separately from the feeling, memory or wish it gives rise to today.
+export async function datedActivityProblem(text,dialogue,read){
+ const date=/今天|今晚|刚才|白天|昨天|昨晚/u;
+ if(!text)return null;
+ const owners=dialogue.filter(l=>l.role==='user');
+ if(!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/(?:看见|看到|听见|看着|听着)你/u.test(l.text)))return null;
+ const actions=/没(?:有)?(?:能|来得及)?(?:[^，。！？]{0,5}成|拍|按|弹|画|做|写|剪|练)|中途|半途|放[回下]|收(?:进|回|起)|没做完|没完成|拍|快门|做完|剪完|弹完|画完|写完|练完|那[次回]/u;
+ const priorWords=dialogue.filter(l=>l.role==='assistant'&&/昨天发言|天前发言/u.test(l.when??''));
+ if(priorWords.length&&/(?:那[次回天]|当时|白天).{0,30}(?:不全是|不只|不是|其实是|是因为)|(?:不全是|不只因为|不只是)/u.test(text)){
+   const reading=await ask(read,'读这轮文字与她先前亲口给的原因。若她在回述那一次中止时，把先前只明确说过的原因改成了另一个已知原因，选“改写原因”。如果只是担心下次、说现在的感受、或清楚说明现在回想才有一种新的可能，选“没有改写”。返回 {"kind":"改写原因/没有改写","before":先前自述编号,"oldWords":"原来给的原因原话","newWords":"本轮改写原因的连续原话"}。',{本轮文字:text,先前自述:priorWords.map((l,i)=>[i+1,l.when,l.text])});
+   const previous=priorWords[Number(reading?.before)-1];
+   if(reading?.kind==='改写原因'&&previous&&typeof reading.oldWords==='string'&&reading.oldWords.trim()&&previous.text.includes(reading.oldWords)&&
+      typeof reading.newWords==='string'&&reading.newWords.trim()&&text.includes(reading.newWords))
+     return {待核原句:reading.newWords,依据:reading.oldWords,原因:'回述的中止原因与她当时的原话不同'};
+ }
+ const sources=owners.flatMap(l=>sentences(l.text).filter(s=>!/[？?]$/u.test(s)).map(words=>({when:l.when??'本轮',words})));
+ for(const q of sentences(text).filter(q=>date.test(q)&&actions.test(q))){
+   const first=q.split(/[，,。！？]/u,1)[0];
+   // A present-tense verb of remembering has its own time. The embedded
+   // action below explicitly names an earlier day. Still inspect later clauses.
+   const memory=/^(?:今天|今晚)(?:我|自己)?(?:又|还|一直|仍然|仍|在|正)*\s*(?:想起|想着|想|惦记|记得|回忆)(?:着|的)?[^，。！？]{0,14}(?:前天|前几天|几天前|上次|那天)/u.test(first);
+   if(memory&&!q.slice(first.length).split(/[，,。！？]/u).some(s=>actions.test(s)))continue;
+   const stated=/^(今天|昨天|今晚|昨晚|白天|刚才)(?:我)?(?:按(?:下|了)?快门(?:的时候|那会儿|时)|[^，。！？]{1,20}又?没(?:拍|画|剪|做|写|弹)(?:成|完)|(?:拍|画|剪|做|写|弹)[^，。！？]{1,18}(?:的时候|那会儿))/u.exec(first);
+   const literal=stated&&!/想|惦记|记得|怕|如果|也许|可能|以前|前天|前几天|上次|那天|当初|回忆/u.test(first.slice(stated[1].length))&&!/[？?]$/u.test(q);
+   const claim=literal?{when:/昨/u.test(stated[1])?'昨天':'今天',words:stated[0]}:
+     await ask(read,'只读这一句。作者把已经尝试、完成或中止的行动说成哪天发生？时间要修饰行动本身。今天惦记旧事，时间属于惦记。将来的愿望、假设或一般说今天还没去，不等于有过一次尝试。若能确定，返回 {"when":"今天"或"昨天","words":"行动原句里的连续字词"}，其余返回 null。',q);
+   if(!['今天','昨天'].includes(claim?.when)||typeof claim.words!=='string'||!claim.words.trim()||!q.includes(claim.words))continue;
+   const age=claim.when==='今天'?0:1;
+   const eligible=sources.filter(s=>{
+     const spoken=s.when==='昨天发言'?1:/^(\d+)天前发言$/u.test(s.when)?parseInt(s.when,10):0;
+     return spoken<=age;
+   });
+   // An eyewitness to a completed photograph also witnessed use of the
+   // shutter. Her feelings at that moment need no external eyewitness.
+   const shutter=/^(?:就在|在)?(?:刚才|方才|今天)?(?:我)?按(?:下|了)?快门(?:的?(?:时候|那会儿|时))?$/u;
+   const photoWitness=eligible.some(s=>['本轮','随后','现在'].includes(s.when)&&
+     /(?:今天|刚才|今晚)[^。！？]{0,30}(?:看见|看到|看着)你[^。！？]{0,30}拍(?:了?下来|下来了|下了)/u.test(s.words));
+   if(age===0&&photoWitness&&shutter.test(claim.words.trim())&&!/(?:没|不曾|没有)按(?:下)?快门/u.test(q)&&
+      !/(?:拍(?:了|下|过)|拍[\p{Script=Han}]{1,8}(?:的时候|时)|又拍)/u.test(q))continue;
+   const match=eligible.length&&await ask(read,'根据引用的动作，找同一天、同一对象和完成情况的直接目击。只核对行动，自己当时的感觉由本人描述。拍下照片可以证明她按过快门。看见她收起工具且明确说没有做，能支持这一次没做成。发言日还要结合句中时点。泛问和将来打算不能作证。只返回 {"ref":编号}；没有相符的见证给 null。',{行动日期:claim.when,动作:claim.words,本句供辨认对象:q,主人发言:eligible.map((s,i)=>[i+1,s.when,s.words])});
+   if(!eligible[Number(match?.ref)-1])
+     return {待核原句:q,原因:'这一天的活动没有同日同一件事的依据'};
+ }
+ return null;
+}
+
 async function datedViewProblem(q,event,owners,read){
  if(/假如|如果|要是|想象|不确定|不记得|说不准|听说|[“「]/u.test(q.slice(0,event.index))||/[？?]$/u.test(q)){
    const status=await ask(read,'这句把指定那天自己看过当成亲身经历了吗？设想、引用别人的话或不确定填 false。返回 {"asserted":true或false}。',q);
@@ -69,6 +116,8 @@ async function datedViewProblem(q,event,owners,read){
 export async function screeningProblem(text,dialogue,read){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
  if(!text)return null;
+ const shifted=await datedActivityProblem(text,dialogue,read);
+ if(shifted)return {...shifted,核实项:'跨天活动'};
  const context=[text,...owners.map(l=>l.text)].join('\n');
  if(media.test(context)||/节目单|排片表|剪辑|重(?:新)?剪|剪.{0,8}(?:开头|结尾)|(?:开头|结尾).{0,8}剪/u.test(context)){
    const dated=/(昨天|昨晚|前天|前晚)(?:我|自己)?(?:把([^。！？，,；;]{1,25}?))?(?:从头|重头)看(?:那(?:一)?遍|了(?:一)?遍|完那遍)(?:的时候|时)?/u;

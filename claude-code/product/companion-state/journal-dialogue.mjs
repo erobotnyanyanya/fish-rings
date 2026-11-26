@@ -333,7 +333,14 @@ async function routineState(quote,model){
 async function freshActivity(turn,quote,model){
   const owners=passages(turn,'user','O');
   if(/^(?:昨[天晚]|前[天晚]|前几天|上[次周回])/u.test(quote)&&!/今天|今晚|现在|刚才|这回|这次/u.test(quote))return false;
-  const dating=owners.filter(s=>!(/[？?]$/u.test(s.quote)&&/今天.+(?:和|比|跟|与).+(?:不同|不一样|区别)/u.test(s.quote)));
+  // Asking how it felt “at the time” doesn't move a dated eyewitness
+  // statement into the past. Other dates in either sentence still matter.
+  const datedHere=/^(?:我(?:今天|今晚|刚才)|(?:今天|今晚|刚才)我)(?:在[^，。！？]{1,20})?(?:亲眼)?(?:看见|看到|听见|看着)你/u.test(quote);
+  const dating=owners.filter(s=>{
+    if(!/[？?]$/u.test(s.quote))return true;
+    if(datedHere&&/^(?:你)?当时(?:心里)?(?:是)?(?:怎么想的|什么感觉|怎么想|怎么了|在想什么)[呢吗]?[？?]$/u.test(s.quote))return false;
+    return !/今天.+(?:和|比|跟|与).+(?:不同|不一样|区别)/u.test(s.quote);
+  });
   if(!dating.some(s=>/以前|之前|昨天|昨晚|前天|前几天|那[天地晚次时]|上[回次周]|先前|当[时年]|曾经|过去|回[忆想]|想[起到]|记得|记起|看过|见过|提起|说起/u.test(s.quote)))return true;
   const result=await ask(model,[
     '核对此次活动登记。主人原话中的“我”是主人，“你”是小鲸鱼。定位所引句里见证的具体行动。只在主人交代她本次实际又做，或见证她今天早些时候确实做过且此处在报告这次行动时选“本日行动”。',
@@ -574,6 +581,11 @@ export async function readJournalDialogue(turn,model){
     const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、费力、平淡、轻松些、有乐趣、做时重新感到有趣。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
     experience=attitude({...during,ref:scoped.experience.ref},['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣']);
   }
+  let stoppedBecause=quoteAt(fish,words?.stoppedBecause);
+  if(action?.state==='中止或减少'&&stoppedBecause&&fish.some(s=>/只因为|只是因为|只是怕|只因|不是因为|才(?:把|收|放)|因为.{1,45}(?:才|所以)/u.test(s.quote))){
+    const cause=await ask(model,'这次没有做成，她自己给的直接原因是什么？可以同一晚为一件事难过，又因为另一件事停手。只在她把兴趣减少或自己的心境说成停手的原因时选 1；为了保护东西、时间、天气等实际原因选 2；分不清选 0。给出直接交代原因的本人原句编号。返回 {"choice":0,"ref":null}。',{主人见证:action.quote,本人原话:menu(fish)});
+    stoppedBecause=cause?.choice===1?quoteAt(fish,cause.ref):null;
+  }
   let returnRelation=null;
   if(action?.state==='做完'){
     if(['还想再做','当日还想做','这次主动想做'].includes(inclination?.state))returnRelation=inclination.state;
@@ -581,7 +593,7 @@ export async function readJournalDialogue(turn,model){
   }
   return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
     {activity,action,usual,inclination,...(outlook&&{outlook}),experience,
-      stoppedBecause:quoteAt(fish,words?.stoppedBecause),returnRelation}:null,
+      stoppedBecause,returnRelation}:null,
     ...(priorActionQuote&&{priorActionQuote}),
     ...(visits&&{programmeVisits:visits}),
     observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
