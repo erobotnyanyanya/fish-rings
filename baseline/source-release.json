@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-EXAMPLE-OPEN-TASK-NAV-2026-11-26",
-  "previousCommit": "54714be5040706ed9461bc167fdd403e8136c9a4",
+  "exportId": "FISH-RINGS-README-DIARY-JACKET-2026-11-27",
+  "previousCommit": "313a426d009e2499ccb52dc83d820eb9152e9b9a",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "57ad32aa5ab97da63cd130203412d4414f2daa447e51fd04c2557662bc6e094c",
+  "previousManifestSha256": "3c6a51a58914eda459385c202ed25918cecd0e1b3c86eb38c4a6b78d06150ff9",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "9d9a69c11a9a8854697a75a5200e9c7f23a644016c093f4d636c61bf6f6b9e32"
+      "sha256": "28355d2b2c6d3199127d1b9712c2dc45229cec3d6c708342ce8d5c0be15752c7"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1769,7 +1769,7 @@
     },
     {
       "path": "docs/images/fish-rings-diary-cover.jpg",
-      "sha256": "fbf80c27972224cdecc1e7235cf1e5c7dcca7fb236b5cc4e1b43c526f6706455"
+      "sha256": "a323d8e9db04ce4a1c0e8c084373b8ca0b55d25462e0933eef582576a4cb7374"
     },
     {
       "path": "docs/stance-photo-trial/CONVERSATION.md",
