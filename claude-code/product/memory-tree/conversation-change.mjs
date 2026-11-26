@@ -1,3 +1,4 @@
+import {datedPhotoRecall, photoDateRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
 import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
@@ -33,6 +34,27 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   const unit=organizationPages(ob.source)[0]?.units[0];
   if(!unit||unit.speaker!=='user'||unit.text!==ob.turn.dialogue[0].text)return null;
   return {sourceId:ob.source.eventId,ref:unit.ref,start:0,quote:unit.text,speaker:'user',observedAt:job.observedAt??job.createdAt,...(across?{otherChat:true}:{})};
+ }
+ async function datedRecall({channel,line,at}){
+  if(!ownerPlans?.active(channel)||!photoDateRequest(line,at))return null;
+  const head=await tree.head(),who=await binding(channel);
+  if(!matchingOwner(who,who))return null;
+  const peers=JSON.stringify([channel,...ownerPeers(db,channel,who)]);
+  const result=await datedPhotoRecall({line,at,
+   list:(from,until)=>db.prepare(`SELECT id,json_extract(data,'$.channel') AS channel,json_extract(data,'$.turnKey') AS turnKey FROM companion_evaluations
+    WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
+    AND json_extract(data,'$.createdAt')>=? AND json_extract(data,'$.createdAt')<?
+    ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 129`).all(peers,from,until),
+   read:async candidate=>{
+    if(!await sameOwner(channel,candidate.channel))return null;
+    await ownerPlans.settle(candidate.channel,candidate.turnKey);
+    if(!ownerPlans.attests(candidate.channel,candidate.turnKey,candidate.id))return null;
+    const original=await heard(candidate.channel,candidate.id,channel);
+    return original&&{...original,channel:candidate.channel};
+   }
+  });
+  if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
+  return result;
  }
  async function catalog(){
   return tree.run(()=>{const row=tree.latest();if(!row)return {base:null,nodes:[]};
@@ -234,5 +256,5 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
    return {items:items.reverse().sort((a,b)=>a.observedAt-b.observedAt),more:more||omittedContext};
   }
  }
- return {propose,review,searchOwnerWords,ownerTimeline};
+ return {propose,review,searchOwnerWords,ownerTimeline,datedRecall};
 }

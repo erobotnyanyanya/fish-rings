@@ -66,6 +66,14 @@ async function showHandwritten(p,read,confirmed){
  }
  const body=el('p',result.body);body.className='source';out.append(body);
  if(result.quote)out.append(el('small','这篇写到的原话'),el('blockquote',result.quote));
+ if(result.correction){
+  const revision=el('details');
+  revision.append(el('summary','后来核对了这两天'),el('blockquote',result.correction.original),el('p',result.correction.reply));
+  for(const item of result.correction.sources){
+   revision.append(el('small',item.date??'主人的纠正原话'),el('blockquote',item.quote));
+  }
+  out.append(revision);
+ }
  out.append(action('合上',()=>out.replaceChildren()));
  body.scrollIntoView({block:'center',behavior:'instant'});
  // A fetch or a background tab is not a display. Wait for both viewport and page visibility.

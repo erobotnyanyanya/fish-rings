@@ -4,7 +4,7 @@ import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
-export function privateJournal(db,{binding,available,turn,mood,model,readDialogue=false,routeReady,clock=Date.now}){
+export function privateJournal(db,{binding,available,turn,mood,model,readDialogue=false,routeReady,photoRevision,clock=Date.now}){
   db.exec(`
     CREATE TABLE IF NOT EXISTS journal_settings(scope TEXT PRIMARY KEY, enabled INTEGER NOT NULL, epoch TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS journal_turns(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source TEXT NOT NULL,prior TEXT,opened TEXT,at INTEGER NOT NULL,data TEXT NOT NULL,read_at INTEGER,offered_to TEXT);
@@ -208,11 +208,13 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const p=JSON.parse(r.data).page;
     if(!p)throw Error('journal_scope');
     if(p.wish!=='愿意分享'&&confirmed!==true)return {warning:true,wish:p.wish};
+    const correction=await photoRevision?.({channel:c,sourceId:r.source,at:r.at,body:p.body});
+    if(photoRevision&&(!await valid(r,s)||await scope(c)!==s))throw Error('journal_scope');
     for(const [key,t] of tokens)if(t.until<=clock())tokens.delete(key);
     if(tokens.size>=256)tokens.delete(tokens.keys().next().value);
     const ticket=randomUUID();
     tokens.set(ticket,{id,s,until:clock()+300000});
-    return {body:p.body,quote:p.quote??null,ticket};
+    return {body:p.body,quote:p.quote??null,ticket,...(correction?{correction}:{})};
   }
   async function shown(c,id,ticket){
     const s=await scope(c),t=tokens.get(ticket),r=row(id);

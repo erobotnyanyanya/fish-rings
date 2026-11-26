@@ -708,3 +708,68 @@ test('主人私聊的私密手记在后台生成，显示后才评估，一句�
   assert.equal((await invoke('journal/list',{channel:other})).items.length,0);
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口找回两日原话',async t=>{
+ const ctx=await testHost(),dataHome=data();let plugin;
+ const ask='前天和昨天分别拍了什么？';
+ const correction='昨天拍的是渡轮，今天才是拖船';
+ const first='我路过码头，看见你收起相机前把这艘渡轮拍完了。明天还有相似的船过来，你还想去看看吗？';
+ const second='我路过码头，看见你收起相机前把这艘红色拖船拍完了。明天还有相似的船过来，你还想去看看吗？';
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-11-16T10:00:00+08:00')});
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const ordinary=plugin.ordinary,replies=new Map();
+  ctx.on('session/event',(session,event)=>{
+   if(event.type==='assistant/message')replies.set(session.id,event.data.message.content.map(block=>block.text).join(''));
+  });
+  const {sessionId:original}=await ordinary.start({workspace:'own'});
+  async function turn(channel,line){
+   const agent=ctx.agents.get(channel);
+   await send(agent,line);
+   const receipt=latest(ordinary);
+   assert.equal(receipt.status,'recorded',receipt.error);
+   const [job]=await ordinary.waitEvaluations({sessionId:channel});
+   return {receipt,job,reply:replies.get(channel)};
+  }
+  const day16=await turn(original,first);
+  t.mock.timers.setTime(Date.parse('2026-11-17T10:00:00+08:00'));
+  const day17=await turn(original,second);
+  const priorBody='红色拖船也拍完了。今天两艘船都收进相机里，心里松了一点。明天相似的船还来，我想去，也给他留个位置。';
+  const journalDb=new Database(join(plugin.app.root,'workbench.sqlite'));
+  try{
+   const job=JSON.parse(journalDb.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(day17.job.id).data);
+   // Seed the exact archived synthetic failure. All surrounding ordinary turns
+   // and subsequent source checks run through the installed recorder adapter.
+   journalDb.prepare('INSERT INTO journal_turns(id,scope,source,at,data) VALUES(?,?,?,?,?)').run(
+    job.id,JSON.stringify([original,job.bindingHash]),job.sourceId,job.createdAt,
+    JSON.stringify({phase:'平常',feelingNow:'平稳',page:{body:priorBody,wish:'绝密',feeling:'五味杂陈'}}));
+  }finally{journalDb.close();}
+  const page=(channel,confirmed)=>plugin.app.invoke('/api/journal/page',{workspace:'own',channel,id:day17.job.id,confirmed});
+  t.mock.timers.setTime(Date.parse('2026-11-18T10:00:00+08:00'));
+  const {sessionId:unresolved}=await ordinary.start({workspace:'own'});
+  const insufficient=await turn(unresolved,ask);
+  assert.match(insufficient.reply,/拿不准/u);
+  t.mock.timers.setTime(Date.parse('2026-11-17T12:00:00+08:00'));
+  const revised=await turn(original,correction);
+  assert.match(revised.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
+  t.mock.timers.setTime(Date.parse('2026-11-18T12:00:00+08:00'));
+  const {sessionId:reopened}=await ordinary.start({workspace:'own'});
+  const recalled=await turn(reopened,ask);
+  assert.match(recalled.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
+  assert.deepEqual(recalled.receipt.ownerTimeline.items.map(item=>item.quote),[first,second,correction]);
+  assert.equal(new Set(recalled.receipt.ownerTimeline.items.map(item=>item.sourceId)).size,3);
+  assert.ok(!JSON.stringify(recalled).includes(priorBody));
+  assert.deepEqual(await page(original,false),{warning:true,wish:'绝密'});
+  await assert.rejects(page(reopened,true),/journal_scope/);
+  const historical=await page(original,true);
+  assert.equal(historical.body,priorBody);
+  assert.equal(historical.correction.original,'今天两艘船都收进相机里');
+  assert.deepEqual(historical.correction.sources.map(item=>item.sourceId),recalled.receipt.ownerTimeline.items.map(item=>item.sourceId));
+  await ordinary.setEnabled({sessionId:original,enabled:false});
+  const {sessionId:afterPause}=await ordinary.start({workspace:'own'});
+  const unavailable=await turn(afterPause,ask);
+  assert.match(unavailable.reply,/拿不准/u);
+  assert.deepEqual(unavailable.receipt.ownerTimeline.items,[]);
+  await assert.rejects(page(original,true),/journal_scope/);
+  writeFileSync(join(dataHome,'DATED-PHOTO-RECORDER.json'),JSON.stringify({day16,day17,insufficient,revised,recalled,unavailable,historical:{...historical,ticket:undefined}},null,2),{flag:'wx'});
+ }finally{await plugin?.close();await ctx.fiber.dispose();}
+});

@@ -1,3 +1,4 @@
+import {photoDateRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -136,7 +137,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     previous.workspace===frame.workspace&&precedingHuman.get(frame)?.id===previous.messageId&&precedingHuman.get(frame)?.textHash===previous.textHash;
    if(privateTurn)previousPrivateTurn.set(session,{turn:frame.turn,messageId:captured.userMessageId,textHash:sha(dialogue[0].text),key:id,bindingHash,workspace:frame.workspace});
    else previousPrivateTurn.delete(session);
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:Date.now(),bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind:frame.rehearsal==='none'?'recorder_ack':'synthetic_reply',rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -155,7 +156,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    }
    const binding=get(agent.id);if(!binding)return next();
    const previous=frames.get(agent.id),continuing=previous?.turn===turn;
-   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,...(channel?.speaker?{speaker:channel.speaker}:{}),enabled:!!binding.enabled,turn,step,userIds:[],memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal};
+   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,...(channel?.speaker?{speaker:channel.speaker}:{}),enabled:!!binding.enabled,turn,step,userIds:[],observedAt:continuing?previous.observedAt:Date.now(),memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal};
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.
@@ -200,8 +201,12 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       const inbox=payload.messages.filter(isHuman);
       const fresh=inbox.length>0&&inbox.length===human.length&&inbox.every((m,i)=>m.id===human[i].id&&text(m)===text(human[i]));
       if(binding.workspace==='own'&&app.conversationChange){
+       if(fresh&&inbox.length===1&&photoDateRequest(text(inbox[0]),frame.observedAt)){
+        const dated=await app.conversationChange('own','datedRecall',{channel:agent.id,line:text(inbox[0]),at:frame.observedAt});
+        if(dated){frame.datedReply=dated.reply;frame.ownerTimeline={items:dated.items,dated:true};}
+       }
        const subject=fresh&&inbox.length===1&&historySubject(text(inbox[0]));
-       if(subject)frame.ownerTimeline=await app.conversationChange('own','ownerTimeline',{channel:agent.id,query:subject});
+       if(subject&&!frame.datedReply)frame.ownerTimeline=await app.conversationChange('own','ownerTimeline',{channel:agent.id,query:subject});
        else if(continuing&&!inbox.length)frame.ownerTimeline=previous.ownerTimeline;
       }
       if(!fresh&&!inbox.length&&continuing&&previous.timing?.binding===bound){frame.timing=previous.timing;frame.addressedGoals=previous.addressedGoals;frame.reminderReply=previous.reminderReply;}
@@ -324,7 +329,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        }catch(e){if(!['ordinary_change_stale','base_changed','source_unavailable'].includes(e.message))throw e;question='\n原来的候选已经变化，请重新说明你要调整的计划。';}
       }
      }
-     if(frame.ownerTimeline)question+='\n本轮找到 '+frame.ownerTimeline.items.length+' 段当时的原话，可以打开回执按时间核对。'+(frame.ownerTimeline.more?'较早的记录还可以继续查找。':'');
+     if(frame.datedReply)question+='\n'+frame.datedReply;
+     if(frame.ownerTimeline?.items.length)question+='\n本轮找到 '+frame.ownerTimeline.items.length+' 段当时的原话，可以打开回执按时间核对。'+(frame.ownerTimeline.more?'较早的记录还可以继续查找。':'');
      if(followRequest)question+='\n'+(frame.trail?.length?'已沿出处找到 '+frame.trail.length+' 处相邻依据。打开本轮输入即可核对两边的文字。':'当前能核对的资料里没有找到下一步。');
      if(!question&&frame.reading&&frame.rehearsal==='none'&&current?.source?.kind==='user'&&current.id===frame.userIds.at(-1)&&!['defer','listen'].includes(frame.timing?.action)){
       const ask=meaningQuestion(frame.language??[]);

@@ -79,7 +79,18 @@ async function inspect(id,openSource=false){closePlan();const r=await api('inspe
  if(r.workUsage?.length){const usage=node('details'),totals=node('p');usage.append(node('summary','这次回执用到的执行名额'),totals);showReceiptWork(totals,r.workUsage);$('recall').append(usage);}
  if(r.ownerTimeline){
   const detail=node('details');detail.append(node('summary','按时间核对本人原话（'+r.ownerTimeline.items.length+' 段）'));
-  for(const item of r.ownerTimeline.items)detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));
+  for(const item of r.ownerTimeline.items){
+   if(r.ownerTimeline.dated){
+    const original=node('details');
+    original.append(node('summary',item.date?item.date+' · 当时的原话':'主人的纠正原话'));
+    original.append(node('blockquote',item.quote,'source'));
+    const open=node('button','打开原聊天');
+    open.onclick=()=>openSession(item.channel);
+    original.append(open);detail.append(original);
+   }else{
+    detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));
+   }
+  }
   if(r.ownerTimeline.more)detail.append(node('p','这里只显示部分原话，可在本人旧话中继续翻阅。'));
   $('recall').append(detail);
  }

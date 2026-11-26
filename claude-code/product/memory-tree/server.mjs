@@ -37,6 +37,7 @@ import {projectReadings,quotePage,savedDocument} from '../../../dist/plugin/clau
 import {createConversationChanges} from './conversation-change.mjs';
 import {checkPlans,planDay} from './schedule-recall.mjs';
 import {experienceSources,previewExperience,confirmExperience,experienceDetail,experienceOriginal} from './experience.mjs';
+import {journalPhotoRevision} from './dated-recall.mjs';
 import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
@@ -191,6 +192,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const configuredLink=linkFactory(db,root);
  const journal=privateJournal(db,{
   readDialogue:true,
+  photoRevision:request=>journalPhotoRevision(request,query=>
+   createConversationChanges(tree,db,c=>agency.binding(c),ordinary?.ownerPlans).datedRecall(query)),
   binding:async c=>diaryEnabled(c,'own')?agency.binding(c):null,
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
