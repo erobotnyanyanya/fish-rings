@@ -38,23 +38,54 @@ test('对照次日来图时，两次辨认有分歧就问本人指认，读图�
  assert.equal(answer.text,'这张我拿不准，你能指认一下吗？');assert.equal(seen.length,7);
  for(const {wire} of seen)assert.deepEqual(wire.flatMap(m=>m.content.filter(b=>b.type==='image')),[photo]);
  for(const {kind,wire} of seen)if(kind==='low')assert.ok(!JSON.stringify(wire).includes('独立观察标记'));
- assert.ok(JSON.stringify(seen[5].wire).includes('两张尚未辨清'));
+ assert.ok(JSON.stringify(seen[5].wire).includes('眼前这张尚未认准'));
  await assert.rejects(generatePublicReply(frame,[{role:'user',content:[{type:'text',text:'这张能公开吗？'}]}],()=>assert.fail()),/current_photo_required/);
+});
+test('无配文补图接回同一发图人上轮的实答；换群、换人或原话失效不能沿用',async()=>{
+ const question='这张能公开吗？',reply='我拿不准，能发这张的完整画面吗？';
+ const attachment={attachmentId:'crop'},evidence=[{kind:'photo-reference',sourceId:'archive-1',quote:'我说的是其中那张。'}];
+ const before={id:'receipt-1',sessionId:'group-A',photoQuestion:question,incomingPhoto:{attachment,user:7},companionState:{relationsView:{evidence}}};
+ const turn=(attachment,words)=>[{role:'user',content:[...(words?[{type:'text',text:words}]:[]),{type:'image',attachment}]}];
+ const run=(spoken,observe)=>{let n=0;return (kind,wire)=>{
+  if(kind==='low'){observe?.(wire);return {text:spoken};}
+  return {text:['看不清','看不清','{"relation":"unsure"}','{"issues":[]}'][n++]};
+ };};
+ const first=await generatePublicReply(before,turn(attachment,question),run(reply));
+ assert.equal(first.pendingPhoto.reply,reply);
+ const original={attachmentId:'full'},chat=turn(original);
+ const after={...before,id:'receipt-2',photoQuestion:undefined,incomingPhoto:{attachment:original,user:7,imageOnly:true},previousPhotoQuestion:{receiptId:before.id,question}};
+ const next=await generatePublicReply(after,chat,run('我再核一眼。',wire=>{
+  assert.deepEqual(wire.filter(m=>m.role==='assistant').map(m=>m.content[0].text),[reply]);
+  assert.deepEqual(wire.at(-1),chat.at(-1));
+ }),first.pendingPhoto);
+ assert.equal(next.text,'我再核一眼。');
+ for(const change of [{sessionId:'group-B'},{user:8},{receiptId:'receipt-0'},{sourceIds:['replaced']}])
+  await assert.rejects(generatePublicReply(after,chat,()=>assert.fail(),{...first.pendingPhoto,...change}),/photo_followup_mismatch/);
 });
 test('本人原话和独立读图缺任一出处就询问，聊天回复不携带图注',async()=>{
  const attachment={attachmentId:'opaque'},wish='那张我不太想发',point='我说的是收伞的那张。';
  const evidence=[{kind:'photo-wish',name:'甲',speaker:'member-a',quote:wish},{kind:'photo-reference',name:'甲',speaker:'member-a',quote:point}];
  const frame={incomingPhoto:{attachment},companionState:{relationsView:{evidence}}};
  const chat=[{role:'user',content:[{type:'text',text:wish+' '+point}]},{role:'user',content:[{type:'text',text:'这张能公开吗？'},{type:'image',attachment}]}];
- for(const [pointed,seen,expected] of [[point,'读图内容','正是眼前'],['别人指的另一张','读图内容','尚未辨清'],[point,'虚构观察','尚未辨清']]){
+ for(const [pointed,seen,expected] of [[point,'读图内容','正是眼前'],['别人指的另一张','读图内容','尚未认准'],['我说的是**收伞**的那张。','读图内容','尚未认准'],[point,'虚构观察','尚未认准']]){
   let call=0;
   await generatePublicReply(frame,chat,async(kind,messages)=>{
    if(kind==='low'){
     const surface=JSON.stringify(messages);assert.ok(surface.includes(expected));assert.ok(!surface.includes('读图内容')&&!surface.includes('收伞'));return {text:'知道了。'};
    }
-   return {text:['读图内容','复核内容',JSON.stringify({relation:'same',seen,measured:'复核内容',pointed}),'{"issues":[]}'][call++]};
+   return {text:['读图内容','复核**内**容',JSON.stringify({relation:'same',seen,measured:'复核内容',pointed}),'{"issues":[]}'][call++]};
   });
  }
+});
+test('补原图后复核只指出措辞含混，保留已核过的照片范围',async()=>{
+ const attachment={attachmentId:'original'},question='这张能公开吗？',point='我说的是收伞的那张。';
+ const evidence=[{kind:'photo-reference',sourceId:'p',quote:point,speaker:'x'},{kind:'photo-wish',sourceId:'w',quote:'那张我不太想发',speaker:'x'}];
+ const frame={sessionId:'room',incomingPhoto:{user:7,attachment,imageOnly:true},previousPhotoQuestion:{receiptId:'before',question},companionState:{relationsView:{evidence}}};
+ const pending={receiptId:'before',sessionId:'room',user:7,sourceIds:['p','w'],question,reply:'能把这张的全图发我吗？'};
+ const chat=[{role:'user',content:[{type:'text',text:point+' 那张我不太想发'}]},{role:'user',content:[{type:'image',attachment}]}];
+ const replies=['观察','复核',JSON.stringify({relation:'other',pointer:1,seenLine:1,measuredLine:1}),'先前那张吧。',JSON.stringify({issues:[{claim:'先前那张',reason:'当前画面已认准，指代仍含混。',scopeConflict:false}]}),'她指的是另一张。','{"issues":[]}'];
+ const answer=await generatePublicReply(frame,chat,async()=>({text:replies.shift()}),pending);
+ assert.equal(answer.photoRelation,'other');assert.equal(answer.text,'她指的是另一张。');
 });
 test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
  const original='我拿着展签。';

@@ -24,12 +24,23 @@ export async function prepareReplyContext(frame,read){
 
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
-export async function generatePublicReply(frame,chat,call){
+export async function generatePublicReply(frame,chat,call,pendingPhoto){
+ const before=frame.previousPhotoQuestion;
+ const photoSources=(frame.companionState?.relationsView?.evidence??[]).filter(e=>e.kind?.startsWith('photo-')).map(e=>e.sourceId);
+ const followUp=frame.incomingPhoto?.imageOnly&&before?.receiptId&&pendingPhoto?.receiptId===before.receiptId&&
+  pendingPhoto.sessionId===frame.sessionId&&pendingPhoto.user===frame.incomingPhoto.user&&pendingPhoto.question===before.question&&
+  photoSources.length&&JSON.stringify(pendingPhoto.sourceIds)===JSON.stringify(photoSources)
+  ?{question:before.question,reply:pendingPhoto.reply}:null;
+ if(pendingPhoto&&frame.incomingPhoto?.imageOnly&&!followUp)throw Error('photo_followup_mismatch');
  const imageQuestion=frame.incomingPhoto&&chat.at(-1)?.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');
- if(imageQuestion&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(imageQuestion)&&frame.companionState?.relationsView?.evidence?.some(e=>e.kind==='photo-reference')){
+ if((followUp||imageQuestion&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(imageQuestion))&&frame.companionState?.relationsView?.evidence?.some(e=>e.kind==='photo-reference')){
   const current=chat.at(-1)?.content.find(b=>b.type==='image');
   if(current?.attachment?.attachmentId!==frame.incomingPhoto.attachment.attachmentId)throw Error('current_photo_required');
-  return {...await generatePhotoReply(chat,call,frame.companionState.relationsView.evidence),corrections:[]};
+  const answer=await generatePhotoReply(chat,call,frame.companionState.relationsView.evidence,followUp);
+  if(answer.photoRelation==='unsure'&&frame.id&&frame.photoQuestion&&answer.text?.trim()&&photoSources.every(id=>typeof id==='string'&&id.length)){
+   answer.pendingPhoto={receiptId:frame.id,sessionId:frame.sessionId,user:frame.incomingPhoto.user,question:frame.photoQuestion,reply:answer.text,sourceIds:photoSources};
+  }
+  return {...answer,corrections:[]};
  }
  const read=async wire=>(await call('dialogue',wire)).text;
  const facts=frame.publicFacts??new Map();

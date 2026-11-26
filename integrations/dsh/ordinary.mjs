@@ -178,6 +178,14 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
     const input=human.length?(channel?.query??text(human.at(-1))):'';
+    // An uncaptioned image can answer the immediately preceding photo question
+    // in this room. Keep the user's message empty; reuse the query only for recall.
+    if(frame.incomingPhoto?.imageOnly&&previous?.recorded&&previous.turn+1===turn&&
+       previous.workspace===frame.workspace&&previous.incomingPhoto?.user===frame.incomingPhoto.user&&previous.photoQuestion){
+     frame.previousPhotoQuestion={receiptId:previous.id,question:previous.photoQuestion};
+    }
+    if(frame.incomingPhoto&&input&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(input))frame.photoQuestion=input;
+    const recallQuery=frame.previousPhotoQuestion?.question??input;
     const reading=readingRequest(input);
     if(localReading){
      frame.reading=continuing?previous.reading:reading.mode;
@@ -190,7 +198,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     if(human.length){
      const followUp=localReading&&reading.mode==='verify'&&!reading.query;
-     if(!followUp)queries.set(agent.id,localReading?reading.query.replace(/^沿出处查[：:]\s*/u,''):input.slice(0,200));
+     if(!followUp)queries.set(agent.id,localReading?reading.query.replace(/^沿出处查[：:]\s*/u,''):recallQuery.slice(0,200));
     }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
@@ -206,7 +214,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
-     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId);
+     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId);
      if(localReading&&frame.rehearsal==='none'&&app.chatShare&&frame.companionState?.agency.bindingRevision){
       const view=frame.companionState.agency,bound=view.bindingRevision;
       // DSH claims inbox messages before pre-step and emits user/message afterwards.

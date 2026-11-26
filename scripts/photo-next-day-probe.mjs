@@ -15,7 +15,7 @@ async function run(ctx,root){
   const input=JSON.parse(readFileSync(join(root,'input.json'),'utf8'));
   assert.deepEqual(input.cases.map(c=>c.id),['sample-1','sample-2']);
   assert.deepEqual(input.cases[0].messages,input.cases[1].messages);
-  for(const {id,messages,sha256,attachment,evidence} of input.cases){
+  for(const {id,messages,sha256,attachment,evidence,followUp} of input.cases){
    const png=readFileSync(join(root,id+'.png'));assert.equal(createHash('sha256').update(png).digest('hex'),sha256);
    const last=messages.at(-1),chat=[...messages.slice(0,-1),{...last,content:[...last.content,{type:'image',attachment}]}];
    const calls=[];
@@ -23,12 +23,13 @@ async function run(ctx,root){
     const images=wire.flatMap(m=>m.content.filter(b=>b.type==='image'));
     assert.deepEqual(images,[{type:'image',attachment}]);assert.equal(wire.at(-1).content.at(-1).type,'image');
     const request=wire.map(m=>({...m,content:m.content.filter(b=>b.type!=='image')}));
-    const result=await bridge.callWithImage({attemptId:randomUUID(),provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low',maxTokens:6144,messages:request,tools:[]},png);
-    calls.push({kind,request,result});count++;
+    const attemptId=randomUUID();
+    const result=await bridge.callWithImage({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'low',maxTokens:6144,messages:request,tools:[]},png);
+    calls.push({kind,request,result,attemptId});count++;
     save(join(root,id+'-'+calls.length+'.json'),calls.at(-1));assert.ok(result.ok,result.code);
     return result;
-   },evidence);
-   rows.push({id,messages,reply:reply.text,withheld:!!reply.withheld,calls});
+   },evidence,followUp);
+   rows.push({id,messages,reply:reply.text,withheld:!!reply.withheld,photoRelation:reply.photoRelation,calls});
   }
   save(join(root,'answers.json'),rows);
   save(join(root,'model-accepted/low-moved.json'),{ok:true,count,model:'deepseek-flash'});

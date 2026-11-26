@@ -63,7 +63,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],admi
   const parts=Array.isArray(event.message)?event.message:[];
   const photo=parts.find(s=>s.type==='image');
   const words=parts.filter(s=>s.type==='text'&&typeof s.data?.text==='string');
-  if(!speaker||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||!words.length||
+  if(!speaker||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||(!words.length&&!photo)||
    parts.length!==words.length+(photo?1:0)||photo&&(!admitImage||photo.data?.url||typeof photo.data?.file!=='string'||photo.data.file.length>8_000_000||!/^base64:\/\/[A-Za-z0-9+/]+=*$/u.test(photo.data.file))){decisions.push({status:'denied'});return;}
   const id='900000:'+chat+':'+event.message_id,digest=hash(event),old=db.prepare('SELECT * FROM inbox WHERE id=?').get(id);
   if(old){decisions.push({id,status:old.hash===digest?'duplicate':'conflict'});return;}
@@ -73,11 +73,12 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],admi
    if(photo){
     const data=Buffer.from(photo.data.file.slice(9),'base64');
     const attachment=await admitImage({data,mediaType:'image/png',name:'photo.png'});
-    images.set(chat,{attachment,sha256:createHash('sha256').update(data).digest('hex'),mid:event.message_id,user:event.user_id,time:event.time});
+    images.set(chat,{attachment,sha256:createHash('sha256').update(data).digest('hex'),mid:event.message_id,user:event.user_id,time:event.time,...(!words.length?{imageOnly:true}:{})});
    }
    // The pinned transport renders media as a file path. Admit the supplied
    // bytes separately and bind the native image block to this exact group turn.
-   await bridge.handleInbound(photo?{...event,message:words,raw_message:words.map(s=>s.data.text).join('')}:event);const session=bridge.chats.get(chat)?.sessionId;if(!session)throw Error('onebot_session_missing');await ctx.agents.get(session)?.whenIdle();await bridge.outbound.chainTail(chat);
+   const body=words.length?words:[{type:'text',data:{text:'[图片]'}}];
+   await bridge.handleInbound(photo?{...event,message:body,raw_message:body.map(s=>s.data.text).join('')}:event);const session=bridge.chats.get(chat)?.sessionId;if(!session)throw Error('onebot_session_missing');await ctx.agents.get(session)?.whenIdle();await bridge.outbound.chainTail(chat);
    const receipt=ordinary.state().recent.find(r=>r.session_id===session);if(!receipt||receipt.status!=='recorded')throw Error('onebot_turn_not_recorded');db.prepare('UPDATE inbox SET status=? WHERE id=?').run('processed',id);decisions.push({id,status:'processed',receiptId:receipt.id});}
   catch(e){db.prepare('UPDATE inbox SET status=? WHERE id=?').run('needs_review',id);failures.push({id,error:e.message});}
   finally{images.delete(chat);}

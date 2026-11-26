@@ -20,7 +20,7 @@ export async function withPhotoGroup(home,photoText,run,{admitImage}={}){
   await publishPhotoText(app,photoText);
   lab=await startOneBotLab(ctx,{dataHome:join(home,'bridge'),channels:new Map([[room,app]]),admitImage});
   async function send([user,text],{png,time}={}){
-   const event={post_type:'message',message_type:'group',sub_type:'normal',self_id:900000,user_id:user,group_id:7101,message_id:++mid,time:time??1805472000+mid,message:[{type:'text',data:{text}},...(png?[{type:'image',data:{file:'base64://'+png.toString('base64')}}]:[])],raw_message:text,sender:{user_id:user,nickname:names[user]}};
+   const event={post_type:'message',message_type:'group',sub_type:'normal',self_id:900000,user_id:user,group_id:7101,message_id:++mid,time:time??1805472000+mid,message:[...(text?[{type:'text',data:{text}}]:[]),...(png?[{type:'image',data:{file:'base64://'+png.toString('base64')}}]:[])],raw_message:text,sender:{user_id:user,nickname:names[user]}};
    await lab.event(event);assert.deepEqual(lab.failures,[]);
    const r=lab.ordinary.inspect({id:lab.decisions.at(-1).receiptId});
    const jobs=await lab.ordinary.waitEvaluations({sessionId:r.sessionId});
