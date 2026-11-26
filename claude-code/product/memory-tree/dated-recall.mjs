@@ -86,11 +86,14 @@ function datedEventRecall(request, line, originals, correctionSource) {
     }
   }
   const missing=dates.filter(date=>!witnesses.some(w=>w.date===date));
+  // A readable correction attests the original links, even when their
+  // contents cannot be read now. The cause of unavailability is not known.
+  const unavailableDates=revision?missing:[];
   const items=[...witnesses,...(revision&&!missing.length?[revision]:[])].map(({witnessIds,...item})=>item);
   const previous=kind==='correction'&&!missing.length&&quotedMistake(line);
   const reply=(previous?'改的是“'+previous+'”这一处。\n':'')+witnesses.map(w=>w.date+'主人当时说：“'+w.quote+'”').join('\n')+
-    (missing.length?'\n'+missing.join('、')+'缺当日原话，还拿不准。':'');
-  return {family:'event',kind,items,dates,missing,reply:reply.trim()};
+    (missing.length?'\n'+missing.join('、')+(revision?'的原出处这会儿暂时核对不了。':'这次还没找到可以核对的当日原话。'):'');
+  return {family:'event',kind,items,dates,missing,unavailableDates,reply:reply.trim()};
 }
 
 // A mention of an object or a plan to photograph it is insufficient.

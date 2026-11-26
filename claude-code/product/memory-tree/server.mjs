@@ -354,6 +354,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
+   if(route==='/api/ordinary/dated-source'){
+    const r=await action('/api/ordinary/inspect',{id:b.id});
+    const item=r.ownerTimeline?.dated&&r.ownerTimeline.items.find(i=>i.sourceId===b.sourceId);
+    if(!item||r.workspace!=='own'||r.status!=='recorded'||!r.enabled)throw Error('source_unavailable');
+    const read=await readingSources('own',r.sessionId),source=await read(item.sourceId,true);
+    if(source?.speaker!=='owner'||source.text!==item.quote)throw Error('source_unavailable');
+    return {sourceId:item.sourceId,ref:item.ref,channel:item.channel,observedAt:item.observedAt,quote:source.text};
+   }
    const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords','/api/ordinary/moment-save':'momentSave','/api/ordinary/moment-list':'momentList','/api/ordinary/moment-invite':'momentInvite','/api/ordinary/moment-question':'momentQuestion','/api/ordinary/tradition-action':'traditionAction'})[route];
    if(!method&&route!=='/api/ordinary/share-source')throw Error('invalid_input');
    if(route==='/api/ordinary/share-source'){

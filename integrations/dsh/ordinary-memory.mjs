@@ -128,8 +128,14 @@ export function memoryContext(frame){
   const h=frame.ownerTimeline;
   content+='\n主人这句发言的日期是'+dayLabel(calendarDay(frame.observedAt))+'。按各句原话自己当天的日期理解昨天、前天。主人在引文中用“我”指主人，用“你”指小鲸鱼。谁看到了、谁纠正了，都沿用原话的说话人。';
   content+=h.kind==='correction'?'主人在纠正旧记载。具体说原先把哪件事记在哪天、现应放回哪天，保留原话当时的意思。':'按这两天的当日原话分别回答主人问的事。';
-  if(h.family==='event')content+=' 要核对的日期：'+h.dates.join('、')+'。当日出处缺失：'+(h.missing.join('、')||'无')+'。';
-  content+='缺哪天的原话就说明那天拿不准，其余有依据的部分可以照实回答。';
+  if(h.family==='event'){
+   content+=' 要核对的日期：'+h.dates.join('、')+'。';
+   const unavailable=h.unavailableDates??[];
+   if(unavailable.length)content+=unavailable.join('、')+'以前已关联当日原话，这一轮暂时无法核对。请把这个范围说清楚，保留当时确有出处这一事实，原因不明。';
+   const unresolved=h.missing.filter(date=>!unavailable.includes(date));
+   if(unresolved.length)content+=unresolved.join('、')+'这次还没定位到当日原话，这天的事情拿不准。';
+   content+='只讲本轮能核对的事实。';
+  }else content+='缺哪天的原话就说明那天拿不准，其余有依据的部分可以照实回答。';
  }
  if(planAdvice)content+='\n约定核对：'+planAdvice;
  if(frame.journalExpression&&(frame.publicDialogue?.length||frame.currentDialogue?.length)){

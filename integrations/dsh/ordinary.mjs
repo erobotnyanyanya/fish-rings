@@ -218,7 +218,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        if(fresh&&inbox.length===1&&datedRequest(text(inbox[0]),frame.observedAt)){
         const dated=await app.conversationChange('own','datedRecall',{channel:agent.id,line:text(inbox[0]),at:frame.observedAt});
         if(dated){
-         frame.datedReply=dated.reply;frame.ownerTimeline={items:dated.items,dated:true,kind:dated.kind,...(dated.family==='event'?{family:'event',dates:dated.dates,missing:dated.missing}:{})};
+         frame.datedReply=dated.reply;frame.ownerTimeline={items:dated.items,dated:true,kind:dated.kind,...(dated.family==='event'?{family:'event',dates:dated.dates,missing:dated.missing,unavailableDates:dated.unavailableDates}:{})};
          if(dated.kind==='correction'&&dated.items.length>=2)frame.datedCorrection=true;
         }
        }

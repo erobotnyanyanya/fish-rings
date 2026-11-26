@@ -3,7 +3,7 @@ import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {mock} from 'node:test';
 import Database from 'better-sqlite3';
-import {createUserMessage} from '@deepseek-ai/dsh-llm';
+import {ordinaryTurn} from './dated-turn.mjs';
 import {activate} from '../../dsh-plugin/index.mjs';
 import {testHost} from '../test-host.mjs';
 import {trialProvider} from './model-trial.mjs';
@@ -30,17 +30,7 @@ try{
  plugin=await activate(ctx,{dataHome:join(out,'library'),previewPort:0});
  const o=plugin.ordinary;
  const start=async(real=false)=>(await (real?o.startDatedModelTrial({provider,model}):o.start({workspace:'own'}))).sessionId;
- async function say(id,line){
-  const agent=ctx.agents.get(id);
-  agent.send(createUserMessage({content:[{type:'text',text:line}],source:{kind:'user'}}),'next-turn',true);
-  await agent.whenIdle();
-  const r=o.inspect({id:o.state().recent[0].id});assert.equal(r.sessionId,id);
-  assert.equal(r.status,'recorded',r.error);
-  const [job]=await o.waitEvaluations({sessionId:id});
-  const msg=agent.session.deriveMessages().findLast(m=>m.role==='assistant');
-  const reply=msg.content.filter(b=>b.type==='text').map(b=>b.text).join('');
-  return {job,receipt:r,reply,source:msg.source};
- }
+ const say=(id,line)=>ordinaryTurn(ctx,o,id,line);
  const one=await start();const day1=await say(one,first);
  mock.timers.setTime(at(23));
  const two=await start();const day2=await say(two,second);
@@ -86,7 +76,7 @@ try{
   await tab.getByText('按时间核对本人原话（3 段）',{exact:true}).click();
   for(const [date,line] of [['2026-11-22',first],['2026-11-23',second]]){
    await tab.getByText(date+' · 当时的原话',{exact:true}).click();
-   assert.equal(await tab.getByText(line,{exact:true}).first().isVisible(),true);
+   await tab.locator('#recall blockquote').filter({hasText:line}).first().waitFor();
   }
   await tab.locator('#recall').screenshot({path:join(out,'both-sources.png')});
  }

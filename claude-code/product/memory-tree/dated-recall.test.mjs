@@ -21,9 +21,14 @@ test('跨月的自然纠正只接受各日唯一对应的原话；相似新原�
  const copy={...a,sourceId:'different'};
  const ambiguous=await recall(line,at,[a,copy,b]);
  assert.deepEqual(ambiguous.missing,['2026-11-30']);
+ assert.deepEqual(ambiguous.unavailableDates,[]);
  const limited=await recall(ask,at+day,[copy,b,c]);
  assert.deepEqual(limited.items.map(i=>i.sourceId),['b']);
+ assert.deepEqual(limited.unavailableDates,['2026-11-30']);
  assert.ok(!JSON.stringify(limited).includes('木刻'));
+ const restored=await recall(ask,at+day,[copy,b,c,a]);
+ assert.deepEqual(restored.items.map(i=>i.sourceId),['a','b','c']);
+ assert.deepEqual(restored.unavailableDates,[]);
  const unrelated=await recall('前两天的演出先唱了什么，后来呢？',at+day,[a,b,c]);
  assert.deepEqual(unrelated.items,[]);
 });
