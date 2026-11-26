@@ -14,7 +14,7 @@ const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=10000){const end=Date.now()+ms;while(Date.now()<end){if(fn())return;await pause(20);}throw Error('onebot_lab_timeout');}
 
-export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],log=()=>{}}){
+export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],admitImage,log=()=>{}}){
  if(JSON.parse(readFileSync(join(vendor,'package.json'))).version!=='0.10.0')throw Error('onebot_version_changed');
  if(!(channels instanceof Map)||!channels.size)throw Error('onebot_channels_required');
  for(const [key,app]of channels)if(!/^(private|group):[0-9]+$/.test(key)||!app.memoryMaterial||!app.validateMemory)throw Error('onebot_channel_invalid');
@@ -24,7 +24,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],log=
  db.exec('CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,hash TEXT NOT NULL,status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,status TEXT NOT NULL,data TEXT NOT NULL)');
  db.prepare("UPDATE inbox SET status='needs_review' WHERE status='processing'").run();
  db.prepare("UPDATE outbox SET status='unknown' WHERE status='sending'").run();
- const owners=new Set(ownerUserIds),speakers=new Map();
+ const owners=new Set(ownerUserIds),speakers=new Map(),images=new Map();
  const token=randomBytes(24).toString('hex');
  const server=new ws.default.WebSocketServer({host:'127.0.0.1',port:0,verifyClient:info=>info.req.headers.authorization==='Bearer '+token});await new Promise((r,j)=>{server.once('listening',r);server.once('error',j);});
  let peer,closed=false,dropReceipt=false,bridge,ordinary,off,denyProvider,tail=Promise.resolve();const actions=[],decisions=[],turns=new Map(),queries=new Map(),failures=[];
@@ -49,7 +49,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],log=
  const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','recordOrdinaryTurn','waitOrdinaryEvaluation']){
   if([...channels.values()].every(app=>typeof app[method]==='function'))scoped[method]=(workspace,...args)=>appFor(workspace)[method]('own',...args);
  }
- ordinary=await attachOrdinary(ctx,scoped,{dataHome,channelBinding:session=>{const chat=bridge?.chatForSession(session);if(!chat)return; if(!channels.has(chat))throw Error('onebot_audience_denied');const [kind,key]=chat.split(':');return {workspace:'onebot:'+chat,audience:{kind,key},speaker:speakers.get(chat),query:queries.get(chat)??''};}});
+ ordinary=await attachOrdinary(ctx,scoped,{dataHome,channelBinding:session=>{const chat=bridge?.chatForSession(session);if(!chat)return; if(!channels.has(chat))throw Error('onebot_audience_denied');const [kind,key]=chat.split(':');return {workspace:'onebot:'+chat,audience:{kind,key},image:images.get(chat),speaker:speakers.get(chat),query:queries.get(chat)??''};}});
  const groupIds=[...channels.keys()].filter(x=>x.startsWith('group:')).map(x=>x.split(':')[1]);
  const dmIds=[...channels.keys()].filter(x=>x.startsWith('private:')).map(x=>x.split(':')[1]);
  bridge=new ChatBridge({ctx,connection,media:new MediaStore(join(dataHome,'media'),6),transcriber:new Transcriber({enabled:false,engine:'auto',command:'',args:[],model:'small',timeoutMs:1000}),
@@ -60,13 +60,27 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],log=
  denyProvider=ctx.on('llm/stream',async function*(opts,next){if(opts.provider!==RECORDER||opts.model!==MODEL)throw Error('onebot_lab_recorder_only');yield* next();});
  connection.onMessage=event=>{tail=tail.then(async()=>{
   const speaker=onebotIdentity(event,900000,owners),chat=speaker?.room;
-  if(!speaker||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||!Array.isArray(event.message)||event.message.some(s=>s.type!=='text')){decisions.push({status:'denied'});return;}
+  const parts=Array.isArray(event.message)?event.message:[];
+  const photo=parts.find(s=>s.type==='image');
+  const words=parts.filter(s=>s.type==='text'&&typeof s.data?.text==='string');
+  if(!speaker||!channels.has(chat)||!Number.isSafeInteger(event.message_id)||!words.length||
+   parts.length!==words.length+(photo?1:0)||photo&&(!admitImage||photo.data?.url||typeof photo.data?.file!=='string'||photo.data.file.length>8_000_000||!/^base64:\/\/[A-Za-z0-9+/]+=*$/u.test(photo.data.file))){decisions.push({status:'denied'});return;}
   const id='900000:'+chat+':'+event.message_id,digest=hash(event),old=db.prepare('SELECT * FROM inbox WHERE id=?').get(id);
   if(old){decisions.push({id,status:old.hash===digest?'duplicate':'conflict'});return;}
-  db.prepare('INSERT INTO inbox VALUES(?,?,?)').run(id,digest,'processing');speakers.set(chat,speaker);queries.set(chat,event.message.map(s=>s.data.text).join('\n'));
-  try{await bridge.handleInbound(event);const session=bridge.chats.get(chat)?.sessionId;if(!session)throw Error('onebot_session_missing');await ctx.agents.get(session)?.whenIdle();await bridge.outbound.chainTail(chat);
+  db.prepare('INSERT INTO inbox VALUES(?,?,?)').run(id,digest,'processing');speakers.set(chat,speaker);queries.set(chat,words.map(s=>s.data.text).join('\n'));
+  try{
+   images.delete(chat);
+   if(photo){
+    const data=Buffer.from(photo.data.file.slice(9),'base64');
+    const attachment=await admitImage({data,mediaType:'image/png',name:'photo.png'});
+    images.set(chat,{attachment,sha256:createHash('sha256').update(data).digest('hex'),mid:event.message_id,user:event.user_id,time:event.time});
+   }
+   // The pinned transport renders media as a file path. Admit the supplied
+   // bytes separately and bind the native image block to this exact group turn.
+   await bridge.handleInbound(photo?{...event,message:words,raw_message:words.map(s=>s.data.text).join('')}:event);const session=bridge.chats.get(chat)?.sessionId;if(!session)throw Error('onebot_session_missing');await ctx.agents.get(session)?.whenIdle();await bridge.outbound.chainTail(chat);
    const receipt=ordinary.state().recent.find(r=>r.session_id===session);if(!receipt||receipt.status!=='recorded')throw Error('onebot_turn_not_recorded');db.prepare('UPDATE inbox SET status=? WHERE id=?').run('processed',id);decisions.push({id,status:'processed',receiptId:receipt.id});}
   catch(e){db.prepare('UPDATE inbox SET status=? WHERE id=?').run('needs_review',id);failures.push({id,error:e.message});}
+  finally{images.delete(chat);}
  }).catch(e=>failures.push({error:e.message}));};
  bridge.start();await connection.start();await until(()=>connection.connected&&peer?.readyState===1);
  return {ordinary,actions,decisions,failures,

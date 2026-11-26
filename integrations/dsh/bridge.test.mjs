@@ -18,6 +18,24 @@ test('read-only receipt polling distinguishes absent and in-flight work and neve
   assert.equal(bridge.lookup(key).response.text,'recorded');assert.equal(bridge.lookup(key).state,'received');assert.equal(count,1);
  }finally{finish();await bridge.close();}
 });
+test('同一请求绑定一张原图，缺图、换图或文字模型都不会静默发送',async()=>{
+ let streams=0,ref;
+ const attachments={async saveImage({data,name}){ref={attachmentId:data.toString('hex'),name};return ref;}};
+ const llm={prepareCall:async config=>({config,inputModalities:config.model==='visual'?['text','image']:['text'],async *stream(wire){
+  streams++;assert.deepEqual(wire.messages.at(-1).content.at(-1),{type:'image',attachment:ref});
+  yield {type:'text-delta',text:'ok'};yield {type:'finish',reason:'stop'};
+ }})};
+ const bridge=await startBridge(llm,{listen:false,pairCode:'a'.repeat(64),attachments});
+ const req={attemptId:randomUUID(),provider:'local',model:'visual',maxTokens:256,messages:[{role:'user',content:[{type:'text',text:'这张呢？'}]}]};
+ try{
+  await assert.rejects(bridge.callWithImage(req),/invalid_request/);
+  const png=Buffer.from([1]),a=await bridge.callWithImage(req,png);
+  assert.equal(a.photo.attachment.name,'photo.png');assert.deepEqual(await bridge.callWithImage(req,png),a);
+  await assert.rejects(bridge.callWithImage(req,Buffer.from([2])),/attempt_conflict/);
+  assert.equal((await bridge.callWithImage({...req,attemptId:randomUUID(),model:'text'},png)).code,'model_text_only');
+  assert.equal(streams,1);
+ }finally{await bridge.close();}
+});
 test('超时后只补回用量，两次查询都保持原来的失败结果',async()=>{
  let release,drained,calls=0;const gate=new Promise(r=>release=r),done=new Promise(r=>drained=r);
  const llm={prepareCall:async config=>({config,async *stream(){try{calls++;yield {type:'usage',usage:{inputTokens:13}};await gate;yield {type:'text-delta',text:'late text'};yield {type:'usage',usage:{outputTokens:3,cacheReadTokens:-1}};}finally{drained();}}})};

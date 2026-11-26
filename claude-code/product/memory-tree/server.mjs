@@ -196,7 +196,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    for(const step of [c.steps[0],...c.steps.slice(1).slice(-1)])add(step,c.topic,'incident');
   }
   for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
-  for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
+  for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
   return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);

@@ -26,17 +26,19 @@ function usageOf(x){
 }
 // Only this bridge calls the selected DSH adapter. It does not register tools,
 // system-prompt callbacks or listeners on the user's existing sessions.
-export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,listen=true,maxOutputTokens=2048}={}){
+export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,listen=true,maxOutputTokens=2048,attachments}={}){
  if(!Number.isInteger(port)||port<0||port>65535||!/^\w{64}$/.test(pairCode??'')||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>120000)throw Error('invalid_link_config');
  if(!Number.isInteger(maxOutputTokens)||maxOutputTokens<128||maxOutputTokens>8192)throw Error('invalid_link_config');
  const attempts=new Map(),active=new Set();let origin,closing=false;
- async function dispatch(b){
+ async function dispatch(b,image){
   if(!/^[a-f0-9-]{36}$/.test(b.attemptId??'')||!validText(b.provider,200)||!validText(b.model,200)||!Array.isArray(b.messages)||!b.messages.length||JSON.stringify(b.messages).length>70000||b.tools?.length||!Number.isInteger(b.maxTokens)||b.maxTokens<128||b.maxTokens>maxOutputTokens)throw Error('invalid_request');
   for(const m of b.messages)if(!['system','user','assistant'].includes(m.role)||!Array.isArray(m.content)||m.content.some(c=>c.type!=='text'||typeof c.text!=='string'))throw Error('invalid_request');
   if(b.reasoningEffort!==undefined&&!validText(b.reasoningEffort,60))throw Error('invalid_request');
   if(b.receiptKey!==undefined&&(typeof b.receiptKey!=='string'||!/^[a-f0-9]{64}$/.test(b.receiptKey)))throw Error('invalid_request');
   const input=preparedInput(b.messages,b.attemptId);
-  const signature=hash(b),old=attempts.get(b.attemptId);
+  if(image&&(!attachments||input.messages.at(-1)?.role!=='user'))throw Error('invalid_request');
+  const originalSha256=image&&createHash('sha256').update(image).digest('hex');
+  const signature=image?hash({b,originalSha256}):hash(b),old=attempts.get(b.attemptId);
   if(old){if(old.signature!==signature)throw Error('attempt_conflict');return old.promise;}
   if(active.size||closing)throw Error('link_busy');
   // Keep the bounded dedup ledger for this plugin lifetime. Never evict IDs and
@@ -51,6 +53,14 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
    try{
     const cfg={provider:b.provider,model:b.model,maxTokens:b.maxTokens,...(b.reasoningEffort?{reasoningEffort:b.reasoningEffort}:{})};
     const prepared=await llm.prepareCall(cfg,controller.signal);route=prepared.config;
+    let photo;
+    if(image){
+     if(!prepared.inputModalities?.includes('image'))return {ok:false,code:'model_text_only',dispatched:false};
+     const attachment=await attachments.saveImage({data:image,mediaType:'image/png',name:'photo.png'});
+     const last=input.messages.at(-1);
+     input.messages[input.messages.length-1]={...last,content:[...last.content,{type:'image',attachment}]};
+     photo={originalSha256,attachment};
+    }
     controller.signal.throwIfAborted();dispatched=true;
     for await(const chunk of prepared.stream({...prepared.config,...input,tools:[],signal:controller.signal})){
      if(chunk.type==='usage'){
@@ -68,7 +78,7 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
     controller.signal.throwIfAborted();
     const kind=typeof finish==='string'?finish:finish?.kind;
     if(!['stop','completed'].includes(kind))return {ok:false,code:'incomplete_output',dispatched,usage,route,timing:timing()};
-    return {ok:true,text,usage,route,dispatched,timing:timing(),requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
+    return {ok:true,...(photo?{photo}:{}),text,usage,route,dispatched,timing:timing(),requestSha256:hash({route,...input,tools:[]}),boundary:'DSH llm prepared-call input; additive leading system parts joined once; provider HTTP serialization not captured'};
    }catch{return {ok:false,code:controller.signal.aborted?'model_timeout':'model_failed',dispatched,usage,route,timing:timing()};}
    finally{active.delete(controller);}
   })();
@@ -108,6 +118,10 @@ export async function startBridge(llm,{port=49177,pairCode,timeoutMs=60000,liste
  });
  server.requestTimeout=130000;server.headersTimeout=10000;
  if(listen)await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});origin=listen?'http://127.0.0.1:'+server.address().port:null;
- return {origin,call:dispatch,models,lookup,cancel(id){attempts.get(id)?.controller.abort();},async close(){closing=true;for(const c of active)c.abort();if(listen){server.closeIdleConnections();await new Promise(r=>server.close(r));}}};
+ async function callWithImage(b,png){
+  if(!Buffer.isBuffer(png)||!png.length||png.length>6_000_000)throw Error('invalid_request');
+  return dispatch(b,Buffer.from(png));
+ }
+ return {origin,call:b=>dispatch(b),callWithImage,models,lookup,cancel(id){attempts.get(id)?.controller.abort();},async close(){closing=true;for(const c of active)c.abort();if(listen){server.closeIdleConnections();await new Promise(r=>server.close(r));}}};
 }
 export async function apply(ctx,config){const bridge=await startBridge(ctx.llm,config);ctx.effect(()=>()=>bridge.close());}

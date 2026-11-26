@@ -116,7 +116,11 @@ async function photoEvidence(db,agency,sources,channel,bound){
   return {id:j.id,participant:j.input.participant,sourceId:j.sourceId,quote,...(name?{name}:{})};
  });
  const exchange=recentPhotoExchange(turns);
- for(const e of exchange)if(!await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id)))return {multiple:true,photos:[]};
+ for(const e of exchange){
+  const verified=await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id));
+  if(!verified)return {multiple:true,photos:[]};
+  if(Number.isSafeInteger(verified.turn.capturedAt))e.capturedAt=verified.turn.capturedAt;
+ }
  return {multiple:exchange.length>0,photos:exchange};
 }
 export async function relationshipCases(db,agency,sources,channel,participant,query=''){

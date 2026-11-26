@@ -5,6 +5,7 @@ import {checkedDecision,decisionSources} from '../../claude-code/product/compani
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
+import {generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionBasis,reflectionCitations,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
@@ -24,6 +25,12 @@ export async function prepareReplyContext(frame,read){
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call){
+ const imageQuestion=frame.incomingPhoto&&chat.at(-1)?.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');
+ if(imageQuestion&&/(?:公开|能.{0,5}发|可以.{0,5}发)/u.test(imageQuestion)&&frame.companionState?.relationsView?.evidence?.some(e=>e.kind==='photo-reference')){
+  const current=chat.at(-1)?.content.find(b=>b.type==='image');
+  if(current?.attachment?.attachmentId!==frame.incomingPhoto.attachment.attachmentId)throw Error('current_photo_required');
+  return {...await generatePhotoReply(chat,call,frame.companionState.relationsView.evidence),corrections:[]};
+ }
  const read=async wire=>(await call('dialogue',wire)).text;
  const facts=frame.publicFacts??new Map();
  const previous=(frame.publicDialogue??[]).map(l=>({...l,when:'先前'}));
@@ -151,7 +158,8 @@ export function memoryContext(frame){
  const evidence=p?.relationsView?.evidence??[];
  if(evidence.length){
   const intro='\n下面是同一段聊天里核过的原话。说话人标为“现在正和你说话的人”时，面对本人用“你”接这一句；在场的其他成员另算。按最后能核实的那一步说，分清愿意重谈、已经说开以及同意另一件事。记录只到那一句时，可以说“我记得你最后说的是……”；你没听到后续，就把后来聊过没有留给当事人。称呼沿用当事人给出的信息。下回的习惯可以记着，具体哪天和谁去要有约定才算数。用平时聊天的口吻回答。\n';
-  const render=({speaker,name,topic,quote})=>JSON.stringify({说话人:speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+(name??speaker),所谈的事:topic,当时原话:quote});
+  const render=({speaker,name,topic,quote,capturedAt})=>JSON.stringify({说话人:speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+(name??speaker),所谈的事:topic,...(frame.incomingPhoto&&Number.isFinite(capturedAt)?{记录日期UTC:new Date(capturedAt).toISOString().slice(0,10)}:{}),当时原话:quote});
+  if(frame.incomingPhoto)content+='\n本次收图日期（UTC）'+new Date(frame.incomingPhoto.receivedAt).toISOString().slice(0,10)+'。现在收到一张照片。对照关键物件和实际拿着它的人看清楚，再结合当事人先前的原话，回答这张能否公开。若看不清就请对方指认，把当前发图者和先前表态的人分清，只谈眼前这一张。';
   const isPhoto=e=>e.kind?.startsWith('photo-');
   const lines=evidence.filter(e=>!isPhoto(e)).map(render);
   const photos=evidence.filter(isPhoto);

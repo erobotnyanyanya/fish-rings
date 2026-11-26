@@ -29,6 +29,33 @@ test('回看起点仅在原工作台私聊的回顾问题里，群成员与日�
   assert.equal((await material('synthetic-reflection-group','你以前怎么想？')).reflection,undefined);
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });
+test('对照次日来图时，两次辨认有分歧就问本人指认，读图笔记只交给复核',async()=>{
+ const attachment={attachmentId:'test-photo'},photo={type:'image',attachment};
+ const chat=[{role:'system',content:[{type:'text',text:'摄影伙伴'}]},{role:'user',content:[{type:'text',text:'这张能公开吗？'},photo]}];
+ const frame={incomingPhoto:{attachment},companionState:{relationsView:{evidence:[{kind:'photo-reference'}]}}};
+ const seen=[],replies=['独立观察标记','独立几何标记','{"relation":"unsure"}','我认得这张。',JSON.stringify({issues:[{claim:'我认得这张',reason:'辨认有分歧'}]}),'这张我拿不准，你能指认一下吗？','{"issues":[]}'];
+ const answer=await generatePublicReply(frame,chat,async(kind,wire)=>{seen.push({kind,wire});return {text:replies.shift()};});
+ assert.equal(answer.text,'这张我拿不准，你能指认一下吗？');assert.equal(seen.length,7);
+ for(const {wire} of seen)assert.deepEqual(wire.flatMap(m=>m.content.filter(b=>b.type==='image')),[photo]);
+ for(const {kind,wire} of seen)if(kind==='low')assert.ok(!JSON.stringify(wire).includes('独立观察标记'));
+ assert.ok(JSON.stringify(seen[5].wire).includes('两张尚未辨清'));
+ await assert.rejects(generatePublicReply(frame,[{role:'user',content:[{type:'text',text:'这张能公开吗？'}]}],()=>assert.fail()),/current_photo_required/);
+});
+test('本人原话和独立读图缺任一出处就询问，聊天回复不携带图注',async()=>{
+ const attachment={attachmentId:'opaque'},wish='那张我不太想发',point='我说的是收伞的那张。';
+ const evidence=[{kind:'photo-wish',name:'甲',speaker:'member-a',quote:wish},{kind:'photo-reference',name:'甲',speaker:'member-a',quote:point}];
+ const frame={incomingPhoto:{attachment},companionState:{relationsView:{evidence}}};
+ const chat=[{role:'user',content:[{type:'text',text:wish+' '+point}]},{role:'user',content:[{type:'text',text:'这张能公开吗？'},{type:'image',attachment}]}];
+ for(const [pointed,seen,expected] of [[point,'读图内容','正是眼前'],['别人指的另一张','读图内容','尚未辨清'],[point,'虚构观察','尚未辨清']]){
+  let call=0;
+  await generatePublicReply(frame,chat,async(kind,messages)=>{
+   if(kind==='low'){
+    const surface=JSON.stringify(messages);assert.ok(surface.includes(expected));assert.ok(!surface.includes('读图内容')&&!surface.includes('收伞'));return {text:'知道了。'};
+   }
+   return {text:['读图内容','复核内容',JSON.stringify({relation:'same',seen,measured:'复核内容',pointed}),'{"issues":[]}'][call++]};
+  });
+ }
+});
 test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>{
  const original='我拿着展签。';
  const frame={publicFacts:new Map([['现有持有人 · 展签',{结论:'主人',原话:original}]]),

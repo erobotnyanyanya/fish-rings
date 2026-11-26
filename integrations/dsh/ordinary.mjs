@@ -167,6 +167,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     const decision=await next();if(decision.kind!=='enter')return decision;
     const human=decision.messages.filter(isHuman);frame.userIds=human.map(m=>m.id);
     if(human.some(m=>m.content.some(b=>b.type!=='text')))throw Error('ordinary_text_only');
+    let incoming=decision.messages;
+    if(channel?.image){
+     const photo=channel.image,current=human.at(-1);
+     const header=current&&text(current).split('\n',1)[0];
+     if(human.length!==1||current.source?.kind!=='plugin:dsh-onebot'||!header.includes('<user_message qq="'+photo.user+'"')||
+        !header.endsWith(' mid="'+photo.mid+'">'))throw Error('ordinary_image_turn_mismatch');
+     frame.incomingPhoto={...photo,receivedAt:Date.now()};
+     incoming=incoming.map(m=>m===current?{...m,content:[...m.content,{type:'image',attachment:photo.attachment}]}:m);
+    }
     const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
     const input=human.length?(channel?.query??text(human.at(-1))):'';
     const reading=readingRequest(input);
@@ -249,7 +258,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     const context=createUserMessage({source:{kind:MEMORY_SOURCE,form:'recall',sessionId:agent.id,receiptId:frame.id},content:[{type:'text',text:contextText}]});
     const nodes=ownedNodes(agent);if(nodes.length>1)throw Error('ordinary_duplicate_hook');
     if(binding.enabled&&nodes.length)replace(agent,nodes[0],context);
-    return {...decision,messages:binding.enabled&&!nodes.length?[...decision.messages,context]:decision.messages,...(frame.retired?{startsRequestSeries:true}:{})};
+    return {...decision,messages:binding.enabled&&!nodes.length?[...incoming,context]:incoming,...(frame.retired?{startsRequestSeries:true}:{})};
    }catch(e){retire(agent,turn,step);save(frame,'blocked',{error:e.message});throw e;}
   }));
   // Auxiliary calls made on behalf of our test sessions (titles, summaries,
@@ -262,7 +271,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   }));
   class Recorder extends LlmAdapter{
    providerInfo(){return {id:RECORDER,name:'鱼的年轮 · 本地记录器'};}
-   async listModels(){return [{provider:RECORDER,id:MODEL,name:'只记录输入 · 不调用模型',inputModalities:['text']}];}
+   async listModels(){return [{provider:RECORDER,id:MODEL,name:'只记录输入 · 不调用模型',inputModalities:channelBinding?['text','image']:['text']}];}
+   async resolveModel(provider,id){return {provider,id,name:id,inputModalities:channelBinding?['text','image']:['text']};}
    async *stream(options){
     options.signal?.throwIfAborted();
     const agent=ctx.agents.currentInitiator(),frame=agent&&frames.get(agent.id);
