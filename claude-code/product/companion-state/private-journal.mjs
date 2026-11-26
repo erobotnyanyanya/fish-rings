@@ -220,7 +220,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     db.prepare('UPDATE journal_turns SET read_at=COALESCE(read_at,?) WHERE id=? AND scope=?').run(clock(),id,s);
     return {read:true};
   }
-  async function expression(c,opportunity,preview=false){
+  const latestPage=s=>db.prepare("SELECT * FROM journal_turns WHERE scope=? AND json_type(data,'$.page')='object' ORDER BY at DESC,rowid DESC LIMIT 1").get(s);
+  async function expression(c,opportunity,preview=false,query=''){
     const s=await scope(c),cfg=s&&setting(s);
     if(!cfg?.enabled)return null;
     const latest=last(s);
@@ -235,7 +236,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     }
     // A saved preference without a turn and line has no reviewable provenance.
     const contact=result.contact?.turn&&Number.isInteger(result.contact.line)?result.contact.kind:null;
-    return {phase:result.phase,effect:result.feelingNow,contact,longMood:result.longMood?.state??null,words,evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
+    let pageBoundary;
+    if(/(?:刚写|刚才写|最新|最近写|上一[页篇]|上次写)[^。！？\n]{0,8}(?:日记|手记)/u.test(query)){
+      const p=latestPage(s);
+      if(p&&await valid(p,s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.data).page.wish};
+    }
+    return {phase:result.phase,effect:result.feelingNow,contact,longMood:result.longMood?.state??null,words,...(pageBoundary?{pageBoundary}:{}),evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
   function claim(id,key){
     return db.prepare('UPDATE journal_turns SET offered_to=? WHERE id=? AND (offered_to IS NULL OR offered_to=?)').run(key,id,key).changes>0;
@@ -251,6 +257,10 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const s=await scope(c);
     if(!s||!setting(s)?.enabled||!view.evidence?.length)throw Error('journal_scope');
     for(const id of view.evidence)if(!await valid(row(id),s))throw Error('journal_scope');
+    if(view.pageBoundary){
+      const p=latestPage(s);
+      if(!p||p.id!==view.pageBoundary.id||!await valid(p,s)||JSON.parse(p.data).page.wish!==view.pageBoundary.wish)throw Error('journal_scope');
+    }
     if(await scope(c)!==s||!setting(s)?.enabled)throw Error('journal_scope');
   }
   async function publicDialogue(c,view){

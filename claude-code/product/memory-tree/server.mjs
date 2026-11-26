@@ -141,7 +141,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
   return repair?.phase==='close'?null:repair;
  }
- async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function companionContext(workspace,c='local',query='',participant){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant,query):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
  const billing=modelBilling(accountingDb??db);
  const simulation=simulatedQq && {...simulatedQq,async write(turnId,messages,signal){
   // The stable key also protects a restarted workbench from buying a second draft.
@@ -181,12 +181,21 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const head=await tree.head(),result=await relationshipCases(db,agency,tree,channel,participant);
   return diaryEnabled(channel,'own')&&head===await tree.head()?result:empty;
  };
- async function relationView(channel,participant){
+ async function relationView(channel,participant,query=''){
   const bound=await agency.binding(channel);
   if(!participant&&(bound.audience?.kind!=='private'||bound.audience.key!=='local-owner'))return null;
-  const result=await relations(channel,participant??'local-owner');
-  const incidents=result.items.filter(x=>x.phase!=='resolved').slice(-5).map(x=>({id:x.id,topic:x.topic,phase:x.phase}));
-  return incidents.length?{participant:participant??null,incidents}:null;
+  const speaker=participant??'local-owner',shared=bound.audience?.kind==='group'&&!!query;
+  const result=await relations(channel,shared?undefined:speaker);
+  const own=result.items.filter(c=>c.participant===speaker);
+  const incidents=own.filter(c=>c.phase!=='resolved').slice(-5).map(({id,topic,phase})=>({id,topic,phase}));
+  const matches=topic=>topic&&query.includes(topic);
+  const evidence=[];
+  const add=(s,topic,kind)=>evidence.push({sourceId:s.sourceId,quote:s.quote,topic,kind,speaker:s.participant===speaker?'current':s.participant});
+  for(const c of own.filter(c=>matches(c.topic)).slice(-3)){
+   for(const step of [c.steps[0],...c.steps.slice(1).slice(-1)])add(step,c.topic,'incident');
+  }
+  for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
+  return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
  const journal=privateJournal(db,{
@@ -280,8 +289,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const repair=view.agency.paused?null:await activeRepair(workspace,view.agency.channel,current?null:view.repair?.id);
    if(JSON.stringify(repair)!==JSON.stringify(view.repair))throw Error('agency_stale');
   }if(view.relationsView){
-   const live=await relationView(view.agency.channel,view.relationsView.participant);
-   if(!live||!view.relationsView.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase)))throw Error('agency_stale');
+   const saved=view.relationsView,live=await relationView(view.agency.channel,saved.participant,saved.query);
+   if(!live||!saved.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase))||
+    (saved.evidence&&JSON.stringify(saved.evidence)!==JSON.stringify(live.evidence)))throw Error('agency_stale');
   }if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
  async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing,activeSpeech;
@@ -754,7 +764,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   setOrdinary(service){ordinary=service;},
   companionContext,
   validateJournal:frame=>journal.verify(frame.sessionId,frame.journalExpression),
-  journalExpression:(w,c,turn,preview)=>w==='own'?journal.expression(c,turn,preview):null,
+  journalExpression:(w,c,turn,preview,query)=>w==='own'?journal.expression(c,turn,preview,query):null,
   journalPublicDialogue:(w,c,view)=>w==='own'?journal.publicDialogue(c,view):[],
   takeJournalWords:(frame,key)=>frame.workspace==='own'?journal.takeWords(frame.sessionId,frame.journalExpression,key):null,
   relationshipContext:relations,
