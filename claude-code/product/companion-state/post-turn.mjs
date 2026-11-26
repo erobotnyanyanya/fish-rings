@@ -112,7 +112,7 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  }
  function launch(j){if(closed)throw Error('evaluation_closed');if(running.has(j.id))return;const controller=new AbortController();const promise=tail.then(()=>execute(j.id,controller)).finally(()=>running.delete(j.id));tail=promise.catch(()=>{});running.set(j.id,{controller,promise});}
  function normalize(b){
-  const input=b.input;if(!input||!['recorder_ack','synthetic_reply'].includes(input.assistantKind)||!rehearsalModes.includes(input.rehearsal??'none')||!Array.isArray(input.dialogue)||input.dialogue.length<2||input.dialogue.length>12)throw Error('post_turn_invalid');
+  const input=b.input;if(!input||!['recorder_ack','synthetic_reply','model_reply'].includes(input.assistantKind)||input.assistantKind==='model_reply'&&input.rehearsal!=='none'||!rehearsalModes.includes(input.rehearsal??'none')||!Array.isArray(input.dialogue)||input.dialogue.length<2||input.dialogue.length>12)throw Error('post_turn_invalid');
   let users=0,assistants=0;const dialogue=input.dialogue.map(m=>{if(!['user','assistant'].includes(m.role))throw Error('post_turn_invalid');return {ref:(m.role==='user'?'U'+users++:'A'+assistants++),role:m.role,text:str(m.text,8000)};});
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
   if(input.participant!==undefined&&(typeof input.participant!=='string'||!/^qq:[1-9][0-9]{0,15}:(group|private):[1-9][0-9]{0,15}:user:[1-9][0-9]{0,15}$/.test(input.participant)))throw Error('post_turn_invalid');

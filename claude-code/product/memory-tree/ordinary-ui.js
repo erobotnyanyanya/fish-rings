@@ -72,14 +72,181 @@ function showPlanReceipt(receipt) {
  else if (planCheck === 'missing') group.append(node('p', '再说一点线索，比如去哪儿、打算做什么。', 'muted'));
  return group;
 }
+function momentsPanel(receipt){
+ const panel=node('details'), list=node('div'), title=node('input'), quote=node('textarea');
+ panel.append(node('summary','这一刻，我们各记一句'));
+ const original=receipt.wire?.messages?.findLast(m=>m.id===receipt.userIds?.at(-1)&&m.source?.kind==='user');
+ const full=original?.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')??'';
+ if(full){
+  title.maxLength=80;quote.maxLength=500;quote.value=full.length<=500?full:'';
+  const titleLabel=node('label','给这一刻取个名字'),quoteLabel=node('label','选一句自己的原话');
+  titleLabel.append(title);quoteLabel.append(quote);
+  const save=node('button','保存我选的这一句');
+  save.onclick=()=>action(save,async()=>{await api('moment-save',{id:receipt.id,title:title.value,quote:quote.value});await refreshMoments();});
+  panel.append(titleLabel,quoteLabel,save);
+ }
+ panel.append(list);
+ function momentSource(id,speaker,label){
+  const box=node('div'),button=node('button',label),body=node('div');
+  box.append(button,body);
+  button.onclick=()=>action(button,async()=>{
+   body.replaceChildren();
+   let source;
+   try{source=await api('moment-source',{id,sessionId:receipt.sessionId,speaker});}
+   catch(e){list.replaceChildren();throw e;}
+   if(speaker==='owner'){
+    body.append(node('small','主人 · '+new Date(source.observedAt).toLocaleDateString()),node('blockquote',source.quote,'source'));
+    const chat=node('button','回到主人的原聊天');chat.onclick=()=>openSession(source.channel);
+    body.append(chat);
+   }else{
+    body.append(node('small','小鲸鱼 · 邀请时的留言'),node('blockquote',source.quote,'source'),
+     node('small',new Date(source.at).toLocaleString()+' · '+source.model+' · 回执 '+source.attempt));
+   }
+  });
+  return box;
+ }
+ function answerSource(id,which,label){
+  const box=node('div'),button=node('button',label),body=node('div');
+  box.append(button,body);
+  button.onclick=()=>action(button,async()=>{
+   body.replaceChildren();
+   let checked;
+   try{checked=await api('moment-question',{id,sessionId:receipt.sessionId,action:'read-'+which});}
+   catch(e){list.replaceChildren();throw e;}
+   const {owner,answer}=checked;
+   body.append(node('small','主人选中的原话 · '+new Date(owner.observedAt).toLocaleDateString()),node('blockquote',owner.quote,'source'));
+   const chat=node('button','回到这句话的原聊天');chat.onclick=()=>openSession(owner.channel);
+   body.append(chat,node('small','小鲸鱼 · '+new Date(answer.at).toLocaleString()+' · '+answer.model+' · 回执 '+answer.attempt));
+  });
+  return box;
+ }
+ async function refreshMoments(focusedQuestion,focusedTradition){
+  if(!panel.open)return;
+  const {items}=await api('moment-list',{sessionId:receipt.sessionId});
+  list.replaceChildren();
+  for(const item of items){
+   const entry=node('details');entry.append(node('summary',item.title),node('small','主人'),node('blockquote',item.owner.quote,'source'));
+   entry.append(momentSource(item.id,'owner','核对主人选的原话'));
+   if(item.partner){
+    const reply=node('details');reply.append(node('summary','小鲸鱼 · 查看她留下的原话'),node('blockquote',item.partner.quote,'source'),node('small',new Date(item.partner.at).toLocaleString()),momentSource(item.id,'partner','核对留言的出处'));entry.append(reply);
+   }else if(item.invited){entry.append(node('small','小鲸鱼选择留空'));}
+   else{
+    const invite=node('button','邀请小鲸鱼留一句（使用已选模型）');
+    invite.onclick=()=>action(invite,async()=>{await api('moment-invite',{sessionId:receipt.sessionId,id:item.id});await refreshMoments();});
+    entry.append(invite);
+   }
+   const future=node('details');future.append(node('summary','给未来留个问题'));
+   if(item.id===focusedQuestion){entry.open=true;future.open=true;}
+   if(!item.future){
+    const question=node('input');question.maxLength=200;
+    if(full.trim().length<=200&&/[？?]$/u.test(full.trim()))question.value=full.trim();
+    const label=node('label','以后想再答什么？');label.append(question);
+    const save=node('button','留下问题和她现在的回答（使用已选模型）');
+    save.onclick=()=>action(save,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'leave',prompt:question.value});await refreshMoments(item.id);});
+    future.append(label,save);
+   }else{
+    future.append(node('p',item.future.prompt));
+    if(item.future.current){
+     future.append(node('small','现在的回答 · '+new Date(item.future.current.at).toLocaleString()),node('blockquote',item.future.current.quote,'source'),answerSource(item.id,'current','核对这次回答的依据'));
+     const earlier=node('details'),body=node('div');
+     earlier.append(node('summary','揭开旧回答 · '+new Date(item.future.askedAt).toLocaleString()),body);
+     let request=0;
+     earlier.ontoggle=async()=>{
+      const current=++request;body.replaceChildren();
+      if(!earlier.open)return;
+      try{
+       const {answer}=await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'read-earlier'});
+       if(current===request&&earlier.open&&earlier.isConnected)body.append(node('blockquote',answer.quote,'source'),answerSource(item.id,'earlier','核对旧回答的依据'));
+      }catch{if(current===request&&earlier.open)body.textContent='这条回答暂时无法核对。';}
+     };
+     future.append(earlier);
+    }else if(item.future.ready){
+     const returnTo=node('button','先记下今天的回答（使用已选模型）');
+     returnTo.onclick=()=>action(returnTo,async()=>{await api('moment-question',{id:item.id,sessionId:receipt.sessionId,action:'revisit'});await refreshMoments(item.id);});
+     future.append(returnTo);
+    }else future.append(node('small','改天再打开，先留当下的回答。'));
+   }
+   entry.append(future);
+   const tradition=node('details');tradition.append(node('summary','你们的小传统'));
+   if(item.id===focusedTradition){entry.open=true;tradition.open=true;}
+   const change=async (step,activity,note,operationId)=>{await api('tradition-action',{id:item.id,sessionId:receipt.sessionId,action:step,activity,note,operationId});await refreshMoments(undefined,item.id);};
+   if(!item.tradition){
+    const activity=node('input');activity.maxLength=80;
+    const label=node('label','想偶尔一起做什么？');label.append(activity);
+    const ask=node('button','一起商量要不要延续（使用已选模型）');
+    ask.onclick=()=>action(ask,()=>change('start',activity.value));
+    tradition.append(label,ask);
+   }else{
+    tradition.append(node('p',item.tradition.activity));
+    if(item.tradition.choice.quote)tradition.append(node('small','小鲸鱼当时说'),node('blockquote',item.tradition.choice.quote,'source'));
+    if(item.tradition.state==='declined')tradition.append(node('small','她选择先不约。'));
+    else{
+     tradition.append(node('small',item.tradition.state==='paused'?'暂停中':'有兴致时再做'));
+     const note=node('input');note.maxLength=250;
+     const label=node('label','这一次想留什么说明？（可留空）');label.append(note);tradition.append(label);
+     const choices=item.tradition.state==='paused'?[['resume','继续']]:[['join','记下这次参与'],['skip','这次跳过'],['pause','暂停']];
+     for(const [step,caption] of choices){
+      const button=node('button',caption);
+      let operationId;
+      button.onclick=()=>action(button,()=>change(step,undefined,note.value,operationId??=crypto.randomUUID()));
+      tradition.append(button);
+     }
+     const labels={join:'参与了这一次',skip:'跳过这一次',pause:'暂停',resume:'继续'};
+     for(const event of item.tradition.events)tradition.append(node('p',new Date(event.at).toLocaleString()+' · '+labels[event.action]+(event.note?' · '+event.note:'')));
+    }
+   }
+   entry.append(tradition);
+   list.append(entry);
+  }
+ }
+ panel.ontoggle=()=>{if(panel.open)refreshMoments().catch(error=>list.replaceChildren(node('p',error.message,'notice')));};
+ return panel;
+}
 async function inspect(id,openSource=false){closePlan();const r=await api('inspect',{id});$('receiptTitle').textContent='这一轮实际收到的内容';$('badge').textContent=({recorded:'已记录',blocked:'已停止',prepared:'等待记录',interrupted:'上次已中断','tool-started':'正在读取原话','tool-loaded':'原话已备好'})[r.status]??r.status;$('note').textContent=r.status==='recorded'?'没有调用真实模型。人设沿用 DSH；本轮相关记忆 '+r.memories.length+' 条。':words[r.error]??'本轮没有完成。原始记录保留；检查原因后，在 DSH 发送新的一轮。';$('diagnostics').replaceChildren(...(r.diagnostics??[]).map(d=>node('p',d.message,'notice')));$('parts').replaceChildren();
  $('recall').replaceChildren();
+ if(r.contentUnavailable)$('note').textContent=r.note;
+ if(r.generated&&r.modelReply){$('note').textContent='本轮由 '+r.wire.model+' 在普通聊天中作答。';$('recall').append(node('h3','小鲸鱼当时的回答'),node('blockquote',r.modelReply,'source'));}
+ if(r.traditionCue?.kind==='recollection'){
+  const box=node('section'),open=node('button','核对这次回答的两边原话'),body=node('div');
+  open.onclick=()=>action(open,async()=>{
+   body.replaceChildren();
+   const {owner,choice}=await api('tradition-source',{id:r.id});
+   const chat=node('button','回到主人的原聊天');chat.onclick=()=>openSession(owner.channel);
+   body.append(node('small','主人 · '+new Date(owner.observedAt).toLocaleString()),node('blockquote',owner.quote,'source'),chat,
+    node('small','小鲸鱼 · '+new Date(choice.at).toLocaleString()+' · '+choice.model),
+    choice.quote?node('blockquote',choice.quote,'source'):node('p','她当时选择留空。'),node('small','回执 '+choice.attempt));
+  });
+  box.append(open,body);$('recall').append(box);
+ }
+ if(r.workspace==='own'&&r.status==='recorded'&&r.rehearsal==='none'&&r.enabled&&!r.contentUnavailable)$('recall').append(momentsPanel(r));
  const planGroup=!r.contentUnavailable && r.retrieval?.method==='confirmed-plan-weekday' ? showPlanReceipt(r) : null;
  if(planGroup)$('recall').append(planGroup);
  if(r.workUsage?.length){const usage=node('details'),totals=node('p');usage.append(node('summary','这次回执用到的执行名额'),totals);showReceiptWork(totals,r.workUsage);$('recall').append(usage);}
  if(r.ownerTimeline){
   const detail=node('details');detail.append(node('summary','按时间核对本人原话（'+r.ownerTimeline.items.length+' 段）'));
-  for(const item of r.ownerTimeline.items)detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));
+  for(const date of r.ownerTimeline.unavailableDates??[])detail.append(node('p',date+' · 这条原话暂时无法核对。'));
+  for(const item of r.ownerTimeline.items){
+   if(r.ownerTimeline.dated){
+    const original=node('details');
+    original.append(node('summary',item.date?item.date+' · 当时的原话':'主人的纠正原话'));
+    const body=node('div');
+    let request=0;
+    original.ontoggle=async()=>{
+     const current=++request;
+     body.replaceChildren();
+     if(!original.open)return;
+     try{
+      const checked=await api('dated-source',{id:r.id,sourceId:item.sourceId});
+      if(request!==current||!original.open||!original.isConnected)return;
+      const open=node('button','打开原聊天');open.onclick=()=>openSession(checked.channel);
+      body.append(node('blockquote',checked.quote,'source'),open);
+     }catch{if(request===current&&original.open)body.textContent='这条原话暂时无法核对。';}
+    };
+    original.append(body);detail.append(original);
+   }else{
+    detail.append(node('small','记录于 '+new Date(item.observedAt).toLocaleString()+(item.otherChat?' · 另一段本人私聊':'')+(item.nearby?' · 随后一句，可能已换话题':'')),node('blockquote',item.quote,'source'));
+   }
+  }
   if(r.ownerTimeline.more)detail.append(node('p','这里只显示部分原话，可在本人旧话中继续翻阅。'));
   $('recall').append(detail);
  }

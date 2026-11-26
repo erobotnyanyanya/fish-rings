@@ -1,4 +1,7 @@
+import {datedPhotoRecall, datedRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
+import {clarifyTraditionLookback,sharedMoments,traditionLookback,traditionTopic} from './shared-moments.mjs';
+import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
@@ -10,7 +13,7 @@ import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingO
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=()=>{throw Error('ordinary_change_stale');};
 const limit=12;
-export function createConversationChanges(tree,db,binding,ownerPlans=null){
+export function createConversationChanges(tree,db,binding,ownerPlans=null,invite){
  db.exec('CREATE TABLE IF NOT EXISTS ordinary_change_reviews(receipt TEXT PRIMARY KEY,candidate TEXT NOT NULL,choice TEXT NOT NULL,published TEXT)');
  async function bound(channel){
   const b=await binding(channel);
@@ -23,16 +26,79 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   const a=await binding(current),b=await binding(origin);
   return matchingOwner(a,b);
  }
- async function heard(channel,id,viewer=channel){
+ async function heard(channel,id,viewer=channel,allowModel=false){
   const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(!row)return null;
   const job=JSON.parse(row.data),across=viewer!==channel;
-  if(across&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id)))return null;
+  if(across&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id,allowModel)))return null;
   const ob=await observedOriginal(tree,binding,channel,id,job);
-  if(!ob||ob.turn.synthetic||ob.turn.assistantKind!=='recorder_ack'||ob.turn.dialogue.length!==2||ob.turn.dialogue[0].role!=='user')return null;
+  if(!ob||ob.turn.participant||ob.turn.synthetic||!(ob.turn.assistantKind==='recorder_ack'||allowModel&&ob.turn.assistantKind==='model_reply')||ob.turn.dialogue.length!==2||ob.turn.dialogue[0].role!=='user')return null;
   const unit=organizationPages(ob.source)[0]?.units[0];
   if(!unit||unit.speaker!=='user'||unit.text!==ob.turn.dialogue[0].text)return null;
   return {sourceId:ob.source.eventId,ref:unit.ref,start:0,quote:unit.text,speaker:'user',observedAt:job.observedAt??job.createdAt,...(across?{otherChat:true}:{})};
+ }
+ async function datedRecall({channel,line,at,correctionSource,review=false}){
+  let request=datedRequest(line,review?at-86400000:at);
+  if(!ownerPlans?.active(channel)||!request)return null;
+  if(review)request={...request,kind:'question'};
+  const head=await tree.head(),who=await binding(channel);
+  if(!matchingOwner(who,who))return null;
+  const peers=JSON.stringify([channel,...ownerPeers(db,channel,who)]);
+  const result=await datedPhotoRecall({line,at,correctionSource,request,
+   list:(from,until)=>db.prepare(`SELECT id,json_extract(data,'$.channel') AS channel,json_extract(data,'$.turnKey') AS turnKey FROM companion_evaluations
+    WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
+    AND json_extract(data,'$.createdAt')>=? AND json_extract(data,'$.createdAt')<?
+    ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 129`).all(peers,from,until),
+   read:async candidate=>{
+    if(!await sameOwner(channel,candidate.channel))return null;
+    await ownerPlans.settle(candidate.channel,candidate.turnKey);
+    if(!ownerPlans.attests(candidate.channel,candidate.turnKey,candidate.id,true))return null;
+    const original=await heard(candidate.channel,candidate.id,channel,true);
+    const witnessIds=request.family==='event'&&ownerPlans.datedWitnesses(candidate.channel,candidate.turnKey);
+    return original&&{...original,channel:candidate.channel,...(witnessIds?{witnessIds}:{})};
+   }
+  });
+  if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();
+  return result;
+ }
+ const moments=ownerPlans&&sharedMoments(db,{original:(channel,job,viewer)=>heard(channel,job,viewer,true),allows:sameOwner,invite});
+ async function momentSave(input){
+  if(!moments)need();
+  return moments.save(input);
+ }
+ async function momentList({channel,id}){
+  if(!moments)return {items:[]};
+  const who=await binding(channel);
+  return moments.list({channel,id,peers:[channel,...ownerPeers(db,channel,who)]});
+ }
+ async function momentInvite(input){
+  if(!moments)need();
+  return moments.invitePartner(input);
+ }
+ async function momentQuestion(input){
+  if(!moments)need();
+  return moments.futureQuestion(input);
+ }
+ async function traditionAction(input){
+  if(!moments)need();
+  return moments.traditionAction(input);
+ }
+ async function traditionCue({channel,line,at=Date.now(),clarificationOf}){
+  if(!moments||typeof line!=='string'||line.length>240)return null;
+  const request=clarifyTraditionLookback(clarificationOf,line)??traditionLookback(line,at);
+  if(!request&&(/不想|不必|不再|先别|停止|暂停|跳过|先不|没心情/u.test(line)||!/[？?]|想|聊|分享|推荐|给你|一起/u.test(line)))return null;
+  const who=await binding(channel);
+  const peers=[channel,...ownerPeers(db,channel,who)];
+  if(request)return moments.recalledChoice(channel,peers,request);
+  const {items}=await moments.list({channel,peers,activeTraditions:true});
+  const named=items.filter(item=>line.includes(item.tradition.activity));
+  const matches=named.length?named:items.filter(item=>traditionTopic(item.tradition.activity,line));
+  if(matches.length!==1)return null;
+  const {id,owner,tradition}=matches[0],last=tradition.events[0];
+  if(!named.length&&last?.action==='skip'&&calendarDay(last.at)===calendarDay(Date.now()))return null;
+  return {momentId:id,sourceId:owner.sourceId,activity:tradition.activity,choice:tradition.choice.quote,
+   attempt:tradition.choice.attempt,lastEventId:last?.id??null,
+   occasions:tradition.events.filter(e=>e.action==='join'||e.action==='skip').slice(0,2).map(({action,note,at})=>({action,note,at}))};
  }
  async function catalog(){
   return tree.run(()=>{const row=tree.latest();if(!row)return {base:null,nodes:[]};
@@ -234,5 +300,5 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
    return {items:items.reverse().sort((a,b)=>a.observedAt-b.observedAt),more:more||omittedContext};
   }
  }
- return {propose,review,searchOwnerWords,ownerTimeline};
+ return {propose,review,searchOwnerWords,ownerTimeline,datedRecall,momentSave,momentList,momentInvite,momentQuestion,traditionAction,traditionCue};
 }

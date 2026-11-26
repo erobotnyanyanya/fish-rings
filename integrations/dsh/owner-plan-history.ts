@@ -6,7 +6,7 @@ type RecordedInput={id:string;role:string;source?:{kind:string};content:{type:st
 type Capture={status:string;jobId?:string;workspace:string;request?:{
  channel:string;turnKey:string;input?:{assistantKind:string;rehearsal:string;dialogue:{role:string;text:string}[]}
 }};
-type Receipt={status:string;workspace:string;enabled:boolean;rehearsal:string;userIds:string[];wire?:{messages:RecordedInput[]}};
+type Receipt={status:string;workspace:string;enabled:boolean;rehearsal:string;userIds:string[];generated?:boolean;modelReply?:string;datedCorrection?:boolean;ownerTimeline?:{family?:string;items:{sourceId:string}[]};wire?:{messages:RecordedInput[]}};
 
 // Look only at enrolled recorder turns. The general DSH session store is never opened here.
 export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string)=>boolean){
@@ -23,14 +23,16 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
   AND t.rowid<? ORDER BY t.rowid DESC LIMIT 256`);
  const turn=db.prepare<[string,string],TextRow>('SELECT t.data FROM ordinary_completed_turns t JOIN bindings b ON b.id=t.session_id WHERE t.id=? AND t.session_id=? AND '+active);
  const receipt=db.prepare<[string,string],TextRow>('SELECT data FROM receipts WHERE id=? AND session_id=? ORDER BY seq DESC LIMIT 1');
- function attests(channel:string,key:string,job:string){
+ function attests(channel:string,key:string,job:string,allowModel=false){
   const row=turn.get(key,channel);if(!row)return false;
   const t:Capture=JSON.parse(row.data),req=t.request;
   if(t.status!=='accepted'||t.jobId!==job||t.workspace!=='own'||req?.channel!==channel||req.turnKey!==key||
-   req.input?.assistantKind!=='recorder_ack'||req.input.rehearsal!=='none'||req.input.dialogue?.length!==2)return false;
+   !req.input||req.input.rehearsal!=='none'||req.input.dialogue?.length!==2)return false;
   const r=receipt.get(key.split(':').at(-1)??'',channel);if(!r)return false;
   const f:Receipt=JSON.parse(r.data),user=f.wire?.messages?.findLast(m=>m.id===f.userIds?.at(-1));
-  return f.status==='recorded'&&f.workspace==='own'&&f.enabled&&f.rehearsal==='none'&&user?.role==='user'&&user.source?.kind==='user'&&
+  const recordedKind=req.input.assistantKind==='recorder_ack'&&!f.generated ||
+   allowModel&&req.input.assistantKind==='model_reply'&&f.generated===true&&f.modelReply===req.input.dialogue[1].text;
+  return recordedKind&&f.status==='recorded'&&f.workspace==='own'&&f.enabled&&f.rehearsal==='none'&&user?.role==='user'&&user.source?.kind==='user'&&
    req.input.dialogue[0].role==='user'&&req.input.dialogue[1].role==='assistant'&&
    user.content.every(b=>b.type==='text')&&user.content.map(b=>b.text).join('\n')===req.input.dialogue[0].text;
  }
@@ -71,5 +73,11 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
   return {items:window.filter(row=>typeof row.line==='string'&&row.line.includes(query)).map(({id,channel})=>({id,channel})),
     next:rows.length>40?window[39].cursor:null};
  }
- return {phrasePage,active:(channel:string)=>!!allowed.get(channel),attests,find};
+ function datedWitnesses(channel:string,key:string){
+  const row=receipt.get(key.split(':').at(-1)??'',channel);
+  if(!row)return;
+  const f:Receipt=JSON.parse(row.data);
+  if(f.datedCorrection&&f.ownerTimeline?.family==='event'&&f.ownerTimeline.items.length===2)return f.ownerTimeline.items.map(item=>item.sourceId);
+ }
+ return {phrasePage,active:(channel:string)=>!!allowed.get(channel),attests,find,datedWitnesses};
 }

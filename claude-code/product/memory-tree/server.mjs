@@ -1,4 +1,5 @@
 import {readDiary,findDiaryWeek,turnDiary,activityDiary,diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
+import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {appliedMeaning} from '../../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {pageShell} from './page-shell.mjs';
 import {createCompanionWork} from './companion-work.mjs';
@@ -38,6 +39,7 @@ import {projectReadings,quotePage,savedDocument} from '../../../dist/plugin/clau
 import {createConversationChanges} from './conversation-change.mjs';
 import {checkPlans,planDay} from './schedule-recall.mjs';
 import {experienceSources,previewExperience,confirmExperience,experienceDetail,experienceOriginal} from './experience.mjs';
+import {journalPhotoRevision} from './dated-recall.mjs';
 import {createDailyBackup} from './daily-backup.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
@@ -119,7 +121,7 @@ Object.assign(messages,{
  clip_action_busy:'上一段动作还在核对，请稍后再试。',clip_action_expired:'这次核对已结束，请重新选一段画面。',clip_frames_invalid:'这三帧画面的格式或时间不符合要求。',account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
 });
 async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
- let ordinary,externalSave;const activeChats=new Set();
+ let ordinary,externalSave;const activeChats=new Set(),momentInvites=new Map();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
  // Complete the carry-over before opening listeners, schedules or ordinary chat.
@@ -202,6 +204,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const configuredLink=linkFactory(db,root);
  const journal=privateJournal(db,{
   readDialogue:true,
+  photoRevision:request=>journalPhotoRevision(request,query=>
+   createConversationChanges(tree,db,c=>agency.binding(c),ordinary?.ownerPlans).datedRecall(query),ordinary?.datedChanges),
   binding:async c=>diaryEnabled(c,'own')?agency.binding(c):null,
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
@@ -259,22 +263,32 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const t=await selectedTree({workspace}),a=await agencyFor({workspace}),storage=workspace==='example'?example.db:db;
   const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1");
   const history=workspace==='own'?ordinary?.ownerPlans:null;
-  return async id=>{
+  return async (id,allowModel=false)=>{
    const record=row.get(id);
    if(record){
     const job=JSON.parse(record.data);
     if(!matchingOwner(await a.binding(channel),await a.binding(job.channel)))return null;
     if(workspace==='own'){
-     if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id))return null;
+     if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id,allowModel))return null;
     }else if(channel!==job.channel)return null;
     const checked=await observedOriginal(t,c=>a.binding(c),job.channel,record.id,job);
     const turn=checked?.turn;
-    if(!turn||turn.participant||turn.synthetic||turn.assistantKind!=='recorder_ack'||turn.dialogue.length!==2||turn.dialogue[0].role!=='user')return null;
+    if(!turn||turn.participant||turn.synthetic||!(turn.assistantKind==='recorder_ack'||allowModel&&turn.assistantKind==='model_reply')||turn.dialogue.length!==2||turn.dialogue[0].role!=='user')return null;
     return {speaker:'owner',text:turn.dialogue[0].text};
    }
    try{const src=await t.original(id);return src.corrected?null:savedDocument(src.text);}
    catch(e){if(e.message==='source_unavailable')return null;throw e;}
   };
+ }
+ async function traditionRecord(f){
+  const cue=f.traditionCue;
+  const [moment]=(await ordinary.momentList({sessionId:f.sessionId,id:cue.momentId})).items,t=moment?.tradition;
+  if(!t||moment.owner.sourceId!==cue.sourceId||t.choice.attempt!==cue.attempt)throw Error('source_unavailable');
+  if(cue.kind==='recollection'){
+   if(moment.owner.quote!==cue.ownerQuote||t.choice.quote!==cue.choice||(t.choice.willing??null)!==cue.willing||
+      (t.choice.at??t.at)!==cue.at)throw Error('source_unavailable');
+  }else if(t.state!=='active'||(t.events[0]?.id??null)!==cue.lastEventId)throw Error('source_unavailable');
+  return moment;
  }
  async function validateReadings(f){
   if(f.timing?.offer?.story){if(f.workspace!=='own')throw Error('source_unavailable');await exploration.shareEvidence(f.sessionId,f.timing.offer);}
@@ -282,9 +296,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const relevant=f.memories?.filter(m=>m.reading||m.planQuotes);
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
   for(const x of f.ownerTimeline?.items??[])sources.add(x.sourceId);
+  if(f.traditionCue?.momentId)await traditionRecord(f);
+  else if(f.traditionCue)sources.add(f.traditionCue.sourceId);
   if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
-  for(const id of sources)if(!await read(id))throw Error('source_unavailable');
+  for(const id of sources)if(!await read(id,!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id)))throw Error('source_unavailable');
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
@@ -352,7 +368,22 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
-   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords'})[route];
+   if(route==='/api/ordinary/tradition-source'){
+    const r=ordinary.inspect({id:b.id});
+    if(r.workspace!=='own'||r.status!=='recorded'||!r.enabled||r.traditionCue?.kind!=='recollection')throw Error('source_unavailable');
+    const {owner,tradition}=await traditionRecord(r);
+    const {quote,channel,sourceId,ref,start,observedAt}=owner;
+    return {owner:{speaker:'owner',quote,channel,sourceId,ref,start,observedAt},choice:{...tradition.choice,at:tradition.choice.at??tradition.at}};
+   }
+   if(route==='/api/ordinary/dated-source'){
+    const r=await action('/api/ordinary/inspect',{id:b.id});
+    const item=r.ownerTimeline?.dated&&r.ownerTimeline.items.find(i=>i.sourceId===b.sourceId);
+    if(!item||r.workspace!=='own'||r.status!=='recorded'||!r.enabled)throw Error('source_unavailable');
+    const read=await readingSources('own',r.sessionId),source=await read(item.sourceId,true);
+    if(source?.speaker!=='owner'||source.text!==item.quote)throw Error('source_unavailable');
+    return {sourceId:item.sourceId,ref:item.ref,channel:item.channel,observedAt:item.observedAt,quote:source.text};
+   }
+   const method=({'/api/ordinary/state':'state','/api/ordinary/start':'start','/api/ordinary/open':'open','/api/ordinary/enable':'setEnabled','/api/ordinary/inspect':'inspect','/api/ordinary/rehearsal':'setRehearsal','/api/ordinary/memory-probe':'setMemoryProbe','/api/ordinary/source':'source','/api/ordinary/plan-change':'planChange','/api/ordinary/owner-words':'searchOwnerWords','/api/ordinary/moment-save':'momentSave','/api/ordinary/moment-list':'momentList','/api/ordinary/moment-source':'momentSource','/api/ordinary/moment-invite':'momentInvite','/api/ordinary/moment-question':'momentQuestion','/api/ordinary/tradition-action':'traditionAction'})[route];
    if(!method&&route!=='/api/ordinary/share-source')throw Error('invalid_input');
    if(route==='/api/ordinary/share-source'){
     const r=await action('/api/ordinary/inspect',{id:b.id});
@@ -661,6 +692,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(item.provenance){const {references,...own}=item.provenance;return {...item,provenance:own};}return item;
    }
    case '/api/visual/activity':{await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return activitySummary(v.tree,b.viewId);}
+   case '/api/visual/dated-changes':{
+    if(b.workspace&&b.workspace!=='own')return {items:[]};
+    return ordinary?.datedChanges({id:b.id===undefined?undefined:id(b.id)})??{items:[]};
+   }
    case '/api/visual/history':{
     await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return readableHistoryPage(v.tree,{viewId:b.viewId,offset:b.offset??0,limit:b.limit??3});
    }
@@ -760,7 +795,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,panelToken:token,
-  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
@@ -785,8 +820,36 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   validateReadings,
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},
   async conversationChange(workspace,method,request){
+   const invite=async (moment,task)=>{
+    const selected=configuredLink.state().route;
+    if(!selected||typeof configuredLink.call!=='function')throw Error('link_route_missing');
+    const attempt=randomUUID();
+    const messages=task?.kind==='question'?[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。用当前日期和自己的口吻回答。主人选中的原话是这件事的依据。可以说今天读到它有什么感受。回忆当时，只讲原话能确认的事，其他人在想什么、双方做了什么、在什么地方都需要各自的依据。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({日期:dayLabel(calendarDay(task.at)),题目:moment.title,原话日期:dayLabel(calendarDay(moment.owner.observedAt)),主人原话:moment.owner.quote,问题:task.prompt})}]}
+    ]:task?.kind==='tradition'?[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人提议把这件事当成一个偶尔可以一起做的小传统。想想你自己是否愿意延续，可以答应，也可以婉拒或留空。一次参与或一次缺席只属于那一次。只返回 JSON 对象：willing 是你是否愿意延续的布尔值，quote 是你愿意让对方看见的一句最多 150 字的话；婉拒也可以让 quote 为 null。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
+    ]:[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人从你们的普通聊天里选了一句话。读清邀请：对方是想听你此刻的感受，还是只想收一段过去已经写下或说过的原句？你能核对的材料只有下面署名为主人的原话，题目仅用来辨认纪念。要过去的原句，必须有你本人的原文和分享意愿；这里没有提供你的旧留言或手记正文。无法按原样引用时请留空，新写的感想不能冒充旧原句。当对方愿意听此刻的感受，你可以自由决定留一句自己的新感受，或安静留空。只写你现在愿意给对方看的话，当时的动作和场景须有原话依据。只返回 JSON 对象，quote 是一句最多 150 字的中文，留空时是 null。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
+    ];
+    const result=await configuredLink.call({id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));
+    if(!result.ok)throw Error('ordinary_moment_reply');
+    let quote,willing;
+    try{({quote,willing}=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')));}catch{throw Error('ordinary_moment_reply');}
+    if(quote!==null&&(typeof quote!=='string'||!quote.trim()||quote.trim().length>150))throw Error('ordinary_moment_reply');
+    if(task?.kind==='tradition'&&(typeof willing!=='boolean'||willing&&!quote))throw Error('ordinary_moment_reply');
+    return {attempt,quote:quote?.trim()??null,provider:selected.provider,model:selected.model,...(task?.kind==='tradition'?{willing}:{})};
+   };
    const t=await selectedTree({workspace}),a=await agencyFor({workspace});
-   const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel),workspace==='own'?ordinary?.ownerPlans:null);
+   const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel),workspace==='own'?ordinary?.ownerPlans:null,workspace==='own'?invite:undefined);
+   if(method==='momentInvite'||method==='momentQuestion'||method==='traditionAction'){
+    const key=request.id;
+    if(typeof key!=='string'||momentInvites.has(key))throw Error('ordinary_busy');
+    momentInvites.set(key,true);
+    try{return await service[method](request);}finally{momentInvites.delete(key);}
+   }
    return service[method](request);
   },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
