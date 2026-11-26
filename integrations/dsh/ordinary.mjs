@@ -1,6 +1,6 @@
 import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
-import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
+import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionRecountPhrase,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -265,19 +265,20 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        const clarificationOf=previous?.recorded&&previous.enabled&&witness?.turn+1===turn&&witness.bindingHash===bound&&
         witness.workspace===binding.workspace&&witness.messageId===previous.userIds.at(-1)?witness.question:null;
        const narrowed=clarifyTraditionLookback(clarificationOf,line);
-       const phrase=traditionQuoteQuestion(line);
-       if(phrase){
+       const phrase=traditionQuoteQuestion(line),recount=traditionRecountPhrase(line);
+       if(phrase||recount){
         const prior=canRecall&&lastRecollection(agent.id);
         const lastReply=agent.session.deriveMessages().findLast(m=>m.role==='assistant');
-        if(prior?.turn+1===turn&&prior.companionState?.agency.bindingRevision===bound&&prior.modelReply===text(lastReply??{})&&
+        if(prior?.turn+1===turn&&(!recount||recount===prior.traditionQuoteCheck?.phrase)&&prior.companionState?.agency.bindingRevision===bound&&prior.modelReply===text(lastReply??{})&&
            calendarDay(prior.observedAt)===calendarDay(frame.observedAt)&&calendarDay(prior.traditionCue.at)+1===calendarDay(frame.observedAt)){
          try{
           await app.validateReadings({workspace:'own',sessionId:agent.id,traditionCue:prior.traditionCue});
           frame.traditionCue=prior.traditionCue;
-          frame.traditionQuoteCheck={phrase,receipt:prior.id,inOriginal:prior.traditionCue.choice?.includes(phrase)??null,inLastReply:prior.modelReply.includes(phrase)};
+          if(recount)frame.traditionRecountFrom=prior.id;
+          else frame.traditionQuoteCheck={phrase,receipt:prior.id,inOriginal:prior.traditionCue.choice?.includes(phrase)??null,inLastReply:prior.modelReply.includes(phrase)};
          }catch(e){if(e.message!=='source_unavailable')throw e;}
         }
-        if(!frame.traditionQuoteCheck)frame.traditionQuoteUnavailable=true;
+        if(phrase&&!frame.traditionQuoteCheck)frame.traditionQuoteUnavailable=true;
        }else frame.traditionCue=canRecall?await app.conversationChange('own','traditionCue',{channel:agent.id,line,at:frame.observedAt,clarificationOf}):null;
        if(narrowed&&frame.traditionCue?.kind==='recollection')frame.traditionClarifiedFrom=previous.id;
        if(canRecall&&!frame.traditionCue&&(narrowed||traditionLookback(line,frame.observedAt)))frame.traditionNeedsClarification=true;
@@ -316,7 +317,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    const history=options.messages.filter(m=>isHuman(m)||m.role==='assistant');
    const quote=trial.quote;
    const validDialogue=quote
-    ?frame.turn===quote.turn&&frame.traditionQuoteCheck?.receipt===quote.receipt&&history.length===quote.history.length+1&&
+    ?frame.turn===quote.turn&&(frame.traditionQuoteCheck?.receipt??frame.traditionRecountFrom)===quote.receipt&&history.length===quote.history.length+1&&
      history.at(-1)===last&&text(last)===quote.line&&quote.history.every((m,i)=>m.role===history[i].role&&m.text===text(history[i]))
     :follow
     ?history.length===3&&human.length===2&&frame.turn===follow.turn&&human[0].id===follow.firstId&&
@@ -504,7 +505,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function continueTraditionQuoteTrial({sessionId,receiptId,line}){
    checkSession(sessionId);
    const agent=ctx.agents.get(sessionId),prior=lastRecollection(sessionId);
-   if(channelBinding||!get(sessionId)?.enabled||!agent||agent.status==='running'||!prior||prior.id!==receiptId||!traditionQuoteQuestion(line)||
+   const recount=traditionRecountPhrase(line);
+   if(channelBinding||!get(sessionId)?.enabled||!agent||agent.status==='running'||!prior||prior.id!==receiptId||
+      !(traditionQuoteQuestion(line)||recount&&recount===prior.traditionQuoteCheck?.phrase)||
       calendarDay(prior.observedAt)!==calendarDay(Date.now())||calendarDay(prior.traditionCue.at)+1!==calendarDay(Date.now()))throw Error('ordinary_invalid');
    await app.validateReadings({workspace:'own',sessionId,traditionCue:prior.traditionCue});
    const history=prior.wire.messages.filter(m=>isHuman(m)||m.role==='assistant').map(m=>({role:m.role,text:text(m)}));

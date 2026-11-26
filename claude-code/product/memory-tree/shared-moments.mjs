@@ -24,6 +24,11 @@ export function traditionQuoteQuestion(line){
  const match=/^你昨天(?:也|真的|也真的)?说过\s*(?:“([^”]+)”|‘([^’]+)’|「([^」]+)」|"([^"]+)")\s*吗[？?]?$/u.exec(line.trim());
  return match?.slice(1).find(Boolean)??null;
 }
+export function traditionRecountPhrase(line){
+ if(typeof line!=='string'||line.length>160)return null;
+ const match=/^(?:你(?:刚才|刚刚|上轮)说\s*)?(?:“([^”]+)”|‘([^’]+)’|「([^」]+)」|"([^"]+)")\s*(?:有|是)?[零一二两三四五六七八九十百\d]+个?字[，,。]?\s*(?:你)?(?:再数数|再数一遍|重新数一下)[？?。！!]?$/u.exec(line.trim());
+ return match?.slice(1).find(Boolean)??null;
+}
 export function asksWhichTradition(reply){
  return /哪(?:一)?[张件项份个本]|(?:给|说|补|告诉|提醒|叫什么).{0,14}(?:名字|名称|表名|线索)|叫什么/u.test(reply);
 }

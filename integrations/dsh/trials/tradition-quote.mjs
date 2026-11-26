@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {openTraditionEvidence,verifyPreparedTrial} from './tradition-evidence.mjs';
 import {cpSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {mock} from 'node:test';
@@ -53,6 +53,7 @@ try{
   assert.equal(user.id,receipt.userIds[0]);assert.equal(body(assistant),turn.reply);
   const n=i+1;
   transcript.append('turn/start',{turn:n});
+  transcript.append('step/start',{turn:n,step:1});
   if(i===0){
    const systems=receipt.wire.messages.filter(m=>m.role==='system');
    assert.equal(systems.length,1);
@@ -60,6 +61,7 @@ try{
   }
   transcript.append('user/message',user,{surfaceOp:'append'});
   transcript.append('assistant/message',{turn:n,step:1,message:assistant,stream:[]},{surfaceOp:'append'});
+  transcript.append('step/end',{turn:n,step:1});
   transcript.append('turn/end',{turn:n,reason:{kind:'completed'}});
  }
  handle=await ctx.agents.create({sessionId,seed:transcript.ownEvents(),meta:{cwd:home},agentOptions:{provider:RECORDER,model:MODEL,maxTokens:1024}});
@@ -84,23 +86,10 @@ try{
  assert.deepEqual(receipt.wire.messages.map(({role,content})=>({role,content})),call.request.messages);
  const sent=JSON.stringify(call.request.messages);
  assert.ok(sent.includes(source.choice.quote));assert.ok(!sent.includes('烦恼排行榜'));
- if(live){
-  assert.ok(call.result.dispatched&&call.result.ok);
-  const system=call.request.messages.filter(m=>m.role==='system').map(body).join('\n\n');
-  const messages=call.request.messages.flatMap((m,i)=>m.role==='system'?[]:[m.role==='assistant'
-   ?{id:call.request.attemptId+':history:'+i,role:m.role,content:m.content,source:{kind:'model',provider:'fish-rings-imported-history',model:'unspecified'}}:m]);
-  assert.equal(createHash('sha256').update(JSON.stringify({route:call.result.route,system,messages,tools:[]})).digest('hex'),call.result.requestSha256);
- }
+ if(live)verifyPreparedTrial(call);
  browser=await chromium.launch({executablePath:process.env.FISH_RINGS_TEST_BROWSER,headless:true});
- const page=await browser.newPage({viewport:{width:1100,height:900}});
- await page.goto(plugin.app.origin+'/ordinary');await page.locator('#history button').first().click();
- await page.getByText(turn.reply,{exact:true}).first().waitFor();
- const button=page.getByRole('button',{name:'核对这次回答的两边原话'});
- const [result]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/ordinary/tradition-source')),button.click()]);
- assert.ok(result.ok());assert.deepEqual(result.request().postDataJSON(),{id:receipt.id});
- const opened=await result.json();assert.deepEqual(opened,source);save('opened.json',opened);
- for(const quote of [opened.owner.quote,opened.choice.quote])await button.locator('..').getByText(quote,{exact:true}).waitFor();
- await button.locator('..').screenshot({path:join(out,'sources.png')});await ctx.sessionPersistence.flush();
+ save('opened.json',await openTraditionEvidence(browser,{preview:plugin.app.origin,reply:turn.reply,receiptId:receipt.id,source,out}));
+ await ctx.sessionPersistence.flush();
  save('complete.json',{origin,sessionId,newCalls:calls.length,source:source.owner.sourceId,attempt:source.choice.attempt,provider,model});
  console.log(out);
 }catch(e){save('failure.json',{error:e.message,stack:e.stack});throw e;}
