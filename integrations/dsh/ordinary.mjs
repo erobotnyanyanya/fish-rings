@@ -449,7 +449,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function startTraditionModelTrial({provider,model,sessionId,id,line}){
    if(channelBinding||typeof id!=='string'||!id)throw Error('ordinary_invalid');
    const [entry]=(await momentList({sessionId,id})).items;
-   if(!['active','paused'].includes(entry?.tradition?.state)||!traditionTopic(entry.tradition.activity,line))throw Error('ordinary_invalid');
+   if(!['active','paused','declined'].includes(entry?.tradition?.state)||!traditionTopic(entry.tradition.activity,line))throw Error('ordinary_invalid');
    return startModelTrial(provider,model,{id,line,state:entry.tradition.state});
   }
   async function startModelTrial(provider,model,tradition){

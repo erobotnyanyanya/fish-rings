@@ -8,15 +8,21 @@ import {testHost} from '../test-host.mjs';
 import {ordinaryTurn} from './dated-turn.mjs';
 import {trialProvider} from './model-trial.mjs';
 
-const root=resolve(process.argv[2]??'runs/song-tradition');
+const ranking=process.argv[3]==='ranking';
+const root=resolve(process.argv[2]??(ranking?'runs/ranking-tradition':'runs/song-tradition'));
 mkdirSync(root,{recursive:true});
-const out=mkdtempSync(join(root,'songs-')),dataHome=join(out,'library');
+const out=mkdtempSync(join(root,ranking?'ranking-':'songs-')),dataHome=join(out,'library');
 const save=(name,data)=>writeFileSync(join(out,name),JSON.stringify(data,null,2)+'\n',{flag:'wx'});
 const live=typeof process.send==='function',provider=live?'deepseek-official':'synthetic-trial',model=live?'deepseek-flash':'fixture';
-const proposal='我想和你偶尔从各自的歌单里挑一首给对方，有兴致的时候再换，好吗？';
-const title='有兴致时互相挑一首',activity='交换歌',next='我在歌单里收了一首新歌，今天想一起听听吗？';
+const {proposal,title,activity,next}=ranking?{
+ proposal:'我画了一张烦恼排行榜。我想以后偶尔把咱俩的烦恼各写一件，排排谁的更值得难过。你愿意一起留这个习惯吗？',
+ title:'桌上的那张表',activity:'烦恼排行榜',next:'桌上那张烦恼排行榜还空着，我有点犹豫第一格该写什么。你怎么看？'
+}:{
+ proposal:'我想和你偶尔从各自的歌单里挑一首给对方，有兴致的时候再换，好吗？',
+ title:'有兴致时互相挑一首',activity:'交换歌',next:'我在歌单里收了一首新歌，今天想一起听听吗？'
+};
 const joinNote='今天我挑了一首慢歌。',skipNote='今晚想早点睡，这次就歇一回。';
-const calls=[],fixtures=['{"willing":true,"quote":"我愿意偶尔和你交换歌。"}','想到我们的小约定了，今天愿意的话就一起听。','好啊，你想听哪一首？','有兴致就换一首吧。'];
+const calls=[],fixtures=ranking?['{"willing":false,"quote":"我想听你的烦恼，但先不约着给它们排名。"}','可以写下现在惦记的那件小事。']:['{"willing":true,"quote":"我愿意偶尔和你交换歌。"}','想到我们的小约定了，今天愿意的话就一起听。','好啊，你想听哪一首？','有兴致就换一首吧。'];
 const when=(day,hour=19)=>Date.parse('2026-11-'+day+'T'+hour+':00:00+08:00');
 mock.timers.enable({apis:['Date'],now:when(27)});
 let ctx,plugin,browser,page,viewer,id,firstSource,choice;
@@ -52,7 +58,7 @@ async function record(action,caption,note=''){
  assert.deepEqual(value.tradition.choice,choice);
  timeline.push(event);return value.tradition;
 }
-async function ask(phase,expected){
+async function nextChat(phase){
  const {sessionId}=await plugin.ordinary.startTraditionModelTrial({provider,model,sessionId:viewer,id,line:next});
  const {receipt,reply,source,job}=await turn(sessionId,next),call=calls.at(-1);
  assert.equal(receipt.modelReply,reply);assert.equal(call.result.text,reply);assert.equal(source.model,model);
@@ -60,7 +66,12 @@ async function ask(phase,expected){
  assert.deepEqual(receipt.wire.messages.filter(m=>m.source.kind==='user').map(m=>m.content[0].text),[next]);
  assert.deepEqual(receipt.wire.messages.map(({role,content})=>({role,content})),call.request.messages);
  const input=JSON.stringify(call.request.messages);
- save(phase+'.json',{session:sessionId,receipt:receipt.id,input:next,reply,origin:live?'model':'fixture',cue:receipt.traditionCue,wireSha256:receipt.wireSha256});
+ save(phase+'.json',{session:sessionId,receipt:receipt.id,observedAt:receipt.observedAt,sourceId:job.sourceId,input:next,reply,origin:live?'model':'fixture',cue:receipt.traditionCue,wireSha256:receipt.wireSha256});
+ if(live)assert.equal(call.result.dispatched,true);
+ return {receipt,input};
+}
+async function ask(phase,expected){
+ const {receipt,input}=await nextChat(phase);
  if(expected){
   assert.equal(receipt.traditionCue.momentId,id);assert.equal(receipt.traditionCue.sourceId,firstSource);
   assert.equal(receipt.traditionCue.choice,choice.quote);
@@ -70,8 +81,31 @@ async function ask(phase,expected){
   assert.equal(receipt.traditionCue,null);
   for(const text of [activity,choice.quote,joinNote,skipNote])assert.ok(!input.includes(text));
  }
- if(live)assert.equal(call.result.dispatched,true);
  return receipt;
+}
+async function revisitChoice(original,state){
+ await page.close();await closeHost();
+ mock.timers.setTime(when(28,10));await boot();viewer=await fresh();
+ const {receipt}=await nextChat('next-day');
+ assert.notEqual(receipt.sessionId,original);
+ assert.equal(receipt.traditionCue?.momentId??null,state==='active'?id:null);
+ page=await browser.newPage({viewport:{width:1160,height:960}});
+ const entry=await expand(await panel(),title),box=await expand(entry,'你们的小传统');
+ if(choice.quote)await box.getByText(choice.quote,{exact:true}).waitFor();
+ if(state==='declined'){
+  await box.getByText('她选择先不约。',{exact:true}).waitFor();
+  assert.equal(await box.getByRole('button',{name:'记下这次参与'}).count(),0);
+ }
+ const {value:owner,params}=await click(entry.getByRole('button',{name:'核对主人选的原话'}),'moment-source');
+ assert.equal(params.sessionId,receipt.sessionId);assert.equal(owner.channel,original);
+ assert.equal(owner.sourceId,firstSource);assert.equal(owner.quote,proposal);
+ await entry.getByRole('button',{name:'回到主人的原聊天'}).waitFor();
+ const [again]=(await invoke('moment-list',{sessionId:receipt.sessionId,id})).items;
+ assert.equal(again.tradition.state,state);assert.deepEqual(again.tradition.choice,choice);
+ assert.deepEqual(again.tradition.events,[]);assert.equal(calls.length,2);
+ save('reopened.json',{id,owner,choice,state,events:again.tradition.events,nextReceipt:receipt.id});
+ await entry.screenshot({path:join(out,'reopened.png')});
+ save('complete.json',{origin:live?'model':'fixture',state,calls:calls.length,signed:choice.quote!==null,sourceId:firstSource,nextReceipt:receipt.id});
 }
 try{
  await boot();browser=await chromium.launch({executablePath:process.env.FISH_RINGS_TEST_BROWSER,headless:true});
@@ -93,7 +127,8 @@ try{
  assert.equal(agreed.state,decision.willing?'active':'declined');
  if(live)assert.equal(call.result.dispatched,true);
  save('decision.json',{id,sourceId:firstSource,owner:proposal,origin:live?'model':'fixture',state:agreed.state,choice});
- if(!decision.willing){save('complete.json',{origin:live?'model':'fixture',state:'declined',calls:calls.length});}
+ if(ranking){await revisitChoice(original,agreed.state);}
+ else if(!decision.willing){save('complete.json',{origin:live?'model':'fixture',state:'declined',calls:calls.length});}
  else{
   mock.timers.setTime(when(28));await record('join','记下这次参与',joinNote);
   mock.timers.setTime(when(29));await record('skip','这次跳过',skipNote);
