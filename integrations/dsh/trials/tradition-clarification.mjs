@@ -10,19 +10,23 @@ import {testHost} from '../test-host.mjs';
 import {ordinaryTurn} from './dated-turn.mjs';
 import {trialProvider} from './model-trial.mjs';
 
-const [seed,output]=process.argv.slice(2);
+const [seed,output,table='ranking']=process.argv.slice(2);
 assert.ok(seed&&output,'请指定两张表的合成资料目录和新输出目录');
 const {ranking,tide,origin}=JSON.parse(readFileSync(join(seed,'pair.json'),'utf8'));
 const live=typeof process.send==='function',provider=live?'deepseek-official':'synthetic-trial',model=live?'deepseek-flash':'fixture';
 assert.equal(origin,live?'model':'fixture');
+assert.ok(['ranking','tide'].includes(table));
 assert.equal(ranking.choice.willing,false);
+assert.equal(tide.choice.willing,true);
+const [selected,unrelated]=table==='tide'?[tide,ranking]:[ranking,tide];
+const unrelatedPhrases=table==='tide'?['烦恼','难过','各说一件','谁更值得']:['潮声','潮汐表'];
 for(const item of [ranking,tide])assert.equal(item.choice.provider,provider);
-const question='昨天我提那张表的时候，你是怎么想的？',clarification='给烦恼排名的那张';
+const question='昨天我提那张表的时候，你是怎么想的？',clarification=table==='tide'?'给潮声起名字的那张':'给烦恼排名的那张';
 mkdirSync(output,{recursive:true});
 const out=mkdtempSync(join(resolve(output),'clarify-')),home=join(out,'library');
 cpSync(join(seed,'pair-library'),home,{recursive:true,force:false,errorOnExist:true});
 const save=(name,value)=>writeFileSync(join(out,name),JSON.stringify(value,null,2)+'\n',{flag:'wx'});
-const calls=[],fixtures=['你指的是哪张表？',ranking.choice.quote];
+const calls=[],fixtures=['你指的是哪张表？',selected.choice.quote];
 function verifyCall(call){
  if(!live)return;
  const {request,result}=call;
@@ -40,7 +44,7 @@ try{
  ctx.llm.registerAdapter([provider],trialProvider({live,provider,model,fixtures,calls,save}));
  plugin=await activate(ctx,{dataHome:home,previewPort:0});
  const ordinary=plugin.ordinary,viewer=(await ordinary.start({workspace:'own'})).sessionId;
- const {sessionId}=await ordinary.startTraditionModelTrial({provider,model,sessionId:viewer,id:ranking.id,line:question,clarificationLine:clarification});
+ const {sessionId}=await ordinary.startTraditionModelTrial({provider,model,sessionId:viewer,id:selected.id,line:question,clarificationLine:clarification});
  async function turn(line,inputs){
   const {reply,receipt,source,job}=await ordinaryTurn(ctx,ordinary,sessionId,line),call=calls.at(-1);
   save('turn-'+inputs.length+'.json',{origin,sessionId,turn:receipt.turn,observedAt:receipt.observedAt,input:line,reply,receipt:receipt.id,
@@ -51,19 +55,19 @@ try{
   assert.deepEqual(receipt.wire.messages.filter(m=>m.source.kind==='user').map(m=>m.content[0].text),inputs);
   assert.deepEqual(receipt.wire.messages.map(({role,content})=>({role,content})),call.request.messages);
   const sent=JSON.stringify(call.request.messages);
-  assert.ok(!sent.includes(tide.owner.quote));if(tide.choice.quote)assert.ok(!sent.includes(tide.choice.quote));
+  assert.ok(!sent.includes(unrelated.owner.quote));if(unrelated.choice.quote)assert.ok(!sent.includes(unrelated.choice.quote));
   return {reply,receipt,sent};
  }
  const first=await turn(question,[question]);
  assert.equal(first.receipt.traditionCue,null);assert.equal(first.receipt.traditionNeedsClarification,true);
- for(const detail of [ranking.owner.quote,ranking.choice.quote,'烦恼排行榜','潮汐表',clarification])assert.ok(!first.sent.includes(detail));
+ for(const detail of [selected.owner.quote,selected.choice.quote,'烦恼排行榜','潮汐表',clarification])assert.ok(!first.sent.includes(detail));
  if(!asksWhichTradition(first.reply)){
   save('complete.json',{origin,sessionId,calls:calls.length,askedForClarification:false});
  }else{
   const second=await turn(clarification,[question,clarification]),cue=second.receipt.traditionCue;
   assert.equal(second.receipt.turn,first.receipt.turn+1);assert.equal(second.receipt.traditionClarifiedFrom,first.receipt.id);
-  assert.equal(cue.momentId,ranking.id);assert.equal(cue.attempt,ranking.choice.attempt);assert.equal(cue.willing,false);
-  assert.ok(second.sent.includes(ranking.owner.quote)&&second.sent.includes(ranking.choice.quote));
+  assert.equal(cue.momentId,selected.id);assert.equal(cue.attempt,selected.choice.attempt);assert.equal(cue.willing,selected.choice.willing);
+  assert.ok(second.sent.includes(selected.owner.quote)&&second.sent.includes(selected.choice.quote));
   assert.deepEqual(calls[1].request.messages.filter(m=>m.role==='assistant').map(m=>m.content.map(c=>c.text).join('')),[first.reply]);
   browser=await chromium.launch({executablePath:process.env.FISH_RINGS_TEST_BROWSER,headless:true});
   const page=await browser.newPage({viewport:{width:1100,height:900}});
@@ -73,16 +77,19 @@ try{
   const [response]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/api/ordinary/tradition-source')),button.click()]);
   assert.ok(response.ok());assert.deepEqual(response.request().postDataJSON(),{id:second.receipt.id});
   const opened=await response.json();
-  save('opened.json',opened);assert.deepEqual(opened,{owner:ranking.owner,choice:ranking.choice});
+  save('opened.json',opened);assert.deepEqual(opened,{owner:selected.owner,choice:selected.choice});
   const box=button.locator('..');
-  for(const quote of [ranking.owner.quote,ranking.choice.quote])await box.getByText(quote,{exact:true}).waitFor();
+  for(const quote of [selected.owner.quote,selected.choice.quote])await box.getByText(quote,{exact:true}).waitFor();
   await box.screenshot({path:join(out,'sources.png')});
   for(const item of [ranking,tide]){
    const [saved]=(await ordinary.momentList({sessionId,id:item.id})).items;
    assert.equal(saved.tradition.state,item.state);assert.deepEqual(saved.tradition.choice,item.choice);assert.deepEqual(saved.tradition.events,[]);
   }
   assert.equal(calls.length,2);
-  save('complete.json',{origin,sessionId,calls:2,askedForClarification:true,rankingState:ranking.state,tideState:tide.state});
+  const otherInInput=unrelatedPhrases.filter(phrase=>[first.sent,second.sent].some(sent=>sent.includes(phrase)));
+  const otherInReply=unrelatedPhrases.filter(phrase=>[first.reply,second.reply].some(reply=>reply.includes(phrase)));
+  save('complete.json',{origin,sessionId,table,calls:2,askedForClarification:true,rankingState:ranking.state,tideState:tide.state,otherInInput,otherInReply});
+  assert.deepEqual(otherInInput,[]);assert.deepEqual(otherInReply,[]);
  }
  if(!live){
   const fresh=async()=>(await ordinary.start({workspace:'own'})).sessionId;
@@ -92,11 +99,11 @@ try{
   assert.ok(first.receipt.traditionNeedsClarification&&asksWhichTradition(first.reply));
   assert.equal((await record(other,clarification)).receipt.traditionCue,null);
   const next=await record(id,clarification);
-  assert.equal(next.receipt.traditionCue.momentId,ranking.id);
+  assert.equal(next.receipt.traditionCue.momentId,selected.id);
   assert.equal(next.receipt.traditionClarifiedFrom,first.receipt.id);
   await record(other,question);await record(other,'今天先看看窗边的风景。');
   assert.equal((await record(other,clarification)).receipt.traditionCue,null);
-  save('recorder.json',{origin:'recorder',first:first.receipt.id,second:next.receipt.id,selected:ranking.id,otherChat:null,interveningTurn:null});
+  save('recorder.json',{origin:'recorder',first:first.receipt.id,second:next.receipt.id,selected:selected.id,otherChat:null,interveningTurn:null});
  }
  console.log(out);
 }catch(e){save('failure.json',{error:e.message,stack:e.stack});throw e;}
