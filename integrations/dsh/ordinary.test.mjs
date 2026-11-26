@@ -764,12 +764,22 @@ test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口�
   assert.equal(historical.body,priorBody);
   assert.equal(historical.correction.original,'今天两艘船都收进相机里');
   assert.deepEqual(historical.correction.sources.map(item=>item.sourceId),recalled.receipt.ownerTimeline.items.map(item=>item.sourceId));
+  const history=body=>plugin.app.invoke('/api/visual/dated-changes',{workspace:'own',...body});
+  const listing=await history({});
+  assert.equal(listing.items.length,1);
+  assert.equal(listing.items[0].id,revised.receipt.id);
+  assert.equal(listing.items[0].sources,undefined);
+  const opened=await history({id:revised.receipt.id});
+  assert.deepEqual(opened.items[0].sources.map(source=>source.quote),[first,second,correction]);
+  assert.ok(!JSON.stringify(opened).includes(priorBody));
+  assert.deepEqual(await history({workspace:'example'}),{items:[]});
   await ordinary.setEnabled({sessionId:original,enabled:false});
   const {sessionId:afterPause}=await ordinary.start({workspace:'own'});
   const unavailable=await turn(afterPause,ask);
   assert.match(unavailable.reply,/拿不准/u);
   assert.deepEqual(unavailable.receipt.ownerTimeline.items,[]);
   await assert.rejects(page(original,true),/journal_scope/);
-  writeFileSync(join(dataHome,'DATED-PHOTO-RECORDER.json'),JSON.stringify({day16,day17,insufficient,revised,recalled,unavailable,historical:{...historical,ticket:undefined}},null,2),{flag:'wx'});
+  assert.deepEqual(await history({id:revised.receipt.id}),{items:[]});
+  writeFileSync(join(dataHome,'DATED-PHOTO-RECORDER.json'),JSON.stringify({day16,day17,insufficient,revised,recalled,unavailable,history:opened,historical:{...historical,ticket:undefined}},null,2),{flag:'wx'});
  }finally{await plugin?.close();await ctx.fiber.dispose();}
 });

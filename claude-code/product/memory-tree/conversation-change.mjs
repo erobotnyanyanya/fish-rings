@@ -35,12 +35,12 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null){
   if(!unit||unit.speaker!=='user'||unit.text!==ob.turn.dialogue[0].text)return null;
   return {sourceId:ob.source.eventId,ref:unit.ref,start:0,quote:unit.text,speaker:'user',observedAt:job.observedAt??job.createdAt,...(across?{otherChat:true}:{})};
  }
- async function datedRecall({channel,line,at}){
+ async function datedRecall({channel,line,at,correctionSource}){
   if(!ownerPlans?.active(channel)||!photoDateRequest(line,at))return null;
   const head=await tree.head(),who=await binding(channel);
   if(!matchingOwner(who,who))return null;
   const peers=JSON.stringify([channel,...ownerPeers(db,channel,who)]);
-  const result=await datedPhotoRecall({line,at,
+  const result=await datedPhotoRecall({line,at,correctionSource,
    list:(from,until)=>db.prepare(`SELECT id,json_extract(data,'$.channel') AS channel,json_extract(data,'$.turnKey') AS turnKey FROM companion_evaluations
     WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
     AND json_extract(data,'$.createdAt')>=? AND json_extract(data,'$.createdAt')<?

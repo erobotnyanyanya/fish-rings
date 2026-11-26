@@ -15,7 +15,7 @@ function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefine
 async function api(route,body){const r=await fetch('/api/visual/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace})});const d=await r.json();if(!r.ok)throw Error(d.error);return d;}
 function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','chip'),el('h2','点一条记忆，查看原话'),el('p','展开主题，选中记忆。这里会显示它的内容和保存的原话。','muted'));}
 async function load(){
- if(busy)return;busy=true;const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
+ if(busy)return;busy=true;datedHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
  for(const e of document.querySelectorAll('button,input,select'))e.disabled=true;
  $('graph').fishCluster?.stop();
  for(const id of ['graph','cards','topics','history','historyCalendar','changeBody'])$(id).replaceChildren();
@@ -134,9 +134,42 @@ $('motionToggle').setAttribute('aria-pressed',String(motionEnabled));$('motionTo
 $('motionToggle').onclick=()=>{motionEnabled=!motionEnabled;document.body.classList.toggle('motion-paused',!motionEnabled);$('motionToggle').setAttribute('aria-pressed',String(motionEnabled));$('motionToggle').textContent='动态：'+(motionEnabled?'开':'关');try{localStorage.setItem('fish-motion',motionEnabled?'on':'off');}catch{}$('graph').fishCluster?.motion(motionEnabled);};
 $('focusMap').onclick=()=>{const focus=document.body.classList.toggle('map-focus');$('focusMap').setAttribute('aria-pressed',String(focus));$('focusMap').textContent=focus?'收回图谱':'展开图谱';};
 
-$('detailTab').onclick=()=>reader('detail');$('historyTab').onclick=()=>{reader('history');renderHistory();showFirstMatchingChange();showHistory();};$('olderHistory').onclick=()=>{reader('history');showHistory(true);};
+$('detailTab').onclick=()=>reader('detail');$('historyTab').onclick=()=>{reader('history');renderHistory();showFirstMatchingChange();showHistory();showDatedChanges();};$('olderHistory').onclick=()=>{reader('history');showHistory(true);};
 if(location.hash==="#map")setMode("graph");
 
+const datedHistory=el('section');
+$('history').before(datedHistory);
+async function showDatedChanges(){
+ const opened=view,space=workspace;
+ datedHistory.replaceChildren();
+ if(space!=='own'||historyPath)return;
+ try{
+  const {items}=await api('dated-changes',{});
+  if(view!==opened||workspace!==space||historyPath)return;
+  for(const item of items){
+   const entry=el('details',undefined,'changed-memory');
+   const body=el('div');
+   entry.append(el('summary',formatTime(item.publishedAt)+' · '+item.title),body);
+   entry.ontoggle=async()=>{
+    body.replaceChildren();
+    if(!entry.open)return;
+    try{
+     const result=await api('dated-changes',{id:item.id});
+     if(!entry.open||view!==opened||workspace!==space)return;
+     const detail=result.items[0];
+     if(!detail){body.append(el('p','这条纠正的依据已不可用。'));return;}
+     body.append(el('p',detail.reply));
+     for(const source of detail.sources){
+      const quote=el('details');
+      quote.append(el('summary',source.date?source.date+' · 当时的原话':'主人的纠正原话'),el('blockquote',source.quote,'source'));
+      body.append(quote);
+     }
+    }catch{if(entry.open)body.replaceChildren(el('p','暂时没能核对原话，请合上后再打开。'));}
+   };
+   datedHistory.append(entry);
+  }
+ }catch{if(view===opened&&workspace===space)datedHistory.replaceChildren(el('p','暂时没能载入聊天纠正。'));}
+}
 async function showHistory(more=false){
  if(historyBusy||busy)return;if(!view?.viewId){$('history').replaceChildren(el('p','发布后，这里会留下可查看的变化。','muted'));return;}
  if(historyLoaded&&!more)return;const key=view.viewId,space=workspace,intent=readerRevision;historyBusy=true;$('olderHistory').disabled=true;$('historyStatus').textContent='正在读取变化记录…';

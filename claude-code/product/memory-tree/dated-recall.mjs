@@ -29,7 +29,7 @@ function sameSubject(subject, witness) {
   return witness === subject || witness.replace(/^(?:红色|蓝色|白色|黄色|黑色|绿色)/u, '') === subject;
 }
 
-export async function datedPhotoRecall({line, at, list, read}) {
+export async function datedPhotoRecall({line, at, list, read, correctionSource}) {
   const request = photoDateRequest(line, at);
   if (!request) return null;
   const [earliest, latest] = request.dates;
@@ -44,6 +44,7 @@ export async function datedPhotoRecall({line, at, list, read}) {
     }
   }
   const corrections = originals.filter(original => {
+    if (correctionSource && original.sourceId !== correctionSource) return false;
     const sourceRequest = photoDateRequest(original.quote, original.observedAt);
     return sourceRequest?.kind === 'correction' &&
       sourceRequest.dates.every((date, index) => date === request.dates[index]);
@@ -67,7 +68,7 @@ export async function datedPhotoRecall({line, at, list, read}) {
     : request.kind === 'correction'
       ? '我把两天分开核对了。' + description + '。'
       : description + '。';
-  return {reply, items: complete ? [...items, ...(correction ? [correction] : [])] : []};
+  return {kind: request.kind, reply, items: complete ? [...items, ...(correction ? [correction] : [])] : []};
 }
 
 export async function journalPhotoRevision({channel, sourceId, at, body}, recall) {

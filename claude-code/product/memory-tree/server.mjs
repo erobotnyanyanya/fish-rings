@@ -652,6 +652,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(item.provenance){const {references,...own}=item.provenance;return {...item,provenance:own};}return item;
    }
    case '/api/visual/activity':{await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return activitySummary(v.tree,b.viewId);}
+   case '/api/visual/dated-changes':{
+    if(b.workspace&&b.workspace!=='own')return {items:[]};
+    return ordinary?.datedChanges({id:b.id===undefined?undefined:id(b.id)})??{items:[]};
+   }
    case '/api/visual/history':{
     await expireVisual();const v=visualViews.get(b.viewId);if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();return readableHistoryPage(v.tree,{viewId:b.viewId,offset:b.offset??0,limit:b.limit??3});
    }
