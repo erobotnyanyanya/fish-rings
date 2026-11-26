@@ -3,8 +3,9 @@ import {randomUUID} from 'node:crypto';
 import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {mock} from 'node:test';
-import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
+import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {activate} from '../../dsh-plugin/index.mjs';
+import {trialProvider} from './model-trial.mjs';
 import {testHost} from '../test-host.mjs';
 
 const folder=resolve(process.argv[2]??'runs/companionship-direct'),live=typeof process.send==='function';
@@ -16,28 +17,9 @@ const first='我路过码头，看见你收起相机前把这艘渡轮拍完了�
 const second=first.replace('渡轮','红色拖船');
 const correction='昨天拍的是渡轮，今天才是拖船',question='前天和昨天分别拍了什么？';
 const calls=[],fixtures=['前天拍了渡轮，昨天拍了红色拖船。','{"quote":"我想记住灯亮的那一刻。"}','{"quote":"我最先想起那束暖光。"}','{"quote":"这次我先想起我们一起修灯。"}','{"quote":"我愿意偶尔和你交换歌。"}'];
-// Relay only the DSH adapter's actual text blocks. The isolated host keeps
-// credentials and normalizes the provider call. The worker has no credentials.
-class TrialProvider extends LlmAdapter{
- async listModels(){return [{provider,id:model,name:model}];}
- async *stream(options){
-  assert.equal(options.provider,provider);assert.equal(options.model,model);assert.ok(!options.tools?.length);
-  const messages=options.messages.map(({role,content})=>({role,content}));
-  if(options.system)messages.unshift({role:'system',content:[{type:'text',text:options.system}]});
-  const index=calls.length;assert.ok(index<fixtures.length);
-  const request={attemptId:randomUUID(),provider,model,reasoningEffort:'low',maxTokens:1024,messages,tools:[]};
-  const result=live?await new Promise(resolve=>{process.once('message',resolve);process.send(request);}):{ok:true,text:fixtures[index],route:{model,provider}};
-  calls.push({request,result});save('call-'+(index+1)+'.json',{origin:live?'model':'fixture',request,result});
-  assert.equal(result.ok,true,result.code??result.error);assert.equal(result.route.model,model);
-  yield {type:'block-start',index:0,blockType:'text'};
-  yield {type:'text-delta',index:0,text:result.text};
-  yield {type:'block-end',index:0,block:{type:'text',text:result.text}};
-  yield {type:'finish',reason:{kind:'stop'}};
- }
-}
 const onDay=n=>Date.parse('2026-11-'+n+'T12:00:00+08:00');
 const ctx=await testHost('你是小鲸鱼，和主人用中文自然地聊天。');
-ctx.llm.registerAdapter([provider],new TrialProvider());
+ctx.llm.registerAdapter([provider],trialProvider({live,provider,model,fixtures,calls,save}));
 mock.timers.enable({apis:['Date'],now:onDay(16)});
 let plugin,browser;
 try{

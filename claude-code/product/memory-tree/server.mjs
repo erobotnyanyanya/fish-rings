@@ -202,7 +202,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const journal=privateJournal(db,{
   readDialogue:true,
   photoRevision:request=>journalPhotoRevision(request,query=>
-   createConversationChanges(tree,db,c=>agency.binding(c),ordinary?.ownerPlans).datedRecall(query)),
+   createConversationChanges(tree,db,c=>agency.binding(c),ordinary?.ownerPlans).datedRecall(query),ordinary?.datedChanges),
   binding:async c=>diaryEnabled(c,'own')?agency.binding(c):null,
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
@@ -260,17 +260,17 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const t=await selectedTree({workspace}),a=await agencyFor({workspace}),storage=workspace==='example'?example.db:db;
   const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1");
   const history=workspace==='own'?ordinary?.ownerPlans:null;
-  return async id=>{
+  return async (id,allowModel=false)=>{
    const record=row.get(id);
    if(record){
     const job=JSON.parse(record.data);
     if(!matchingOwner(await a.binding(channel),await a.binding(job.channel)))return null;
     if(workspace==='own'){
-     if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id))return null;
+     if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id,allowModel))return null;
     }else if(channel!==job.channel)return null;
     const checked=await observedOriginal(t,c=>a.binding(c),job.channel,record.id,job);
     const turn=checked?.turn;
-    if(!turn||turn.participant||turn.synthetic||turn.assistantKind!=='recorder_ack'||turn.dialogue.length!==2||turn.dialogue[0].role!=='user')return null;
+    if(!turn||turn.participant||turn.synthetic||!(turn.assistantKind==='recorder_ack'||allowModel&&turn.assistantKind==='model_reply')||turn.dialogue.length!==2||turn.dialogue[0].role!=='user')return null;
     return {speaker:'owner',text:turn.dialogue[0].text};
    }
    try{const src=await t.original(id);return src.corrected?null:savedDocument(src.text);}
@@ -286,7 +286,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(f.traditionCue)sources.add(f.traditionCue.sourceId);
   if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
-  for(const id of sources)if(!await read(id))throw Error('source_unavailable');
+  for(const id of sources)if(!await read(id,!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id)))throw Error('source_unavailable');
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){

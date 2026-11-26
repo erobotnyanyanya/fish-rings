@@ -1,4 +1,4 @@
-import {datedPhotoRecall, photoDateRequest} from './dated-recall.mjs';
+import {datedPhotoRecall, datedRequest} from './dated-recall.mjs';
 import {createHash} from 'node:crypto';
 import {sharedMoments} from './shared-moments.mjs';
 import {observedOriginal} from './observed-original.mjs';
@@ -25,23 +25,25 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   const a=await binding(current),b=await binding(origin);
   return matchingOwner(a,b);
  }
- async function heard(channel,id,viewer=channel){
+ async function heard(channel,id,viewer=channel,allowModel=false){
   const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(!row)return null;
   const job=JSON.parse(row.data),across=viewer!==channel;
-  if(across&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id)))return null;
+  if(across&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id,allowModel)))return null;
   const ob=await observedOriginal(tree,binding,channel,id,job);
-  if(!ob||ob.turn.synthetic||ob.turn.assistantKind!=='recorder_ack'||ob.turn.dialogue.length!==2||ob.turn.dialogue[0].role!=='user')return null;
+  if(!ob||ob.turn.participant||ob.turn.synthetic||!(ob.turn.assistantKind==='recorder_ack'||allowModel&&ob.turn.assistantKind==='model_reply')||ob.turn.dialogue.length!==2||ob.turn.dialogue[0].role!=='user')return null;
   const unit=organizationPages(ob.source)[0]?.units[0];
   if(!unit||unit.speaker!=='user'||unit.text!==ob.turn.dialogue[0].text)return null;
   return {sourceId:ob.source.eventId,ref:unit.ref,start:0,quote:unit.text,speaker:'user',observedAt:job.observedAt??job.createdAt,...(across?{otherChat:true}:{})};
  }
- async function datedRecall({channel,line,at,correctionSource}){
-  if(!ownerPlans?.active(channel)||!photoDateRequest(line,at))return null;
+ async function datedRecall({channel,line,at,correctionSource,review=false}){
+  let request=datedRequest(line,review?at-86400000:at);
+  if(!ownerPlans?.active(channel)||!request)return null;
+  if(review)request={...request,kind:'question'};
   const head=await tree.head(),who=await binding(channel);
   if(!matchingOwner(who,who))return null;
   const peers=JSON.stringify([channel,...ownerPeers(db,channel,who)]);
-  const result=await datedPhotoRecall({line,at,correctionSource,
+  const result=await datedPhotoRecall({line,at,correctionSource,request,
    list:(from,until)=>db.prepare(`SELECT id,json_extract(data,'$.channel') AS channel,json_extract(data,'$.turnKey') AS turnKey FROM companion_evaluations
     WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
     AND json_extract(data,'$.createdAt')>=? AND json_extract(data,'$.createdAt')<?
@@ -49,9 +51,10 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    read:async candidate=>{
     if(!await sameOwner(channel,candidate.channel))return null;
     await ownerPlans.settle(candidate.channel,candidate.turnKey);
-    if(!ownerPlans.attests(candidate.channel,candidate.turnKey,candidate.id))return null;
-    const original=await heard(candidate.channel,candidate.id,channel);
-    return original&&{...original,channel:candidate.channel};
+    if(!ownerPlans.attests(candidate.channel,candidate.turnKey,candidate.id,true))return null;
+    const original=await heard(candidate.channel,candidate.id,channel,true);
+    const witnessIds=request.family==='event'&&ownerPlans.datedWitnesses(candidate.channel,candidate.turnKey);
+    return original&&{...original,channel:candidate.channel,...(witnessIds?{witnessIds}:{})};
    }
   });
   if(head!==await tree.head()||(await binding(channel)).hash!==who.hash||!ownerPlans.active(channel))need();

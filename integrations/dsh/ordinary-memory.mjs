@@ -115,7 +115,7 @@ export function memoryContext(frame){
   const history=frame.ownerTimeline;
   if(!history?.items.length)return '';
   if(history.dated)return '\n主人曾在私聊中对小鲸鱼说过的话：'+JSON.stringify(history.items.map(item=>({
-   发言日期:dayLabel(calendarDay(item.observedAt)),说话人:'主人',听者:'小鲸鱼',
+   发言日期:dayLabel(calendarDay(item.observedAt)),说话人:'主人',听者:'小鲸鱼',用途:item.date?'当日原话':'后来纠正',
    原话:item.quote,按当事人读:withSpeakers(item.quote,true)
   })));
   return '\n此前本人在私聊里留下的原话，按记录时间排列。过去的状态只适用于当时。标为“随后一句”的话仅供查看前后文，可能已换话题。'+JSON.stringify(history.items.map(x=>({recordedAt:new Date(x.observedAt).toISOString(),...(x.nearby?{位置:'随后一句'}:{}),quote:x.quote})))+(history.more?'（仅展示部分记录）':'');
@@ -124,7 +124,13 @@ export function memoryContext(frame){
  const planAdvice={found:'查到的是以前留下的约定，先用“记下的是”或“当时约的是”转述，不代表今天又确认赴约。不能替任何人答应出席。若有改期，直接说明原安排和后来改到的时间。引文中的“我”属于原话作者，作者未核实时省去携带物等归属，或使用直接引语；不要以自己的口吻认领。',clarify:'请先问对方指哪件事。若有多项，各用活动名称区分，不擅自选一个。',missing:'没有找到可以核对的约定，先问对方指哪项活动。'}[frame.retrieval?.planCheck];
  if(frame.journalExpression)content+='\n小鲸鱼此刻的社交状态：'+JSON.stringify({phase:frame.journalExpression.phase,effect:frame.journalExpression.effect,contact:frame.journalExpression.contact,longMood:frame.journalExpression.longMood,words:frame.journalExpression.words})+'。这是背景，只影响当下的节奏和兴趣。持续困扰也可以遇到好事而开心些，恢复可来自自己的活动。不要把状态名说到聊天里，也不要据此补出未发生的经历。先回应对方。她拿不准时可以继续说自己犹豫什么，让决定留到之后。contact 只说上轮亲口表达过什么，当下可以改变。想有人听时可以先讲下去，将讨论办法留给她自己开口。想靠近又难开口时可以先说一点，也可以等；对方开始提建议，不等于她请求了建议。未经证实的场外事情留白，不把想象、计划或他人心思写成既成事实。放在心里的念头可以表达；发生过的具体事情以对话中的依据为准，分清想做和已经做完。只说过打算联系某人，就不能说已经在等对方回信。想独处时可以简短作答，不用再找话题或追问；有明确问题仍可照常答。慢慢恢复时由她决定今天想分享多少。私下的心事由她自己选择是否说起。words 是她此刻想亲口说的话，可以自然带到。';
  if(frame.journalExpression)content+='\n从当前对话确认事实时，把主人消息里的“我”读作主人、“你”读作小鲸鱼；小鲸鱼消息里的“我”才是小鲸鱼。物件一直由最后明确持有它的人保管，提出要给、索要或想看只是意向。转手、离场办事及得到答复都要分别有后来的明确依据。可以向主人问一句，或直接谈自己的心情。';
- if(frame.ownerTimeline?.dated)content+='\n主人这句发言的日期是'+dayLabel(calendarDay(frame.observedAt))+'。按各句原话自己当天的日期理解昨天、前天。主人在引文中用“我”指主人，用“你”指小鲸鱼。回答眼前的问题时，按日期说清拍摄对象即可。谁看到了、谁纠正了，都沿用原话的说话人。若依据不足就告诉主人拿不准。';
+ if(frame.ownerTimeline?.dated){
+  const h=frame.ownerTimeline;
+  content+='\n主人这句发言的日期是'+dayLabel(calendarDay(frame.observedAt))+'。按各句原话自己当天的日期理解昨天、前天。主人在引文中用“我”指主人，用“你”指小鲸鱼。谁看到了、谁纠正了，都沿用原话的说话人。';
+  content+=h.kind==='correction'?'主人在纠正旧记载。具体说原先把哪件事记在哪天、现应放回哪天，保留原话当时的意思。':'按这两天的当日原话分别回答主人问的事。';
+  if(h.family==='event')content+=' 要核对的日期：'+h.dates.join('、')+'。当日出处缺失：'+(h.missing.join('、')||'无')+'。';
+  content+='缺哪天的原话就说明那天拿不准，其余有依据的部分可以照实回答。';
+ }
  if(planAdvice)content+='\n约定核对：'+planAdvice;
  if(frame.journalExpression&&(frame.publicDialogue?.length||frame.currentDialogue?.length)){
   const entries=[];

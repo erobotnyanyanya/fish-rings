@@ -1,4 +1,4 @@
-import {photoDateRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
+import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
 import {randomUUID,createHash} from 'node:crypto';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
@@ -215,10 +215,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       const inbox=payload.messages.filter(isHuman);
       const fresh=inbox.length>0&&inbox.length===human.length&&inbox.every((m,i)=>m.id===human[i].id&&text(m)===text(human[i]));
       if(binding.workspace==='own'&&app.conversationChange){
-       if(fresh&&inbox.length===1&&photoDateRequest(text(inbox[0]),frame.observedAt)){
+       if(fresh&&inbox.length===1&&datedRequest(text(inbox[0]),frame.observedAt)){
         const dated=await app.conversationChange('own','datedRecall',{channel:agent.id,line:text(inbox[0]),at:frame.observedAt});
         if(dated){
-         frame.datedReply=dated.reply;frame.ownerTimeline={items:dated.items,dated:true};
+         frame.datedReply=dated.reply;frame.ownerTimeline={items:dated.items,dated:true,kind:dated.kind,...(dated.family==='event'?{family:'event',dates:dated.dates,missing:dated.missing}:{})};
          if(dated.kind==='correction'&&dated.items.length>=2)frame.datedCorrection=true;
         }
        }
@@ -283,7 +283,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(options.purpose||options.sessionId!==agent.id||!frame)throw Error('ordinary_session_required');
    if(options.tools?.length||!frame.enabled||
       frame.rehearsal!=='none'||frame.workspace!=='own'||!frame.ownerTimeline?.dated||
-      human.length!==1||human[0].id!==frame.userIds[0]||photoDateRequest(text(human[0]),frame.observedAt)?.kind!=='question'){
+      human.length!==1||human[0].id!==frame.userIds[0]||!datedRequest(text(human[0]),frame.observedAt)){
     save(frame,'blocked',{error:'ordinary_session_required'});
     throw Error('ordinary_session_required');
    }
@@ -512,26 +512,29 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(!ownerPlans.active(sessionId))throw Error('source_unavailable');
    return app.conversationChange('own','traditionAction',{channel:sessionId,id,action,activity,note,operationId});
   }
-  async function datedChanges({id}={}){
+  async function datedChanges({id,journalSource}={}){
    const rows=db.prepare(`SELECT data FROM receipts WHERE status='recorded'
     AND (json_extract(data,'$.datedCorrection')=1 OR
-     (json_extract(data,'$.ownerTimeline.dated')=1 AND json_array_length(data,'$.ownerTimeline.items')=2))
+     (json_extract(data,'$.ownerTimeline.kind') IS NULL AND json_extract(data,'$.ownerTimeline.dated')=1 AND json_array_length(data,'$.ownerTimeline.items')=2))
     AND (? IS NULL OR id=?)
+    AND (? IS NULL OR json_extract(data,'$.ownerTimeline.items[1].sourceId')=?)
     AND seq=(SELECT max(current.seq) FROM receipts current WHERE current.id=receipts.id)
-    ORDER BY seq DESC LIMIT 30`).all(id??null,id??null);
+    ORDER BY seq DESC LIMIT 30`).all(id??null,id??null,journalSource??null,journalSource??null);
    const items=[];
    for(const row of rows){
     const receipt=JSON.parse(row.data),channel=receipt.sessionId;
     if(receipt.workspace!=='own'||!ownerPlans.active(channel))continue;
     const original=db.prepare("SELECT data FROM ordinary_completed_turns WHERE session_id=? AND substr(id,-length(?))=? LIMIT 1").get(channel,receipt.id,receipt.id);
     const turn=await awaitCapture(original);
-    if(!turn?.jobId||!ownerPlans.attests(channel,turn.id,turn.jobId))continue;
+    if(!turn?.jobId||!ownerPlans.attests(channel,turn.id,turn.jobId,true))continue;
     const job=await app.waitOrdinaryEvaluation('own',turn.jobId);
     if(!job.sourceId)continue;
-    const result=await app.conversationChange('own','datedRecall',{channel,line:'前天和昨天分别拍了什么？',at:receipt.observedAt+86400000,correctionSource:job.sourceId});
+    const event=receipt.ownerTimeline.family==='event';
+    const line=turn.request.input.dialogue[0].text;
+    const result=await app.conversationChange('own','datedRecall',{channel,line:event?line:'前天和昨天分别拍了什么？',at:receipt.observedAt+86400000,correctionSource:job.sourceId,review:event});
     if(result?.items.length!==3||result.items.at(-1).quote!==turn.request.input.dialogue[0].text)continue;
     if(!result.items.every((item,i)=>i===2||item.sourceId===receipt.ownerTimeline.items[i].sourceId))continue;
-    items.push({id:receipt.id,publishedAt:receipt.observedAt,title:'核对两天的拍照日期',reply:result.reply,...(id?{sources:result.items}:{})});
+    items.push({id:receipt.id,publishedAt:receipt.observedAt,title:event?'核对两天的先后顺序':'核对两天的拍照日期',reply:event?line:result.reply,...(id||journalSource?{sources:result.items}:{})});
    }
    return {items};
   }
