@@ -16,7 +16,7 @@ export async function prepareReplyContext(frame,read){
   if(surface.length+facts.length<=9000)surface+=facts;
  }
  if(!frame.journalExpression)return surface;
- const previous=(frame.publicDialogue??[]).map(line=>({...line,when:'先前'}));
+ const previous=(frame.publicDialogue??[]).map(line=>({...line,when:line.when??'先前'}));
  const current=frame.currentDialogue.map(line=>({...line,when:'随后'}));
  const updates=await readPublicFacts([...previous,...current],read);
  frame.publicFacts=updates;
@@ -30,7 +30,7 @@ export async function prepareReplyContext(frame,read){
 export async function generatePublicReply(frame,chat,call,firstAnswer){
  const read=async wire=>(await call('dialogue',wire)).text;
  const facts=frame.publicFacts??new Map();
- const previous=(frame.publicDialogue??[]).map(l=>({...l,when:'先前'}));
+ const previous=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
@@ -72,7 +72,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。\n'+JSON.stringify({公开原话:source,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
+   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
  }
  return {text:'',withheld:true,corrections};
 }
@@ -113,11 +113,11 @@ export function memoryContext(frame){
  const planAdvice={found:'查到的是以前留下的约定，先用“记下的是”或“当时约的是”转述，不代表今天又确认赴约。不能替任何人答应出席。若有改期，直接说明原安排和后来改到的时间。引文中的“我”属于原话作者，作者未核实时省去携带物等归属，或使用直接引语；不要以自己的口吻认领。',clarify:'请先问对方指哪件事。若有多项，各用活动名称区分，不擅自选一个。',missing:'没有找到可以核对的约定，先问对方指哪项活动。'}[frame.retrieval?.planCheck];
  if(frame.journalExpression)content+='\n小鲸鱼此刻的社交状态：'+JSON.stringify({phase:frame.journalExpression.phase,effect:frame.journalExpression.effect,balance:frame.journalExpression.balance,contact:frame.journalExpression.contact,longMood:frame.journalExpression.longMood,words:frame.journalExpression.words})+'。这是上轮结束时的心境背景。balance 如有值，是当时她自己表达的喜忧轻重。这轮可以变化，只影响表达，不用向对方解释来历。持续困扰也可以遇到好事而开心些，恢复可来自自己的活动。不要把状态名说到聊天里，也不要据此补出未发生的经历。先回应对方。她拿不准时可以继续说自己犹豫什么，让决定留到之后。contact 只说上轮亲口表达过什么，当下可以改变。想有人听时可以先讲下去，将讨论办法留给她自己开口。想靠近又难开口时可以先说一点，也可以等；对方开始提建议，不等于她请求了建议。未经证实的场外事情留白，不把想象、计划或他人心思写成既成事实。放在心里的念头可以表达；发生过的具体事情以对话中的依据为准，分清想做和已经做完。只说过打算联系某人，就不能说已经在等对方回信。想独处时可以简短作答，不用再找话题或追问；有明确问题仍可照常答。慢慢恢复时由她决定今天想分享多少。私下的心事由她自己选择是否说起。words 是她此刻想亲口说的话，可以自然带到。';
  if(frame.journalExpression)content+='\n从当前对话确认事实时，把主人消息里的“我”读作主人、“你”读作小鲸鱼；小鲸鱼消息里的“我”才是小鲸鱼。物件一直由最后明确持有它的人保管，提出要给、索要或想看只是意向。转手、离场办事及得到答复都要分别有后来的明确依据。可以向主人问一句，或直接谈自己的心情。';
- if(frame.currentDialogue?.some(l=>/短片|放映|试放|最后一格|剪辑/u.test(l.text)))content+='\n剪片、放片和在旁边看各是一次具体动作。按公开发言逐次对齐人和事；调过一格只能说明调过。肯定做过的事可以自然讲，拿不准是否试放也可以直说。谁有没有看到、是否打听过、器材去了哪里，都各有自己的依据。确认一次动作时不必补写当时周围听见、看见或旁人做过什么。';
+ if(frame.currentDialogue?.some(l=>/短片|放映|试放|最后一格|剪辑/u.test(l.text)))content+='\n剪片、放片和在旁边看各是一次具体动作。按公开发言逐次对齐人和事；调过一格只能说明调过。把节目单的结果、决定撤档的人和放片人分别对上原话；询问缘由也要留意自己是否已经认定是谁决定。主人今天想起昨天见过的事，可以只聊他想起了什么。记录里没有新的目击，今天实际做没做都留白。主人今天又看见她动手了，这一次也可以直接说。只回应这次谈到的事，用自己的日常话说，省去无关的核实项目。肯定做过的事可以自然讲，拿不准是否试放也可以直说。谁有没有看到、是否打听过、器材去了哪里，都各有自己的依据。确认一次动作时不必补写操作手法、设备、现场声音或旁人做过什么。';
  if(planAdvice)content+='\n约定核对：'+planAdvice;
  if(frame.journalExpression&&(frame.publicDialogue?.length||frame.currentDialogue?.length)){
   const entries=[];
-  const ordered=[...(frame.publicDialogue??[]).map(line=>({...line,when:'之前'})),
+  const ordered=[...(frame.publicDialogue??[]).map(line=>({...line,when:line.when??'之前'})),
    ...(frame.currentDialogue??[]).map(line=>({...line,when:'现在'}))];
   for(const line of ordered.slice(-8).reverse()){
    if(!['user','assistant'].includes(line.role)||typeof line.text!=='string')continue;

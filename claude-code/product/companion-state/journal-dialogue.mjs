@@ -22,13 +22,13 @@ const witnessPrompt=[
  '你只读主人本轮的话，找一项主人明确见到或听到小鲸鱼本人做的日常活动。输入是带编号的原话。',
  '输出 JSON {"activity":"具体动作","state":"平时常做/做完/中止或减少","ref":"对应编号"}，从三个状态中选一个。没有见证就输出 null。',
  '主人看见她拿出工具又收起、做到一半停下或放弃原本要做的活动，可以证明行动中止。这里不用判断原因。亲耳听完整段与亲眼看到做完一样是见证。提问、可能、打算、主人自己的经历不能作证。',
- '若同时提到通常的习惯和今天发生的变化，优先选择今天。activity 简短写她做的动作，保留对象。'
+ '若同时提到以往和今天确实又做的动作，优先选择今天的目击原句。只回想从前、只想谈创作，不登记为新行动。activity 简短写她做的动作，保留对象。'
 ].join('\n');
 
 const fishPrompt=[
  '你读小鲸鱼自己的发言。用原句编号标出她对某项活动的看法。上下文中的主人见证只说明发生了什么。请先读完整段，再按她最后对亲自做这件事的态度回答。',
  '从 {"activity":null,"usual":null,"inclination":null,"experience":null,"stoppedBecause":null,"low":null} 开始。activity 是亲自做的具体动作。usual 取最直接的一条 F 编号，说明她平常喜欢或至今仍珍视它。即使今天想停、暂时做不动，也可能仍然珍惜。',
- 'inclination 为 {state,ref}。state 选“还想再做”“这次主动想做”“愿意做”“暂缓”“未定”“不愿做”。答未来愿再做选还想再做。今天解释自己为何选择动手可选这次主动想做。只想围观、陪别人或去现场，与亲自做是两件事；明确说自己未决定是否动手，选未定。仅说不知道如何解释或不想讨论，关于活动的 inclination 留空。说自己还喜欢，紧接着说当下想等一等，选暂缓。',
+ 'inclination 为 {state,ref}。state 选“还想再做”“这次主动想做”“愿意做”“暂缓”“未定”“不愿做”。答未来愿再做选还想再做。今天解释自己为何选择动手可选这次主动想做。此刻想聊作品不等于想动手再做，inclination 留空。只想围观、陪别人或去现场，与亲自做是两件事；明确说自己未决定是否动手，选未定。仅说不知道如何解释或不想讨论，关于活动的 inclination 留空。说自己还喜欢，紧接着说当下想等一等，选暂缓。',
  'experience 为 {state,ref}。仅限动手过程，state 选“少了乐趣”“费力”“平淡”“轻松些”“有乐趣”“做时重新感到有趣”。失去原有吸引力、现在像在应付任务，能说明少了乐趣。事后才听到别人说起、评价成品都不能代替进行中的体验。',
  'stoppedBecause 是她说情绪或兴趣怎样使已见证的行动中止的原句编号。天气或器材影响则空。low 是她表达低落、失望、提不起精神的原句编号。没有根据的每一项填 null。',
  '所有编号必须来自小鲸鱼本轮的发言。她在意的东西、当下暂缓的决定和实际行动各自独立。'
@@ -244,6 +244,27 @@ export async function checkMoodChoice(draft,context,model){
     }
     if(verified.length!==data.observations.length){data.observations=verified;draft=JSON.stringify(data);}
   }
+  if(turn&&context.currentActivityReading&&!context.currentActivityReading.activityEvidence?.action&&Array.isArray(data?.observations)){
+    const verified=[];
+    for(const item of data.observations){
+      if(['完成活动','活动受阻','平常活动'].includes(item?.kind)){
+        const line=turn.dialogue[item.line-1];
+        if(item.turn!==turn.id||line?.role!=='user'||typeof item.quote!=='string'||!line.text.includes(item.quote)||
+          item.quote===context.currentActivityReading.priorActionQuote)continue;
+        if(item.kind==='平常活动'?await routineState(item.quote,model)!=='平时常做':!await freshActivity(turn,item.quote,model))continue;
+      }
+      verified.push(item);
+    }
+    if(verified.length!==data.observations.length){data.observations=verified;draft=JSON.stringify(data);}
+  }
+  if(data?.activityReturn&&context.currentActivityReading&&!context.currentActivityReading.activityEvidence?.action){
+    const ref=data.activityReturn.completed;
+    const earlier=context.moodHistory?.find(d=>d.day===context.moodDay);
+    if(!earlier?.observations.some(o=>o.kind==='完成活动'&&ref?.kind===o.kind&&ref.turn===o.turn&&ref.line===o.line)){
+      data.activityReturn=null;
+      draft=JSON.stringify(data);
+    }
+  }
   if(!data?.longMood||context.longMoodChoices.includes(data.longMood.state))return draft;
   const answer=await ask(model,[
     '单独复核跨天状态。看先前平常的兴趣、相隔多少天、活动是否确实反复受影响，再看今天。自己的犹豫、喜欢一件事和有时感到安心，都不能单独说明已经从持续困扰中恢复。',
@@ -266,6 +287,25 @@ function quoteAt(refs,selection){
   return quote.length<=160?quote:null;
 }
 
+// A witness may describe today's recollection of an earlier act. Keep the
+// date of speaking separate from the occasion to which the witness refers.
+async function routineState(quote,model){
+  const r=await ask(model,'主人这句亲眼亲耳的见证描述了什么？平时常做需要关于多次或惯常发生的明确信息，“我看过你花的工夫”没有交代频率。“今晚又调了一次”报告这一次完成。若有惯常见证请逐字摘出表明反复的短语 frequency，没有则填 null。返回严格 JSON {"state":"平时常做/做完/中止或减少/不足","frequency":null}。',quote);
+  if(r?.state==='平时常做')return typeof r.frequency==='string'&&r.frequency.trim()&&quote.includes(r.frequency)&&!/^(?:曾经|看过|见过|花的工夫|又|一次)$/u.test(r.frequency)?r.state:null;
+  return ['做完','中止或减少'].includes(r?.state)?r.state:null;
+}
+
+async function freshActivity(turn,quote,model){
+  const owners=passages(turn,'user','O');
+  if(!owners.some(s=>/以前|之前|昨天|昨晚|前天|那[天地晚次时]|上[回次周]|先前|当[时年]|曾经|过去|回[忆想]|想[起到]|记得|记起|看过|见过|提起|说起/u.test(s.quote)))return true;
+  const result=await ask(model,[
+    '核对此次活动登记。主人原话中的“我”是主人，“你”是小鲸鱼。定位所引句里见证的具体行动。只在主人交代她本次实际又做，或见证她今天早些时候确实做过且此处在报告这次行动时选“本日行动”。',
+    '若此刻只是提到以前的事、回忆昨天、想谈作品、在看别人操作，或事情发生的时间无从确定，选“旧事或未定”。语句可跨句交代今昔；今晚这个词可以修饰想起，也可以修饰动手。区分“想起上次调过”与“今晚看见你又调了最后一格”。',
+    '返回严格 JSON {"occasion":"本日行动/旧事或未定","ref":"O编号"}。支持行动时必须指出给这一次定时的主人原句。'
+  ].join('\n'),{主人本轮:menu(owners),用于登记的原话:quote});
+  return result?.occasion==='本日行动'&&owners.some(s=>s.id===result.ref);
+}
+
 export async function readJournalDialogue(turn,model){
   const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
   let seen=owners.length?await ask(model,witnessPrompt,menu(owners)):null;
@@ -273,13 +313,27 @@ export async function readJournalDialogue(turn,model){
   let action=actionQuote&&['平时常做','做完','中止或减少'].includes(seen?.state)
     &&typeof seen.activity==='string'&&seen.activity.trim()&&seen.activity.length<=100
     ?{state:seen.state,quote:actionQuote}:null;
+  if(action?.state==='平时常做'){
+    const state=await routineState(action.quote,model);
+    action=state?{...action,state}:null;
+  }
+  const priorActionQuote=action&&action.state!=='平时常做'&&!await freshActivity(turn,action.quote,model)?action.quote:null;
+  if(priorActionQuote)action=null;
+  if(action&&/我/u.test(action.quote)&&/你/u.test(action.quote)&&/按下播放|开关|放到|片尾|看完|试放/u.test(action.quote)){
+    // A single sentence may witness two different people's completed acts.
+    // Store the fish's own predicate, not a free paraphrase of the whole line.
+    const actor=await ask(model,'主人是说话人。定位原句中小鲸鱼本人确实完成的动作。主人按下播放、小鲸鱼在旁边看完时，只取她看完的那部分；反过来主人看见她按下播放，取她按下播放的那部分。返回严格 JSON {"words":"逐字摘引连续的动作短语"}。短语只包含小鲸鱼做的动作，不含“我”“你”等主语或另一人的动作。没有她本人行动则填 null。',{主人原句:action.quote});
+    const words=actor?.words;
+    if(typeof words==='string'&&words.trim()&&words.length<=100&&action.quote.includes(words)&&!/[，。！？,!?我你]/u.test(words))seen={...seen,activity:words};
+    else action=null;
+  }
   const words=fish.length?await ask(model,fishPrompt,{见证的活动:action?{动作:seen.activity,...action}:null,
     主人当轮的话:menu(owners),小鲸鱼自己的话:menu(fish)}):null;
-  const usual=quoteAt(fish,words?.usual);
+  let usual=quoteAt(fish,words?.usual);
   if(!action&&usual&&owners.length){
     const routine=await ask(model,'主人在回忆一段日常。找出主人与正在做某件事的小鲸鱼多次相遇的叙述：经常遇到、路过总能听见或碰面时她总在做，都属于自己的观察。只说她喜欢、希望下次遇到、转述别人或只遇见一次则返回 null。输出 JSON {activity,ref}，activity 写小鲸鱼反复做的动作，ref 写主人这一句的编号。',menu(owners));
     const quote=quoteAt(owners,routine?.ref);
-    if(quote&&typeof routine.activity==='string'&&routine.activity.trim()&&routine.activity.length<=100){
+    if(quote&&typeof routine.activity==='string'&&routine.activity.trim()&&routine.activity.length<=100&&await routineState(quote,model)==='平时常做'){
       seen=routine;action={state:'平时常做',quote};
     }
   }
@@ -290,6 +344,13 @@ export async function readJournalDialogue(turn,model){
   const activity=action?seen.activity:words?.activity;
   const low=fish.find(r=>r.id===words?.low);
   let inclination=read(words?.inclination),experience=read(words?.experience),returnRelation=null;
+  if(!action&&(inclination||experience||usual)&&owners.some(o=>/昨天|那天|看过|想起/u.test(o.quote))&&
+    owners.some(o=>/短片|剪辑|播放|最后一格|放到/u.test(o.quote))){
+    const confirm=await ask(model,'逐项核对小鲸鱼的自述。只选她明确表达一贯兴趣、愿不愿再做、做时有何感受的原句。只答“是我自己按的”、重述以前做了什么，三个判断都应留空。想讲或不想讲以前的创作，不等于想或不想动手。返回严格 JSON {"usual":null,"inclination":null,"experience":null}。有确切表达时填这一项的 F 编号。',{小鲸鱼原话:menu(fish)});
+    if(!usual||quoteAt(fish,confirm?.usual)!==usual)usual=null;
+    if(!inclination||quoteAt(fish,confirm?.inclination)!==inclination.quote)inclination=null;
+    if(!experience||quoteAt(fish,confirm?.experience)!==experience.quote)experience=null;
+  }
   if(action?.state==='做完'&&fish.length){
     const decision=await ask(model,[
       '主人已经看到她做完一个动作。请单独核对，小鲸鱼的原话是否表达了对亲自做这个动作的意愿或乐趣。看完她的全部原话再选。',
@@ -315,6 +376,7 @@ export async function readJournalDialogue(turn,model){
   return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
     {activity,action,usual,inclination,experience,
       stoppedBecause:quoteAt(fish,words?.stoppedBecause),returnRelation}:null,
+    ...(priorActionQuote&&{priorActionQuote}),
     observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
 }
 

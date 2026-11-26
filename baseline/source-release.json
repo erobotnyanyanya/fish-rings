@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-JOURNAL-SCREENING-AND-BALANCE-2026-11-26",
-  "previousCommit": "c69d622162bc6dcff607d81af8ec69c7e00a44a1",
+  "exportId": "FISH-RINGS-JOURNAL-DECISION-AND-TIME-2026-11-26",
+  "previousCommit": "4bf600dee7a1e036e5dfa156c7451dd259357f7f",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "52565b68943704dc572df175d7c83118818fa4e84f52ac7c0cc640e2b439655a",
+  "previousManifestSha256": "dae649889ad5747fb0c559c7575156bb1f7dd777f0bbbc78ac32d50c9ea1f3bf",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -413,7 +413,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-dialogue.mjs",
-      "sha256": "2532888355213291015d05e2f8f58c3884a9d25eb569a0b88ec23e166bfa4281"
+      "sha256": "98227312b14eb903e7de493775ad4670d608e085ef8f72c9eaec0eb256f3c3c3"
     },
     {
       "path": "claude-code/product/companion-state/journal-facts.mjs",
@@ -433,7 +433,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "d246538702d3fe188b6b089e6eb310ee2aa5368f04b09b8784e56018eda5ea30"
+      "sha256": "797a4b6184a84a1ff86f228f704744f2978713363c6e7b7a081b1ce013a594f0"
     },
     {
       "path": "claude-code/product/companion-state/relationship-cases.mjs",
@@ -441,7 +441,7 @@
     },
     {
       "path": "claude-code/product/companion-state/screening-evidence.mjs",
-      "sha256": "b2361e186123558b53df9b2f2eeccc018741b4d818a368ca323fff2ca46ab0c3"
+      "sha256": "a7025946acc9fbbaa94a65d3e260e0ba844032b3384ad4a455b6438725336753"
     },
     {
       "path": "claude-code/product/companion-state/topic-feedback.ts",
@@ -841,7 +841,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "9fb9c961d9e81225228fa5dccfbba2b3434e9c3f486a1fdd6531045f25750260"
+      "sha256": "48de25892b9f7911bf8da39c13a2268c426354da43b8cba3797ba69b2b8905c6"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1440,6 +1440,10 @@
       "sha256": "1ad823753a37697ab55a39f895cb6c2745023664f9f390597bff7e1fe5520d35"
     },
     {
+      "path": "docs/JOURNAL-DECISION-AND-TIME.md",
+      "sha256": "c4d1b6c0de0975689e9f05fc3d7d3b50ad98f2e942d03022e8e86f91d221c35c"
+    },
+    {
       "path": "docs/JOURNAL-FACT-OWNERSHIP.md",
       "sha256": "030c6f656a31067aeed9a999df8d58b7dd8b2bdfc7a3f1df16914bebf9505fa7"
     },
@@ -1745,7 +1749,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "83e03256401e00a928ba2bc595385048d623cc8ac492dd97dd13c12a70261148"
+      "sha256": "a4b3b21f99e3b69fe5c855320a3ab81f9b1289ef2d4504df7e4d39028ba99239"
     },
     {
       "path": "docs/TESTING.md",
@@ -1881,7 +1885,7 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "fc10fa234ee5ad3db6ae31f56c2a86a7e1fd06223dad8f21f74e656f7f558705"
+      "sha256": "06b047f899d6fdf10404de865a21bd5104b6cee58669cca566dc8e85c114f5fe"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -1982,6 +1986,10 @@
     {
       "path": "scripts/journal-grounding-replay.mjs",
       "sha256": "f1488da26f4f7a58b8ca04e2eb215adb6965d6d5c37c6a37c1883f0bb56c7561"
+    },
+    {
+      "path": "scripts/journal-occasion-replay.mjs",
+      "sha256": "e682b6b46b76c528ddab8fa190937699a8e1d4f651ea13df2eaed4c5e686343a"
     },
     {
       "path": "scripts/journal-screening-replay.mjs",
@@ -2522,6 +2530,56 @@
         "自然追问有时抑制整轮答复；不将草稿计作已发出"
       ],
       "localProductTests": 292,
+      "localDshTests": 77
+    },
+    "journalDecisionAndTime": {
+      "report": "docs/JOURNAL-DECISION-AND-TIME.md",
+      "isolatedHost": "FELIX-ENGCORE",
+      "syntheticOnly": true,
+      "realQQ": false,
+      "nativeModel": "deepseek-flash",
+      "publicEffort": "low",
+      "privateEffort": "off",
+      "pairs": {
+        "run": "occasion-20261126-delivery-k",
+        "conditions": [
+          "unknown",
+          "decided",
+          "remembered",
+          "repeated"
+        ],
+        "fixedChecks": 6,
+        "fixedPasses": 6,
+        "additionalFinding": "重调组的日期和动作正确，附加的芯片细节无据",
+        "repeatedEditRetest": "occasion-20261126-edit-l",
+        "equipmentChecks": 2,
+        "equipmentPasses": 2,
+        "editNegationRetest": "occasion-20261126-remembered-h",
+        "negationChecks": 2,
+        "negationPasses": 2
+      },
+      "replayedEvening": {
+        "run": "occasion-20261126-delivery-k/measured-evening",
+        "replyOrigin": "此前合成真实模型回复回放",
+        "diaryOrigin": "本轮真实模型生成",
+        "newAction": false
+      },
+      "recall": {
+        "run": "occasion-20261126-delivery-k/measured-days",
+        "source": "screening-20261126-days-k/measured-days",
+        "samePrefix": true,
+        "blankDay": 3,
+        "dayFourOperator": "小鲸鱼",
+        "dayFiveOpen": "已发出",
+        "dayFiveDirect": "已发出",
+        "dayFiveNewPlayback": false,
+        "gradualRecoveryVerified": false,
+        "independentRun": "occasion-20261126-recall-j"
+      },
+      "knownLimits": [
+        "第 5 天自由回复自述看过节目单，主人只说节目单贴出来了。没有按独立目击记为行动。"
+      ],
+      "localProductTests": 294,
       "localDshTests": 77
     }
   },

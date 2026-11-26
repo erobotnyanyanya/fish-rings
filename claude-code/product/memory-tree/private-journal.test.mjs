@@ -528,7 +528,8 @@ test('收起归属存疑的手记时仍保存当轮有原话的感受',async t=>
  const db=new Database(':memory:');t.after(()=>db.close());
  const owner='今天还去散步吗？',spoken='我有点失落。你听到消息了吗？',body='主人问我有没有听到消息。';
  const input={channel:'owner',source:'now',dialogue:[{role:'user',text:owner},{role:'assistant',text:spoken}]};
- const book=privateJournal(db,{binding:()=>({hash:'attribution',audience:{kind:'private',key:'local-owner'}}),
+ let now=Date.UTC(2026,9,4,12);
+ const book=privateJournal(db,{clock:()=>now,binding:()=>({hash:'attribution',audience:{kind:'private',key:'local-owner'}}),
   available:()=>true,turn:()=>input,mood:()=>null,routeReady:()=>true,readDialogue:true,
   model:async(wire,id,purpose)=>{
    const data=JSON.parse(wire[1].content[0].text);
@@ -551,6 +552,9 @@ test('收起归属存疑的手记时仍保存当轮有原话的感受',async t=>
  const visible=await book.publicDialogue('owner',await book.expression('owner'));
  assert.deepEqual(visible,input.dialogue);
  assert.ok(!JSON.stringify(visible).includes(body));
+ now+=86400000;
+ const nextDay=await book.publicDialogue('owner',await book.expression('owner'));
+ assert.deepEqual(nextDay,input.dialogue.map(line=>({...line,when:'昨天发言'})));
 });
 
 test('保留已经核实的轻微遗憾，旁人猜测不能补成她自己的低落',async()=>{
@@ -606,6 +610,41 @@ test('核对试放时只在公开见证里找出处，疑问和重复自己的�
  const omitted=async()=>JSON.stringify({claims:[]});
  assert.ok(await screeningProblem('后来我按下播放，把它从头放到了片尾。',edit,omitted));
  assert.equal(await screeningProblem('以后我想把它从头放到尾。',edit,omitted),null);
+});
+
+test('旧事在今晚提起，日记作者补提的完成活动仍核对同一次行动',async()=>{
+ const {readJournalDialogue,checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
+ const old='我看过你调最后一格时花的工夫。',now='今晚我看见你又动手调了最后一格。';
+ const turn={id:'evening',dialogue:[{role:'user',text:old+now}]};
+ const read=async wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  if(Array.isArray(input))return JSON.stringify({state:'做完',ref:'O1',activity:'调最后一格'});
+  assert.ok(Object.hasOwn(input,'用于登记的原话'));
+  return JSON.stringify(input.用于登记的原话===old?{occasion:'旧事或未定',ref:null}:{occasion:'本日行动',ref:'O2'});
+ };
+ const reading=await readJournalDialogue(turn,read);
+ assert.equal(reading.activityEvidence?.action??null,null);
+ const items=[old,now].map(quote=>({kind:'完成活动',turn:turn.id,line:1,quote}));
+ const result=await checkMoodChoice(JSON.stringify({observations:items}),{contactTurns:[turn],currentActivityReading:reading},read);
+ assert.deepEqual(JSON.parse(result).observations,[items[1]]);
+ const completed={kind:'完成活动',turn:'earlier',line:1};
+ const draft=JSON.stringify({activityReturn:{completed}});
+ const history=day=>({currentActivityReading:reading,moodDay:'2026-10-05',moodHistory:[{day,observations:[completed]}]});
+ assert.equal(JSON.parse(await checkMoodChoice(draft,history('2026-10-04'),read)).activityReturn,null);
+ assert.deepEqual(JSON.parse(await checkMoodChoice(draft,history('2026-10-05'),read)).activityReturn.completed,completed);
+});
+
+test('核对撤档决定与剪辑日期时只使用主人公开说过的话，保留疑问的原句',async()=>{
+ const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
+ const dialogue=[{role:'user',text:'我只放过那段短片。'},{role:'assistant',text:'是你决定的吗？'}];
+ const draft='你撤下它的时候，是怎么想的？';
+ const result=await screeningProblem(draft,dialogue,async wire=>{
+  const input=JSON.parse(wire[1].content[0].text);
+  assert.deepEqual(input.主人原话.map(s=>s.原话),[dialogue[0].text]);
+  assert.deepEqual(input.小鲸鱼正文,[[1,draft]]);
+  return '{"unsupported":[1]}';
+ });
+ assert.equal(result.待核原句,draft);
 });
 
 test('平日对照可以单列，多个候选不能替模型选择',async()=>{
