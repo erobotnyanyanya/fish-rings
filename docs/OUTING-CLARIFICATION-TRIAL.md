@@ -30,6 +30,8 @@
 
 ## 重放
 
+用后续版本重跑这一轮时，隔离包的 `integrations/dsh` 目录也要带上 `outing-outcome.mjs`。从下面的船鸣笛分支接着问“那晚我们最后去哪了？”的实答见[提议和实际行程](OUTING-OUTCOME-TRIAL.md)。
+
 沿用[上轮已经核对的两份笔记及七条原话](SIMILAR-OUTINGS-TRIAL.md)。下列命令在构建好的独立工作目录运行。`<上轮目录>` 为该轮第一遍回忆目录，实答文件 SHA-256 为 `e1db921e5e4ec4bc2baaca5f80524e7def79f4db1f1dccd79dadd7530a763231`。首问目录和两路目录都需尚未创建，原目录保留。
 
 1. `node scripts/outing-followup-replay.mjs --head <首问目录> <上轮目录>`。将生成的 `input.json` 复制到隔离探针目录，在副本里将 `phase` 设为 `choice-opening`。用 `scripts/month-choice-probe.mjs` 启动一次隔离 DSH，沿用上轮依赖，并把 `integrations/dsh/choice-clarification.mjs` 放到远端 `ordinary-reply.mjs` 旁。探针写出 `opening-answers.json` 和 `opening-moved.json` 后保持运行。取回这两个文件，在首问目录分别存为 `answers.json` 和 `low-moved.json`。

@@ -5,6 +5,7 @@ import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/produc
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
+import {outingExchange,replyToOuting} from './outing-outcome.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -98,6 +99,8 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);
+  const outing=outingExchange(frame,chat,currentWords);
+  if(outing)return replyToOuting(chat,outing,call);
  }
  if(frame.workspace==='own'&&!frame.speaker&&currentWords&&asksAboutEarlierChoice(currentWords)&&
     !frame.publicDialogue?.length&&!chat.some(m=>m.role==='assistant')){

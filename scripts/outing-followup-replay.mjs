@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {cpSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join,resolve} from 'node:path';
 import {mock} from 'node:test';
 import {testHost} from '../integrations/dsh/test-host.mjs';
 import {activate} from '../integrations/dsh-plugin/index.mjs';
@@ -21,10 +21,11 @@ const copy=(from,to)=>cpSync(from,to,{recursive:true,errorOnExist:true,force:fal
 const plain=m=>({role:m.role,content:m.content.map(({type,text})=>({type,text}))});
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 
-async function record(dir,id,words,prior,checkpoint){
- const home=join(dir,'local-only'),identity=json(prior,'vague-record.json').wire.messages.find(m=>m.role==='system').content[0].text;
+export async function record(dir,id,words,prior,checkpoint,continued){
+ const base=continued?.lastRecord??json(prior,'vague-record.json');
+ const home=join(dir,'local-only'),identity=base.wire.messages.find(m=>m.role==='system').content[0].text;
  const ctx=await testHost(identity);
- mock.timers.enable({apis:['Date'],now:Date.UTC(2026,11,28,21,checkpoint?1:0)});
+ mock.timers.enable({apis:['Date'],now:continued?Date.parse(base.recordedAt)+60000:Date.UTC(2026,11,28,21,checkpoint?1:0)});
  const timer=setInterval(()=>mock.timers.tick(50),50);
  let plugin;
  try{
@@ -41,22 +42,35 @@ async function record(dir,id,words,prior,checkpoint){
   await agent.whenIdle();
   const r=o.inspect({id:o.state().recent[0].id});
   assert.equal(r.sessionId,sessionId);assert.equal(r.workspace,'own');assert.equal(r.status,'recorded');assert.equal(r.generated,false);
-  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));assert.equal(r.snapshotId,json(prior,'vague-record.json').snapshotId);
+  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));assert.equal(r.snapshotId,base.snapshotId);
   const wire=r.wire.messages,surface=wire.filter(m=>m.source.kind==='fish-rings-memory');
   assert.equal(surface.length,1);assert.equal(surface[0].source.receiptId,r.id);
   const visible=wire.filter(m=>m.role==='assistant'||m.source.kind==='user').map(plain);
-  const expected=checkpoint?[msg('user',question),msg('assistant',checkpoint.reply),msg('user',words)]:[msg('user',question)];
+  const expected=continued?[...continued.history.map(plain),msg('user',words)]:checkpoint?[msg('user',question),msg('assistant',checkpoint.reply),msg('user',words)]:[msg('user',question)];
   assert.deepEqual(visible,expected);
+  if(continued){
+   assert.deepEqual(wire.filter(m=>m.role==='assistant'||m.source.kind==='user').slice(0,-1),continued.history);
+   assert.equal(r.turn,base.turn+1);
+  }
   const messages=wire.filter(m=>m.role==='system'||m===surface[0]||m.role==='assistant'||m.source.kind==='user').map(plain);
-  assert.deepEqual(r.memories.map(m=>m.path).sort(),['choices/outing-0.md','choices/outing-1.md']);
+  if(!continued)assert.deepEqual(r.memories.map(m=>m.path).sort(),['choices/outing-0.md','choices/outing-1.md']);
   const memories=r.memories.map(({ref,text,title,sourceIds,reading})=>({ref,text,title,sourceIds,reading}));
   const jobs=await o.waitEvaluations({sessionId}),job=jobs.find(j=>j.turnKey.endsWith(':'+r.id));assert.ok(job?.sourceId);
   save(dir,'record.json',{sessionId,receipt:r.id,sourceId:job.sourceId,wire:r.wire,wireSha256:r.wireSha256,memories:r.memories,snapshotId:r.snapshotId,turn:r.turn,recordedAt:r.recordedAt});
-  if(!checkpoint)save(dir,'native.json',{header:agent.session.header,events:agent.session.snapshotEvents()});
+  if(!checkpoint||continued)save(dir,'native.json',{header:agent.session.header,events:agent.session.snapshotEvents()});
+  if(continued){
+   // Carry the recorder's actual generation inputs, including reflection and
+   // the observed speakers. Database paths and administrative state stay local.
+   const {workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker}=r;
+   const frame={workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker,memories};
+   frame.companionState={relationsView:r.companionState?.relationsView};
+   assert.deepEqual(currentDialogue,[{role:'user',text:words}]);
+   return {id,messages,frame};
+  }
   return {id,messages,frame:{workspace:'own',sessionId,currentDialogue:[{role:'user',text:words}],memories}};
  }finally{clearInterval(timer);await plugin?.close();await ctx.fiber.dispose();mock.timers.reset();}
 }
-async function replay(dir){
+export async function replay(dir){
  const rows=json(dir,'answers.json'),{cases}=json(dir,'input.json'),done=json(dir,'low-moved.json');
  assert.ok(done.ok);assert.equal(done.count,rows.reduce((n,r)=>n+r.calls.length,0));assert.deepEqual(rows.map(r=>r.id),cases.map(c=>c.id));
  const verified=[];
@@ -67,6 +81,7 @@ async function replay(dir){
   });
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());
   assert.deepEqual(r.consultedMemories,answer.consultedMemories);
+  if(r.reflectionSources||answer.reflectionSources)assert.deepEqual(r.reflectionSources,answer.reflectionSources);
   const spoken=r.calls.findLast(c=>c.kind==='low'&&c.result.text===answer.text);assert.ok(spoken);
   verified.push({id:c.id,text:answer.text,refs:answer.consultedMemories,alignment:answer.matchedClue,attemptId:spoken.attemptId,requestSha256:spoken.result.requestSha256,route:spoken.result.route,...(r.sessionRun?{sessionRun:r.sessionRun,sessionId:r.sessionId}:{})});
  }
@@ -103,9 +118,11 @@ async function prepareBranches(dir,prior,head){
  }
  save(dir,'input.json',{phase:'recall',cases});
 }
-const [mode,dir,prior,head,joint]=process.argv.slice(2);
-if(mode==='--head')await prepareHead(dir,prior);
-else if(mode==='--branches')await prepareBranches(dir,prior,head);
-else if(mode==='--report'){
- const {report}=await import('./outing-followup-report.mjs');await report(dir,prior,head,{json,sha,replay,question,hints,baseline,plain},joint);
-}else throw Error('Use --head <new dir> <prior>, --branches <new dir> <prior> <head>, or --report <branches> <prior> <head>.');
+if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){
+ const [mode,dir,prior,head,joint]=process.argv.slice(2);
+ if(mode==='--head')await prepareHead(dir,prior);
+ else if(mode==='--branches')await prepareBranches(dir,prior,head);
+ else if(mode==='--report'){
+  const {report}=await import('./outing-followup-report.mjs');await report(dir,prior,head,{json,sha,replay,question,hints,baseline,plain},joint);
+ }else throw Error('Use --head <new dir> <prior>, --branches <new dir> <prior> <head>, or --report <branches> <prior> <head>.');
+}
