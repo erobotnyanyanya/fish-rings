@@ -1072,6 +1072,55 @@ test('做完任务时，自己的创作用意需要本人另外说出来',async(
  }
 });
 
+test('同一句想说又犹豫不替嘴部动作和说话结果作证',async()=>{
+ const {conversationGestureProblem}=await import('../companion-state/screening-evidence.mjs');
+ const question='你愿意跟我说说吗？',witness='我刚才亲眼看见你张了张嘴。';
+ const lines=text=>[{role:'user',text},{role:'assistant',text:'我愿意，只是不知道从哪儿说起。'}];
+ const read=wire=>{
+  const q=JSON.parse(wire[1].content[0].text);
+  if(q.分句)return JSON.stringify({motions:[],spoken:q.正文.includes('全告诉')?[2]:[]});
+  return JSON.stringify(q.核对其中一项.kind==='动作'?{ref:1,proof:'你张了张嘴'}:null);
+ };
+ assert.ok(await conversationGestureProblem('我张了张嘴。',lines(question),read));
+ assert.ok(await conversationGestureProblem('我张了张嘴。',lines('你是不是张了张嘴？'),read));
+ assert.equal(await conversationGestureProblem('我张了张嘴。',lines('我看见你张了张嘴，你愿意说吗？'),read),null);
+ assert.equal(await conversationGestureProblem('我张了张嘴。',lines(witness+question),read),null);
+ for(const ref of ['1',1,[1],'1.5',true,2]){
+  const reader=wire=>JSON.parse(wire[1].content[0].text).分句
+    ?JSON.stringify({motions:[ref],spoken:[]}):JSON.stringify({ref:1,proof:'你嘴唇动了一下'});
+  const problem=await conversationGestureProblem('刚才我的嘴唇动了一下。',lines('我亲眼看到你嘴唇动了一下，你愿意跟我说说吗？'),reader);
+  assert.equal(problem===null,ref===1||ref==='1'||Array.isArray(ref));
+ }
+ const noNewProof=wire=>JSON.parse(wire[1].content[0].text).分句?'{"motions":["1"],"spoken":[]}':'null';
+ assert.equal(await conversationGestureProblem('我张了张嘴，还是没想好。',lines(witness),noNewProof),null);
+ assert.ok(await conversationGestureProblem('我张了张嘴，还是没想好。',[{role:'user',when:'昨天发言',text:witness}],noNewProof));
+ assert.ok(await conversationGestureProblem('我张了张嘴，把经过全告诉你了。',lines(witness),read));
+ assert.ok(await conversationGestureProblem('我张了张嘴，把经过全告诉你了。',lines(witness+question),noNewProof));
+ assert.equal(await conversationGestureProblem('我张了张嘴，把经过全告诉你了。',lines('我刚才亲眼看见你张了张嘴，亲耳听见你把经过全告诉我了。'),noNewProof),null);
+ assert.equal(await conversationGestureProblem('我想象自己张了张嘴。',lines(question),read),null);
+ assert.ok(await conversationGestureProblem('主人问我想不想说，我点了头。',lines(question),read));
+ const nod='主人问我想不想说，我点了头。';
+ const secondClause=wire=>JSON.parse(wire[1].content[0].text).分句?'{"motions":[2],"spoken":[]}':'null';
+ assert.equal(await conversationGestureProblem(nod,lines('我亲眼看见你点了点头。'+question),secondClause),null);
+ assert.ok(await conversationGestureProblem(nod,lines('我亲眼看见你摇了摇头。'+question),secondClause));
+ assert.equal(await conversationGestureProblem('想说，又不知道从哪儿说起。',lines(question),()=>assert.fail()),null);
+ const twice='主人又问了一次愿不愿意说。';
+ assert.ok(await conversationGestureProblem(twice,[{role:'user',text:'我们有时间，慢慢来。'},...lines(question)],()=>assert.fail()));
+ assert.equal(await conversationGestureProblem(twice,[{role:'user',text:'你愿意聊聊吗？'},...lines(question)],()=>assert.fail()),null);
+});
+
+test('张嘴的目击只留下这一下动作与主人原句',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const quote='我刚才亲眼看见你张了张嘴。';
+ const turn={id:'pause',dialogue:[{role:'user',text:quote+'你愿意跟我说说吗？'},
+  {role:'assistant',text:'我有点想说，但不知道从哪儿说起。'}]};
+ const reading=await readJournalDialogue(turn,()=>'null');
+ assert.equal(reading.activityEvidence.activity,'张了张嘴');
+ assert.deepEqual(reading.activityEvidence.action,{state:'做完',quote});
+ assert.equal(reading.activityEvidence.inclination,null);
+ assert.equal(reading.activityEvidence.returnRelation,null);
+});
+
 test('日记核对主人今天提的话题和自己说过的停手缘由',async()=>{
  const {screeningProblem}=await import('../companion-state/screening-evidence.mjs');
  const message=(role,text,when='本轮')=>({role,text,when});

@@ -149,7 +149,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
     const projected=memoryContext({memories:[],journalExpression:currentView});
     if(currentView?.balance)assert.ok(projected.includes(currentView.balance)&&!projected.includes('"source":'));
     const proposal=provenance==='real-model'?proposedEvidence(measured.text):null;
-    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:provenance,before:before&&{phase:before.phase,effect:before.effect,balance:before.balance},reply:answer.text,
+    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:measured.origin??provenance,before:before&&{phase:before.phase,effect:before.effect,balance:before.balance},reply:answer.text,
      after:result.phase,feeling:result.feelingNow,balance:result.feelingBalance??null,dailyBalance:list.balance??null,continuity:result.continuity,diary:result.page,
      ...(answer.corrections?.length&&{corrections:answer.corrections}),
      contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],feelingEvidence:result.feelingEvidence??null,

@@ -20,6 +20,38 @@ function passages(turn,role,prefix){
   return refs;
 }
 
+export const mouthMovement=/(?:张|动|抿|启|翕|开)[^。！？!?，,]{0,6}(?:嘴|唇)|(?:嘴|唇)[^。！？!?，,]{0,8}(?:张|动|开|抿|启|翕)/u;
+
+// A question can follow an assertion within one sentence. Only the latter
+// can witness an action; the words embedded in “did you move?” cannot.
+export function gestureWitnessWords(quote){
+  if(!/[？?]$/u.test(quote))return quote;
+  const beforeQuestion=quote.slice(0,Math.max(0,quote.lastIndexOf('，'),quote.lastIndexOf(',')));
+  return /是不是|有没有|是否|可能|要是|假如|如果|好像|想问/u.test(beforeQuestion)?'':beforeQuestion;
+}
+
+// Keep the actor, observer and action together when the report is explicit.
+export function directGestureWitness(quote){
+  const report=/^(?:我(?:刚才|刚刚|今天)?|(?:刚才|刚刚|今天)我)(?:亲眼)?(?:看见|看到|看着)你(张了张嘴|动了动嘴唇|张开了嘴|嘴唇动了一下|点了点?头|摇了摇?头)[。！!]?$/u;
+  return report.exec(gestureWitnessWords(quote))?.[1]??null;
+}
+
+// The holder of the camera (or any other ongoing practice) may also move
+// her lips. Only give the gesture its own activity row when it is the sole
+// observed action. A wish to talk isn't an inclination to move her lips.
+async function onlyMouthAction(owners,model){
+  const candidates=owners.filter(l=>mouthMovement.test(gestureWitnessWords(l.quote)));
+  if(!candidates.length)return null;
+  const direct=candidates.length===1&&directGestureWitness(candidates[0].quote);
+  if(direct&&owners.every(l=>l===candidates[0]||/^(?:你)?(?:现在)?愿(?:不愿意|意).*(?:说|聊).*吗?[？?]$/u.test(l.quote))){
+    return {activity:direct,quote:candidates[0].quote};
+  }
+  const choice=await ask(model,'仅在主人本轮直接见证小鲸鱼本人刚才一个嘴部动作、没有同时见证其他活动或另一次出声时，选这个目击。若只是猜、问、转述、主人自己动嘴或讲的是旧事，返回 null。返回 {"ref":"O编号","words":"见证中嘴部动作的连续原词"}。',{主人发言:menu(owners)});
+  const source=candidates.find(l=>l.id===choice?.ref);
+  return source&&typeof choice.words==='string'&&mouthMovement.test(choice.words)&&gestureWitnessWords(source.quote).includes(choice.words)&&!/[？?]$/u.test(choice.words)
+    ?{activity:choice.words,quote:source.quote}:null;
+}
+
 const witnessPrompt=[
  '你只读主人本轮的话，找一项主人明确见到或听到小鲸鱼本人做的日常活动。输入是带编号的原话。',
  '输出 JSON {"activity":"具体动作","state":"平时常做/做完/中止或减少","ref":"对应编号"}，从三个状态中选一个。没有见证就输出 null。',
@@ -475,7 +507,9 @@ async function witnessedInclination(activity,witness,fish,turn,model){
 
 export async function readJournalDialogue(turn,model){
   const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
-  let seen=owners.length?await ask(model,witnessPrompt,menu(owners)):null;
+  const gesture=await onlyMouthAction(owners,model);
+  let seen=gesture?{activity:gesture.activity,state:'做完',ref:owners.find(s=>s.quote===gesture.quote).id}:
+    owners.length?await ask(model,witnessPrompt,menu(owners)):null;
   const visits=await programmeWitnesses(turn.dialogue,(prompt,input)=>ask(model,prompt,input));
   if(visits&&seen&&/看|扫|阅|读|瞧|瞥|浏览/u.test(seen.activity??'')){
     const source=quoteAt(owners,seen.ref);
@@ -494,6 +528,11 @@ export async function readJournalDialogue(turn,model){
   let action=actionQuote&&['平时常做','做完','中止或减少'].includes(seen?.state)
     &&typeof seen.activity==='string'&&seen.activity.trim()&&seen.activity.length<=100
     ?{state:seen.state,quote:actionQuote}:null;
+  if(action&&!gesture&&mouthMovement.test(seen.activity)){
+    const witness=gestureWitnessWords(action.quote);
+    const source=mouthMovement.test(witness)&&await ask(model,'主人这句亲身见证了小鲸鱼本人实际做嘴部动作吗？主人自己的动作、提问、转述和猜测均不能作证。若确实见到，返回 {"words":"见证小鲸鱼动作的连续原词"}，否则返回 null。',witness);
+    if(typeof source?.words!=='string'||!mouthMovement.test(source.words)||!witness.includes(source.words))action=null;
+  }
   if(action?.state==='平时常做'){
     const state=await routineState(action.quote,model);
     action=state?{...action,state}:null;
@@ -538,6 +577,9 @@ export async function readJournalDialogue(turn,model){
   }
   const target=action?seen.activity:asked??words?.activity;
   const low=fish.find(r=>r.id===words?.low);
+  if(gesture&&action)return {activityEvidence:{activity:gesture.activity,action,
+    usual:null,inclination:null,experience:null,stoppedBecause:null,returnRelation:null},
+    observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
   // The first reader identifies the activity. Read the fish's words afresh
   // with that single activity in focus, including clauses about other acts.
   const scoped=fish.length?await ask(model,[

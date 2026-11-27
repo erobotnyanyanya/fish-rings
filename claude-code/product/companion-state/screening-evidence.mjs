@@ -1,4 +1,4 @@
-import {readJournalJson} from './journal-dialogue.mjs';
+import {directGestureWitness,gestureWitnessWords,mouthMovement,readJournalJson} from './journal-dialogue.mjs';
 import {withSpeakers} from './journal-facts.mjs';
 import {datedWitness,namedViewTarget,programmeProblem,recallViewedObject} from './programme-evidence.mjs';
 
@@ -7,6 +7,88 @@ const sentences=text=>(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(
 
 async function ask(read,prompt,input){
  return readJournalJson(read,[['system',prompt],['user',JSON.stringify(input)]].map(([role,text])=>({role,content:[{type:'text',text}]})));
+}
+
+// Wanting to speak is available to the narrator. A movement of the lips is
+// visible, and hearing particular words is a separate observation.
+const headMovement=/(?:点|摇)(?:了|着)?(?:点|摇|一下|两下|几下)?头/u;
+export async function conversationGestureProblem(text,dialogue,read){
+ if(!text)return null;
+ const ownerLines=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
+ const again=sentences(text).find(q=>/(?:主人|你)(?:刚才)?(?:又|再次|第二次)问[^。！？]{0,18}(?:愿不愿意|想不想|要不要)[^。！？]{0,8}(?:说|聊)/u.test(q)&&!/[？?]|要是|如果|假如|也许|会不会/u.test(q));
+ if(again){
+   const sources=ownerLines.flatMap(l=>sentences(l.text));
+   const asks=sources.filter(q=>/[？?]|想不想|要不要|愿不愿意/u.test(q));
+   const prior=sources.filter(q=>/(?:问过|问了|又问|再次问|第[二两]次问)/u.test(q));
+   const invitation=/^(?:你)?(?:现在)?愿意(?:跟我|和我|对我)?(?:说说|聊聊|说|聊)吗[？?]$/u;
+   if(asks.filter(q=>invitation.test(q)).length<2){
+     const found=(asks.length>=2||prior.length)&&await ask(read,'主人有两次询问小鲸鱼愿不愿意开口的依据吗？从编号句子中各选一次真实邀请，或选主人明确回述自己确实重复问过的原话。慢慢来、愿意听、问别的事都不算。返回 {"refs":[两个不同编号]} 或 {"report":编号,"quote":"主人确认重复问的连续原话"}，证据不足返回 null。',{正文:again,主人发言:sources.map((q,i)=>[i+1,q])});
+     const refs=Array.isArray(found?.refs)?new Set(found.refs.map(Number)):new Set();
+     const report=sources[Number(found?.report)-1];
+     const repeated=refs.size===2&&[...refs].every(i=>asks.includes(sources[i-1]));
+     if(!repeated&&!(prior.includes(report)&&typeof found?.quote==='string'&&found.quote.trim()&&report.includes(found.quote)))
+       return {待核原句:again,原因:'缺少主人再次问她愿不愿意说的原话'};
+   }
+ }
+ if(!(mouthMovement.test(text)||headMovement.test(text)))return null;
+ const owners=ownerLines.flatMap(l=>sentences(l.text).map(gestureWitnessWords)
+   .flatMap(q=>{
+     const clauses=q.split(/[，,](?=(?:我)?亲耳(?:听到|听见))/u);
+     return clauses.length===2&&directGestureWitness(clauses[0])?clauses:[q];
+   })
+   .filter(Boolean).map(words=>({when:l.when??'本轮',words})));
+ const parts=text.match(/[^，,。！？!?；;\n]+[，,。！？!?；;]?/gu)??[];
+ const claims=await ask(read,'正文作者是小鲸鱼。哪些分句把嘴唇动作、点头或摇头写成已经发生或确实没发生的事？想象、愿望、询问和比喻不选。若另有说了什么或确实没出声的事实断言，单列分句编号。还没想好怎么说只是心事，答应说也不等于点头。返回 {"motions":[分句编号],"spoken":[分句编号]}，两项可为空数组。',{正文:text,分句:parts.map((s,i)=>[i+1,s])});
+ if(!Array.isArray(claims?.motions)||!Array.isArray(claims?.spoken))return {原因:'未核清说话前的身体动作与内心感受'};
+ const facts=[];
+ for(const [kind,refs] of [['动作',claims.motions],['出声',claims.spoken]]){
+   for(const ref of new Set(refs)){
+     const value=Array.isArray(ref)&&ref.length===1?ref[0]:ref;
+     const index=typeof value==='string'&&/^[1-9]\d*$/u.test(value)?Number(value):value;
+     if(!Number.isSafeInteger(index)||!parts[index-1])return {原因:'动作或出声判断未定位到正文'};
+     facts.push({kind,words:parts[index-1]});
+   }
+ }
+ // An explicit first-person assertion must not disappear if the reader
+ // returned only the accompanying feeling.
+ for(const q of sentences(text)){
+   const direct=/(?:^|[，,])(?:(?:刚才|当时|那时|昨天|今天)[，,]?)?我(?:刚才|当时|刚刚)?(?:张了张嘴|张开了嘴|动了动嘴唇|点了(?:点)?头|摇了(?:摇)?头)/u.exec(q);
+   if(/想象|假设|假如|要是|如果|梦[里见]|[“「]|[？?]/u.test(q))continue;
+   if(direct&&!facts.some(f=>f.kind==='动作'&&q.includes(f.words)))facts.push({kind:'动作',words:direct[0]});
+   if(facts.some(f=>f.kind==='动作'&&q.includes(f.words))){
+     for(const part of parts.filter(p=>q.includes(p))){
+       if(/^(?:我)?(?:把|将)[^，,。！？]{1,32}(?:告诉你|说给你听|说出来|说出口)了/u.test(part)&&
+          !facts.some(f=>f.kind==='出声'&&f.words===part))facts.push({kind:'出声',words:part});
+     }
+   }
+ }
+ for(const f of facts){
+   if(!['动作','出声'].includes(f?.kind)||typeof f.words!=='string'||!f.words.trim()||!text.includes(f.words))
+     return {原因:'待核的身体动作或出声结果未定位到正文'};
+   const movement=headMovement.test(f.words)?headMovement:mouthMovement;
+   const candidates=f.kind==='动作'?owners.filter(l=>movement.test(l.words)):owners.filter(l=>!directGestureWitness(l.words));
+   // The reader has classified a factual clause. When the first-person
+   // opening repeats a current eyewitness report verbatim, the report itself
+   // proves that movement. All other claims still need their own evidence.
+   const current=candidates.filter(l=>['本轮','随后','现在'].includes(l.when));
+   if(f.kind==='出声'&&/^(?:刚才|刚刚)?我(?:刚才|刚刚)?(?:张|动)/u.test(text)){
+     const spoken=f.words.replace(/^我/u,'').replace(/[。！!，,]$/u,'').replace(/告诉你|说给你听/gu,s=>s.replace('你','我'));
+     if(current.some(l=>/^(?:我(?:刚才|刚刚)?)?亲耳(?:听见|听到)你(.+?)[。！!]?$/u.exec(l.words)?.[1]===spoken))continue;
+   }
+   const lead=text.slice(0,text.indexOf(f.words)).trim();
+   const afterInvitation=/^(?:刚才)?(?:主人|你)问我(?:想不想|愿不愿意|要不要)(?:跟(?:你|主人))?(?:说说|聊聊|说|聊)[，,]?$/u.test(lead);
+   if(f.kind==='动作'&&(!lead||afterInvitation)){
+     const action=/^[，,]?(?:刚才|刚刚)?我(?:刚才|刚刚)?(?:的)?(.+?)[，,。！!]?$/u.exec(f.words)?.[1];
+     const motion=words=>words?.replace(/([点摇])了\1头/u,'$1了头');
+     if(action&&current.some(l=>motion(directGestureWitness(l.words))===motion(action)))continue;
+   }
+   const found=candidates.length&&await ask(read,'仅为这一项找实际见证。正文的我指小鲸鱼，主人的我指主人。人物、动作、肯定或否定、发生时点要相符。主人问她愿不愿意说、猜她张了嘴、听别人转述、主人自己张嘴都不能见证她张嘴。亲眼看到嘴动只证实这个动作；若核的是说出具体内容或一直没出声，另找能证实出声结果的原话。嘴唇微动等同义描述可以核对。返回 {"ref":编号,"proof":"证明这一项的连续原话"}；没有则返回 null。',{正文:text,核对其中一项:f,主人原话:candidates.map((s,i)=>[i+1,s.when,s.words])});
+   const line=candidates[Number(found?.ref)-1];
+   if(!line||typeof found?.proof!=='string'||!found.proof.trim()||!line.words.includes(found.proof)||
+      (f.kind==='动作'&&!movement.test(found.proof)))
+     return {待核原句:f.words,原因:f.kind==='动作'?'缺少同一人同一时刻这个动作的见证':'看见张嘴不足以证明说出了什么或没有出声'};
+ }
+ return null;
 }
 
 // Resolve a question about the operator before composing the public answer.
@@ -152,6 +234,8 @@ async function datedViewProblem(q,event,owners,read){
 export async function screeningProblem(text,dialogue,read){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
  if(!text)return null;
+ const gesture=await conversationGestureProblem(text,dialogue,read);
+ if(gesture)return gesture;
  const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
  // Several offers to keep someone company don't witness several meetings.
  // Her experience of this conversation needs no such physical evidence.
