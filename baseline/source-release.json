@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-README-DIARY-JACKET-2026-11-27",
-  "previousCommit": "313a426d009e2499ccb52dc83d820eb9152e9b9a",
+  "exportId": "FISH-RINGS-README-FIRST-USE-2026-11-27",
+  "previousCommit": "e87aa10898c62d4bde78b016b24c9549324b8f54",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "3c6a51a58914eda459385c202ed25918cecd0e1b3c86eb38c4a6b78d06150ff9",
+  "previousManifestSha256": "56f13376d57ff948b3b79a1481957eef561d89d49271a30c457fedefb946a81b",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -45,7 +45,7 @@
     },
     {
       "path": "README.md",
-      "sha256": "28355d2b2c6d3199127d1b9712c2dc45229cec3d6c708342ce8d5c0be15752c7"
+      "sha256": "9f2bba002714cd8a2b57920e13cdbacfcc6e1ca7f50a679e92b362bd631a13a3"
     },
     {
       "path": "START-WINDOWS.cmd",
@@ -1433,7 +1433,7 @@
     },
     {
       "path": "docs/FIRST-USE.md",
-      "sha256": "20a6f0ac50e97a95dd90c9bf810ba5718a56361635a0e2a536cee823aba6def5"
+      "sha256": "5aa2f341845b2922075ac5ef50fe85b77abd9ba885d04028720490bd2885afe6"
     },
     {
       "path": "docs/INTERFACE-DIRECTION.md",
