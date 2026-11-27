@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-DAILY-NAV-2026-11-27",
-  "previousCommit": "3075d042911280bf67d4688b9f5881a2a3bdfa2d",
+  "exportId": "FISH-RINGS-DSH-ZOOM-LABELS-2026-11-27",
+  "previousCommit": "f931b1d9851b6c6f34f40c6970066ce70ebc65d6",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "af07292c528e2125c089f57c68f1412e34b9b0b0848f8ad9cb832ef0f5dfd8bd",
+  "previousManifestSha256": "284508506de39cfe00aa16074f19ecffc2560e1ae98dc159d1d6fe469022936d",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -465,7 +465,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "f6e3e2bc81d548e17df1a19c46ed789fd856a40f3e183c5dc4e514e2b8575673"
+      "sha256": "2008d1f75223984413d3efc2eb3216552a1b44613fc204c24a6cefa464f1697e"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -729,7 +729,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "9b04fa49766f4afc7b37f00a6b73bd8c0de02e885be360a77c506fbc85a9364b"
+      "sha256": "fdabb77d0bdb1b830c5b27e9261b1d85d395ec0c0f74ce0e58fc8ed4d2ed2c7e"
     },
     {
       "path": "claude-code/product/memory-tree/memory-lenses.ts",
@@ -737,7 +737,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.js",
-      "sha256": "153f06d2483a4a7be39d7d01395187df0e3777af4c2389c09df645798a119d48"
+      "sha256": "191c76f858151544d5196f94cc755c063b4424875a1c0dc4ffdb64c8988880a7"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.test.mjs",
@@ -749,7 +749,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "3a73a50b0e1b7810cba506d3867dc5942fa7209af1e4c1390d2791cce94ddde5"
+      "sha256": "07b06791f370a567daea3c5e7f965b933a9258922e395db1e64f30e5a025d7a7"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",

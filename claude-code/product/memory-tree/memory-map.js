@@ -404,7 +404,16 @@
    return widths.get(name);
   };
   const labelFont=scale=>Math.max(10,14/scale);
-  let lastLabelScale=0,displayedFont=0,previousPriority=new Set();
+  const headingFont=scale=>Math.max(13,Math.min(56,13/scale));
+  const priorityNames=()=>new Set(selectedEdge?[selectedEdge.a.id,selectedEdge.b.id]:selectedPath?[selectedPath]:[]);
+  function groupLabels(g,scale,priority){
+   const font=labelFont(scale),heading=headingFont(scale),baseline=Math.max(20,heading);
+   const budget=Math.max(3,Math.floor((g.width-64)/heading));
+   const name=Array.from(g.heading).length<=budget?g.heading:g.name;
+   return {caption:caption(name,budget)+' · '+g.count,baseline,
+    names:placeNames(g,font,measure,Math.max(2,1.5/scale),g.y+12+baseline*1.25,priority)};
+  }
+  let lastLabelScale=0,previousPriority=new Set();
   function inView(g,r,scale){
    const cx=box.x+box.w/2,cy=box.y+box.h/2;
    const hw=(r.width*.65+40)/scale,hh=(r.height*.65+40)/scale;
@@ -415,16 +424,14 @@
    if(!scale)return;
    const font=labelFont(scale);
    frame.style.setProperty('--cluster-label-size',font+'px');
-   displayedFont=font;
+
    const resized=Math.abs(scale-lastLabelScale)>=1e-6;
-   const priority=new Set(selectedEdge?[selectedEdge.a.id,selectedEdge.b.id]:selectedPath?[selectedPath]:[]);
+   const priority=priorityNames();
    const changedIds=new Set([...priority,...previousPriority].filter(id=>priority.has(id)!==previousPriority.has(id)));
    previousPriority=priority;
    if(!resized&&!changedIds.size&&!movedGroup&&!checkPan)return;
    lastLabelScale=scale;
-   const headingSize=Math.max(13,Math.min(56,13/scale));
-   frame.style.setProperty('--cluster-heading-size',headingSize+'px');
-   const gutter=Math.max(2,1.5/scale);
+   frame.style.setProperty('--cluster-heading-size',headingFont(scale)+'px');
    for(const [i,g] of model.groups.entries()){
     const priorityChanged=changedIds.size&&g.members.some(n=>changedIds.has(n.id));
     if(priorityChanged||movedGroup===g)g.labelScale=0;
@@ -433,15 +440,12 @@
     if(outside||Math.abs((g.labelScale??0)-scale)<1e-6)continue;
     g.labelScale=scale;
     const label=headings.children[i].querySelector('text');
-    const budget=Math.max(3,Math.floor((g.width-64)/headingSize));
-    const name=Array.from(g.heading).length<=budget?g.heading:g.name;
-    label.textContent=caption(name,budget)+' · '+g.count;
-    label.setAttribute('y',Math.max(20,headingSize));
-    g.caption=label.textContent;g.captionY=Number(label.getAttribute('y'));
-    const names=placeNames(g,font,measure,gutter,g.y+12+Math.max(20,headingSize)*1.25,priority);
+    const {caption,baseline,names}=groupLabels(g,scale,priority);
+    label.textContent=caption;
+    label.setAttribute('y',baseline);
     for(const n of g.members){
      const node=elementById.get(n.id),position=names.get(n.id);
-     n.caption=position;node.classList.toggle('label-deferred',!position);
+     node.classList.toggle('label-deferred',!position);
      if(!position)continue;
      const label=node.querySelector('text');
      label.setAttribute('x',position.x);label.setAttribute('y',position.baseline);
@@ -469,14 +473,14 @@
    const w=Math.max(1,Math.round(r.width*dpr)),h=Math.max(1,Math.round(r.height*dpr));
    if(zoomCanvas.width!==w)zoomCanvas.width=w;
    if(zoomCanvas.height!==h)zoomCanvas.height=h;
-   projection={base:{...box},r,scale,dx:w/r.width,dy:h/r.height};
+   projection={base:{...box},r,scale,dx:w/r.width,dy:h/r.height,labels:new Map(),priority:priorityNames()};
   }
   function stopZoomDrawing(){
    if(!projection)return;
    projection=null;surface.classList.remove('zoom-hit-map');surface.style.removeProperty('transform');zoomCanvas.hidden=true;
   }
   function drawZoom(){
-   if(!projection){apply();return;}
+   if(!projection){apply();updateLabels();return;}
    const {base,r,scale:initial,dx,dy}=projection;
    const scale=Math.min(r.width/box.w,r.height/box.h),ratio=scale/initial;
    const tx=(r.width-box.w*scale)/2-box.x*scale,ty=(r.height-box.h*scale)/2-box.y*scale;
@@ -501,15 +505,21 @@
     ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
    }
    ink.setLineDash([]);ink.globalAlpha=1;
+   // Reserve room at the smallest scale of each zoom band. Positions stay
+   // stable across frames, including when a wheel gesture reverses direction.
+   const band=Math.floor(Math.log2(scale)*3),reserveScale=2**(band/3);
+   if(projection.band!==band){projection.band=band;projection.labels.clear();}
    for(const g of groups){
+    if(!projection.labels.has(g))projection.labels.set(g,groupLabels(g,reserveScale,projection.priority));
+    const layout=projection.labels.get(g);
     const gx=(g.x+12)*scale+tx,gy=(g.y+9)*scale+ty;
     ink.fillStyle='#a7c8eb';ink.fillRect(gx,gy+5*scale,3*scale,13*scale);
-    ink.textAlign='left';ink.font='600 '+Math.max(11,Math.min(17,13*ratio))+'px '+fontFamily;
-    ink.fillStyle='#dbe8f7';ink.fillText(g.caption??g.name,gx+9*scale,gy+(g.captionY??20)*scale);
+    ink.textAlign='left';ink.font='600 '+headingFont(scale)*scale+'px '+fontFamily;
+    ink.fillStyle='#dbe8f7';ink.fillText(layout.caption,gx+9*scale,gy+layout.baseline*scale);
     ink.textAlign='center';
     for(const n of g.members){
      const x=n.x*scale+tx,y=n.y*scale+ty,rad=n.radius*scale;
-     const font=14,pos=n.caption;
+     const font=labelFont(scale)*scale,pos=layout.names.get(n.id);
      if(!visible(x-rad,y-rad,2*rad,2*rad)&&(!pos||!visible(x+pos.left*scale,y+pos.top*scale,pos.width*scale,pos.height*scale)))continue;
      ink.beginPath();ink.arc(x,y,rad,0,Math.PI*2);ink.fillStyle=palette.get(n.fileKind);ink.fill();
      ink.lineWidth=neighbors.has(n.id)?2:1;ink.strokeStyle=neighbors.has(n.id)?'#92c2ff':'#e5f0ff';ink.stroke();
@@ -533,17 +543,18 @@
   }
   function cancelCamera(){
    if(cameraFrame!==null){cancelAnimationFrame(cameraFrame);cameraFrame=null;}
-   const wasZooming=zoomTarget!==null;
+   const wasZooming=zoomTarget!==null||projection!==null;
    zoomTarget=null;pan=null;commitPan();stopZoomDrawing();
    if(wasZooming&&!stopped){apply();updateLabels();}
   }
   function moveCamera(target){
    cancelCamera();
    if(box.x===target.x&&box.y===target.y&&box.w===target.w&&box.h===target.h){updateLabels();return;}
-   const initial={...box},bounds=viewport.getBoundingClientRect();
+   const initial={...box};
    let start=null;
-   const finish=()=>{box=target;apply();updateLabels();};
+   const finish=()=>{box=target;stopZoomDrawing();apply();updateLabels(null,true);};
    if(!motion||reducedQuery.matches){finish();return;}
+   startZoomDrawing();
    const tick=now=>{
     cameraFrame=null;
     if(stopped)return;
@@ -554,12 +565,7 @@
     const w=initial.w*(target.w/initial.w)**t,h=initial.h*(target.h/initial.h)**t;
     box={x:initial.x+(target.x-initial.x)*t+(initial.w+(target.w-initial.w)*t-w)/2,
      y:initial.y+(target.y-initial.y)*t+(initial.h+(target.h-initial.h)*t-h)/2,w,h};
-    const scale=Math.min(bounds.width/box.w,bounds.height/box.h);
-    // Keep text legible during travel without recalculating every label on every frame.
-    if(scale>0&&Math.abs(labelFont(scale)-displayedFont)>displayedFont*.12){
-     displayedFont=labelFont(scale);frame.style.setProperty('--cluster-label-size',displayedFont+'px');
-    }
-    apply();cameraFrame=requestAnimationFrame(tick);
+    drawZoom();cameraFrame=requestAnimationFrame(tick);
    };
    cameraFrame=requestAnimationFrame(tick);
   }

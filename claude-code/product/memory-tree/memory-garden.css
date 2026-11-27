@@ -255,6 +255,7 @@
 .memory-library .activity-caption .activity-date { min-height:32px;height:32px; }
 .memory-library .activity-legend { margin:3px 0; }
 .memory-library .recent-changes { border-top:1px solid var(--line);padding-top:14px; }
+.memory-library #history { max-height:clamp(220px,48dvh,430px); }
 .memory-library #historyStatus:empty,.reading-column [hidden] { display:none!important; }
 .memory-library .change-workspace { grid-template-columns:minmax(130px,.7fr) minmax(0,1.6fr);gap:14px;align-items:start; }
 .memory-library .history-item { position:relative;padding:9px 8px 9px 22px;border:0;border-radius:5px;display:grid;gap:3px;color:var(--text);text-align:start;background:transparent; }

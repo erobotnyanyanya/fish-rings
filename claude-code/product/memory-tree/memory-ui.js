@@ -178,7 +178,7 @@ if(location.hash==="#map")setMode("graph");
 async function showHistory(more=false){
  if(busy)return;if(!view?.viewId){$('history').replaceChildren(el('p','发布后，这里会留下可查看的变化。','muted'));return;}
  const key=view.viewId;if(historyBusy===key||historyLoaded&&!more)return;const space=workspace;historyBusy=key;$('olderHistory').disabled=true;$('historyStatus').textContent='正在读取变化记录…';
- try{const result=await api('history',{viewId:key,offset:more?historyNext:0});if(view?.viewId!==key||workspace!==space)return;
+ try{const result=await api('history',{viewId:key,offset:more?historyNext:0,limit:more?3:6});if(view?.viewId!==key||workspace!==space)return;
   if(!more)historyRows=[];for(const h of result.history)if(!historyRows.some(old=>old.generation===h.generation))historyRows.push(h);historyRows.sort((a,b)=>b.generation-a.generation);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(historyRows.length&&$('changeDialog').classList.contains('hidden')&&$('historyTab').getAttribute('aria-pressed')==='true')showFirstMatchingChange();
  }catch(e){if(view?.viewId===key&&workspace===space){$('historyStatus').textContent=e.message+' 请再次点“变化记录”重试。';historyLoaded=false;}}
  finally{if(historyBusy===key){historyBusy=null;$('olderHistory').disabled=false;}}
@@ -206,8 +206,9 @@ function renderHistory(){
  const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';
  $('historyScope').textContent=scopeTitle;scopeRow.hidden=!historyPath;$('allMemoryHistory').classList.toggle('hidden',!historyPath);
  $('historyDateLabel').textContent=historyDate??'';$('historyDateLabel').parentElement.hidden=!historyDate;
+ const current=$('history').querySelector('[aria-current=true]')?.dataset.generation;
  $('clearHistoryDate').classList.toggle('hidden',!historyDate);$('history').replaceChildren();
- for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.append(el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small',formatTime(h.publishedAt)),el('small',(h.commit?h.commit.slice(0,8)+' · ':'')+h.changes.length+' 个文件'));b.onclick=()=>showChange(h);$('history').append(b);}
+ for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.setAttribute('aria-current',String(b.dataset.generation===current));b.append(el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small',formatTime(h.publishedAt)),el('small',(h.commit?h.commit.slice(0,8)+' · ':'')+h.changes.length+' 个文件'));b.onclick=()=>showChange(h);$('history').append(b);}
  $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=$('history').children.length?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
