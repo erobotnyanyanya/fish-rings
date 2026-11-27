@@ -1,28 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './memory-map.js';
-test('总图按字宽和相邻节点留白排标题，保留完整短名和可辨认的长名',()=>{
- const measure=text=>Array.from(text).reduce((w,c)=>w+(/[A-Za-z0-9]/.test(c)?.5:1),0);
- const fit=(title,left,right,font=12)=>FishMemoryMap.fitRowNames([{title,tx:0,labelLeft:left,labelRight:right,
-  group:{x:left-6,width:right-left+12,pitch:right-left}}],font,measure,0)[0];
- for(const [title,left,right] of [['白鹭等退潮',-30,30],['潮位写进图注',-64,29],['ISO100',-20,20]]){
-  const label=fit(title,left,right);
-  assert.equal(label.text,title);
-  assert.equal(label.width,measure(title)*12);
-  assert.ok(label.x-label.width/2>=left-.001&&label.x+label.width/2<=right+.001);
+test('按空间保留完整短名，缩放展开拥挤的名字，选中连线优先显示端点',()=>{
+ const group={x:0,y:0,width:340,height:230,members:[
+  {id:'a',x:55,y:66,title:'等退潮',radius:7},
+  {id:'b',x:115,y:66,title:'潮位写进图注',radius:7},
+  {id:'c',x:218,y:70,title:'白鹭等退潮',radius:7},
+  {id:'d',x:215,y:130,title:'ISO100',radius:7}
+ ]};
+ const measure=t=>Array.from(t).reduce((w,c)=>w+(/[A-Za-z0-9]/.test(c)?.53:1),0);
+ const fit=(font,ids=[])=>FishMemoryMap.placeNames(group,font,measure,2,42,new Set(ids));
+ const far=fit(22),near=fit(10);
+ assert.ok(far.has('a')&&far.has('c')&&far.has('d'));
+ assert.ok(!far.has('b'));
+ assert.ok(fit(22,['b']).has('b'));
+ assert.equal(near.size,4);
+ for(const [id,label] of far){
+  const n=group.members.find(n=>n.id===id);
+  assert.equal(label.width,measure(n.title)*22+4);
  }
- const crowded=fit('观鸟别放录音',-39,39,14.5);
- assert.match(crowded.text,/…/);assert.equal(crowded.width,measure(crowded.text)*14.5);
- assert.equal(fit('观鸟别放录音',-55,55,14.5).text,'观鸟别放录音');
- const long=fit('上周在河湾拍到的白鹭编号12',-30,30);
- assert.match(long.text,/….*12$/);assert.ok(long.width<=60);
- const group={x:0,width:230,pitch:42},centres=[68,110,152];
- const row=['周日河边观鸟','白鹭等退潮','鸬鹚晾双翅'].map((title,i)=>({
-  title,group,tx:centres[i],labelLeft:i?-21:-62,labelRight:i===2?72:21
- }));
- const labels=FishMemoryMap.fitRowNames(row,10,measure,2);
- assert.deepEqual(labels.map(l=>l.text),row.map(n=>n.title));
- for(let i=1;i<row.length;i++)assert.ok(centres[i]+labels[i].x-labels[i].width/2>=centres[i-1]+labels[i-1].x+labels[i-1].width/2+3.99);
+ const nearBottom={...group,height:100,members:[{id:'e',x:100,y:85,title:'河边',radius:7}]};
+ assert.ok(FishMemoryMap.placeNames(nearBottom,12,measure,2,40,new Set()).get('e').baseline<0);
 });
 test('topic tree preserves every leaf, supports nested collapse and does not invent source relations',()=>{
  const entries=[{path:'a',title:'看海',topic:'生活/旅行',kind:'memory'},{path:'b',title:'相机',topic:'兴趣/摄影',kind:'memory'},{path:'c',title:'另一次看海',topic:'生活/旅行',kind:'memory'}];
@@ -108,6 +106,19 @@ test('错落总图在重新排序后仍可找到同一个主题，分类之间�
  assert.equal(first.edges.length,0);
 });
 
+test('相同数量的邻近分类框在宽画布和窄画布上都错开中心',()=>{
+ const items=Array.from({length:160},(_,i)=>({path:'m'+i,topic:'组'+i%8,title:'一条合成记忆'}));
+ for(const aspect of [.65,1.45,2.5]){
+  const {groups}=FishMemoryMap.clusters({items},aspect);
+  for(const [i,a] of groups.entries())for(const b of groups.slice(i+1)){
+   const dx=Math.abs((a.x+a.width/2)-(b.x+b.width/2));
+   const dy=Math.abs((a.y+a.height/2)-(b.y+b.height/2));
+   const w=Math.min(a.width,b.width),h=Math.min(a.height,b.height);
+   if(dx<w*1.39)assert.ok(dy>=h*.24);
+   if(dy<h*1.39)assert.ok(dx>=w*.21);
+  }
+ }
+});
 test('大小库图中的分类、记忆和面积都有界，打开单条记忆时也有居中留白',()=>{
  for(const size of [1,3,2000]){
   const items=Array.from({length:size},(_,i)=>({path:'p'+i,topic:'主题'+i%37,title:'记忆'+i,characterCount:i*5}));

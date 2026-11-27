@@ -221,8 +221,8 @@
 .cluster-frame [data-file-kind="skill"] { --file-color:#6bd4bd; }
 .cluster-frame [data-file-kind="imported"] { --file-color:#b8a2ed; }
 .cluster-frame .cluster-node[data-file-kind] .cluster-dot { fill:var(--file-color); }
-.cluster-frame.quiet-overview .cluster-node:not(:hover):not(:focus-visible):not(.selected):not(.edge-end) text { visibility:hidden; }
-.cluster-frame.quiet-overview .node-label-hit { pointer-events:none; }
+.cluster-frame .cluster-node.label-deferred text,
+.cluster-frame .cluster-node.label-deferred .node-label-hit { visibility:hidden;pointer-events:none; }
 .memory-library .cluster-frame .map-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;color:#becddd;font-size:11px!important; }
 .map-legend span { display:inline-flex;align-items:center;gap:5px;white-space:nowrap; }
 .map-legend span::before { content:"";border-radius:50%;width:9px;height:9px;background:var(--file-color); }

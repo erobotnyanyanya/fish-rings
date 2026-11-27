@@ -73,41 +73,54 @@
   hash=Math.imul(hash^(hash>>>16),0x85ebca6b);
   return ((hash^(hash>>>13))>>>0)/4294967296;
  }
- // Arrange compact groups in offset bands. Stable ordering keeps their locations
- // repeatable when a source read returns the same memories in a different order.
+ // Both boxes and captions reserve rectangles in drawing coordinates. Check
+ // nearby cells only, including when a library has thousands of memories.
+ function occupancy(cellSize){
+  const cells=new Map();
+  function visit(r,fn){
+   for(let x=Math.floor(r.x/cellSize);x<=Math.floor((r.x+r.width)/cellSize);x++){
+    for(let y=Math.floor(r.y/cellSize);y<=Math.floor((r.y+r.height)/cellSize);y++){
+     if(fn(x+','+y))return true;
+    }
+   }
+   return false;
+  }
+  return {
+   add(r){visit(r,key=>{if(!cells.has(key))cells.set(key,[]);cells.get(key).push(r);});},
+   overlaps(r){return visit(r,key=>cells.get(key)?.some(b=>r.x<b.x+b.width&&b.x<r.x+r.width&&r.y<b.y+b.height&&b.y<r.y+r.height));}
+  };
+ }
+ // Place larger islands first. Each starts its search at a different angle.
+ // The seed belongs to the topic, so a refresh doesn't shuffle the map.
  function placeFamilies(groups,aspect){
-  const gap=36,sorted=[...groups].sort((a,b)=>b.height-a.height||b.width-a.width||a.key.localeCompare(b.key));
-  const area=groups.reduce((sum,g)=>sum+(g.width+gap)*(g.height+gap),0);
-  const ideal=Math.sqrt(area*aspect),widest=Math.max(0,...groups.map(g=>g.width));
-  let rows=[],best=Infinity;
-  // A single estimated row width can leave a whole column unused. Fit candidate
-  // arrangements to the actual drawing area before fixing any world coordinates.
-  for(const factor of [.72,.85,1,1.15,1.3,1.5,1.75]){
-   const target=Math.max(widest,ideal*factor),candidate=[];
-   for(const g of sorted){
-    let row=candidate.find(r=>r.width+gap+g.width<=target);
-    if(!row){row={groups:[],width:0,height:0};candidate.push(row);}
-    row.width+=(row.groups.length?gap:0)+g.width;
-    row.height=Math.max(row.height,g.height);row.groups.push(g);
+  const gap=32,occupied=occupancy(320),axes=occupancy(320);
+  const sorted=[...groups].sort((a,b)=>b.width*b.height-a.width*a.height||a.key.localeCompare(b.key));
+  let area=0,left=0,right=0,top=0,bottom=0;
+  for(const g of sorted){
+   const start=phase(g.key)*2*Math.PI,step=Math.max(24,Math.min(g.width/aspect,g.height)*.18);
+   let radius=Math.max(0,Math.sqrt(area/(Math.PI*aspect))-2*Math.max(g.width/aspect,g.height));
+   let found=false;
+   for(let ring=0;!found;ring++,radius+=step){
+    const probes=radius===0?1:24;
+    for(let i=0;i<probes;i++){
+     const angle=start+(i+ring*.37)*2*Math.PI/probes;
+     const cx=radius*Math.cos(angle)*aspect,cy=radius*Math.sin(angle);
+     g.x=cx-g.width/2;g.y=cy-g.height/2;
+     if(!occupied.overlaps(g)&&!axes.overlaps({x:cx,y:cy,width:1,height:1})){found=true;break;}
+    }
    }
-   const w=Math.max(320,...candidate.map(r=>r.width+48)),h=candidate.reduce((sum,r)=>sum+r.height+gap,8);
-   const cost=Math.max(w/aspect,h);
-   if(cost<best){rows=candidate;best=cost;}
+   occupied.add({x:g.x-gap,y:g.y-gap,width:g.width+2*gap,height:g.height+2*gap});
+   // Leave the neighbouring centres off these two axes, even for equally
+   // populated topics. Otherwise the tightest fit degenerates into a grid.
+   const cx=g.x+g.width/2,cy=g.y+g.height/2;
+   axes.add({x:cx-g.width*1.4,y:cy-g.height*.25,width:g.width*2.8,height:g.height*.5});
+   axes.add({x:cx-g.width*.22,y:cy-g.height*1.4,width:g.width*.44,height:g.height*2.8});
+   left=Math.min(left,g.x);right=Math.max(right,g.x+g.width);
+   top=Math.min(top,g.y);bottom=Math.max(bottom,g.y+g.height);
+   area+=(g.width+gap)*(g.height+gap);
   }
-  const width=Math.max(320,...rows.map(r=>r.width+48));
-  let top=20;
-  for(const row of rows){
-   let left=(width-row.width)/2;
-   for(const g of row.groups){
-    g.x=left;left+=g.width+gap;
-    g.y=top+(row.height-g.height)*.5+18*phase(g.key);
-   }
-   top+=row.height+gap;
-  }
-  const first=groups.length?Math.min(...groups.map(g=>g.y)):0;
-  const last=groups.length?Math.max(...groups.map(g=>g.y+g.height)):0;
-  const height=Math.max(240,last-first+40);
-  for(const g of groups)g.y+=(height-last-first)/2;
+  const width=Math.max(320,right-left+48),height=Math.max(240,bottom-top+40);
+  for(const g of groups){g.x+=(width-right-left)/2;g.y+=(height-bottom-top)/2;}
   return {width,height};
  }
  function caption(title,budget){
@@ -118,56 +131,43 @@
   const tail=Math.min(budget-2,Math.max(1,serial,Math.floor((budget-1)*.45))),head=budget-tail-1;
   return chars.slice(0,head).join('')+'…'+chars.slice(-tail).join('');
  }
- // All dimensions here are in SVG units; measure() returns the width in em.
- function fitName(title,left,right,font,measure){
-  // Allow end-of-row names to use the open side while staying under their dot.
-  const maxShift=font*.85,space=Math.max(0,Math.min(right-left,2*(right+maxShift),2*(maxShift-left)));
-  const natural=measure(title)*font;
-  let text=title;
-  if(natural>space){
-   let low=2,high=Array.from(title).length-1;
-   text='…';
-   while(low<=high){
-    const mid=Math.floor((low+high)/2),candidate=caption(title,mid);
-    if(measure(candidate)*font<=space){text=candidate;low=mid+1;}else high=mid-1;
+ // Reserve the selected endpoints first, then the shortest complete names.
+ // All dot and text bounds share drawing coordinates across zoom levels.
+ function placeNames(group,font,measure,gutter,headingBottom,priority){
+  const occupied=occupancy(128),placements=new Map();
+  const left=group.x+gutter,right=group.x+group.width-gutter;
+  const bottom=group.y+group.height-gutter,height=font*1.35+2*gutter;
+  const candidates=group.members.map(n=>{
+   const r=n.radius+gutter;
+   occupied.add({x:n.x-r,y:n.y-r,width:2*r,height:2*r});
+   return {n,width:measure(n.title)*font+2*gutter};
+  });
+  candidates.sort((a,b)=>Number(priority.has(b.n.id))-Number(priority.has(a.n.id))||a.width-b.width||a.n.id.localeCompare(b.n.id));
+  for(const {n,width} of candidates){
+   if(width>right-left)continue;
+   const maxShift=Math.min(width*.28,font);
+   const clearance=n.radius+gutter+.25;
+   function reserve(x,y){
+    if(x<left||x+width>right||y<headingBottom||y+height>bottom)return false;
+    const rect={x,y,width,height};
+    if(occupied.overlaps(rect))return false;
+    placements.set(n.id,{x:x+width/2-n.x,baseline:y-n.y+gutter+font,
+     left:x-n.x,top:y-n.y,width,height});
+    occupied.add(rect);return true;
+   }
+   for(const y of [n.y+clearance,n.y-clearance-height]){
+    for(const dx of [0,-maxShift,maxShift]){
+     const x=Math.max(left,Math.min(right-width,n.x+dx-width/2));
+     if(Math.abs(x+width/2-n.x)<=maxShift+.01&&reserve(x,y))break;
+    }
+    if(placements.has(n.id))break;
+   }
+   if(!placements.has(n.id)){
+    const y=n.y-height/2;
+    if(!reserve(n.x+clearance,y))reserve(n.x-clearance-width,y);
    }
   }
-  const width=measure(text)*font;
-  const x=Math.max(left+width/2,Math.min(0,right-width/2));
-  return {text,width,x};
- }
- // Let neighbouring names move a little under their dots before shortening
- // any of them. The backward pass reserves space for every label to its right.
- function fitRowNames(row,font,measure,gutter){
-  const group=row[0].group,left=group.x+6+gutter,right=group.x+group.width-6-gutter;
-  const labels=row.map(n=>fitName(n.title,n.labelLeft+gutter,n.labelRight-gutter,font,measure));
-  if(labels.every((l,i)=>l.text===row[i].title))return labels;
-  const limits=new Array(row.length);
-  function place(names){
-   let limit=right;
-   for(let i=row.length-1;i>=0;i--){
-    const half=names[i].width/2,shift=Math.min(half*.68,font*1.65);
-    limits[i]=Math.min(row[i].tx+shift,limit-half);
-    if(limits[i]<row[i].tx-shift||limits[i]-half<left)return false;
-    limit=limits[i]-half-2*gutter;
-   }
-   let start=left;
-   for(const [i,label] of names.entries()){
-    const center=Math.max(start+label.width/2,Math.min(row[i].tx,limits[i]));
-    label.x=center-row[i].tx;start=center+label.width/2+2*gutter;
-   }
-   return true;
-  }
-  const full=row.map(n=>({text:n.title,width:measure(n.title)*font,x:0}));
-  if(place(full))return full;
-  // Reuse gaps in a mixed row for the names that need the least extra room.
-  const candidates=row.map((n,i)=>i).filter(i=>labels[i].text!==row[i].title)
-   .sort((a,b)=>(full[a].width-labels[a].width)-(full[b].width-labels[b].width));
-  for(const i of candidates){
-   const shorter=labels[i];labels[i]=full[i];
-   if(!place(labels))labels[i]=shorter;
-  }
-  return labels;
+  return placements;
  }
  function clusters(view,aspect=1.45){
   const catalog=new Map((view.groups??[]).map(g=>[g.key,g]));
@@ -184,7 +184,7 @@
   const groups=[...buckets.values()].sort((a,b)=>a.key.localeCompare(b.key)),nodes=[];
   for(const g of groups){
    g.count=g.items.length;
-   const rows=Math.max(1,Math.round(Math.sqrt(g.count)*1.05));
+   const rows=Math.max(1,Math.round(Math.sqrt(g.count)*(.83+.44*phase('shape:'+g.key))));
    // Wider through the middle. Offset the rows without moving names into
    // neighbouring slots, and keep every memory in the same plane.
    const rowSizes=Array(rows).fill(0);
@@ -200,7 +200,7 @@
    g.width=Math.max(150,Math.min(24,Array.from(g.heading).length)*15+56,(Math.max(...rowSizes)+.2)*g.pitch+20);
    g.height=54+rows*62;
    const ordered=g.items.sort((a,b)=>a.path.localeCompare(b.path));
-   let index=0;g.rows=[];
+   let index=0;
    for(const [row,rowCount] of rowSizes.entries())for(let col=0;col<rowCount;col++){
     const item=ordered[index++],jitter=phase(item.path);
     const bytes=item.fileBytes;
@@ -211,29 +211,23 @@
     const tx=g.width/2+(col-(rowCount-1)/2)*g.pitch+offset;
     const ty=60+row*62+(phase('y'+item.path)-.5)*18;
     const title=item.title?.trim()||item.path.split('/').at(-1);
-    const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,vx:0,vy:0,labelLeft:6-tx,labelRight:g.width-6-tx};
-    if(col>0){
-     const previous=g.members.at(-1),halfGap=(tx-previous.tx)/2;
-     previous.labelRight=halfGap;n.labelLeft=-halfGap;
-    }
-    if(!col)g.rows.push([]);
-    g.rows[row].push(n);g.members.push(n);nodes.push(n);
+    const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,vx:0,vy:0};
+    g.members.push(n);nodes.push(n);
    }
   }
   const {width,height}=placeFamilies(groups,aspect);
-  // If height determines the overview zoom, use spare horizontal space for
-  // names. Keep the shapes, text size and vertical rhythm unscaled.
+  // Use spare space on either axis for names and keep circles and type undistorted.
   const spread=Math.max(1,Math.min(1.4,aspect*height/width));
+  const vertical=Math.max(1,Math.min(1.4,width/(aspect*height)));
   for(const g of groups){
-   g.x*=spread;g.width*=spread;g.pitch*=spread;
+   g.x*=spread;g.width*=spread;g.y*=vertical;g.height*=vertical;
    for(const n of g.members){
-    n.tx=n.tx*spread+g.x;n.ty+=g.y;n.x=n.tx;n.y=n.ty;
-    n.labelLeft*=spread;n.labelRight*=spread;
+    n.tx=n.tx*spread+g.x;n.ty=n.ty*vertical+g.y;n.x=n.tx;n.y=n.ty;
    }
   }
   const byId=new Map(nodes.map(n=>[n.id,n])),seen=new Set(),edges=[];
   for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
-  return {groups,nodes,edges,width:width*spread,height};
+  return {groups,nodes,edges,width:width*spread,height:height*vertical};
  }
  function relax(model){
   for(const n of model.nodes){if(n.held)continue;n.vx+=(n.tx-n.x)*.035;n.vy+=(n.ty-n.y)*.035;}
@@ -357,15 +351,22 @@
      if(node){node.classList.toggle('selected',on);node.setAttribute('aria-pressed',String(on));}
     }
    }
+   const selectionChanged=lastSelected!==pressed||lastEdge!==selectedEdge;
    connected=nextEdges;neighbors=nextNodes;lastActive=active;lastSelected=pressed;lastEdge=selectedEdge;
+   if(selectionChanged)updateLabels();
   };
-  const tick=time=>{animation=null;if(stopped||document.hidden||!onscreen)return;if(time-lastFrame>=32){lastFrame=time;relax(model);remaining--;paint();}if(remaining>0)schedule();};
+  const movedGroups=new Set();
+  function finishNamePlacement(){
+   for(const g of movedGroups)updateLabels(g);
+   movedGroups.clear();
+  }
+  const tick=time=>{animation=null;if(stopped||document.hidden||!onscreen)return;if(time-lastFrame>=32){lastFrame=time;relax(model);remaining--;paint();}if(remaining>0)schedule();else finishNamePlacement();};
   const schedule=()=>{if(animation===null&&!stopped&&!document.hidden&&onscreen&&remaining>0)animation=requestAnimationFrame(tick);};
   const settle=()=>{
    if(motion&&!reducedQuery.matches&&model.nodes.length<=120){remaining=24;schedule();return;}
    if(animation!==null){cancelAnimationFrame(animation);animation=null;}
    for(const n of model.nodes)if(!n.held){n.x=n.tx;n.y=n.ty;n.vx=n.vy=0;}
-   remaining=0;paint();
+   remaining=0;paint();finishNamePlacement();
   };
   const visibility=()=>{if((document.hidden||!onscreen)&&animation!==null){cancelAnimationFrame(animation);animation=null;}else schedule();};
   document.addEventListener('visibilitychange',visibility);
@@ -386,7 +387,7 @@
    node.addEventListener('pointerenter',()=>{hover=n.id;emphasize();});node.addEventListener('pointerleave',()=>{hover=null;emphasize();});node.addEventListener('focus',()=>{hover=n.id;emphasize();});node.addEventListener('blur',()=>{hover=null;emphasize();});
    node.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.stopPropagation();cancelCamera();drag={n,startX:e.clientX,startY:e.clientY,moved:false};node.setPointerCapture(e.pointerId);});
    node.addEventListener('pointermove',e=>{if(drag?.n!==n)return;if(Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)<5&&!drag.moved)return;const p=point(e);if(!p)return;drag.moved=true;n.held=true;n.x=Math.max(n.group.x+n.radius+12,Math.min(n.group.x+n.group.width-n.radius-12,p.x));n.y=Math.max(n.group.y+n.radius+30,Math.min(n.group.y+n.group.height-n.radius-24,p.y));n.vx=n.vy=0;settle();paint();});
-   const release=e=>{if(drag?.n!==n)return;const moved=drag.moved;node.dataset.dragged=String(moved);n.held=false;drag=null;if(node.hasPointerCapture(e.pointerId))node.releasePointerCapture(e.pointerId);if(moved)settle();};node.addEventListener('pointerup',release);node.addEventListener('pointercancel',release);
+   const release=e=>{if(drag?.n!==n)return;const moved=drag.moved;node.dataset.dragged=String(moved);n.held=false;drag=null;if(node.hasPointerCapture(e.pointerId))node.releasePointerCapture(e.pointerId);if(moved){movedGroups.add(n.group);settle();}};node.addEventListener('pointerup',release);node.addEventListener('pointercancel',release);
    const choose=()=>{cancelCamera();select(n.id);};
    node.addEventListener('click',e=>{e.stopPropagation();if(node.dataset.dragged==='true'){node.dataset.dragged='false';return;}choose();});
    node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});
@@ -400,40 +401,40 @@
    if(!widths.has(name))widths.set(name,metrics?metrics.measureText(name).width/100:Array.from(name).length);
    return widths.get(name);
   };
-  const labelFont=scale=>Math.max(10,Math.min(30,14.5/scale));
-  let lastLabelScale=0,displayedFont=0;
-  const updateLabels=()=>{
+  const labelFont=scale=>Math.max(10,14/scale);
+  let lastLabelScale=0,displayedFont=0,previousPriority=new Set();
+  const updateLabels=(movedGroup=null)=>{
    const r=viewport.getBoundingClientRect(),scale=Math.min(r.width/box.w,r.height/box.h);
    if(!scale)return;
    const font=labelFont(scale);
    frame.style.setProperty('--cluster-label-size',font+'px');
    displayedFont=font;
-   if(Math.abs(scale-lastLabelScale)<1e-6)return;
+   const resized=Math.abs(scale-lastLabelScale)>=1e-6;
+   const priority=new Set(selectedEdge?[selectedEdge.a.id,selectedEdge.b.id]:selectedPath?[selectedPath]:[]);
+   const changedIds=new Set([...priority,...previousPriority].filter(id=>priority.has(id)!==previousPriority.has(id)));
+   previousPriority=priority;
+   if(!resized&&!changedIds.size&&!movedGroup)return;
    lastLabelScale=scale;
-   const overview=model.nodes.length>12&&box.w>=fullBox.w*.88;
-   frame.classList.toggle('quiet-overview',overview);
    const headingSize=Math.max(13,Math.min(56,13/scale));
    frame.style.setProperty('--cluster-heading-size',headingSize+'px');
+   const gutter=Math.max(2,1.5/scale);
    for(const [i,g] of model.groups.entries()){
+    if(!resized&&movedGroup!==g&&!g.members.some(n=>changedIds.has(n.id)))continue;
     const label=headings.children[i].querySelector('text');
     const budget=Math.max(3,Math.floor((g.width-64)/headingSize));
     const name=Array.from(g.heading).length<=budget?g.heading:g.name;
     label.textContent=caption(name,budget)+' · '+g.count;
     label.setAttribute('y',Math.max(20,headingSize));
-   }
-   const gutter=Math.max(2.5,2/scale);
-   for(const group of model.groups)for(const row of group.rows){
-    const names=fitRowNames(row,font,measure,gutter);
-    for(const [i,n] of row.entries()){
-     const node=elementById.get(n.id),label=node.querySelector('text');
-     const {text,width,x}=names[i];
-     const name=overview?n.title:text;
-     if(label.textContent!==name)label.textContent=name;
-     const baseline=n.radius+font,w=width+gutter;
-     label.setAttribute('x',x);label.setAttribute('y',baseline);
+    const names=placeNames(g,font,measure,gutter,g.y+12+Math.max(20,headingSize)*1.25,priority);
+    for(const n of g.members){
+     const node=elementById.get(n.id),position=names.get(n.id);
+     node.classList.toggle('label-deferred',!position);
+     if(!position)continue;
+     const label=node.querySelector('text');
+     label.setAttribute('x',position.x);label.setAttribute('y',position.baseline);
      const hit=node.querySelector('.node-label-hit');
-     hit.setAttribute('x',x-w/2);hit.setAttribute('y',baseline-font);
-     hit.setAttribute('width',w);hit.setAttribute('height',font*1.35);
+     hit.setAttribute('x',position.left);hit.setAttribute('y',position.top);
+     hit.setAttribute('width',position.width);hit.setAttribute('height',position.height);
     }
    }
   };
@@ -590,5 +591,5 @@
   const visibilityObserver=new IntersectionObserver(entries=>{onscreen=entries[0]?.isIntersecting??false;visibility();if(onscreen)schedule();else if(animation!==null){cancelAnimationFrame(animation);animation=null;}});visibilityObserver.observe(frame);parent.fishCluster={key,selection:path=>{if(dense&&path!==selectedPath)visibleEdges(path);selectedPath=path;selectedEdge=null;emphasize();},motion:value=>{motion=value;media();},stop:()=>{stopped=true;cancelCamera();if(animation!==null)cancelAnimationFrame(animation);observer.disconnect();visibilityObserver.disconnect();document.removeEventListener('visibilitychange',visibility);reducedQuery.removeEventListener('change',media);}};
   paint();apply();updateLabels();emphasize();
  }
- globalThis.FishMemoryMap={layout,radial,render,clusters,relax,relationDescription,fitRowNames};
+ globalThis.FishMemoryMap={layout,radial,render,clusters,relax,relationDescription,placeNames};
 })();
