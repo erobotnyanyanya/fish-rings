@@ -324,12 +324,12 @@
 
 /* The DSH sidebar keeps its native divider. The navigation and the reading
    area share a left edge inside the sky, including on ultrawide displays. */
-.garden.memory-library[data-fish-hosted] {
-  --memory-gutter: clamp(16px, 4.85vw, 112px);
+.garden[data-fish-hosted] {
+  --page-gutter: clamp(16px, 4.85vw, 112px);
 }
-.memory-library[data-fish-hosted] :is(.rail, .main) {
-  padding-inline: var(--memory-gutter);
+.garden[data-fish-hosted] :is(.rail, .main) {
+  padding-inline: var(--page-gutter);
 }
-.memory-library[data-fish-hosted] .main {
+.garden[data-fish-hosted] .main {
   padding-top: clamp(18px, 2vw, 32px);
 }

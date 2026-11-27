@@ -15,17 +15,23 @@
  const supported=new Set(['/','/memory','/manage','/agency','/companion','/talk','/dsh']);
  const params=new URLSearchParams((window.FISH_ROUTE_HASH||location.hash).slice(1));
  let selected=params.get('workspace')==='example'?'example':'own';
- function set(value){
+ const navigation=[...document.querySelectorAll('.rail a')].map(link=>({link,href:link.getAttribute('href')}));
+ function set(value,channel){
   selected=value==='example'?'example':'own';
-  for(const link of document.querySelectorAll('.rail a')){
-   const path=link.getAttribute('href').split('#')[0];
-   if(supported.has(path))link.setAttribute('href',path+(selected==='example'?'#workspace=example':''));
+  for(const {link,href} of navigation){
+   const [path,fragment]=href.split('#');
+   if(!supported.has(path))continue;
+   const destination=new URLSearchParams(fragment);
+   if(selected==='example')destination.set('workspace','example');
+   if(path==='/agency'&&channel&&channel!=='local')destination.set('channel',channel);
+   const hash=destination.toString();
+   link.setAttribute('href',path+(hash?'#'+hash:''));
   }
   document.getElementById('own')?.setAttribute('aria-pressed',String(selected==='own'));
   document.getElementById('example')?.setAttribute('aria-pressed',String(selected==='example'));
   document.getElementById('exampleNotice')?.classList.toggle('hidden',selected!=='example');
  }
- window.FishWorkspace={initial:selected,set};set(selected);
+ window.FishWorkspace={initial:selected,set};set(selected,params.get('channel'));
 })();
 
 (function startStarfield(){

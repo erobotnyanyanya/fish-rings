@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-ZOOM-GIT-2026-11-27",
-  "previousCommit": "02c207b0b589c06f03ea8c17ff115ec0f2ced8c7",
+  "exportId": "FISH-RINGS-DSH-DAILY-NAV-2026-11-27",
+  "previousCommit": "3075d042911280bf67d4688b9f5881a2a3bdfa2d",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "b54bc6137bd5b8e740a16451fe51f0aca2f082ee38122eafb8348bfa92ebc115",
+  "previousManifestSha256": "af07292c528e2125c089f57c68f1412e34b9b0b0848f8ad9cb832ef0f5dfd8bd",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -465,15 +465,15 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "f86e784953fd0b29b3de54003196044234766e526b8ee5eb0211bc3082abba81"
+      "sha256": "f6e3e2bc81d548e17df1a19c46ed789fd856a40f3e183c5dc4e514e2b8575673"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
-      "sha256": "4ff279d2ac34dbb45f42c34831eb9852a1c5cd42649e54e301fc40fadb90ec66"
+      "sha256": "5c6cf20b1ae22179a304444e1e304ee64634fe464551b5b8381fc1e00d6269a9"
     },
     {
       "path": "claude-code/product/memory-tree/agency.html",
-      "sha256": "ba54e4ea2d292d48c7a8831573eb93422265b436cd1637fd3514e5eb0f87621e"
+      "sha256": "5c2250d6727ead3db3593026a7befb2e85c61062fcc52e7da09594a7e096ceea"
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
@@ -729,7 +729,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "08e6de46e73ca5ebcd01c85ee55e595f800af5cd52669d1e4c4951f14dac70cb"
+      "sha256": "9b04fa49766f4afc7b37f00a6b73bd8c0de02e885be360a77c506fbc85a9364b"
     },
     {
       "path": "claude-code/product/memory-tree/memory-lenses.ts",
@@ -825,7 +825,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/page-shell.mjs",
-      "sha256": "694820d41630df563f2c453304d20f12c8c90d73c943f02ccc0872f9a11e6d8d"
+      "sha256": "f0b243b918df656b96175b6fb713f25e76370244fbc470fbb11074aedf038356"
     },
     {
       "path": "claude-code/product/memory-tree/plan-language.ts",
@@ -1033,7 +1033,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workspace-ui.js",
-      "sha256": "1c11013938ca4ef808dbbe5eebe045badf4677306d0b8e47c72b456cedc139b1"
+      "sha256": "6c52cf6a814e110d85098bd2c6794b4eff15bce30de9675f9a46f6f781c00553"
     },
     {
       "path": "claude-code/product/memory-tree/youtube-list.test.mjs",
