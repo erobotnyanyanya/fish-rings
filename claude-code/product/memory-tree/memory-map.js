@@ -250,6 +250,7 @@
   const bounds=svg.getBoundingClientRect();
   const model=clusters(view,Math.max(.5,Math.min(3,bounds.width/Math.max(1,bounds.height)||1.45)));
   const fileTypes={identity:'核心身份',memory:'日常记忆',imported:'导入资料',skill:'技能'};
+
   for(const g of model.groups){
    surfaces.append(s('rect',{class:'group-surface','data-family':g.family,x:g.x,y:g.y,width:g.width,height:g.height,rx:12}));
    const header=s('g',{class:'group-heading',role:'button',tabindex:0,'data-family':g.family,
@@ -260,6 +261,7 @@
    const enter=()=>focusFamily(g);
    header.addEventListener('click',enter);header.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();enter();}});
    headings.append(header);
+   g.layer=s('g');world.append(g.layer);
   }
   // Dense shared-source groups can contain hundreds of nearly identical lines.
   // Keep real endpoints visible, and expose every incident link when its memory is selected.
@@ -383,7 +385,7 @@
     s('circle',{r:n.radius,class:'cluster-dot'}),
     s('text',{y:n.radius+17,'text-anchor':'middle'},n.title),
     s('title',{},n.title+'\n'+n.group.heading+'\n'+fileInfo));
-   world.append(node);elementById.set(n.id,node);
+   n.group.layer.append(node);elementById.set(n.id,node);
    node.addEventListener('pointerenter',()=>{hover=n.id;emphasize();});node.addEventListener('pointerleave',()=>{hover=null;emphasize();});node.addEventListener('focus',()=>{hover=n.id;emphasize();});node.addEventListener('blur',()=>{hover=null;emphasize();});
    node.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.stopPropagation();cancelCamera();drag={n,startX:e.clientX,startY:e.clientY,moved:false};node.setPointerCapture(e.pointerId);});
    node.addEventListener('pointermove',e=>{if(drag?.n!==n)return;if(Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)<5&&!drag.moved)return;const p=point(e);if(!p)return;drag.moved=true;n.held=true;n.x=Math.max(n.group.x+n.radius+12,Math.min(n.group.x+n.group.width-n.radius-12,p.x));n.y=Math.max(n.group.y+n.radius+30,Math.min(n.group.y+n.group.height-n.radius-24,p.y));n.vx=n.vy=0;settle();paint();});
@@ -403,8 +405,13 @@
   };
   const labelFont=scale=>Math.max(10,14/scale);
   let lastLabelScale=0,displayedFont=0,previousPriority=new Set();
-  const updateLabels=(movedGroup=null)=>{
-   const r=viewport.getBoundingClientRect(),scale=Math.min(r.width/box.w,r.height/box.h);
+  function inView(g,r,scale){
+   const cx=box.x+box.w/2,cy=box.y+box.h/2;
+   const hw=(r.width*.65+40)/scale,hh=(r.height*.65+40)/scale;
+   return g.x+g.width>=cx-hw&&g.x<=cx+hw&&g.y+g.height>=cy-hh&&g.y<=cy+hh;
+  }
+  const updateLabels=(movedGroup=null,checkPan=false)=>{
+   const r=pan?.rect??viewport.getBoundingClientRect(),scale=Math.min(r.width/box.w,r.height/box.h);
    if(!scale)return;
    const font=labelFont(scale);
    frame.style.setProperty('--cluster-label-size',font+'px');
@@ -413,22 +420,28 @@
    const priority=new Set(selectedEdge?[selectedEdge.a.id,selectedEdge.b.id]:selectedPath?[selectedPath]:[]);
    const changedIds=new Set([...priority,...previousPriority].filter(id=>priority.has(id)!==previousPriority.has(id)));
    previousPriority=priority;
-   if(!resized&&!changedIds.size&&!movedGroup)return;
+   if(!resized&&!changedIds.size&&!movedGroup&&!checkPan)return;
    lastLabelScale=scale;
    const headingSize=Math.max(13,Math.min(56,13/scale));
    frame.style.setProperty('--cluster-heading-size',headingSize+'px');
    const gutter=Math.max(2,1.5/scale);
    for(const [i,g] of model.groups.entries()){
-    if(!resized&&movedGroup!==g&&!g.members.some(n=>changedIds.has(n.id)))continue;
+    const priorityChanged=changedIds.size&&g.members.some(n=>changedIds.has(n.id));
+    if(priorityChanged||movedGroup===g)g.labelScale=0;
+    const outside=!inView(g,r,scale)&&!g.layer.contains(document.activeElement);
+    if(g.outside!==outside){g.outside=outside;g.layer.classList.toggle('outside-view',outside);}
+    if(outside||Math.abs((g.labelScale??0)-scale)<1e-6)continue;
+    g.labelScale=scale;
     const label=headings.children[i].querySelector('text');
     const budget=Math.max(3,Math.floor((g.width-64)/headingSize));
     const name=Array.from(g.heading).length<=budget?g.heading:g.name;
     label.textContent=caption(name,budget)+' · '+g.count;
     label.setAttribute('y',Math.max(20,headingSize));
+    g.caption=label.textContent;g.captionY=Number(label.getAttribute('y'));
     const names=placeNames(g,font,measure,gutter,g.y+12+Math.max(20,headingSize)*1.25,priority);
     for(const n of g.members){
      const node=elementById.get(n.id),position=names.get(n.id);
-     node.classList.toggle('label-deferred',!position);
+     n.caption=position;node.classList.toggle('label-deferred',!position);
      if(!position)continue;
      const label=node.querySelector('text');
      label.setAttribute('x',position.x);label.setAttribute('y',position.baseline);
@@ -439,28 +452,90 @@
    }
   };
   const apply=()=>{svg.setAttribute('viewBox',[box.x,box.y,box.w,box.h].join(' '));};
-  let cameraFrame=null,zoomTarget=null,travelling=null;
-  // Gestures move a single composited surface. Commit SVG coordinates once
-  // at rest so labels, focus targets and stroke widths are sharp at the new scale.
-  function startProjection(rect,initialScale){
-   travelling={base:{...box},rect,initialScale};surface.classList.add('is-moving');
+  let cameraFrame=null,zoomTarget=null,travelling=false;
+  const zoomCanvas=document.createElement('canvas'),ink=zoomCanvas.getContext('2d');
+  zoomCanvas.className='zoom-drawing';zoomCanvas.hidden=true;zoomCanvas.setAttribute('aria-hidden','true');viewport.append(zoomCanvas);
+  let projection=null;
+  const palette=new Map();
+  const fontFamily=sample?getComputedStyle(sample).fontFamily:'sans-serif';
+  for(const n of model.nodes)if(!palette.has(n.fileKind)){
+   palette.set(n.fileKind,getComputedStyle(elementById.get(n.id).querySelector('.cluster-dot')).fill);
   }
-  function projectCamera(){
-   const {base,rect,initialScale}=travelling;
-   const scale=Math.min(rect.width/box.w,rect.height/box.h),ratio=scale/initialScale;
-   const tx=rect.width*(1-ratio)/2+(base.x+base.w/2-box.x-box.w/2)*scale;
-   const ty=rect.height*(1-ratio)/2+(base.y+base.h/2-box.y-box.h/2)*scale;
-   surface.style.transform='matrix('+[ratio,0,0,ratio,tx,ty].join(',')+')';
+  function startZoomDrawing(){
+   if(!ink)return;
+   const r=viewport.getBoundingClientRect(),scale=Math.min(r.width/box.w,r.height/box.h);
+   if(!(scale>0))return;
+   const dpr=window.devicePixelRatio||1;
+   const w=Math.max(1,Math.round(r.width*dpr)),h=Math.max(1,Math.round(r.height*dpr));
+   if(zoomCanvas.width!==w)zoomCanvas.width=w;
+   if(zoomCanvas.height!==h)zoomCanvas.height=h;
+   projection={base:{...box},r,scale,dx:w/r.width,dy:h/r.height};
   }
-  function commitCamera(){
+  function stopZoomDrawing(){
+   if(!projection)return;
+   projection=null;surface.classList.remove('zoom-hit-map');surface.style.removeProperty('transform');zoomCanvas.hidden=true;
+  }
+  function drawZoom(){
+   if(!projection){apply();return;}
+   const {base,r,scale:initial,dx,dy}=projection;
+   const scale=Math.min(r.width/box.w,r.height/box.h),ratio=scale/initial;
+   const tx=(r.width-box.w*scale)/2-box.x*scale,ty=(r.height-box.h*scale)/2-box.y*scale;
+   // Preserve SVG hit testing and keyboard focus. Only the device-resolution
+   // canvas is visible during wheel motion; it is never CSS-scaled.
+   const hitX=r.width*(1-ratio)/2+(base.x+base.w/2-box.x-box.w/2)*scale;
+   const hitY=r.height*(1-ratio)/2+(base.y+base.h/2-box.y-box.h/2)*scale;
+   surface.style.transform='matrix('+[ratio,0,0,ratio,hitX,hitY].join(',')+')';
+   surface.classList.add('zoom-hit-map');zoomCanvas.hidden=false;
+   ink.setTransform(dx,0,0,dy,0,0);ink.clearRect(0,0,r.width,r.height);
+   const visible=(x,y,w,h)=>x<r.width&&y<r.height&&x+w>0&&y+h>0;
+   const groups=model.groups.filter(g=>visible(g.x*scale+tx,g.y*scale+ty,g.width*scale,g.height*scale));
+   for(const g of groups){
+    ink.beginPath();ink.roundRect(g.x*scale+tx,g.y*scale+ty,g.width*scale,g.height*scale,12*scale);
+    ink.fillStyle='rgba(21,36,57,.32)';ink.fill();ink.strokeStyle='#425872';ink.lineWidth=1;ink.stroke();
+   }
+   for(const {e} of edgeElements.values()){
+    const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation';
+    ink.globalAlpha=lit?1:connected.size ? .24 : similar ? .4 : .65;
+    ink.strokeStyle=e===selectedEdge?'#e4efff':reviewed?'#d6bd88':similar?'#b5a477':'#91bbec';
+    ink.lineWidth=e===selectedEdge?2.5:lit||reviewed?1.65:1;ink.setLineDash(similar?[4,5]:[]);
+    ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
+   }
+   ink.setLineDash([]);ink.globalAlpha=1;
+   for(const g of groups){
+    const gx=(g.x+12)*scale+tx,gy=(g.y+9)*scale+ty;
+    ink.fillStyle='#a7c8eb';ink.fillRect(gx,gy+5*scale,3*scale,13*scale);
+    ink.textAlign='left';ink.font='600 '+Math.max(11,Math.min(17,13*ratio))+'px '+fontFamily;
+    ink.fillStyle='#dbe8f7';ink.fillText(g.caption??g.name,gx+9*scale,gy+(g.captionY??20)*scale);
+    ink.textAlign='center';
+    for(const n of g.members){
+     const x=n.x*scale+tx,y=n.y*scale+ty,rad=n.radius*scale;
+     const font=14,pos=n.caption;
+     if(!visible(x-rad,y-rad,2*rad,2*rad)&&(!pos||!visible(x+pos.left*scale,y+pos.top*scale,pos.width*scale,pos.height*scale)))continue;
+     ink.beginPath();ink.arc(x,y,rad,0,Math.PI*2);ink.fillStyle=palette.get(n.fileKind);ink.fill();
+     ink.lineWidth=neighbors.has(n.id)?2:1;ink.strokeStyle=neighbors.has(n.id)?'#92c2ff':'#e5f0ff';ink.stroke();
+     const end=selectedEdge&&(n===selectedEdge.a||n===selectedEdge.b);
+     if(end||n.id===selectedPath){
+      ink.beginPath();ink.arc(x,y,rad+5*scale,0,Math.PI*2);ink.strokeStyle=end?'#f4dfb0':'#b8dcff';ink.lineWidth=2;ink.stroke();
+     }
+     if(!pos)continue;
+     const lx=Math.round((x+pos.x*scale)*dx)/dx,ly=Math.round((y+pos.baseline*scale)*dy)/dy;
+     ink.font=(end?'650 ':'')+font+'px '+fontFamily;
+     ink.fillStyle=end?'#fff0c9':'#c9d9ed';ink.fillText(n.title,lx,ly);
+    }
+   }
+  }
+  // A pan can reuse sharp pixels at 1:1. Commit SVG coordinates on release.
+  function commitPan(){
    if(!travelling)return;
-   travelling=null;
+   travelling=false;
    surface.style.removeProperty('transform');surface.classList.remove('is-moving');
-   if(!stopped){apply();updateLabels();}
+   if(!stopped){apply();updateLabels(null,true);}
   }
   function cancelCamera(){
    if(cameraFrame!==null){cancelAnimationFrame(cameraFrame);cameraFrame=null;}
-   zoomTarget=null;pan=null;commitCamera();
+   const wasZooming=zoomTarget!==null;
+   zoomTarget=null;pan=null;commitPan();stopZoomDrawing();
+   if(wasZooming&&!stopped){apply();updateLabels();}
   }
   function moveCamera(target){
    cancelCamera();
@@ -503,10 +578,7 @@
    if(!motion||reducedQuery.matches){cancelCamera();box=target;apply();updateLabels();return;}
    if(zoomTarget){zoomTarget=target;return;}
    cancelCamera();zoomTarget=target;
-   const rect=viewport.getBoundingClientRect();
-   const initialScale=Math.min(rect.width/box.w,rect.height/box.h);
-   if(initialScale<=0){zoomTarget=null;box=target;apply();return;}
-   startProjection(rect,initialScale);
+   startZoomDrawing();
    let last=performance.now();
    const tick=now=>{
     cameraFrame=null;
@@ -515,10 +587,10 @@
     if(!target||stopped)return;
     const settled=Math.abs(Math.log(target.w/box.w))<.0006;
     if(settled||!motion||reducedQuery.matches){
-     box=target;zoomTarget=null;commitCamera();return;
+     box=target;zoomTarget=null;stopZoomDrawing();apply();updateLabels();return;
     }
     for(const k of ['x','y','w','h'])box[k]+=(target[k]-box[k])*t;
-    projectCamera();cameraFrame=requestAnimationFrame(tick);
+    drawZoom();cameraFrame=requestAnimationFrame(tick);
    };
    cameraFrame=requestAnimationFrame(tick);
   }
@@ -545,10 +617,16 @@
   });
   viewport.addEventListener('pointermove',e=>{
    if(!pan)return;
-   if(!travelling)startProjection(pan.rect,pan.scale);
-   box.x=pan.box.x+(pan.x-e.clientX)/pan.scale;box.y=pan.box.y+(pan.y-e.clientY)/pan.scale;projectCamera();
+   if(!travelling){travelling=true;surface.classList.add('is-moving');}
+   const dpr=window.devicePixelRatio||1;
+   const dx=Math.round((e.clientX-pan.x)*dpr)/dpr,dy=Math.round((e.clientY-pan.y)*dpr)/dpr;
+   box.x=pan.box.x-dx/pan.scale;box.y=pan.box.y-dy/pan.scale;
+   surface.style.transform='translate('+dx+'px,'+dy+'px)';
+   if(Math.abs(dx-(pan.lastX??0))>pan.rect.width*.12||Math.abs(dy-(pan.lastY??0))>pan.rect.height*.12){
+    pan.lastX=dx;pan.lastY=dy;updateLabels(null,true);
+   }
   });
-  const finishPan=()=>{if(pan){pan=null;commitCamera();}};
+  const finishPan=()=>{if(pan){pan=null;commitPan();}};
   viewport.addEventListener('pointerup',finishPan);viewport.addEventListener('lostpointercapture',finishPan);
   viewport.addEventListener('wheel',e=>{
    if(!e.deltaY||stopped)return;
@@ -582,10 +660,12 @@
   frame.append(legend);
   svg.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();home();}});
   const observer=new ResizeObserver(()=>{
-   if(travelling){
+   if(projection)cancelCamera();
+   if(pan){
     const rect=viewport.getBoundingClientRect();
-    if(rect.width!==travelling.rect.width||rect.height!==travelling.rect.height)cancelCamera();
-   }else updateLabels();
+    if(rect.width!==pan.rect.width||rect.height!==pan.rect.height)cancelCamera();
+   }
+   updateLabels(null,true);
   });
   observer.observe(viewport);
   const visibilityObserver=new IntersectionObserver(entries=>{onscreen=entries[0]?.isIntersecting??false;visibility();if(onscreen)schedule();else if(animation!==null){cancelAnimationFrame(animation);animation=null;}});visibilityObserver.observe(frame);parent.fishCluster={key,selection:path=>{if(dense&&path!==selectedPath)visibleEdges(path);selectedPath=path;selectedEdge=null;emphasize();},motion:value=>{motion=value;media();},stop:()=>{stopped=true;cancelCamera();if(animation!==null)cancelAnimationFrame(animation);observer.disconnect();visibilityObserver.disconnect();document.removeEventListener('visibilitychange',visibility);reducedQuery.removeEventListener('change',media);}};

@@ -190,6 +190,10 @@
 .cluster-frame .camera-surface { width:100%;height:100%;transform-origin:0 0; }
 .cluster-frame .camera-surface.is-moving { will-change:transform; }
 .cluster-frame .camera-surface svg { display:block;overflow:visible; }
+.cluster-frame .map-viewport { position:relative; }
+.cluster-frame .camera-surface:not(.zoom-hit-map) .outside-view:not(:focus-within) { display:none; }
+.cluster-frame .zoom-drawing { position:absolute;inset:0;width:100%;height:100%;pointer-events:none; }
+.cluster-frame .camera-surface.zoom-hit-map { opacity:0;will-change:transform; }
 .memory-library .memory-reference.reviewed_relation { stroke:#d6bd88;stroke-width:1.65;stroke-dasharray:none; }
 .memory-library .memory-reference.shared_source,.memory-library .memory-reference.shared_quote { stroke-dasharray:none; }
 .memory-library .cluster-frame svg { min-height:0; }
@@ -237,6 +241,55 @@
 .memory-library .cluster-frame .map-controls { grid-area:1/2;align-self:center;margin:6px 8px 6px 0; }
 .map-legend small { flex-basis:100%; }
 .memory-library .commit-ref { font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere; }
+/* The history reader opens on the latest diff. Activity and file navigation
+   stay compact so the changed lines are visible without another click. */
+.memory-library .reading-column { container:reader / inline-size; }
+.memory-library .reader-tabs { display:flex;align-items:baseline;gap:18px;margin:0 0 14px;padding:0;border-bottom:1px solid var(--line); }
+.memory-library .reader-tabs button { flex:none;min-height:40px;padding:4px 2px 7px;background:transparent;color:var(--muted);border:0;border-bottom:2px solid transparent;border-radius:0;font-size:15px; }
+.memory-library .reader-tabs button[aria-pressed=true] { color:var(--text);border-bottom-color:#9cc7ff;font-weight:700; }
+.memory-library .activity-overview { gap:3px 12px;padding:0 0 12px;overflow:visible; }
+.memory-library .activity-overview h2,.memory-library .version-list h2 { font-size:14px;line-height:1.4;margin:0; }
+.memory-library .activity-overview .quiet-action { min-height:30px; }
+.memory-library .version-list h2 { padding:0 0 10px; }
+.memory-library .activity-caption { margin:3px 0 6px; }
+.memory-library .activity-caption .activity-date { min-height:32px;height:32px; }
+.memory-library .activity-legend { margin:3px 0; }
+.memory-library .recent-changes { border-top:1px solid var(--line);padding-top:14px; }
+.memory-library #historyStatus:empty,.reading-column [hidden] { display:none!important; }
+.memory-library .change-workspace { grid-template-columns:minmax(130px,.7fr) minmax(0,1.6fr);gap:14px;align-items:start; }
+.memory-library .history-item { position:relative;padding:9px 8px 9px 22px;border:0;border-radius:5px;display:grid;gap:3px;color:var(--text);text-align:start;background:transparent; }
+.memory-library .history-item::before { content:"";position:absolute;left:7px;top:17px;width:6px;height:6px;border:1px solid #8297b3;border-radius:50%;background:#24364a; }
+.memory-library .history-item[aria-current=true] { background:#1d3049; }
+.memory-library .history-item[aria-current=true]::before { background:#f1c981;border-color:#f1c981;box-shadow:0 0 0 2px #1d3049,0 0 0 3px #d2ac6b; }
+.memory-library .history-item span { font-size:13px;font-weight:600;line-height:1.45;overflow-wrap:anywhere; }
+.memory-library .history-item small { font-size:11px;color:var(--muted);line-height:1.4; }
+.memory-library .change-drawer { border:1px solid #324760;border-radius:8px;background:#0d1829;max-height:min(69vh,740px);padding:0; }
+.memory-library .commit-heading { background:#17283e;padding:12px 14px;border-bottom:1px solid #324760; }
+.memory-library .commit-heading h2 { font-size:17px;line-height:1.4;margin:0;overflow-wrap:anywhere; }
+.memory-library .commit-heading .close { float:right;margin:0 0 4px 8px; }
+.memory-library .commit-meta { clear:both;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-top:5px; }
+.memory-library .commit-meta #changeTime,.memory-library .commit-meta #changeCommit { margin:0;line-height:1.5;font-size:11px; }
+.memory-library .commit-meta #changeCommit { color:#c4daef; }
+.memory-library #changeBody { padding:10px 14px 14px; }
+.memory-library details.change-picker { margin:0 0 8px;padding:0;border:0;background:none; }
+.memory-library .change-picker summary { color:#bcd7f6;font-size:12px;padding:3px 0; }
+.memory-library .changed-memory .line-diff { font-size:13px;line-height:1.7; }
+@container reader (min-width:540px) {
+ .memory-library #historyCalendar { display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,auto);column-gap:18px;align-items:start; }
+ .memory-library #historyCalendar .calendar-months,.memory-library #historyCalendar .activity-calendar { grid-column:1;max-width:none; }
+ .memory-library #historyCalendar .calendar-months { grid-row:1; }
+ .memory-library #historyCalendar .activity-calendar { grid-row:2;grid-template-rows:repeat(7,10px); }
+ .memory-library .garden-workspace #historyCalendar .calendar-day { height:10px;aspect-ratio:auto; }
+ .memory-library #historyCalendar .activity-caption { grid-column:2;grid-row:1/3;display:grid;justify-content:start;align-content:start;gap:7px;margin:0; }
+ .memory-library #historyCalendar .activity-date { width:auto;max-width:100%;margin:0; }
+ .memory-library #historyCalendar .activity-legend { grid-column:1; }
+ .memory-library #historyCalendar>.calendar-caption { grid-column:1/-1; }
+}
+@container reader (max-width:515px) {
+ .memory-library .change-workspace { grid-template-columns:minmax(0,1fr); }
+ .memory-library #history { max-height:132px;overflow:auto; }
+ .memory-library .change-drawer { max-height:none; }
+}
 .memory-library #cards {
  max-height:clamp(280px,64dvh,740px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
  padding-inline-end:4px;

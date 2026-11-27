@@ -128,18 +128,34 @@ if(review?.categoryEvidence?.length){const sources=new Map(r.originals.map(o=>[o
 const relations=(view.links??[]).filter(e=>e.from===path||e.to===path);if(relations.length){const group=el('details',undefined,'related-memories');group.append(el('summary','相关记忆 · '+relations.length+' 条线索'));for(const edge of relations){const title=edge.from===path?edge.toTitle:edge.fromTitle;const b=el('button','核对依据 · '+shortTitle(title));b.onclick=()=>showEdge(edge);group.append(b,el('small',FishMemoryMap.relationDescription(edge)));}p.append(group);}p.append(el('span',r.identityProfile?'伙伴身份':r.topic,'chip'),el('h2',r.title),el('div',r.body,'prose'),el('hr',undefined,'divider'),el('h3',`当时的原话 · ${r.originals.length} 份`));for(const o of r.originals){const block=el('div',undefined,'source');block.append(el('small','保存的原话'),el('p',originalText(o),'prose'));if(o.eventId){const info=el('details',undefined,'source-reference');info.append(el('summary','查看来源编号'),el('p',o.eventId));block.append(info);}if(workspace==='own'&&o.mediaCount){const a=el('a','查看这段原话的附件（'+o.mediaCount+'）');a.href='/library#media/'+encodeURIComponent(o.eventId);block.append(a);}p.append(block);}if(innerWidth<=900){p.focus({preventScroll:true});p.scrollIntoView({behavior:motionEnabled?'smooth':'instant',block:'start'});}}catch(e){if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;$('detail').replaceChildren(el('h2','暂时没能读到这条记忆'),el('p','请重新点选；仍不可用时，清空搜索后再试。','muted'));$('status').textContent=e.message;}}
 function showChange(h,scroll=true){
  reader('history');for(const b of $('history').children)b.setAttribute('aria-current',String(b.dataset.generation===String(h.generation)));
- $('changeTitle').textContent=h.changes[0]?.title??('第 '+h.generation+' 次发布');$('changeTime').textContent=(h.timeBasis==='publication'?'发布于 ':'旧版本创建于 ')+formatTime(h.publishedAt);$('changeCommit').textContent=h.commit?'Git '+h.commit.slice(0,12):'Git 提交未记录';$('changeCommit').title=h.commit??'';
+ $('changeTitle').textContent=h.changes.length>1?h.changes[0].title+' 等 '+h.changes.length+' 个文件':h.changes[0]?.title??('第 '+h.generation+' 次发布');$('changeTime').textContent=(h.timeBasis==='publication'?'发布于 ':'旧版本创建于 ')+formatTime(h.publishedAt);$('changeCommit').textContent=h.commit?'Git '+h.commit.slice(0,12):'Git 提交未记录';$('changeCommit').title=h.commit??'';
  const body=$('changeBody');body.replaceChildren();const changes=h.changes.filter(c=>!historyPath||c.path===historyPath);
  const preview=el('article',undefined,'changed-memory');
  function open(c){preview.replaceChildren();const heading=el('h3'),current=el('button',c.title,'open-current-memory');current.setAttribute('aria-label','打开当前记忆与原话：'+c.title);current.onclick=()=>showDetail(c.path);heading.append(current);preview.append(heading);
  const diff=el('div');FishMemoryDiff.render(diff,c.before,c.after);preview.append(diff);
  const compare=el('details',undefined,'historical-content');compare.append(el('summary','预览当时的完整内容'),el('p',c.path,'memory-path'));for(const [title,text]of [['变更前',c.before??'尚未发布'],['这个版本',c.after??'已移出当前记忆']])compare.append(el('h4',title),el('p',text,'prose'));compare.append(el('h4','这个版本所依据的保存文字'));for(const o of c.originals??[])compare.append(el('p',originalText(o),'prose'));preview.append(compare);}
- if(changes.length>1){const picker=el('div',undefined,'change-picker'),label=el('label','在本次 '+changes.length+' 条变化中查找'),query=el('input'),list=el('select'),hint=el('small'),more=el('button','再显示 40 条');query.type='search';query.placeholder='输入标题筛选本次变化';query.setAttribute('aria-label','筛选本次变化');list.setAttribute('aria-label','选择本次变化的记忆');let shown=40,found=changes;const refresh=()=>{const previous=list.value;found=changes.filter(c=>c.title.toLowerCase().includes(query.value.toLowerCase()));list.replaceChildren();for(const c of found.slice(0,shown)){const option=el('option',c.title);option.value=c.path;list.append(option);}hint.textContent='找到 '+found.length+' 条，选择一条预览。';more.hidden=shown>=found.length;const current=found.slice(0,shown).find(c=>c.path===previous)??found[0];if(current){list.value=current.path;open(current);}else preview.replaceChildren(el('p','本次变化中没有匹配的标题。'));};query.oninput=()=>{shown=40;refresh();};more.onclick=()=>{shown+=40;refresh();};list.onchange=()=>{const c=found.find(c=>c.path===list.value);if(c)open(c);};label.append(query);picker.append(label,list,hint,more);body.append(picker);refresh();}else if(changes[0])open(changes[0]);else preview.append(el('p','这个版本没有当前筛选的可读变化。'));
+ if(changes.length>1){
+  const picker=el('details',undefined,'change-picker'),toggle=el('summary','切换文件 · '+changes.length+' 个');
+  const label=el('label','查找本次改动的文件'),query=el('input'),list=el('select'),hint=el('small'),more=el('button','再显示 40 条');
+  query.type='search';query.placeholder='输入记忆名';query.setAttribute('aria-label','筛选本次变化');list.setAttribute('aria-label','选择本次变化的记忆');
+  let shown=40,found=changes;
+  const refresh=()=>{
+   const previous=list.value;found=changes.filter(c=>c.title.toLowerCase().includes(query.value.toLowerCase()));
+   list.replaceChildren();
+   for(const c of found.slice(0,shown)){const option=el('option',c.title);option.value=c.path;list.append(option);}
+   hint.textContent='找到 '+found.length+' 条';more.hidden=shown>=found.length;
+   const current=found.slice(0,shown).find(c=>c.path===previous)??found[0];
+   if(current){list.value=current.path;open(current);}else preview.replaceChildren(el('p','本次变化中没有匹配的标题。'));
+  };
+  query.oninput=()=>{shown=40;refresh();};more.onclick=()=>{shown+=40;refresh();};
+  list.onchange=()=>{const c=found.find(c=>c.path===list.value);if(c)open(c);};
+  label.append(query);picker.append(toggle,label,list,hint,more);body.append(picker);refresh();
+ }else if(changes[0])open(changes[0]);else preview.append(el('p','这个版本没有当前筛选的可读变化。'));
  body.append(preview);$('changeDialog').classList.remove('hidden');if(scroll&&innerWidth<=900)$('changeDialog').scrollIntoView({block:'nearest'});
 }
 
 function select(w){if(busy)return;workspace=w;window.FishWorkspace?.set(w);selected=null;detailTicket++;collapsed.clear();topic='';offset=0;$('search').value='';$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));$('exampleNotice').classList.toggle('hidden',w!=='example');load();}
-const scopeRow=el('div',undefined,'history-scope'),scopeLabel=el('strong'),allHistory=el('button','全部记忆的历史');scopeLabel.id='historyScope';allHistory.id='allMemoryHistory';allHistory.className='hidden';allHistory.onclick=()=>{historyPath=null;renderHistory();showFirstMatchingChange();};scopeRow.append(scopeLabel,allHistory);$('historyPanel').prepend(scopeRow);
+const scopeRow=el('div',undefined,'history-scope'),scopeLabel=el('strong'),allHistory=el('button','全部记忆的历史');scopeLabel.id='historyScope';allHistory.id='allMemoryHistory';allHistory.className='hidden';allHistory.onclick=()=>{historyPath=null;renderHistory();showFirstMatchingChange();};scopeRow.append(scopeLabel,allHistory);scopeRow.hidden=true;$('historyPanel').prepend(scopeRow);
 $('related').onchange=()=>{offset=0;load();};
 $('own').onclick=()=>select('own');$('example').onclick=$('emptyExample').onclick=()=>select('example');$('listMode').onclick=()=>setMode('list');$('radialMode').onclick=()=>{setMode('radial');renderGraph();};$('graphMode').onclick=()=>{setMode('graph');renderGraph();};function search(){offset=0;if($('search').value.trim())mode='list';load();}$('searchForm').onsubmit=e=>{e.preventDefault();search();};$('findMemory').onclick=search;$('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};$('clear').onclick=()=>{topic='';offset=0;$('search').value='';load();};$('next').onclick=()=>{offset=view.nextOffset;load();};$('previous').onclick=()=>{offset=Math.max(0,offset-graphLimit);load();};$('closeDialog').onclick=()=>$('changeDialog').classList.add('hidden');load();
 $('graphLimit').onchange=()=>{graphLimit=Number($('graphLimit').value);offset=0;load();};
@@ -187,8 +203,11 @@ function renderCalendar(){
 function renderHistory(){
  renderCalendar();
  if($('historyPanel').classList.contains('hidden'))return;
- const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';$('historyScope').textContent=scopeTitle;$('allMemoryHistory').classList.toggle('hidden',!historyPath);$('historyDateLabel').textContent=historyDate?historyDate+' 的已载入变化':'全部已载入日期';$('clearHistoryDate').classList.toggle('hidden',historyDate===null);$('history').replaceChildren();
- for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.append(el('small',formatTime(h.publishedAt)),el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small',(h.commit?h.commit.slice(0,8)+' · ':'')+h.changes.length+' 个文件'));b.onclick=()=>showChange(h);$('history').append(b);}
+ const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';
+ $('historyScope').textContent=scopeTitle;scopeRow.hidden=!historyPath;$('allMemoryHistory').classList.toggle('hidden',!historyPath);
+ $('historyDateLabel').textContent=historyDate??'';$('historyDateLabel').parentElement.hidden=!historyDate;
+ $('clearHistoryDate').classList.toggle('hidden',!historyDate);$('history').replaceChildren();
+ for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.append(el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small',formatTime(h.publishedAt)),el('small',(h.commit?h.commit.slice(0,8)+' · ':'')+h.changes.length+' 个文件'));b.onclick=()=>showChange(h);$('history').append(b);}
  $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=$('history').children.length?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
