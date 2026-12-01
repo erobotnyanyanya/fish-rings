@@ -263,11 +263,15 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const t=await selectedTree({workspace}),a=await agencyFor({workspace}),storage=workspace==='example'?example.db:db;
   const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1");
   const history=workspace==='own'?ordinary?.ownerPlans:null;
-  return async (id,allowModel=false)=>{
+  return async (id,allowModel=false,{checkAudience=false}={})=>{
    const record=row.get(id);
    if(record){
     const job=JSON.parse(record.data);
-    if(!matchingOwner(await a.binding(channel),await a.binding(job.channel)))return null;
+    const origin=await a.binding(job.channel);
+    if(!matchingOwner(await a.binding(channel),origin)){
+     if(checkAudience&&origin.audience?.kind==='private'&&origin.audience.key==='local-owner')return {outsideAudience:true};
+     return null;
+    }
     if(workspace==='own'){
      if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id,allowModel))return null;
     }else if(channel!==job.channel)return null;
@@ -293,14 +297,18 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function validateReadings(f){
   if(f.timing?.offer?.story){if(f.workspace!=='own')throw Error('source_unavailable');await exploration.shareEvidence(f.sessionId,f.timing.offer);}
   if(f.timing?.offer?.sourceIds?.length){const tree=await selectedTree({workspace:f.workspace});for(const id of f.timing.offer.sourceIds)if((await tree.original(id)).corrected)throw Error('source_unavailable');}
-  const relevant=f.memories?.filter(m=>m.reading||m.planQuotes);
+  const relevant=f.memories?.filter(m=>m.reading||m.planQuotes||m.quoteSpeaker==='owner');
   const sources=new Set([...(relevant??[]).flatMap(m=>m.sourceIds),...(f.trail??[]).flatMap(hop=>hop.sourceIds)]);
   for(const x of f.ownerTimeline?.items??[])sources.add(x.sourceId);
   if(f.traditionCue?.momentId)await traditionRecord(f);
   else if(f.traditionCue)sources.add(f.traditionCue.sourceId);
   if(!sources.size)return;
   const read=await readingSources(f.workspace,f.sessionId);
-  for(const id of sources)if(!await read(id,!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id)))throw Error('source_unavailable');
+  for(const id of sources){
+   const quoted=relevant?.filter(m=>m.quoteSpeaker==='owner'&&m.sourceIds.includes(id))??[];
+   const original=await read(id,quoted.length>0||!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id));
+   if(!original||quoted.some(m=>original.speaker!=='owner'||!original.text.includes(m.text)))throw Error('source_unavailable');
+  }
  }
  async function postTurnFor(b){const a=await agencyFor(b);return b.workspace==='example'?(examplePostTurn??=createPostTurn({db:example.db,sources:example.tree,agency:a})):postTurn;}
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
@@ -864,6 +872,21 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const lookup=choice?.revision===revision?choice.term+' '+query:query;
    const hints=workspace==='own'&&channel?await knowledge.languageContext(channel,lookup):[];
    const language=appliedMeaning(hints,choice,revision);const expanded=[query,...language.filter(m=>!m.ambiguous).map(m=>m.meanings[0])].join(' ').slice(0,200);let {profile,...material}=await t.requestMaterial(expanded,{related:true,brief:true,injection:options,retrieval:options});
+   if(workspace==='own'&&channel&&material.memories?.some(m=>m.dialogueExcerpt)){
+    const read=await readingSources(workspace,channel);
+    const visible=[];
+    for(const m of material.memories){
+     if(m.dialogueExcerpt){
+      const original=await read(m.sourceIds[0],true,{checkAudience:true});
+      if(original?.outsideAudience)continue;
+      m.quoteSpeaker=!m.unattributedExcerpt&&original?.speaker==='owner'&&original.text.includes(m.text)?'owner':'unverified';
+     }
+     visible.push(m);
+    }
+    material.memories=visible;
+    material.retrieval.injectedCharacters=visible.reduce((n,m)=>n+m.text.length,0);
+    await t.validateRequest(material.snapshotId,material.controlHead,material.validUntil);
+   }
    if(reading&&workspace==='own'&&channel&&asksAboutSelf(query)&&material.status==='ready'){
     const bound=await agency.binding(channel);
     if(bound.audience?.kind==='private'&&bound.audience.key==='local-owner'&&profile?.origin==='owner-confirmed-initialization'){

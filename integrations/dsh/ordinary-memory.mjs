@@ -46,7 +46,7 @@ export function memoryContext(frame){
   ...(timing.offer?{share:timing.offer.story??{title:timing.offer.title,note:timing.offer.note}}:{})}):'';
  frame.topicChoices=(compact?.goals??[]).map(g=>({id:g.id,revision:g.topicRevision??0}));
  if(timing?.offer&&!timing.offer.story)frame.topicChoices.push({id:timing.offer.id,revision:timing.offer.revision});
- const memories=frame.memories.map((m,i)=>({ref:m.ref??'M'+(i+1),title:m.title,topic:m.topic,excerpt:m.text,...(m.planQuotes?{attendance:'仅有此前的记录，本次出席待确认',firstPerson:'原话里的第一人称属于原话作者'}:{}),...(m.reading?{reading:frame.reflection&&m.reading==='partner-guess'?'待核实的猜测':m.reading}:{}),truncated:!!m.truncated,sourceCount:m.sourceIds.length}));
+ const memories=frame.memories.map((m,i)=>({ref:m.ref??'M'+(i+1),title:m.title,topic:m.topic,excerpt:m.text,...(m.quoteSpeaker?{quoteSpeaker:m.quoteSpeaker}:{}),...(m.planQuotes?{attendance:'仅有此前的记录，本次出席待确认',firstPerson:'原话里的第一人称属于原话作者'}:{}),...(m.reading?{reading:frame.reflection&&m.reading==='partner-guess'?'待核实的猜测':m.reading}:{}),truncated:!!m.truncated,sourceCount:m.sourceIds.length}));
  const note=readingNote(frame.reading,!frame.reflection&&memories.some(m=>m.reading==='partner-guess'));
  const trail=frame.trail?.map(h=>({from:h.from,ref:h.ref,kind:h.kind,quotes:h.sides}));
  const follow=frame.reading?'需要沿出处核对时可调用 fish_memory_follow，先传 M1 等本轮编号，再传返回的 T 编号。每一步只证明相邻两条有依据。':'';

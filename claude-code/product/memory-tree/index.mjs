@@ -11,6 +11,15 @@ import {normalizeTopic,browseOptions,browseEntries} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {explainEdge} from './visual-links.mjs';
 import {indexedCandidates,recallDelta,stopIndexSources} from './recall-index.mjs';
+import {selectedUserLine} from './experience.mjs';
+
+function observedDialogue(original){
+ if(!original?.text.trimStart().startsWith('{'))return false;
+ try{
+  const turn=JSON.parse(original.text);
+  return turn?.format==='dsh-observed-turn-v1'&&Array.isArray(turn.dialogue);
+ }catch{return false;}
+}
 
 // Limit each Git request by both item count and estimated response bytes.
 function* chunks(items,estimate){
@@ -269,7 +278,10 @@ export class MemoryTree {
     if(r.provenance?.kind==='role_card'){roleCardsSkipped++;continue;}
     const validity=factStatus(n.validity,now);if(validity.next!==null)validUntil=Math.min(validUntil??Infinity,validity.next);
     if(!validity.current)continue;
-    if(n.experienceBase&&!n.provenance?.readingRoot)r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
+    if(n.experienceBase&&!n.provenance?.readingRoot){
+     r.originals=r.originals.filter(o=>o.eventId===n.experienceSource);
+     if(r.originals.length===1&&observedDialogue(r.originals[0]))r.dialogueExcerpt=true;
+    }
     readable.push({path:n.path,...r});}
    const matches=query.trim()?(related?relatedEntries(readable,query,{includeOriginals:true}):browseEntries(readable,{query,includeOriginals:false,limit:50})):{items:[],total:0},found=matches.items;
    const memories=[];let used=0,omitted=matches.total-found.length;
@@ -281,7 +293,12 @@ export class MemoryTree {
     // Injection limits do not reduce candidate retrieval or bypass authority.
     // Keep exact excerpts whole, then omit those exceeding this turn's budget.
     if(memories.length>=maxMemories||(!brief&&n.body.length>4000)||used+excerpt.length>maxCharacters){omitted++;continue;}
-    used+=excerpt.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:excerpt,sourceIds:n.originals.map(o=>o.eventId),...(brief?{ref:'M'+(memories.length+1),excerpt:true,offset:pos,truncated:pos>0||excerpt.length<n.body.length}:{}),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
+    const quote={};
+    if(n.dialogueExcerpt){
+     quote.dialogueExcerpt=true;
+     if(!selectedUserLine(this,p,selected.find(node=>node.path===n.path),n.originals))quote.unattributedExcerpt=true;
+    }
+    used+=excerpt.length;memories.push({path:n.path,title:n.title,topic:n.topic,text:excerpt,sourceIds:n.originals.map(o=>o.eventId),...quote,...(brief?{ref:'M'+(memories.length+1),excerpt:true,offset:pos,truncated:pos>0||excerpt.length<n.body.length}:{}),origin:n.provenance??{type:'manually-published'},status:'owner-reviewed-not-fact-proof',...(match.recall?{recall:match.recall}:{})});}
    if(await this.head()!==controlHead)fail('request_stale');
    const result={status:'ready',snapshotId:p.snapshot_id,generation:p.generation,controlHead,validUntil,profile,memories,retrieval:{query,method:related?'indexed-related-lexical-v2; current authority per candidate':'indexed literal title/topic/body; no model',candidateLimit,candidatesChecked:selected.length,matched:matches.total,partial:selected.length>=candidateLimit,mode:brief?'bounded-excerpts':'legacy-bodies',injectionBudget:{unit:'UTF-16 characters, not tokens',maxCharacters,maxMemories},injectedCharacters:used,omittedForBudget:omitted,roleCardsSkipped,emptyQuerySelectsNone:!query.trim()}};
    if(validUntil!==null&&this.clock()>=validUntil)fail('request_stale');

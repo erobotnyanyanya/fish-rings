@@ -47,6 +47,13 @@ function ownEvidence(tree,record,node,originals){
  if(!out||(step.base??'first-publication')!==node.experienceBase||!source)fail('published_manifest_corrupt');
  return {row,manifest,step,dates:out.dates??null,proof:proof(source,out)};
 }
+// A later manual edit may retain the experience's ancestry. Only the exact
+// published selection can inherit its speaker, even if two people used the
+// same words in the original turn.
+export function selectedUserLine(tree,publication,node,originals){
+ const cited=ownEvidence(tree,{row:publication},node,originals)?.proof;
+ return cited?.speaker==='user'&&cited.quote===node.text;
+}
 async function readSide(tree,record,path,handle){
  const node=record.manifest.nodes.find(n=>n.path===path);
  if(!node||node.path==='identity/companion.md'||node.provenance?.kind==='role_card')return null;

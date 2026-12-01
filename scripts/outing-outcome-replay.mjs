@@ -32,6 +32,15 @@ async function prepare(dir,previous,stage){
  const before=stage==='before',from=before?join(previous,'ferry'):previous;
  const lastRecord=json(from,'record.json'),native=before?persisted(from):json(from,'native.json');
  const verified=(await replay(previous)).find(r=>r.id===(before?'ferry':'before'));
+ const {checkpoint,history}=completedTurn(lastRecord,native,verified);
+ mkdirSync(dir);
+ cpSync(join(from,'local-only'),join(dir,'local-only'),{recursive:true,errorOnExist:true,force:false});
+ save(dir,'checkpoint.json',checkpoint);
+ const turn=await record(dir,stage,before?question:result,null,checkpoint,{history,lastRecord});
+ save(dir,'input.json',{phase:before?'outing-outcome':'recall',cases:[turn]});
+}
+
+export function completedTurn(lastRecord,native,verified){
  assert.equal(verified.sessionId,lastRecord.sessionId);
  assert.equal(native.header.id,lastRecord.sessionId);
  assert.equal(digest(lastRecord.wire),lastRecord.wireSha256);
@@ -43,11 +52,7 @@ async function prepare(dir,previous,stage){
  const message=createAssistantMessage({source:verified.route,content:[{type:'text',text:verified.text}]});
  const history=[...dialogue(lastRecord.wire),message];
  const checkpoint={header:native.header,events:native.events.map(e=>e===ack?{...e,data:{...e.data,message,stream:[]}}:e),requestSha256:verified.requestSha256};
- mkdirSync(dir);
- cpSync(join(from,'local-only'),join(dir,'local-only'),{recursive:true,errorOnExist:true,force:false});
- save(dir,'checkpoint.json',checkpoint);
- const turn=await record(dir,stage,before?question:result,null,checkpoint,{history,lastRecord});
- save(dir,'input.json',{phase:before?'outing-outcome':'recall',cases:[turn]});
+ return {checkpoint,history};
 }
 
 export async function verify(dir,previous){

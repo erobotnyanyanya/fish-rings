@@ -9,6 +9,7 @@ import {testHost} from './test-host.mjs';
 import {attachOrdinary,RECORDER,MODEL,MEMORY_SOURCE,inspectInput,asksToSharePhoto} from './ordinary.mjs';
 import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
+import {previewExperience,confirmExperience} from '../../claude-code/product/memory-tree/experience.mjs';
 import Database from 'better-sqlite3';
 import {createKnowledge} from '../../claude-code/product/memory-tree/knowledge.mjs';
 import {asksWhichTradition,clarifyTraditionLookback,sharedMoments,traditionLookback} from '../../claude-code/product/memory-tree/shared-moments.mjs';
@@ -133,6 +134,47 @@ test('跨月问句在群里、其他工作台和已有小鲸鱼发言的聊天�
   const chat=[msg('system','合成人格'),...history,msg('user',line)],stop=Error('checked first request');
   await assert.rejects(generatePublicReply(frame,chat,async(kind,wire)=>{assert.equal(kind,'low');assert.deepEqual(wire,chat);throw stop;}),e=>e===stop);
  }
+});
+
+test('确认后的私聊更正只在同一主人范围内带出原话及其作者',async()=>{
+ const ctx=await testHost(),dataHome=data(),quote='我查到收据了，那天我们去了灯塔。';
+ let plugin,tree;
+ try{
+  plugin=await activate(ctx,{dataHome});
+  const {app,ordinary}=plugin,initial=await app.invoke('/api/init/prepare',{identity:{name:'小鲸鱼',role:'合成测试'},files:[],expectedPlanId:null,baseSnapshotId:null});
+  const view=await app.invoke('/api/init/preview',{planId:initial.id,selections:[]});
+  await app.invoke('/api/init/publish',{confirmed:true,planId:initial.id,previewHash:view.preview.hash});
+  const {sessionId}=await ordinary.start({workspace:'own'});await send(ctx.agents.get(sessionId),quote);
+  const [job]=await ordinary.waitEvaluations({sessionId});await plugin.close();plugin=null;
+  tree=await MemoryTree.open(join(dataHome,'owner'),{dataHome});
+  const old=await tree.appendOriginal('那天没有成行。'),base=await tree.current(),path='choices/trip.md',title='打铃那天的结果';
+  const draft=await tree.draftEntry({path,title,topic:'出行',text:'主人说那天没有成行。',sourceIds:[old.eventId]},base.snapshotId);
+  const check=await tree.review(draft.candidateId),before=await tree.publish(check.reviewId,base.generation);
+  const edit=await previewExperience(tree,{kind:'correct',paths:[path],baseSnapshotId:before.snapshotId,outputs:[{title,sourceId:job.sourceId,ref:'S1-0@0',quote,start:0}]});
+  await confirmExperience(tree,{candidateId:edit.candidateId,confirm:true});await tree.close();tree=null;
+  plugin=await activate(ctx,{dataHome});const owner=await plugin.ordinary.start({workspace:'own'});
+  const read=channel=>plugin.app.memoryMaterial('own','打铃那天',channel,'everyday');
+  const same=(await read(owner.sessionId)).memories.find(m=>m.path===path);
+  assert.equal(same.text,quote);assert.equal(same.quoteSpeaker,'owner');assert.deepEqual(same.sourceIds,[job.sourceId]);
+  for(const audience of [{kind:'group',key:'local-owner'},{kind:'private',key:'different-owner'}]){
+   const channel='outsider-'+audience.kind;
+   await plugin.app.registerOrdinary('own',{channel,audience,identityKey:'default'});
+   const visible=(await read(channel)).memories;assert.ok(!visible.some(m=>m.path===path));assert.ok(!JSON.stringify(visible).includes(quote));
+  }
+  assert.equal((await read(owner.sessionId)).memories.find(m=>m.path===path).quoteSpeaker,'owner');
+  await plugin.close();plugin=null;tree=await MemoryTree.open(join(dataHome,'owner'),{dataHome});
+  // Identical words on both sides must still follow the selected quote unit.
+  const imported=await tree.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',assistantKind:'model_reply',dialogue:[{role:'user',text:quote},{role:'assistant',text:quote}]}));
+  for(const [ref,isUser] of [['S1-1@0',false],['S1-0@0',true]]){
+   const revision=await previewExperience(tree,{kind:'correct',paths:[path],baseSnapshotId:(await tree.current()).snapshotId,outputs:[{title,sourceId:imported.eventId,ref,quote,start:0}]});
+   await confirmExperience(tree,{candidateId:revision.candidateId,confirm:true});
+   const m=(await tree.requestMaterial('打铃那天',{related:true,brief:true})).memories.find(m=>m.path===path);
+   assert.equal(m.dialogueExcerpt,true);assert.equal(!m.unattributedExcerpt,isUser);
+  }
+  await tree.close();tree=null;plugin=await activate(ctx,{dataHome});
+  const importedView=await plugin.app.memoryMaterial('own','打铃那天',owner.sessionId,'everyday');
+  assert.equal(importedView.memories.find(m=>m.path===path).quoteSpeaker,'unverified');
+ }finally{await tree?.close();await plugin?.close();await ctx.fiber.dispose();}
 });
 
 test('回看起点仅在原工作台私聊的回顾问题里，群成员与日常问候不会带出初始介绍',async()=>{

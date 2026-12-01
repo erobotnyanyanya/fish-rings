@@ -87,6 +87,13 @@ async function prepare(dir,old,branches,formation,variant='standard'){
     }
    }
   }finally{clearInterval(evening);await tree?.close();mock.timers.reset();}
+  cases.push(await freshTurn({arm,id,home,identity,line,oldSession,body,sources,plan,control}));
+ }
+ save(dir,'sources.json',{sources,plan,snapshot,oldSession,body,variant});
+ save(dir,'input.json',{phase:'recall',cases});
+}
+
+export async function freshTurn({arm,id,home,identity,line,oldSession,body,sources,plan,control}){
   const ctx=await testHost(identity);
   mock.timers.enable({apis:['Date'],now:Date.UTC(2026,11,29,20)});const tick=setInterval(()=>mock.timers.tick(50),50);
   let plugin;
@@ -108,14 +115,11 @@ async function prepare(dir,old,branches,formation,variant='standard'){
    assert.ok(!JSON.stringify(messages).includes(plan.text));
    const frame=Object.fromEntries(['workspace','sessionId','currentDialogue','reflection','reflectionDialogue','journalExpression','publicDialogue','speaker'].filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
    frame.companionState={relationsView:r.companionState?.relationsView};
-   frame.memories=r.memories.map(({ref,title,text,reading,sourceIds})=>({ref,title,text,reading,sourceIds}));
+   frame.memories=r.memories.map(({ref,title,text,reading,sourceIds,quoteSpeaker})=>({ref,title,text,reading,sourceIds,...(quoteSpeaker?{quoteSpeaker}:{})}));
    const jobs=await o.waitEvaluations({sessionId});assert.ok(jobs.some(j=>j.sourceId&&j.turnKey.endsWith(':'+r.id)));
    save(arm,'record.json',{id:r.id,sessionId,turn:r.turn,recordedAt:r.recordedAt,wire:r.wire,wireSha256:r.wireSha256,memories:r.memories,snapshotId:r.snapshotId,controlHead:r.controlHead,control});
-   cases.push({id,messages,frame});
+   return {id,messages,frame};
   }finally{await plugin?.close();await ctx.fiber.dispose();clearInterval(tick);mock.timers.reset();}
- }
- save(dir,'sources.json',{sources,plan,snapshot,oldSession,body,variant});
- save(dir,'input.json',{phase:'recall',cases});
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===import.meta.filename){

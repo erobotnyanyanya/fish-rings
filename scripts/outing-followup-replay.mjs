@@ -25,7 +25,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
  const base=continued?.lastRecord??json(prior,'vague-record.json');
  const home=join(dir,'local-only'),identity=base.wire.messages.find(m=>m.role==='system').content[0].text;
  const ctx=await testHost(identity);
- mock.timers.enable({apis:['Date'],now:continued?Date.parse(base.recordedAt)+60000:Date.UTC(2026,11,28,21,checkpoint?1:0)});
+ mock.timers.enable({apis:['Date'],now:continued?.at??(continued?Date.parse(base.recordedAt)+60000:Date.UTC(2026,11,28,21,checkpoint?1:0))});
  const timer=setInterval(()=>mock.timers.tick(50),50);
  let plugin;
  try{
@@ -42,7 +42,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
   await agent.whenIdle();
   const r=o.inspect({id:o.state().recent[0].id});
   assert.equal(r.sessionId,sessionId);assert.equal(r.workspace,'own');assert.equal(r.status,'recorded');assert.equal(r.generated,false);
-  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));assert.equal(r.snapshotId,base.snapshotId);
+  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));assert.equal(r.snapshotId,continued?.snapshotId??base.snapshotId);
   const wire=r.wire.messages,surface=wire.filter(m=>m.source.kind==='fish-rings-memory');
   assert.equal(surface.length,1);assert.equal(surface[0].source.receiptId,r.id);
   const visible=wire.filter(m=>m.role==='assistant'||m.source.kind==='user').map(plain);
@@ -54,7 +54,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
   }
   const messages=wire.filter(m=>m.role==='system'||m===surface[0]||m.role==='assistant'||m.source.kind==='user').map(plain);
   if(!continued)assert.deepEqual(r.memories.map(m=>m.path).sort(),['choices/outing-0.md','choices/outing-1.md']);
-  const memories=r.memories.map(({ref,text,title,sourceIds,reading})=>({ref,text,title,sourceIds,reading}));
+  const memories=r.memories.map(({ref,text,title,sourceIds,reading,quoteSpeaker})=>({ref,text,title,sourceIds,reading,...(quoteSpeaker?{quoteSpeaker}:{})}));
   const jobs=await o.waitEvaluations({sessionId}),job=jobs.find(j=>j.turnKey.endsWith(':'+r.id));assert.ok(job?.sourceId);
   save(dir,'record.json',{sessionId,receipt:r.id,sourceId:job.sourceId,wire:r.wire,wireSha256:r.wireSha256,memories:r.memories,snapshotId:r.snapshotId,turn:r.turn,recordedAt:r.recordedAt});
   if(!checkpoint||continued)save(dir,'native.json',{header:agent.session.header,events:agent.session.snapshotEvents()});
@@ -81,6 +81,7 @@ export async function replay(dir){
   });
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());
   assert.deepEqual(r.consultedMemories,answer.consultedMemories);
+  if(r.outingEvidence||answer.outingEvidence)assert.deepEqual(r.outingEvidence,answer.outingEvidence);
   if(r.reflectionSources||answer.reflectionSources)assert.deepEqual(r.reflectionSources,answer.reflectionSources);
   const spoken=r.calls.findLast(c=>c.kind==='low'&&c.result.text===answer.text);assert.ok(spoken);
   verified.push({id:c.id,text:answer.text,refs:answer.consultedMemories,alignment:answer.matchedClue,attemptId:spoken.attemptId,requestSha256:spoken.result.requestSha256,route:spoken.result.route,...(r.sessionRun?{sessionRun:r.sessionRun,sessionId:r.sessionId}:{})});

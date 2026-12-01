@@ -10,9 +10,59 @@ const history=[msg('user','说的是吹玻璃那回。'),msg('assistant',plan),m
 const frame=line=>({...own,currentDialogue:[{role:'user',text:line}]});
 
 const nextDay='想看吹玻璃的那回，我们最后去哪儿了？';
+test('主人更正刚报过的结果时，旧提议、旧报告和新作者各自可核',async()=>{
+ const previous='那晚我们哪儿也没去。',update='我找到了收据，先前说错了，那晚我们去了钟楼。';
+ const turns=[...history,msg('assistant','去处还说不准。'),msg('user',previous),msg('assistant','原来没去成。'),msg('user',update)];
+ const wrong='收据上写着去了钟楼。',right='我提过工坊，不过你查过之后说，那晚最后去了钟楼。';
+ const outputs=[JSON.stringify({proposal:plan,outcome:{index:4,quote:previous}}),wrong,'{"issues":[]}',right,'{"issues":[]}'];
+ let writes=0;
+ const answer=await generatePublicReply(frame(update),turns,async(kind,wire)=>{
+  if(kind==='low'){
+   const facts=JSON.parse(wire[1].content[0].text);
+   assert.deepEqual(facts.主人现在更正,{谁:'主人',原话:update});assert.equal(facts.主人先前报的结果.原话,previous);assert.equal(facts.小鲸鱼先前的原话,plan);writes++;
+  }
+  return {text:outputs.shift()};
+ });
+ assert.equal(writes,2);assert.equal(answer.text,right);
+ for(const line of ['更正一下，另外一天我们去了钟楼。','我没有说错，那晚我们去了钟楼。','你是说我记错了、我们去了钟楼？']){
+  assert.equal(outingExchange(own,[...turns.slice(0,-1),msg('user',line)],line),null);
+ }
+ const grounded='我翻到车票了，那晚我们最后去了钟楼。';
+ assert.ok(outingExchange(own,[...turns.slice(0,-1),msg('user',grounded)],grounded)?.correcting);
+});
+
+test('隔天的逐字更正按本轮可见的作者和标题识别；原话的“刚”属于过去',async()=>{
+ const title='想看吹玻璃那回',text='我刚翻到收据，先前说错了，我们最后去了钟楼。',note={ref:'M1',title,text,sourceIds:['corrected'],quoteSpeaker:'owner'};
+ const stamped={ref:note.ref,title,excerpt:text,quoteSpeaker:'owner'};
+ for(const visible of [stamped,{...stamped,ref:'M2'},{...stamped,quoteSpeaker:'unverified'}]){
+  const known=visible.ref===note.ref&&visible.quoteSpeaker==='owner';
+  // The selected sentence is real, but the reader paraphrased the cue. Both
+  // the confirmed heading and the question still contain the exact event.
+  const calls=known?[JSON.stringify({number:1,cue:'去钟楼',clue:'最后去哪儿'}),'你刚才说去了钟楼。','{"issues":[]}','你后来翻到收据，跟我说去了钟楼。','{"issues":[]}']:['我想不起来。','{"issues":[]}'];
+  const answer=await generatePublicReply({...frame(nextDay),memories:[note]},fresh([visible]),async(kind,wire)=>{
+   if(!known)assert.ok(!JSON.stringify(wire).includes('钟楼'));
+   return {text:calls.shift()};
+  });
+  assert.equal(calls.length,0);assert.deepEqual(answer.consultedMemories,known?['M1']:[]);
+  if(known){assert.equal(answer.outingEvidence[0].quoteSpeaker,'owner');assert.equal(answer.outingEvidence[0].cue,'想看吹玻璃');}
+ }
+});
+
 function fresh(notes){
  return [msg('user',nextDay),{...msg('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify(notes)),source:{kind:'fish-rings-memory'}}];
 }
+
+test('有两次同名活动的结果，或问题指另一场活动时，不采用单一更正',async()=>{
+ const candidates=['我们实际去了钟楼。','我们去了灯塔。'].map((text,i)=>({ref:'M'+(i+1),title:'想看吹玻璃那回',text,sourceIds:['source'+i],quoteSpeaker:'owner'}));
+ for(const notes of [candidates,[{...candidates[0],title:'修钟那回'}]]){
+  const surface=notes.map(n=>({...n,excerpt:n.text}));
+  const answer=await generatePublicReply({...frame(nextDay),memories:notes},fresh(surface),async(kind,wire)=>{
+   if(kind==='low'){assert.doesNotMatch(JSON.stringify(wire),/钟楼|灯塔/u);return {text:'我记不清。'};}
+   return {text:wire[0].content[0].text.includes('候选里')?'{"number":1,"cue":"钟楼","clue":"最后"}':'{"issues":[]}'};
+  });
+  assert.deepEqual(answer.consultedMemories,[]);
+ }
+});
 
 test('新私聊找不到这次的笔记时，写答复不会读到未采用的结果或用问题编场景',async()=>{
  const secret={ref:'M1',text:'我们后来去了钟楼。',sourceIds:['private']};
