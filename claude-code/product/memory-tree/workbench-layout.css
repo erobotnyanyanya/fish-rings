@@ -22,8 +22,29 @@
 .workbench-page .main>footer,.offline-page .main>footer{padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.8}
 .workbench-page[data-fish-hosted] #closeWorkbench{display:none}
 .init-page .intro,.init-page .read-area,.init-page #writing{display:none}
-.init-page #initFlow{border:0;padding:0;border-radius:0;background:transparent}
+.init-page #initFlow { margin-top:0; }
+.init-page #initFlow>summary { font-size:18px;line-height:1.6; }
+.init-page #initFlow[open]>summary {
+ margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--hairline);
+}
+.init-page #initProfile p,.init-page #initFlow>.muted { margin:6px 0; }
+.init-page .init-form {
+ grid-template-columns:minmax(0,1fr) minmax(0,.85fr);gap:var(--sheet-pad);
+ margin-top:22px;padding-top:18px;border-top:1px solid var(--hairline);
+}
+.init-page .init-form>section { min-width:0; }
+.init-page .init-form>section+section { padding-inline-start:var(--sheet-pad);border-inline-start:1px solid var(--hairline); }
+.init-page .init-form h2 { margin:0 0 14px; }
+.init-page .init-form label { margin:14px 0 5px;font-weight:600; }
+.init-page .init-form textarea { min-height:74px; }
+.init-page .init-form input[type=file]::file-selector-button {
+ border:1px solid #b2c9e36b;border-radius:7px;color:var(--ink);background:#354e73;padding:6px 12px;
+}
+.init-page #initFlow>h2 { padding-top:16px;border-top:1px solid var(--hairline); }
 .offline-page .layout{grid-template-columns:minmax(260px,.8fr) minmax(0,1.5fr)}.offline-page .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .offline-page .card{display:block;min-height:0;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:8px}
 @media(max-width:950px){.workbench-page .columns,.workbench-page .init-form,.offline-page .layout,.offline-page .grid{grid-template-columns:1fr}.workbench-page .browse-grid{grid-template-columns:1fr}.workbench-page .topic-nav{display:flex;flex-wrap:wrap}}
 @media(max-width:550px){.workbench-page .searchbar{flex-wrap:wrap}.workbench-page .searchbar label{flex-basis:100%}.workbench-page .init-actions button{width:100%}}
+@media(max-width:950px){
+ .init-page .init-form>section+section { border-inline-start:0;padding-inline-start:0;border-top:1px solid var(--hairline);padding-top:18px; }
+}
