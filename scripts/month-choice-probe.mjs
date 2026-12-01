@@ -22,7 +22,7 @@ async function measure(ctx,root){
     const attemptId=randomUUID(),result=await bridge.call({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:kind==='low'?'low':'off',maxTokens:4096,messages,tools:[]});
     calls.push({kind,messages,result,attemptId});save(join(root,'call-'+(++count)+'.json'),calls.at(-1));assert.ok(result.ok,result.code);return result;
    }
-   const answer=input.phase==='formation'?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
+   const answer=['formation','ordinary-wire'].includes(input.phase)?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
    assert.ok(answer.text?.trim()&&!answer.withheld,'no grounded reply');
    rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
   }

@@ -4,7 +4,7 @@ const message=(role,text)=>({role,content:[{type:'text',text}]});
 const words=m=>m.content.map(b=>b.text).join('\n');
 const memoryHeader='鱼的年轮 · 本轮相关记忆\n';
 const isMemory=m=>m.role==='user'&&(m.source?m.source.kind==='fish-rings-memory':words(m).startsWith(memoryHeader));
-const asksDestination=line=>/(?:最后|最终|后来|实际|到底|那[天晚次]).{0,18}(?:去[了的]?哪(?![家儿里]?[也都])|去了没|去没去|(?:去成|成行)[了没]?[吗么？?])/u.test(line);
+export const asksDestination=line=>/(?:最后|最终|后来|实际|到底|那[天晚次]).{0,18}(?:去[了的]?哪(?![家儿里]?[也都])|去了没|去没去|(?:去成|成行)[了没]?[吗么？?])/u.test(line);
 const proposes=line=>/(?:提议|建议|打算|想去|愿意去|要不.{0,10}去|决定.{0,6}去|不如.{0,8}去)/u.test(line);
 // Reporting a find does not disclose what was printed or shown on it.
 function documentClaim(draft,source){
@@ -31,7 +31,7 @@ function visibleNotes(frame,chat){
 // A note about an appointment or a change of plan can contain a perfectly
 // genuine quotation while still saying nothing about attendance. Check the
 // sentence around the quotation too, including questions and qualifications.
-function recordsTravel(note,quote){
+export function recordsTravel(note,quote){
  if(note.reading==='partner-guess')return false;
  const sentence=note.text.match(/[^。！？!?\n]+[。！？!?]?/gu)?.find(s=>s.includes(quote))??note.text;
  if(/[？?]|(?:不知道|不确定|拿不准|猜|好像|可能|如果|假如|也许|是不是|是否|会不会|去没去|有没有去)/u.test(sentence))return false;

@@ -6,6 +6,7 @@ import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/compan
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
+import {respondToOutingWitnesses} from './outing-witnesses.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -96,6 +97,8 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
+ const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
+ if(witnessed)return witnessed;
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);

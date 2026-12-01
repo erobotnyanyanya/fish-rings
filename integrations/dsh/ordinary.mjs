@@ -15,6 +15,7 @@ import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/expl
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
 import {prepareReplyContext,registerMemoryTools} from './ordinary-memory.mjs';
+import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
@@ -205,6 +206,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
     const input=human.length?(channel?.query??text(human.at(-1))):'';
+    if(human.length===1&&!channel?.image&&groupOutingReport(frame,input))frame.groupOutingReport=input;
     // An uncaptioned image can answer the immediately preceding photo question
     // in this room. Keep the user's message empty; reuse the query only for recall.
     if(frame.incomingPhoto?.imageOnly&&previous?.recorded&&previous.turn+1===turn&&
@@ -332,6 +334,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression);
       frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
      }
+    }
+    if(localReading&&frame.workspace==='own'&&frame.currentDialogue?.length===1){
+     const accounts=privateOutingContext(frame,()=>[...agent.session.deriveMessages(),...human]);if(accounts)frame.outingAccounts=accounts;
     }
     const contextText=await prepareReplyContext(frame);
     signal.throwIfAborted();frames.set(agent.id,frame);save(frame,'prepared');

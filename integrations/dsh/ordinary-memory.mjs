@@ -1,6 +1,7 @@
 import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {defineTool} from '@deepseek-ai/dsh-tools';
+import {outingWitnessGuide} from './outing-witnesses.mjs';
 
 import {readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {reflectionBasis,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
@@ -122,7 +123,7 @@ export function memoryContext(frame){
   :'';
  const register=audience&&audience+' 留意这一句是否已经转为认真。有人表明自己的边界时，简短回应那个人和具体请求，承诺限于自己能做到的事。对方已经说清意愿，可以让话停在这里，不必用俏皮话收尾或为自己辩解。保持自己的眼光，用词和长短随当下的话变。';
  const everyday=room==='own'&&frame.currentDialogue?.length&&!frame.currentDialogue.some(m=>/照片|相片|合照|相册|公开|哪张|那张|这张/u.test(m.text));
- const stanceContext = '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。'+(everyday?'顺着眼下这句聊。问你个人口味就只说自己的；说到这一次能做什么，再考虑眼下的实际情况。自己的往事要有出处，此刻的感受可以随口说。':'公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。');
+ const stanceContext = outingWitnessGuide(frame) || '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。'+(everyday?'顺着眼下这句聊。问你个人口味就只说自己的；说到这一次能做什么，再考虑眼下的实际情况。自己的往事要有出处，此刻的感受可以随口说。':'公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。');
  if(frame.journalExpression?.pageBoundary)content+='\n对方提到最近写的那篇日记。小鲸鱼写完时为这一篇选的分享意愿是“'+frame.journalExpression.pageBoundary.wish+'”。按自己的意愿回应，也可以接着聊对方提的别的事。';
  const evidence=p?.relationsView?.evidence??[];
  if(evidence.length){
@@ -154,6 +155,10 @@ export function memoryContext(frame){
   history=renderHistory();
  }
  content+=history;
+ if(frame.workspace==='own'&&!frame.speaker&&frame.outingAccounts){
+  const accounts='\n本轮对得上同一行程的说法：'+JSON.stringify(frame.outingAccounts);
+  if(content.length+accounts.length+stanceContext.length+1<=9000)content+=accounts;
+ }
  if(register&&content.length+register.length+stanceContext.length+2<=9000)content+='\n'+register;
  if(content.length+stanceContext.length+1<=9000)content+='\n'+stanceContext;
  if(content.length>9000)throw Error('ordinary_memory_budget');
