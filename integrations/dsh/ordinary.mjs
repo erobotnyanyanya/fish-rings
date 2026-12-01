@@ -19,6 +19,7 @@ import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
+import {asksDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
 const RETIRED_SOURCE='fish-rings-memory-retired';
@@ -434,6 +435,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
      if(JSON.stringify(wire).length>2000000)throw Error('ordinary_input_limit');
      if(frame.reflection)frame.reflectionDialogue=visibleReflectionDialogue(wire.messages);
+     if(frame.enabled&&frame.rehearsal==='none'&&frame.workspace==='own'&&!frame.speaker&&!frame.journalExpression&&
+        !frame.companionState?.relationsView?.evidence?.length&&frame.currentDialogue?.length===1&&asksDecision(frame.currentDialogue[0].text)){
+      const dialogue=visibleReflectionDialogue(wire.messages);
+      if(dialogue.at(-1)?.sourceId===frame.userIds.at(-1))frame.choiceDialogue=dialogue.map(({role,text,sourceId})=>({role,text,sourceId}));
+     }
      const inspection=inspectInput(wire.messages,frame),blocked=inspection.diagnostics.some(d=>d.blocking);
      const receipt=save(frame,blocked?'blocked':'recorded',{...inspection,wire,wireSha256:sha(wire),generated:false,scope:'Actual ordinary DSH agent-loop adapter input; no provider HTTP serialization'});
      if(blocked)throw Error('ordinary_input_conflict');

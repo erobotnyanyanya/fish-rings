@@ -1,7 +1,31 @@
+import {checkSourcedDraft} from './relationship-reply.mjs';
+
 const photoTopic=lines=>lines.some(l=>/照片|相片|合照|相册|公开|哪张|那张|这张/u.test(l.text));
+export const asksDecision=line=>/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选|更想(?:先)?去(?:哪家|哪儿|哪里)/u.test(line??'');
+
+// A new account arrived between two choice questions in this conversation.
+// The current decision may differ from the last one without retracting it.
+export function revisitsDecision(lines){
+ if(photoTopic(lines)||!lines.every(l=>l.sourceId)||!asksDecision(lines.at(-1)?.text))return false;
+ const history=lines.slice(0,-1),update=history.findLastIndex(l=>l.role==='user');
+ return update>=2&&history.at(-1)?.role==='assistant'&&!asksDecision(history[update].text)&&
+  sentenceRefs([history[update]]).some(r=>!/[？?][”’」』]*$/u.test(r.quote))&&
+  history.slice(0,update).some((l,i)=>l.role==='user'&&asksDecision(l.text)&&history[i+1]?.role==='assistant');
+}
+export async function reconsiderChoice(lines,chat,call){
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ const accounts=lines.map(({role,text})=>({谁:role==='user'?'主人':'小鲸鱼',原话:text}));
+ const guide='主人重新问小鲸鱼自己的选择。按同一段私聊的原话核对理由和来处。对方喜欢什么、打算做什么、报告已经做了什么要分清。小鲸鱼可以改观、维持原意或一时拿不准。好奇一个尚待证实的可能也可以改变这次选择。问个人口味只需讲自己的打算；额外承诺替对方跑腿或替两个人定下行程，需要有相应请求。核对有没有把听来的写成亲历，把一种想法写成既成事实，或者添出谈话里没有的具体见闻。改变主意本身无需纠正。';
+ const review=draft=>[msg('system',guide+' 事实和归属都说得通，返回 {"issues":[]}。确有问题，返回 {"issues":[{"claim":"草稿的连续原文","reason":"具体哪里缺少依据"}]}。'),msg('user',JSON.stringify({私聊:accounts,草稿:draft}))];
+ const revise=issues=>[...chat,msg('user','沿着刚才的聊天，用自己的口气直接回应这一问。只修正核不准的地方。'+JSON.stringify(issues))];
+ const answer=await checkSourcedDraft(chat,await call('low',chat),call,review,revise);
+ if(answer.withheld)return {...answer,corrections:[]};
+ const sources=await decisionSources(lines,answer.text,async wire=>(await call('dialogue',wire)).text);
+ return {...answer,decisionSources:sources,corrections:[]};
+}
 
 function sentenceRefs(lines){
- return lines.flatMap(({role,text},i)=>[...text.matchAll(/[^。！？!?\n]+[。！？!?]*/gu)].map(m=>({id:i+1,role,original:text,quote:m[0],offset:m.index})));
+ return lines.flatMap(({role,text,sourceId},i)=>[...text.matchAll(/[^。！？!?\n]+[。！？!?]*[”’」』]*/gu)].map(m=>({id:i+1,role,original:text,quote:m[0],offset:m.index,...(sourceId?{sourceId}:{})})));
 }
 const menu=refs=>refs.map((r,i)=>({编号:i+1,发言人:r.role==='user'?'主人':'小鲸鱼',原话:r.quote}));
 function parse(raw){
@@ -16,11 +40,29 @@ export async function decisionSources(dialogue,reply,read){
  const prompt='回读刚才的实际答复。哪些原话能具体说明答复里的判断或改变？只选与答复直接相关的发言，也可以包括被明确区分开来的对方偏好。泛泛的问题不选。每项只填发言编号及这段发言中的一段连续原文，禁止改字、拼接或编造。没有依据时返回空数组。只输出 JSON，例如 {"sources":[{"id":1,"quote":"原文"}]}。';
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
  if(!photoTopic(lines)){
-  const candidates=sentenceRefs(lines).filter(ref=>!/[？?]$/u.test(ref.quote));
+  const candidates=sentenceRefs(lines).filter(ref=>!/[？?][”’」』]*$/u.test(ref.quote));
   if(!candidates.length)return [];
-  const request=[msg('system','答复中提到了哪些具体理由？请从编号原句中挑选能直接解释它们的句子。把原先的个人理由、对方的偏好和这一次改变安排的新情况分别对上。特别看最近一次发言有没有带来答复用到的新消息。只给编号，不需要重新抄话。没有依据就留空。输出 {"sentences":[1,2]}。'),msg('user',JSON.stringify({原句:menu(candidates),答复:reply}))];
+  const origin=revisitsDecision(lines)?' 答复用到了中间某人提出的可能或带回的见闻，要选此人最初讲它的原句。答复也提到原先的口味时，另选小鲸鱼亲口讲那项理由的原句。':'';
+  const request=[msg('system','答复中提到了哪些具体理由？请从编号原句中挑选能直接解释它们的句子。把原先的个人理由、对方的偏好和这一次改变安排的新情况分别对上。特别看最近一次发言有没有带来答复用到的新消息。'+origin+'只给编号，不需要重新抄话。没有依据就留空。输出 {"sentences":[1,2]}。'),msg('user',JSON.stringify({原句:menu(candidates),答复:reply}))];
   const selected=parse(await read(request))?.sentences;
-  return Array.isArray(selected)?[...new Set(selected)].filter(i=>Number.isSafeInteger(i)&&i>=1&&i<=candidates.length).map(i=>candidates[i-1]):[];
+  const refs=new Set(Array.isArray(selected)?selected.filter(i=>Number.isSafeInteger(i)&&i>=1&&i<=candidates.length).map(i=>candidates[i-1]):[]);
+  // A distinctive literal quote can resolve to its source even if the reader
+  // selected a later paraphrase. Leave repeated or ambiguous wording alone.
+  if(origin)for(const [,quote] of reply.matchAll(/[“「]([^“”「」\n]{4,100})[”」]/gu)){
+   const matches=candidates.filter(r=>r.quote.includes(quote));
+   if(matches.length===1)refs.add(matches[0]);
+  }
+  if(origin){
+   const update=lines.slice(0,-1).findLastIndex(l=>l.role==='user')+1;
+   const fromBefore=r=>r.id<update&&r.role==='assistant',fromUpdate=r=>r.id===update;
+   const credited=[...refs],needEarlier=!credited.some(fromBefore),needUpdate=!credited.some(fromUpdate);
+   const missing=candidates.filter(r=>(needEarlier&&fromBefore(r))||(needUpdate&&fromUpdate(r)));
+   if(missing.length){
+    const extra=parse(await read([msg('system','这次回答有没有沿用或改变自己早先的选择，或用到对方后来带来的消息？只在候选原句里挑能补足这些来处的编号。没有用到就返回空数组。只返回 {"sentences":[]}。'),msg('user',JSON.stringify({答复:reply,候选:menu(missing)}))]))?.sentences;
+    if(Array.isArray(extra))for(const i of extra)if(Number.isSafeInteger(i)&&i>=1&&i<=missing.length)refs.add(missing[i-1]);
+   }
+  }
+  return [...refs];
  }
  const wire=[msg('system',prompt),msg('user',JSON.stringify({发言:lines.map((l,i)=>({id:i+1,role:l.role,text:l.text})),实际答复:reply}))];
  const raw=await read(wire);

@@ -22,8 +22,10 @@ const plain=m=>({role:m.role,content:m.content.map(({type,text})=>({type,text}))
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 
 export async function record(dir,id,words,prior,checkpoint,continued){
- const base=continued?.lastRecord??json(prior,'vague-record.json');
- const home=join(dir,'local-only'),identity=base.wire.messages.find(m=>m.role==='system').content[0].text;
+ const opening=continued?.initialIdentity!==undefined;
+ if(opening)assert.ok(!prior&&!checkpoint&&!continued.lastRecord);
+ const base=continued?continued.lastRecord:json(prior,'vague-record.json');
+ const home=join(dir,'local-only'),identity=continued?.initialIdentity??base.wire.messages.find(m=>m.role==='system').content[0].text;
  const ctx=await testHost(identity);
  mock.timers.enable({apis:['Date'],now:continued?.at??(continued?Date.parse(base.recordedAt)+60000:Date.UTC(2026,11,28,21,checkpoint?1:0))});
  const timer=setInterval(()=>mock.timers.tick(50),50);
@@ -42,13 +44,15 @@ export async function record(dir,id,words,prior,checkpoint,continued){
   await agent.whenIdle();
   const r=o.inspect({id:o.state().recent[0].id});
   assert.equal(r.sessionId,sessionId);assert.equal(r.workspace,'own');assert.equal(r.status,'recorded');assert.equal(r.generated,false);
-  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));assert.equal(r.snapshotId,continued?.snapshotId??base.snapshotId);
+  assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));if(!opening)assert.equal(r.snapshotId,continued?.snapshotId??base.snapshotId);
   const wire=r.wire.messages,surface=wire.filter(m=>m.source.kind==='fish-rings-memory');
   assert.equal(surface.length,1);assert.equal(surface[0].source.receiptId,r.id);
   const visible=wire.filter(m=>m.role==='assistant'||m.source.kind==='user').map(plain);
-  const expected=continued?[...continued.history.map(plain),msg('user',words)]:checkpoint?[msg('user',question),msg('assistant',checkpoint.reply),msg('user',words)]:[msg('user',question)];
+  const previous=continued?(continued.history??[]).map(plain):checkpoint?[msg('user',question),msg('assistant',checkpoint.reply)]:[];
+  const expected=[...previous,msg('user',continued||checkpoint?words:question)];
   assert.deepEqual(visible,expected);
-  if(continued){
+  if(opening)assert.equal(r.turn,1);
+  else if(continued){
    assert.deepEqual(wire.filter(m=>m.role==='assistant'||m.source.kind==='user').slice(0,-1),continued.history);
    assert.equal(r.turn,base.turn+1);
   }
@@ -63,6 +67,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
    // the observed speakers. Database paths and administrative state stay local.
    const {workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker}=r;
    const frame={workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker,memories};
+   if(r.choiceDialogue)frame.choiceDialogue=r.choiceDialogue;
    frame.companionState={relationsView:r.companionState?.relationsView};
    assert.deepEqual(currentDialogue,[{role:'user',text:words}]);
    return {id,messages,frame};
@@ -81,6 +86,7 @@ export async function replay(dir){
   });
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());
   assert.deepEqual(r.consultedMemories,answer.consultedMemories);
+  if(r.decisionSources)assert.deepEqual(r.decisionSources,answer.decisionSources);
   if(r.outingEvidence||answer.outingEvidence)assert.deepEqual(r.outingEvidence,answer.outingEvidence);
   if(r.reflectionSources||answer.reflectionSources)assert.deepEqual(r.reflectionSources,answer.reflectionSources);
   const spoken=r.calls.findLast(c=>c.kind==='low'&&c.result.text===answer.text);assert.ok(spoken);
