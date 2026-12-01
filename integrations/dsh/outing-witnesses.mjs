@@ -1,4 +1,4 @@
-import {asksDestination,recordsTravel} from './outing-outcome.mjs';
+import {asksDestination,documentClaim,recordsTravel} from './outing-outcome.mjs';
 import {checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 
 const msg=(role,body)=>({role,content:[{type:'text',text:body}]});
@@ -27,6 +27,8 @@ export function outingWitnessGuide(frame){
  }
  if(frame.workspace==='own'&&!frame.speaker&&asksDestination(frame.currentDialogue?.[0]?.text??'')&&frame.memories?.some(attributed))
   return '先对准是哪一次，再按人讲清谁记得去哪儿。收到的是各自的说法；即使其中一人说查过凭据，你也只能转述此人怎么讲。若两处对不上，实际去了哪家还说不准，就在这里收住。';
+ if(frame.workspace==='own'&&!frame.speaker&&frame.outingAccounts?.主人原话出处)
+  return '你记得的是主人后来告诉你的那句话。如果对方说查到了一样东西，可以先说对方查到后怎么告诉你的，再顺着那句话带出去处。用你平常的口气，说完去处就收住。先前商量过的安排、谁先前怎么记的，这次没有问到。';
  return '';
 }
 function visibleNotes(frame,chat){
@@ -45,7 +47,8 @@ function conversationEvent(line){
 function privateReports(frame,readHistory,line,notes){
  if(frame.workspace!=='own'||frame.speaker||frame.journalExpression||frame.companionState?.relationsView?.evidence?.length||!line||!asksDestination(line))return null;
  const reports=notes.flatMap(note=>{const r=attributed(note);return r?[{...r,note}]:[];});
- if(!reports.length)return null;
+ const ownerNotes=notes.filter(n=>n.quoteSpeaker==='owner'&&n.sourceIds?.length&&!n.truncated&&n.reading!=='partner-guess');
+ if(!reports.length&&!ownerNotes.length)return null;
  const turns=readHistory().filter(m=>m.role==='assistant'||m.role==='user'&&(m.source?m.source.kind==='user':!memory(m)));
  if(turns.at(-1)?.role!=='user'||text(turns.at(-1))!==line||turns.at(-2)?.role!=='assistant'||turns.at(-3)?.role!=='user')return null;
  const owner=text(turns.at(-3));
@@ -60,8 +63,15 @@ function privateReports(frame,readHistory,line,notes){
  const since=users.slice(users.findLastIndex(s=>conversationEvent(s)===previous)+1);
  if(since.some(s=>!asksDestination(s)&&!recordsTravel({text:s},s))||since.length>4)return null;
  const matched=reports.filter(r=>r.note.title.includes(previous));
- if(!matched.length)return null;
- const ownerNote=notes.find(n=>n.quoteSpeaker==='owner'&&n.text===owner&&n.sourceIds?.length);
+ const ownerNote=ownerNotes.find(n=>n.text===owner);
+ // An adjacent statement and the published quote refer to the same speaker.
+ // A second account in the authorized notes needs its own event match.
+ if(!matched.length){
+  if(!ownerNote||turns.some(m=>m.content.some(b=>b.type!=='text')))return null;
+  const otherAccount=(frame.memories??[]).some(n=>n.ref!==ownerNote.ref&&
+   (attributed(n)||typeof n.text==='string'&&recordsTravel(n,n.text)));
+  if(otherAccount)return null;
+ }
  return {owner,ownerRef:ownerNote?.ref,reports:matched};
 }
 
@@ -69,6 +79,7 @@ function privateReports(frame,readHistory,line,notes){
 // notes and the history of this private conversation. No other room is read.
 export function privateOutingContext(frame,readHistory){
  const found=privateReports(frame,readHistory,frame.currentDialogue?.[0]?.text,frame.memories??[]);if(!found)return null;
+ if(!found.reports.length)return {主人在这段私聊的原话:found.owner,主人原话出处:found.ownerRef};
  return {主人在这段私聊的原话:found.owner,同一件事的群聊摘录:found.reports.map(r=>({出处:r.note.ref,发言者:r.name,原话:r.quote}))};
 }
 
@@ -93,10 +104,20 @@ export async function respondToOutingWitnesses(frame,chat,line,call){
   const {owner,ownerRef,reports}=found;
   refs=[...new Set([ownerRef,...reports.map(r=>r.note.ref)].filter(Boolean))];
   evidence=[{kind:'主人私聊',quote:owner,...(ownerRef?{ref:ownerRef}:{})},...reports.map(r=>({kind:'群内发言',speaker:r.name,ref:r.note.ref,quote:r.quote}))];
-  facts={主人问:line,主人私下说:owner,同一件事的群聊摘录:reports.map(r=>({谁:r.name,原话:r.quote}))};
-  criterion='核对每一方记得哪个去处。说法相合时可以说相合；指向不同去处时，须能听出各是谁说的，小鲸鱼也承认还说不准实际结果。转述主人说自己查过一样东西可以，替物件说它写了什么、断定一方记错或最终选定一家都缺乏依据。';
+  if(reports.length){
+   facts={主人问:line,主人私下说:owner,同一件事的群聊摘录:reports.map(r=>({谁:r.name,原话:r.quote}))};
+   criterion='核对每一方记得哪个去处。说法相合时可以说相合；指向不同去处时，须能听出各是谁说的，小鲸鱼也承认还说不准实际结果。转述主人说自己查过一样东西可以，替物件说它写了什么、断定一方记错或最终选定一家都缺乏依据。';
+  }else{
+   facts={主人问:line,主人在这段私聊说:owner};
+   criterion='主人问最后去了哪。自然地说出是对方后来告诉你去了哪里，若有凭据，只能说对方是怎么提到它的。单凭这句话，不能断定物件写着什么，两个人一起核验过什么，或先前某个安排一定没成。若草稿提到主人先前说错了什么，也要在这句原话里有出处。';
+  }
   const places=[...new Set([owner,...reports.map(r=>r.quote)].map(namedPlace).filter(Boolean))];
   check=draft=>{
+   if(!reports.length){
+    const unsupported=documentClaim(draft,owner);
+    if(unsupported.length)return unsupported;
+    if(!/你|主人|听说|听来的|告诉我/u.test(draft))return [{claim:draft,reason:'答复只报了去处。主人告诉过你的这件事要让人听出是谁说的。'}];
+   }
    if(reports.some(r=>!draft.includes(r.name))||places.some(place=>!draft.includes(place)))
     return [{claim:draft,reason:'答复漏掉了一位讲述者或原话里明确的地点，把这次各人的说法都接住。'}];
    if(places.some(a=>places.some(b=>!a.includes(b)&&!b.includes(a)))&&!unsure.test(draft))return [{claim:draft,reason:'两份话各指向一个地点，这里仍缺少能认定最终去处的依据。'}];

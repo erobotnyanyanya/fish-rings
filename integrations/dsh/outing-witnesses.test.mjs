@@ -48,7 +48,7 @@ test('当前私聊可见的两份原话按作者并列；同意、分歧都保�
 
 test('同一句地点不能替没发布、已停用、换了事件或只在别的会话出现的发言作证',async()=>{
  const fail=()=>assert.fail('should not read history');
- for(const f of [{...frame,workspace:'onebot:group:21'},{...frame,speaker:{relation:'other'}},{...frame,memories:[privateNote]},{...frame,memories:[{...note,truncated:true}]}]){
+ for(const f of [{...frame,workspace:'onebot:group:21'},{...frame,speaker:{relation:'other'}},{...frame,memories:[]},{...frame,memories:[{...note,truncated:true}]}]){
   assert.equal(privateOutingContext(f,fail),null);
  }
  assert.equal(privateOutingContext({...frame,memories:[{...note,title:'赶早班车那回'}]},()=>history),null);
@@ -57,4 +57,23 @@ test('同一句地点不能替没发布、已停用、换了事件或只在别�
  const changed='赶早班车那回，那晚我们最后去了哪儿？';
  assert.equal(privateOutingContext({...frame,currentDialogue:[{role:'user',text:changed}]},()=>[...history.slice(0,-1),msg('user',changed)]),null);
  assert.equal(await respondToOutingWitnesses(frame,[...history,surface([privateNote])],ask,fail),null);
+});
+
+test('只有主人自己的更正时，把去处归给主人原话，只在同一件事里使用',async()=>{
+ const own={...frame,memories:[privateNote]};
+ const context=privateOutingContext(own,()=>history);
+ assert.deepEqual(context,{主人在这段私聊的原话:owner,主人原话出处:'M2'});
+ assert.match(outingWitnessGuide({...own,outingAccounts:context}),/主人后来告诉你的/u);
+ const chat=[...history,surface([privateNote])];
+ const drafts=['那晚最后去了天文台。','你那张车票上写着天文台。','你后来告诉我，找到车票那会儿想起来去了天文台。'];
+ const result=await respondToOutingWitnesses(own,chat,ask,async kind=>({text:kind==='dialogue'?'{"issues":[]}':drafts.shift()}));
+ assert.equal(drafts.length,0);
+ assert.deepEqual(result.consultedMemories,['M2']);
+ assert.deepEqual(result.outingEvidence,[{kind:'主人私聊',quote:owner,ref:'M2'}]);
+ assert.equal(privateOutingContext(own,()=>[...history.slice(0,-3),msg('user','另一天，我们去了天文台。'),...history.slice(-2)]),null);
+ assert.equal(privateOutingContext(own,()=>history.map(m=>m===history[2]?{...m,content:[...m.content,{type:'image'}]}:m)),null);
+ for(const note of [{...privateNote,truncated:true},{...privateNote,sourceIds:[]},{...privateNote,reading:'partner-guess'}]){
+  assert.equal(privateOutingContext({...own,memories:[note]},()=>history),null);
+ }
+ assert.equal(privateOutingContext({...own,memories:[privateNote,{ref:'M3',text:'那晚我们去了美术馆。'}]},()=>history),null);
 });

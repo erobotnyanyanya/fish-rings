@@ -75,7 +75,8 @@ async function groupOriginal(dir){
   return {sourceId:s.sourceId,participant:s.participant,name:s.event.sender.nickname,text:s.event.raw_message,groupId:s.event.group_id,receipt:r.id,sessionId:r.sessionId,original:turn};
  }finally{await tree.close();}
 }
-async function preparePrivate(dir,group,same,sameRun,state='reviewed'){
+async function preparePrivate(dir,group,same,sameRun,state='reviewed',generation=state==='reviewed'?'recall':'ordinary-wire'){
+ assert.ok(['recall','ordinary-wire'].includes(generation));
  assert.ok(['reviewed','draft','stopped'].includes(state));const publicReply=await spoken(group);groupPrivacy(publicReply.text);
  const publicSource=await groupOriginal(group);
  const r=json(same,'record.json'),prior=json(same,'sources.json'),[answer]=await replay(sameRun);
@@ -109,8 +110,10 @@ async function preparePrivate(dir,group,same,sameRun,state='reviewed'){
  assert.deepEqual(c.frame.currentDialogue,[{role:'user',text:question}]);
  assert.equal(c.frame.memories.some(m=>m.text===text&&m.sourceIds.includes(publication.imported)),state==='reviewed');
  save(dir,'sources.json',{owner:prior.corrected,publicSource,publication,publicReply,oldAnswer:answer});
- assert.equal(now.wire.messages.some(m=>m.source.kind==='fish-rings-memory'&&m.content[0].text.includes('本轮对得上同一行程')),state==='reviewed');
- save(dir,'input.json',{phase:state==='reviewed'?'recall':'ordinary-wire',cases:[c]});
+ const surface=now.wire.messages.find(m=>m.source.kind==='fish-rings-memory').content[0].text;
+ assert.ok(surface.includes('本轮对得上同一行程'));
+ assert.equal(surface.includes('主人原话出处'),state!=='reviewed');
+ save(dir,'input.json',{phase:generation,cases:[c]});
 }
 async function spoken(dir){
  const [row]=json(dir,'answers.json'),input=json(dir,'input.json'),[c]=input.cases;assert.equal(row.id,c.id);
@@ -129,8 +132,12 @@ const [mode,...args]=process.argv.slice(2);
 if(mode==='--group')await prepareGroup(...args);
 else if(mode==='--private')await preparePrivate(...args);
 else if(mode==='--verify')console.log(JSON.stringify(await spoken(args[0]),null,2));
+else if(mode==='--owner-report'){
+ const [dir,...runs]=args,{ownerReport}=await import('./outing-witnesses-report.mjs');
+ await ownerReport(dir,runs,spoken);
+}
 else if(mode==='--report'){
  const [dir,...runs]=args,split=runs.indexOf('--controls');
  const {report}=await import('./outing-witnesses-report.mjs');
  await report(dir,split<0?runs:runs.slice(0,split),split<0?[]:runs.slice(split+1),{spoken,groupOriginal});
-}else throw Error('Use --group NEW PRIOR, --private NEW GROUP SAME SAME_RUN [reviewed|draft|stopped], --verify RUN, or --report NEW GROUP PRIVATE [...] [--controls DIR ...].');
+}else throw Error('Use --group NEW PRIOR, --private NEW GROUP SAME SAME_RUN [reviewed|draft|stopped] [recall|ordinary-wire], --verify RUN, --owner-report NEW OLD_DRAFT NEW_DRAFT OLD_STOPPED NEW_STOPPED, or --report NEW GROUP PRIVATE [...] [--controls DIR ...].');

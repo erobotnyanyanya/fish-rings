@@ -7,7 +7,7 @@ const isMemory=m=>m.role==='user'&&(m.source?m.source.kind==='fish-rings-memory'
 export const asksDestination=line=>/(?:最后|最终|后来|实际|到底|那[天晚次]).{0,18}(?:去[了的]?哪(?![家儿里]?[也都])|去了没|去没去|(?:去成|成行)[了没]?[吗么？?])/u.test(line);
 const proposes=line=>/(?:提议|建议|打算|想去|愿意去|要不.{0,10}去|决定.{0,6}去|不如.{0,8}去)/u.test(line);
 // Reporting a find does not disclose what was printed or shown on it.
-function documentClaim(draft,source){
+export function documentClaim(draft,source){
  const inscription=/(?:票根|票面|车票|收据|凭证|单据|回执|截图|照片|邮件|信封|纸条|纸上|上面|上头)(?:上(?:面|头)?)?(?:清楚地?|明明|还|有)?(?:写|印|标|记载|记着|记的|记录|显示|列)(?:着|了|的|明)?/u;
  const claim=draft.match(inscription)?.[0];
  return claim&&!inscription.test(source)?[{claim,reason:'主人只转告了结果。原话没有交代物件上写了什么。把这次更正归给告诉你的人。'}]:[];
