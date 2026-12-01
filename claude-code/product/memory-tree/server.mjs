@@ -117,6 +117,18 @@ Object.assign(messages,{
  billing_limit:'这次请求的最高预估费用超过了今天剩余的额度。',billing_input_limit:'输入超过这个模型登记的单次上限。',billing_rate_missing:'当前启用了金额上限，请先登记所选模型的报价。',billing_receipt_conflict:'账单版本或币种有变化，请刷新后重新核对。',billing_invalid:'请核对币种、报价、请求和金额。',billing_attempt_pending:'这次请求已有费用记录，请核对原回执。',
  clip_action_busy:'上一段动作还在核对，请稍后再试。',clip_action_expired:'这次核对已结束，请重新选一段画面。',clip_frames_invalid:'这三帧画面的格式或时间不符合要求。',account_permission:'请先为本次阅读登录并允许此网站。',account_login_required:'该网站的专用窗口尚未登录，或登录已过期。',account_scope:'请选本人的私聊和一个已采纳兴趣。',account_busy:'网站仍在处理上一次操作。',qq_configuration:'请检查机器人编号、成员、端口及主机上的 OneBot 凭据。',qq_disconnected:'QQ 桥尚未完成账号核验。',qq_scope:'这条来信的成员或收件人不在本次允许范围。',qq_voice_unavailable:'语音需要由本机桥转换为指定目录内的 WAV 文件。',qq_source_changed:'桥上保存的消息与来件登记不一致，请在原会话核对。',qq_confirmation:'请先选中来信并确认投递。'
 });
+// Hosted DSH panels cannot fetch images. Inline this bundled texture in their
+// existing stylesheet, keeping the standalone and embedded skies identical.
+const skyAssets=new Map();
+function readVisualAsset(name){
+ const content=readFileSync(join(import.meta.dirname,name),'utf8');
+ if(name!=='memory-garden.css')return content;
+ return content.replace(/url\("\/(galactic-(?:dust|grain|glass)\.webp)"\)/g,(_,file)=>{
+  if(!skyAssets.has(file))skyAssets.set(file,readFileSync(join(import.meta.dirname,file)).toString('base64'));
+  return 'url("data:image/webp;base64,'+skyAssets.get(file)+'")';
+ });
+}
+
 async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set();
  mkdirSync(dataHome,{recursive:true});
@@ -699,7 +711,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
  }
  const server=createServer(async(req,res)=>{
-  const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);};
+  const send=(status,data,type='application/json; charset=utf-8')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; script-src 'nonce-"+token+"'; style-src 'nonce-"+token+"'; connect-src 'self'; img-src blob: data:; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"});res.end(type.startsWith('application/json')?JSON.stringify(data):data);};
   if(req.headers.host!==new URL(origin).host)return send(403,{error:'host_not_allowed'});
   if(req.method==='GET'&&['/','/memory'].includes(req.url))return send(200,visualPage,'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/workbench')return send(200,page,'text/html; charset=utf-8');
@@ -719,7 +731,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(req.method==='GET'&&['/video-evidence.js','/video-ui.js','/speech-ui.js','/memory-ui.js','/dsh-ui.js','/maintenance-ui.js','/talk-ui.js','/memory-map.js','/history-calendar.js','/memory-diff.js','/companion-ui.js'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/microphone-host.js')return send(200,readFileSync(new URL('../../../integrations/dsh-plugin/client.cjs',import.meta.url),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/workspace-ui.js')return send(200,readFileSync(join(import.meta.dirname,'workspace-ui.js'),'utf8'),'text/javascript; charset=utf-8');
-  if(req.method==='GET'&&['/visual.css','/memory-garden.css','/workbench-layout.css'].includes(req.url))return send(200,readFileSync(join(import.meta.dirname,req.url.slice(1)),'utf8'),'text/css; charset=utf-8');
+  if(req.method==='GET'&&['/visual.css','/memory-garden.css','/workbench-layout.css'].includes(req.url))return send(200,readVisualAsset(req.url.slice(1)),'text/css; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init')return send(200,pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'text/html; charset=utf-8');
   if(req.method==='GET'&&req.url==='/init-ui.js')return send(200,readFileSync(join(import.meta.dirname,'init-ui.js'),'utf8'),'text/javascript; charset=utf-8');
   if(req.method==='GET'&&req.url==='/offline')return send(200,offlinePage,'text/html; charset=utf-8');
@@ -836,7 +848,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   async validateMemory(workspace,snapshotId,controlHead,channel,languageRevision,window){if(window?.budgetKey&&window.budgetKey!==JSON.stringify(recallSettings()))throw Error('request_stale');if(workspace==='own'&&channel&&languageRevision!==undefined&&languageRevision!==null&&knowledge.languageRevision(channel)!==languageRevision)throw Error('request_stale');return (await selectedTree({workspace})).validateRequest(snapshotId,controlHead,window?.validUntil);},
   page(path){if(path==='/library')return libraryPage;if(!Object.hasOwn(pages,path))throw Error('unknown_route');return pages[path];},
-  asset(path){if(!['video-evidence.js','video-ui.js','speech-ui.js','experience-ui.js','library-ui.js','owner-services.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readFileSync(join(import.meta.dirname,path),'utf8');},
+  asset(path){if(!['video-evidence.js','video-ui.js','speech-ui.js','experience-ui.js','library-ui.js','owner-services.js','visual.css','memory-garden.css','workbench-layout.css','workspace-ui.js','memory-ui.js','memory-map.js','history-calendar.js','memory-diff.js','talk-ui.js','companion-ui.js','agency-ui.js','agency.css','maintenance-ui.js','dsh-ui.js','init-ui.js','offline-ui.js','ordinary-ui.js'].includes(path))throw Error('unknown_route');return readVisualAsset(path);},
   invoke(route,b){if(closing||route==='/api/close'||typeof route!=='string'||!route.startsWith('/api/')||!b||typeof b!=='object'||Array.isArray(b)||JSON.stringify(b).length>1000000)throw Error('invalid_input');return dispatch(route,b);}
  };
 }

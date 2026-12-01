@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-ZOOM-LABELS-2026-11-27",
-  "previousCommit": "f931b1d9851b6c6f34f40c6970066ce70ebc65d6",
+  "exportId": "FISH-RINGS-DSH-GLASS-GALAXY-2026-12-01",
+  "previousCommit": "b6dfd76505d4de0ab32904bf052101748b9f27de",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "284508506de39cfe00aa16074f19ecffc2560e1ae98dc159d1d6fe469022936d",
+  "previousManifestSha256": "8a4405b7fa450e72cfde2707583290691a7b0d72fde72e5ebe4bd883fe7ccca7",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -465,7 +465,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "2008d1f75223984413d3efc2eb3216552a1b44613fc204c24a6cefa464f1697e"
+      "sha256": "adcff51c538ed3ca16a09ae1a57fc1d69ecaa60ffbf6b5f2ff9851f469c97c69"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -473,7 +473,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency.html",
-      "sha256": "5c2250d6727ead3db3593026a7befb2e85c61062fcc52e7da09594a7e096ceea"
+      "sha256": "8245c967f0af282aacdbca2fda48cf2fe26b3aab8358ad369eb458175554583a"
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
@@ -636,6 +636,18 @@
       "sha256": "ee08daa2498efc24afee50ec2b4fd6d2b218a627b51faf38478a10572ae6bf2b"
     },
     {
+      "path": "claude-code/product/memory-tree/galactic-dust.webp",
+      "sha256": "5dc00c03f1af3986c842671d0149659514a658faa69da8b955add37786353ecf"
+    },
+    {
+      "path": "claude-code/product/memory-tree/galactic-glass.webp",
+      "sha256": "3f80d529594edd9e67f5a720c60e1690c31d85de758252dbf320a8efa54b525f"
+    },
+    {
+      "path": "claude-code/product/memory-tree/galactic-grain.webp",
+      "sha256": "1a81d3198c0369dc55e413030a5b6b272a50bd6cc80ddfa0302697c4d8048752"
+    },
+    {
       "path": "claude-code/product/memory-tree/growth-removal.test.mjs",
       "sha256": "25721d756807c0d03b96296248960313e4c3d69ca7b5c5e0eb1fad9561513d84"
     },
@@ -729,7 +741,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "fdabb77d0bdb1b830c5b27e9261b1d85d395ec0c0f74ce0e58fc8ed4d2ed2c7e"
+      "sha256": "8988164f30d2c03feaa852867e0ba395ae1c10459cc306360315000e63581fee"
     },
     {
       "path": "claude-code/product/memory-tree/memory-lenses.ts",
@@ -737,7 +749,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.js",
-      "sha256": "191c76f858151544d5196f94cc755c063b4424875a1c0dc4ffdb64c8988880a7"
+      "sha256": "4cbc5962ce2b78d7c2a9a7b8a999288a212e4d2065de321b77fef326a31fdc80"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.test.mjs",
@@ -749,7 +761,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "07b06791f370a567daea3c5e7f965b933a9258922e395db1e64f30e5a025d7a7"
+      "sha256": "76fe5569322e3b8ee47cb79c3ea9b24b77114f020624428fa095581dcf21f982"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
@@ -909,7 +921,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "73e2a0c41862813cb235f33fb0e060c86ee12951aeed836c290f51e8c6586fe9"
+      "sha256": "c92d83b587f22222c0fe3deb9eeafb07e8f1e40fee9c350bbb03443c991aff24"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -1033,7 +1045,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workspace-ui.js",
-      "sha256": "6c52cf6a814e110d85098bd2c6794b4eff15bce30de9675f9a46f6f781c00553"
+      "sha256": "9d46ac78f86a0bb1025484d03e885ca5901947e3a70ca19c687d2012f4b58df5"
     },
     {
       "path": "claude-code/product/memory-tree/youtube-list.test.mjs",
@@ -2013,7 +2025,7 @@
     },
     {
       "path": "scripts/package-dsh.mjs",
-      "sha256": "96be42e17ff70bfb1a4ed553093070314130957d0c9f5696d8288cfd27cabbb3"
+      "sha256": "69ebc773bb57e47c93b2e922c6d3e28831c6f0f00ecc2859cd28ad151428bf10"
     },
     {
       "path": "scripts/photo-conversation-replay.mjs",

@@ -59,19 +59,36 @@ async function showTrail(paths,offset=0){
   }
  }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','这条路径已无法核对，请刷新记忆树。'));}
 }
-async function showEdge(edge){
- const v=view;if(!v||busy)return;const ticket=++detailTicket;reader('detail');document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';
+async function showEdge(edge,frame=null){
+ const v=view;if(!v||busy)return;const ticket=++detailTicket;
+ // Keep the inspector in the map when the reader is showing commit history.
+ const inMap=frame&&$('historyTab').getAttribute('aria-pressed')==='true';
+ const dock=inMap?el('section',undefined,'map-proof'):null;
+ frame?.querySelector('.map-proof')?.remove();
+ if(dock){dock.setAttribute('aria-label','所选连线的依据');dock.append(el('p','正在核对两端来源…'));frame.append(dock);}
+ else{reader('detail');document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';}
  const p=$('detail');p.replaceChildren(el('p','正在核对两端来源…'));
- if(innerWidth<=900)p.focus();
+ if(!dock&&innerWidth<=900)p.focus();
  try{const proof=await api('edge',{viewId:v.viewId,from:edge.from,to:edge.to});if(view!==v||ticket!==detailTicket)return;
   p.replaceChildren(el('h2',proof.kind==='similar_words'?'为什么用词相近':'这两条为什么有关'),el('p',proof.reason));
   if(!proof.verified)p.append(el('p','尚无定论 · 请对照两端原话。','notice'));
+  if(dock){
+   const pair=el('div',undefined,'proof-pair');
+   dock.replaceChildren(pair,el('p',proof.verified?proof.reason:'尚无定论 · '+proof.reason));
+   for(const side of proof.sides){
+    const quote=el('details'),name=el('summary',shortTitle(side.title));
+    name.setAttribute('aria-label','原话 · '+side.title);
+    quote.append(name,el('blockquote',side.quote||'这里没有可核对的引文。'));
+    if(pair.childElementCount){const link=el('span','↔');link.setAttribute('aria-hidden','true');pair.append(link);}
+    pair.append(quote);
+   }
+  }
   for(const side of proof.sides){const block=el('section',undefined,'edge-side'),b=el('button','打开原话：'+side.title);b.onclick=()=>showDetail(side.path);block.append(el('small',side.label),b,el('blockquote',side.quote||'这里没有可核对的引文。'));p.append(block);}
   if(proof.verified)for(const s of proof.sides){
    const other=proof.sides.find(item=>item.path!==s.path);
    const b=el('button','从「'+shortTitle(s.title)+'」再找一步');b.onclick=()=>showTrail([other.path,s.path]);p.append(b);
   }
- }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','这条关系暂时无法核对。请刷新后再试。'));}
+ }catch{if(view===v&&ticket===detailTicket){const message='这条关系暂时无法核对。请刷新后再试。';p.replaceChildren(el('p',message));if(dock)dock.textContent=message;}}
 }
 const divider=$('viewDivider'),panes=document.querySelector('.garden-workspace');let ratio=50;
 function resizePanes(value){
@@ -113,7 +130,8 @@ function setMode(m){
 }
 function renderGraph(){
  if(mode==='list'||!view)return;
- FishMemoryMap.render($('graph'),view,{select:showDetail,selectEdge:showEdge,leaveDetail:closeGraphDetail,selectTopic:path=>{topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});
+ $('graph').querySelector('.map-proof')?.remove();
+ FishMemoryMap.render($('graph'),view,{select:showDetail,selectEdge:edge=>showEdge(edge,$('graph').querySelector('.cluster-frame')),leaveDetail:closeGraphDetail,selectTopic:path=>{topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});
 }
 function closeGraphDetail(){
  detailTicket++;selected=null;historyPath=null;

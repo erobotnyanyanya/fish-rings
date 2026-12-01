@@ -34,7 +34,15 @@ const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动
 const origins={owner:'你手动设置',model:'模型判断',rehearsal:'本地演练'};
 const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace,channel})}),v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成，请刷新后重试。');return v;}
-async function act(fn){if(busy)return;busy=true;$('channel').disabled=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;$('channel').disabled=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
+async function act(fn){
+ if(busy)return;
+ busy=true;
+ const controls=document.querySelectorAll('.main button:enabled, #channel:enabled');
+ controls.forEach(control=>control.disabled=true);
+ try{await fn();}
+ catch(e){$('status').textContent=e.message;}
+ finally{busy=false;controls.forEach(control=>control.disabled=false);}
+}
 function action(label,fn){const b=el('button',label);b.onclick=()=>act(fn);return b;}
 async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 async function change(j,kind,minutes){await api('agency/change',{id:j.id,action:kind,minutes});await refresh();$('status').textContent='安排已更新，旧记录仍保留。';}

@@ -5,22 +5,25 @@
 <p id="status" role="status" aria-live="polite"></p><p id="exampleNotice" class="notice hidden">这里的状态与安排只属于隔离示例，不影响你的资料。</p>
 <div class="agency-toolbar"><div><label for="channel">选择对话</label><select id="channel"><option value="local">手动试用区</option></select></div><button id="refresh">刷新</button><button id="pause" data-agency-pane="plans">暂停主动</button></div>
 <p data-agency-pane="mood" class="muted">默认每段对话分别记录。你可以在下方明确绑定同一位伙伴。状态作为下轮上下文；目前只准备本地草稿与探索卡，不发送消息。</p>
-<details data-agency-pane="mood" class="agency-policy"><summary>这段私聊里的误会</summary><button id="readRepair">看上次谈到哪一步</button><button id="pastRepairs">翻已谈清的事</button><div id="repairHistory" aria-live="polite"></div></details>
-<section data-agency-pane="diary" class="agency-policy" aria-labelledby="diaryTitle">
+<div data-agency-pane="diary" class="diary-spread">
+<section class="agency-policy" aria-labelledby="diaryTitle">
 <h2 id="diaryTitle">她写的手记</h2>
 <p id="journalDiaryAffect" class="muted" hidden></p>
 <p id="journalHint" class="muted">选择主人私聊，查看小鲸鱼写下的手记。</p>
 <div class="agency-actions"><button id="journalMode" hidden></button><button id="journalRetry" hidden>重试待写手记</button></div>
 <div id="journalList"></div><button id="journalOlder" hidden>更早的手记</button><div id="journalBody" aria-live="polite"></div>
-<h2>一日回顾</h2>
+</section>
+<section class="agency-policy" aria-labelledby="diaryReviewTitle"><h2 id="diaryReviewTitle">一日回顾</h2>
 <div class="agency-actions"><label>日期 <input id="diaryDate" type="date"></label><button id="diaryOpen">看这一天</button><button id="diaryLatest">读最近一篇</button><button id="diaryEarlier">上一篇</button><button id="diaryLater">下一篇</button><button id="diaryRandom">随机翻一天</button></div>
 <details><summary>按字句找日记</summary><label>记得的字句 <input id="diaryQuery" maxlength="100"></label>
 <label>找哪一类 <select id="diaryKind"><option value="">全部</option><option value="happened">经历</option><option value="reflection">回顾和反馈</option><option value="next">下次想做</option></select></label>
 <label>截至 <input id="diarySearchEnd" type="date"></label><button id="diarySearch">查这七天</button><div id="diaryMatches" aria-live="polite"></div><button id="diarySearchBack" hidden>再往前查七天</button></details>
 <div id="diaryPage" aria-live="polite"></div><button id="diaryMore" hidden>继续读这一天</button></section>
-<section data-agency-pane="mood" class="agency-mood" aria-labelledby="moodHeading"><h2 id="moodHeading">现在的状态</h2><p id="mood" class="mood-word">正在读取…</p><p id="moodNote" class="muted"></p><p id="journalAffect" class="muted" hidden></p><div id="basis"></div><details><summary>下一轮会收到什么</summary><p class="muted">这里显示实际准备注入的心情内容；主动安排另列。只显示标签时不会附原因，关闭时不会带入心情。</p><pre id="moodPreview"></pre></details>
+</div>
+<section data-agency-pane="mood" class="agency-mood" aria-labelledby="moodHeading"><div class="mood-reading"><h2 id="moodHeading">现在的状态</h2><p id="mood" class="mood-word">正在读取…</p><p id="moodNote" class="muted"></p><p id="journalAffect" class="muted" hidden></p><div id="basis"></div></div><div class="mood-controls"><details><summary>下一轮会收到什么</summary><p class="muted">这里显示实际准备注入的心情内容；主动安排另列。只显示标签时不会附原因，关闭时不会带入心情。</p><pre id="moodPreview"></pre></details>
 <details><summary>手动调整这段对话的心情</summary><p class="muted">这会记作你的设置；真实模型的判断会另外标明。心情变化不改写初始身份或原话。</p><label for="moodKind">表达倾向</label><select id="moodKind"><option value="joy">轻快</option><option value="curiosity">好奇</option><option value="concern">挂念</option><option value="friction">有些不快</option><option value="mixed">几种感觉并存</option><option value="settled">平静</option></select><label for="moodNoteInput">为什么这样调整</label><textarea id="moodNoteInput" maxlength="400" rows="3" placeholder="可以写“不确定原因”，不必编出解释。"></textarea><button id="setMood">保存这次调整</button></details>
-<details class="section-gap"><summary>最近的变化</summary><ol id="history" class="agency-history"></ol><button id="moreHistory" hidden>查看更早的变化</button></details></section>
+<details class="section-gap"><summary>最近的变化</summary><ol id="history" class="agency-history"></ol><button id="moreHistory" hidden>查看更早的变化</button></details></div></section>
+<details data-agency-pane="mood" class="agency-policy"><summary>这段私聊里的误会</summary><button id="readRepair">看上次谈到哪一步</button><button id="pastRepairs">翻已谈清的事</button><div id="repairHistory" aria-live="polite"></div></details>
 <section data-agency-pane="plans" class="agency-intents" aria-labelledby="intentHeading"><div class="section-heading"><h2 id="intentHeading">想做的事</h2><span id="activity" class="muted"></span></div>
 <p class="muted">从已采用的兴趣出发，先做一件小事，再看结果是否有帮助。</p><button id="chooseActivity">让她挑一件</button><button id="activitySchedule">查看兴趣日程</button><div id="activities"></div><button id="moreActivities" hidden>查看更早的小行动</button>
 <details><summary>离线故障演练</summary><label for="activityRehearsal">下次手动执行怎样运行</label><select id="activityRehearsal"><option value="normal">正常整理</option><option value="fail_once">首次故意失败，核对重试恢复</option></select><p class="muted">仅影响接下来手动启动的新任务。失败输入和回执会保留；自动整理始终正常运行。</p></details>
