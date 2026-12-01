@@ -1,7 +1,7 @@
 {
   "format": 1,
   "exportId": "FISH-RINGS-DSH-ENGCORE-2026-12-01",
-  "sourceCommit": "9eb9a630abbb4b05db8778cb8123893b855964fe",
+  "sourceCommit": "9644c493e910486c93d4be5e89bcbe0c509b7def",
   "previousCommit": "ec706ac5fca3bf19994e9b01f02a2169614af2d9",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
   "previousManifestSha256": "ce07ae7a513e85a49166691389e09e2a5920e7c73b9aec8cdbe6626191465a8b",
@@ -418,7 +418,7 @@
     },
     {
       "path": "claude-code/product/companion-state/journal-dialogue.mjs",
-      "sha256": "9f6a691949d816eaf0254e6070fb46fd9bf5d174efc078ede385f86d288221dc"
+      "sha256": "2b240e1509b54d5d88ce979f138a0d865d9de9de35067a68c70267ba35abac3c"
     },
     {
       "path": "claude-code/product/companion-state/journal-facts.mjs",
@@ -446,7 +446,7 @@
     },
     {
       "path": "claude-code/product/companion-state/private-journal.mjs",
-      "sha256": "0373b8e0648794361c8b3973a6c6ea0e81a0c506fb112a46e21e144b9d68ce90"
+      "sha256": "e207cb762392066a9e6e41bf8c1e3f7e68a03ef9217fe54f731ef5b4c7aeb914"
     },
     {
       "path": "claude-code/product/companion-state/programme-evidence.mjs",
@@ -461,6 +461,10 @@
       "sha256": "0e5e4e715730439e4bb65b750071c734aceb05cd916d709d425d788304a8a74d"
     },
     {
+      "path": "claude-code/product/companion-state/remembered-feeling.mjs",
+      "sha256": "e68212eaa8b5bade55dee0ba812d718e23c49b48c3dbe1e9eb2c68205c256799"
+    },
+    {
       "path": "claude-code/product/companion-state/screening-evidence.mjs",
       "sha256": "4f447d34eb96aff2aff4dbb66580c6fb046eb90757db5622d65c883abd99b058"
     },
@@ -470,7 +474,7 @@
     },
     {
       "path": "claude-code/product/companion-state/speech-evidence.mjs",
-      "sha256": "9d41e169c2ac3abd7a43007e6e33e30bb4fc1616e7958d76a1940b92d6b29693"
+      "sha256": "79c20739fb56f60f75bd77049d7ccf63bb7f0aa52d592f7888e5aea0980a4e19"
     },
     {
       "path": "claude-code/product/companion-state/topic-feedback.ts",
@@ -894,7 +898,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/private-journal.test.mjs",
-      "sha256": "bfcd9ac4a1881b5cf7bfd52b395762b3d0345f4b502f89d1f40a8880d61565db"
+      "sha256": "430e51c88f11349c6da7cfb040df81b893b2da061dff06fc786f7b26fad3b1e4"
     },
     {
       "path": "claude-code/product/memory-tree/public-reader.mjs",
@@ -1557,6 +1561,10 @@
       "sha256": "af89597b6953476b0255fe5de9f5e9bf369d906f0a8f100657b2a2afe605f203"
     },
     {
+      "path": "docs/JOURNAL-RELIEF-AND-RELEASE.md",
+      "sha256": "83542e70dd4592c974a8c719b993b202d9516c8e5b3c87f0c012838d4aeaa36b"
+    },
+    {
       "path": "docs/JOURNAL-SCREENING-AND-BALANCE.md",
       "sha256": "9abdf47c12299a7498fbe9c10f554740b51b20c25c846a6d464c54008a1a5caa"
     },
@@ -1886,7 +1894,7 @@
     },
     {
       "path": "docs/SUPPORT-INTENT-AND-MOOD.md",
-      "sha256": "4450ae2916631d8b0f3de963a1455836478ad58bbc7a25878913cb2f00e87c4d"
+      "sha256": "44189c41bfcf3d0526ad389e5537fd51211b4718086196ed1614e13ed879b2f6"
     },
     {
       "path": "docs/TASTE-CHANGE-TRIAL.md",
@@ -2082,11 +2090,11 @@
     },
     {
       "path": "integrations/dsh/ordinary-memory.mjs",
-      "sha256": "ee85c9253dff470c07ce44b8538b63d55544333d6ff6ce2b3e77ef3f4491b777"
+      "sha256": "98db8fb92bdcbf1680c933a1fa379c879c9cdde6b98ddfcebe3276dba1c8a7a4"
     },
     {
       "path": "integrations/dsh/ordinary-reply.mjs",
-      "sha256": "2361308e0221170d59470bb5d9bd7c3bb3ce95e6b74c7d01d64575db85bdb45b"
+      "sha256": "14962a5dfa65011dfe56ab6120093d782f6c14ab52d495b6d1274a2f9ead2d1d"
     },
     {
       "path": "integrations/dsh/ordinary.mjs",
@@ -2303,6 +2311,10 @@
     {
       "path": "scripts/journal-programme-replay.mjs",
       "sha256": "cfd65ce9fbc0447d86a425184a472e8d0c657d8160028413158aa2b93d625f38"
+    },
+    {
+      "path": "scripts/journal-relief-replay.mjs",
+      "sha256": "46b22c147fc3e1293c44f03c4957fca8205244b5d29556a948e4ab20edd7ed33"
     },
     {
       "path": "scripts/journal-screening-replay.mjs",
