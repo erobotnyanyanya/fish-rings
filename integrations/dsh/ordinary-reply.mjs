@@ -5,7 +5,7 @@ import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/produc
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
-import {outingExchange,replyToOuting} from './outing-outcome.mjs';
+import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -106,6 +106,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
     !frame.publicDialogue?.length&&!chat.some(m=>m.role==='assistant')){
   return recallEarlierChoice(frame,chat,currentWords,call);
  }
+ if(firstOutingQuestion(frame,chat,currentWords))return recallOutingResult(frame,chat,currentWords,call);
  const referred=frame.referredPhoto;
  if(referred&&frame.companionState?.relationsView?.imageReceipt===referred.receiptId&&
     frame.companionState.relationsView.evidence?.some(e=>e.kind==='photo-reference')){

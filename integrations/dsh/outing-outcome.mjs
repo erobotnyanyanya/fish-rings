@@ -7,6 +7,110 @@ const isMemory=m=>m.role==='user'&&(m.source?m.source.kind==='fish-rings-memory'
 const asksDestination=line=>/(?:最后|最终|后来|实际|到底|那[天晚次]).{0,18}(?:去[了的]?哪(?![家儿里]?[也都])|去了没|去没去|(?:去成|成行)[了没]?[吗么？?])/u.test(line);
 const proposes=line=>/(?:提议|建议|打算|想去|愿意去|要不.{0,10}去|决定.{0,6}去|不如.{0,8}去)/u.test(line);
 
+function visibleNotes(frame,chat){
+ const visible=chat.filter(isMemory).map(words);
+ return (frame.memories??[]).filter(m=>m.sourceIds?.length&&m.text?.trim()&&visible.some(s=>s.includes(m.text)||s.includes(JSON.stringify(m.text).slice(1,-1))));
+}
+
+// A note about an appointment or a change of plan can contain a perfectly
+// genuine quotation while still saying nothing about attendance. Check the
+// sentence around the quotation too, including questions and qualifications.
+function recordsTravel(note,quote){
+ if(note.reading==='partner-guess')return false;
+ const sentence=note.text.match(/[^。！？!?\n]+[。！？!?]?/gu)?.find(s=>s.includes(quote))??note.text;
+ if(/[？?]|(?:不知道|不确定|拿不准|猜|好像|可能|如果|假如|也许|是不是|是否|会不会|去没去|有没有去)/u.test(sentence))return false;
+ if(/(?:决定|打算|建议|提议|准备)(?:.{0,5})不去了/u.test(quote))return false;
+ return /(?:去了|去过|去成了|没(?:有|能)?去|未(?:能)?去|没(?:有)?成行|未(?:能)?成行|抵达|到访了|到过|(?<![收听想等看接得找遇])到了|留在了|待在了|在家待|未赴约|取消了行程|取消出行|放弃了出行|[在到][^，。！？]{1,16}(?:过夜|过了夜|待到|待了一晚))/u.test(quote);
+}
+
+async function selectOutingEvidence(kind,notes,line,call){
+ const candidates=[];
+ for(const note of notes){
+  const sentences=note.text.match(/[^。！？\n]+[。！？]?/gu)??[];
+  const eligible=sentences.filter(s=>kind==='结果'?recordsTravel(note,s):proposes(s));
+  // Reviewed choice notes already distinguish the initial idea from the
+  // decision. Prefer their final proposal; keep unstructured notes usable.
+  const final=kind==='提议'?eligible.filter(s=>s.startsWith('后来决定：')):[];
+  for(const sentence of final.length?final:eligible)candidates.push({note,quote:sentence});
+ }
+ if(!candidates.length)return null;
+ const instruction=kind==='结果'?'哪一句直接说明这回人后来实际到了哪里或没有成行？预约、计划和猜测都不算。':'哪一句写的是这回最后提出的去处？只谈提议，不推断后来成行。';
+ const read=await call('dialogue',[message('system',instruction+' 先用主人的具体线索认出哪一回。可用近义表达，光有一个共同的馆名不能区分相似的两件事。考虑所有笔记；有歧义、和问题无关或不能得到所问的这一项，返回 null。否则从候选里选一句，只返回 {"number":正整数,"cue":"对应笔记里辨认这回的逐字短语","clue":"主人问题里的逐字短语"}。'),
+  message('user',JSON.stringify({问题:line,笔记:notes.map(n=>({ref:n.ref,text:n.text})),候选:candidates.map((c,i)=>({number:i+1,ref:c.note.ref,原句:c.quote}))}))]);
+ let pick;
+ try{pick=JSON.parse(read.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,''));}catch{return null;}
+ const c=Number.isInteger(pick?.number)&&candidates[pick.number-1];
+ if(!c||typeof pick.cue!=='string'||pick.cue.trim().length<2||!c.note.text.includes(pick.cue)||
+    typeof pick.clue!=='string'||pick.clue.trim().length<2||!line.includes(pick.clue))return null;
+ return {ref:c.note.ref,kind,cue:pick.cue,clue:pick.clue,quote:c.quote};
+}
+
+export function firstOutingQuestion(frame,chat,line){
+ if(frame.workspace!=='own'||frame.speaker||frame.journalExpression||frame.publicDialogue?.length||frame.companionState?.relationsView?.evidence?.length||
+    typeof line!=='string'||!asksDestination(line)||!/(?:那(?:一)?[天晚次回趟夜]|上(?:一)?[次回]|昨天|前天|先前|之前)/u.test(line))return false;
+ if(/明天|下(?:一)?[次回]|今晚|打算去哪|准备去哪/u.test(line))return false;
+ const turns=chat.filter(m=>m.role==='assistant'||m.role==='user'&&(m.source?m.source.kind==='user':!isMemory(m)));
+ return turns.length===1&&turns[0].role==='user'&&turns[0].content.every(b=>b.type==='text')&&words(turns[0])===line;
+}
+
+// A new conversation has no previous proposal on its surface. Select evidence
+// from this turn's authorized notes only. Keep each excerpt attached to its
+// full note so that uncertainty, the speaker and the direction of a report survive.
+export async function recallOutingResult(frame,chat,line,call){
+ const notes=visibleNotes(frame,chat);
+ const evidence=[];
+ for(const kind of ['提议','结果']){
+  const item=await selectOutingEvidence(kind,notes,line,call);
+  if(item)evidence.push(item);
+ }
+ const refs=[...new Set(evidence.map(e=>e.ref))];
+ const material=evidence.map(e=>({项目:e.kind,原句:e.quote}));
+ const persona=chat.filter(m=>m.role==='system').map(words).join('\n');
+ const hasResult=evidence.some(e=>e.kind==='结果');
+ const guide=hasResult?'用“你”对眼前的主人说话，把最后的结果和它的来处告诉对方。谁转告了结果，并不能说明你当时有没有在场，或者是谁把这件事写下来的。':material.length?
+  '你只认出了当时最后提议的去处。转述材料里的那条提议，再告诉主人后来实际去了哪里自己还说不准。问题里的提示用来辨认是哪回，材料才是你记得的地方。用回忆过去的语气。':'眼下连一小段可核的往事也没想起来。你只需要用自己的口吻，简短告诉主人你记不清最后去了哪里。停在这一句就很好。';
+ // Without a matching note, the writer only needs the owner's intent. Giving
+ // it the evocative detail again encouraged invented sounds and shared walks.
+ const writingTurn=material.length?line:'主人问以前那回最后去了哪里。你眼下想不起来。';
+ const writer=[message('system',persona+'\n'+guide+' 摘要只供转述，不能据此重现当时说话的逐字引语。只接眼前这一句，不添景物、活动和原因。'),
+  ...(material.length?[message('user',JSON.stringify(material))]:[]),message('user',writingTurn)];
+ const review=draft=>material.length?[message('system','核对小鲸鱼回答主人关于行程的问题。只有下面的笔记可以作为依据。'+(hasResult?'有笔记明确说到了实际行程，应照顾这项新消息，分清是谁告诉谁的。':'材料只到提议，提议的地点即使很明确，后来实际去哪仍然未知。答“我记得提议……，后来去没去不确定”是准确的。')+'指出草稿添加的具体场景、动作、原因或时间，把提议当成行、把听说讲成目击，或者把目前不清楚说成没有发生。不应显示工具或编造引语。无误只返回 {"issues":[]}，有误返回 {"issues":[{"claim":"草稿里的连续原文","reason":"具体问题"}]}。'),message('user',JSON.stringify({本轮材料:material,出处上下文:notes.filter(n=>refs.includes(n.ref)).map(n=>n.text),问题:line,草稿:draft}))]:
+  [message('system','她被问起那次最终去了哪儿，眼下没有可核对的细节。检查这条答复。允许承认想不起来或向主人问一句。指出任何暗示她想起过往感受、一起做过什么、曾去过或没去过哪儿的说法，哪怕用了“好像”。没有依据也不能说以前记错，只能说不确定。无误只返回 {"issues":[]}，有误返回 {"issues":[{"claim":"答复中逐字原文","reason":"哪项记忆没有依据"}]}。'),message('user',draft)];
+ // With no evidence, repeating a rejected detail in the revision request
+ // made the writer adopt it as history on the next attempt.
+ const revise=issues=>[...writer,message('user',material.length?'按这些问题简短重答，只说能核实的部分。\n'+JSON.stringify(issues):'重新用一句日常的短话回答主人。只讲你当下的把握。')];
+ const invalid=draft=>{
+  const markup=draft.match(/<\/?tool_call>|fish_memory_\w+/u)?.[0];
+  if(markup)return [{claim:markup,reason:'直接回复主人，内部调用不能当作答复。'}];
+  const author=draft.match(/我(?:就|还|自己|把它|把这事)?(?:记|写)(?:在|进|到)[^。！？]{0,10}(?:本[子上]?|笔记|日记)/u)?.[0];
+  if(author&&!material.some(m=>m.原句.includes(author)))return [{claim:author,reason:'能读到这件事，不能推断是谁写的。回答行程和它的来处即可。'}];
+  const quotation=draft.match(/(?:说|问|应|提)(?:过|了|的)?(?:一)?句[：:，\s]*[“「"][^”」"\n]+[”」"]/u)?.[0];
+  if(quotation)return [{claim:quotation,reason:'这是对经历的摘要，改用自己的话转述提议，不要编出当时的逐字引语。'}];
+  const witness=draft.match(/我(?:也|当时|那晚)?(?:没(?:有)?跟[着去]|不在场|没在场|亲眼看[见到])/u)?.[0];
+  if(witness&&!material.some(m=>m.原句.includes(witness)))return [{claim:witness,reason:'只转述谁说了结果，无法据此断言自己当时在不在场。'}];
+  if(!material.length){
+   const unsupported=draft.match(/(?:(?:就|只|光)记得(?!不清|不太清)|记[岔错]了|好像后来)[^。！？]*/u)?.[0];
+   if(unsupported)return [{claim:unsupported,reason:'这会儿说不准就足够了，省去额外的回忆和对过去的断言。'}];
+   const newPlan=draft.match(/我(?:就)?(?:跟着[你走]|陪你[走去])[^。！？]*/u)?.[0];
+   if(newPlan)return [{claim:newPlan,reason:'主人在问旧事，没有约新的行程。可以在说记不清的地方收住。'}];
+  }
+  return [];
+ };
+ const checkedCall=async(kind,wire)=>{
+  const answer=await call(kind,wire);
+  if(kind!=='dialogue')return answer;
+  try{
+   if(Array.isArray(JSON.parse(answer.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')).issues))return answer;
+  }catch{}
+  // A conversational answer to the review prompt is not an approval. Give
+  // the reviewer one more chance to assess the same draft and evidence.
+  const retry=[message('system',words(wire[0])+' 你是核对者。请核对给定草稿，只返回带 issues 数组的 JSON 对象。'),...wire.slice(1)];
+  return call(kind,retry);
+ };
+ const answer=await checkSourcedDraft(writer,await call('low',writer),checkedCall,review,revise,invalid);
+ return {...answer,consultedMemories:refs,outingEvidence:evidence,corrections:[]};
+}
+
 // Keep the subject and any qualification attached to an extracted venue.
 // "去工坊" on its own says nothing about who suggested it.
 function proposalInContext(source,quote){
@@ -37,8 +141,7 @@ export function outingExchange(frame,chat,line){
   !/(?:换个话题|先聊别的)/u.test(words(turns.at(-2)))&&
   !/(?:换个话题|另[一有]|另外|今天|这次|这回)/u.test(line);
  if(!asking&&!updating)return null;
- const visible=chat.filter(isMemory).map(words);
- const notes=(frame.memories??[]).filter(m=>m.sourceIds?.length&&m.text?.trim()&&visible.some(s=>s.includes(m.text)||s.includes(JSON.stringify(m.text).slice(1,-1))));
+ const notes=visibleNotes(frame,chat);
  return {turns:turns.map(m=>message(m.role,words(m))),proposal:words(turns.at(asking?-2:-4)),updating,notes:notes.map(n=>({标题:n.title,内容:n.text}))};
 }
 

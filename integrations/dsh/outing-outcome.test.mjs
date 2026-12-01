@@ -1,13 +1,81 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {generatePublicReply} from './ordinary-reply.mjs';
-import {outingExchange} from './outing-outcome.mjs';
+import {firstOutingQuestion,outingExchange} from './outing-outcome.mjs';
 
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 const own={workspace:'own'};
 const plan='我提议去玻璃工坊。',ask='后来我们到底去了哪家？';
 const history=[msg('user','说的是吹玻璃那回。'),msg('assistant',plan),msg('user',ask)];
 const frame=line=>({...own,currentDialogue:[{role:'user',text:line}]});
+
+const nextDay='想看吹玻璃的那回，我们最后去哪儿了？';
+function fresh(notes){
+ return [msg('user',nextDay),{...msg('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify(notes)),source:{kind:'fish-rings-memory'}}];
+}
+
+test('新私聊找不到这次的笔记时，写答复不会读到未采用的结果或用问题编场景',async()=>{
+ const secret={ref:'M1',text:'我们后来去了钟楼。',sourceIds:['private']};
+ const responses=['只记得你那晚吹过玻璃。','{"issues":[]}','最后去哪里，我记不准。','{"issues":[]}'];
+ const seen=[];
+ const answer=await generatePublicReply({...frame(nextDay),memories:[secret]},fresh([]),async(kind,wire)=>{
+  assert.ok(!JSON.stringify(wire).includes(secret.text));
+  seen.push({kind,wire});return {text:responses.shift()};
+ });
+ assert.ok(!JSON.stringify(seen[0].wire).includes('吹玻璃'));
+ assert.ok(!JSON.stringify(seen[2].wire).includes('吹过玻璃'));
+ assert.equal(answer.text,'最后去哪里，我记不准。');assert.deepEqual(answer.outingEvidence,[]);
+ assert.deepEqual(seen.map(c=>c.kind),['low','dialogue','low','dialogue']);
+});
+
+test('只认当前可读原句中的结果，预约通知、疑问、猜测和决定不去都不能作成行证据',async()=>{
+ const proposals='吹玻璃那回，我提议去工坊。';
+ for(const [detail,canAnswer] of [
+  ['主人收到了预约取消的通知。',false],['主人问我们是不是去了钟楼？',false],
+  ['主人猜那晚去了钟楼。',false],['主人决定不去了。',false],['主人说我们那晚去了钟楼。',true]
+ ]){
+  const note={ref:'M1',text:proposals+detail,sourceIds:['evt']},chosen=JSON.stringify({number:1,cue:'吹玻璃',clue:'吹玻璃'});
+  const calls=[];
+  const answer=await generatePublicReply({...frame(nextDay),memories:[note]},fresh([note]),async(kind,wire)=>{
+   calls.push(kind);
+   if(kind==='low'){
+    const material=JSON.parse(wire[1].content[0].text);
+    assert.deepEqual(material.map(m=>m.项目),canAnswer?['提议','结果']:['提议']);
+    return {text:canAnswer?'你后来告诉我去了钟楼。':'我只记得提议去工坊，最后成没成我说不准。'};
+   }
+   return {text:wire[0].content[0].text.includes('候选里')?chosen:'{"issues":[]}'};
+  });
+  assert.equal(calls.length,canAnswer?4:3);assert.deepEqual(answer.consultedMemories,['M1']);
+  if(canAnswer)assert.equal(answer.outingEvidence.at(-1).quote,detail);
+ }
+});
+
+test('旧私聊中的问题、群聊、未来的约会和不同事件的无效引文保持各自范围',async()=>{
+ for(const f of [{workspace:'example'},{workspace:'onebot:group:1'},{...own,speaker:{participantId:'a'}}]){
+  assert.equal(firstOutingQuestion(f,fresh([]),nextDay),false);
+ }
+ assert.equal(firstOutingQuestion(own,[msg('assistant','还有别的事吗？'),...fresh([])],nextDay),false);
+ assert.equal(firstOutingQuestion(own,[msg('user','上次那家不开，明天最后去哪儿？')],'上次那家不开，明天最后去哪儿？'),false);
+ const note={ref:'M2',text:'修钟那回，主人说后来去了北门。',sourceIds:['clock']};
+ const answer=await generatePublicReply({...frame(nextDay),memories:[note]},fresh([note]),async(kind,wire)=>{
+  if(kind==='low'){
+   assert.ok(!JSON.stringify(wire).includes('北门'));return {text:'记不清了。'};
+  }
+  return {text:wire[0].content[0].text.includes('候选里')?'{"number":1,"cue":"吹玻璃","clue":"吹玻璃"}':'{"issues":[]}'};
+ });
+ assert.deepEqual(answer.outingEvidence,[]);
+});
+
+test('行程复核误回成聊天时重核同一草稿，连续两次格式错误仍不交付',async()=>{
+ for(const last of ['{"issues":[]}','还是一段聊天']){
+  const responses=['我想不起来了。','我来跟主人聊两句。',last],reviews=[];
+  const answer=await generatePublicReply(frame(nextDay),fresh([]),async(kind,wire)=>{
+   if(kind==='dialogue')reviews.push(wire.at(-1));return {text:responses.shift()};
+  });
+  assert.equal(responses.length,0);assert.deepEqual(reviews[0],reviews[1]);
+  assert.equal(!!answer.withheld,last!=='{"issues":[]}');
+ }
+});
 
 test('回问行程时复核能看见提议，修订凭空添加的到访',async()=>{
  const draft='我们去了玻璃工坊。',fixed='我只记得提议去工坊，最后去了哪里我拿不准。';

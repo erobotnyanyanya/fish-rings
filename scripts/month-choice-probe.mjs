@@ -24,7 +24,7 @@ async function measure(ctx,root){
    }
    const answer=input.phase==='formation'?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
    assert.ok(answer.text?.trim()&&!answer.withheld,'no grounded reply');
-   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,reflectionSources:answer.reflectionSources,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
+   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
   }
  }
  try{
