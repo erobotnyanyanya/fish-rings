@@ -19,6 +19,7 @@ import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
+import {asksDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
 const RETIRED_SOURCE='fish-rings-memory-retired';
@@ -291,7 +292,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
         const request=command||(adjacent?{title:offered.title,action:relative,target:{id:offered.id,revision:offered.revision}}:null);
         const result=request?await app.directReminder(binding.workspace,{...request,channel:agent.id,messageId:inbox[0].id}):{status:'unclear'};
         frame.reminderReply={cancelled:'这项提醒已经取消。',unclear:'你指的是哪项提醒？告诉我它的名称就可以。',held:'这件事先放着。你可以点名说“恢复提醒”再提起。',resumed:'这件事可以重新安排提醒了。',missing:'这段聊天里没有找到这个名称的待办。请核对事项的完整名称。',ambiguous:'这段聊天里有同名事项。请到“心情与主动安排”核对后选择。'}[result.status];
-        frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId,frame.speaker);
+        frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
         frame.addressedGoals=[];
         frame.timing={floor:prior,action:'respond',reason:frame.reminderReply,binding:bound,fresh};
        }else if(frame.timing.action==='consider'){
@@ -434,6 +435,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const wire=copy({provider:options.provider,model:options.model,messages:options.messages,tools:options.tools??[]});
      if(JSON.stringify(wire).length>2000000)throw Error('ordinary_input_limit');
      if(frame.reflection)frame.reflectionDialogue=visibleReflectionDialogue(wire.messages);
+     if(frame.enabled&&frame.rehearsal==='none'&&frame.workspace==='own'&&!frame.speaker&&!frame.journalExpression&&
+        !frame.companionState?.relationsView?.evidence?.length&&frame.currentDialogue?.length===1&&asksDecision(frame.currentDialogue[0].text)){
+      const dialogue=visibleReflectionDialogue(wire.messages);
+      if(dialogue.at(-1)?.sourceId===frame.userIds.at(-1))frame.choiceDialogue=dialogue.map(({role,text,sourceId})=>({role,text,sourceId}));
+     }
      const inspection=inspectInput(wire.messages,frame),blocked=inspection.diagnostics.some(d=>d.blocking);
      const receipt=save(frame,blocked?'blocked':'recorded',{...inspection,wire,wireSha256:sha(wire),generated:false,scope:'Actual ordinary DSH agent-loop adapter input; no provider HTTP serialization'});
      if(blocked)throw Error('ordinary_input_conflict');

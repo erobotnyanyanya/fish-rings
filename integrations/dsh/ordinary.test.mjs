@@ -1268,6 +1268,56 @@ test('日常改选的引文直接取自编号原句；误引不能当事实，�
  assert.deepEqual(await reviewDecision(dialogue,draft,async()=>answers.shift()),[{claim:draft,role:'user',quote:'书馆今天闭门。'}]);
 });
 
+test('普通选择沿本轮消息号核对，主人带回的引文保留末尾引号',async()=>{
+ const {asksDecision,decisionSources}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
+ assert.ok(asksDecision('都开着。你更想先去哪家？'));assert.equal(asksDecision('我们那晚最后去了哪家？'),false);
+ const lines=[{role:'assistant',sourceId:'self',text:'我想找人留下的东西。'},{role:'user',sourceId:'owner',text:'我抄了一句：“天亮前收摊。”老板还问：“你明天来吗？”'}];
+ const refs=await decisionSources(lines,'我改主意了，想去听听那个人的故事。',async wire=>{
+  const rows=JSON.parse(wire[1].content[0].text).原句;
+  assert.deepEqual(rows.map(r=>r.原话),[lines[0].text,'我抄了一句：“天亮前收摊。”']);
+  return '{"sentences":[1,2]}';
+ });
+ assert.deepEqual(refs.map(r=>r.sourceId),['self','owner']);
+ for(const r of refs)assert.equal(r.original.slice(r.offset,r.offset+r.quote.length),r.quote);
+});
+
+test('旧意见和新见闻都进入核对，改变主意不会单独触发认错重写',async()=>{
+ const chatLines=[{role:'assistant',sourceId:'my-words',text:'我原本更喜欢看画。'},{role:'user',sourceId:'their-words',text:'我去听过，散场后有人留下手稿。'},{role:'user',sourceId:'ask',text:'你更想先去哪家？'}];
+ const frame={workspace:'own',currentDialogue:[chatLines.at(-1)],choiceDialogue:chatLines};
+ const chat=chatLines.map(({role,text})=>({role,content:[{type:'text',text}]}));
+ const answer='我改主意了，这次想去看看散场后的手稿。';
+ const replies=[answer,'{"conflicts":[]}','[]',JSON.stringify({problems:[{issue:'声称先前说错',draft:'我改主意了',source:'你更想先去哪家？'}]}),'{"sentences":[1,2]}'];
+ const result=await generatePublicReply(frame,chat,async(kind,wire)=>{
+  if(replies.length===2)assert.deepEqual(JSON.parse(wire[1].content[0].text).按时间排列的公开发言.map(l=>l.原话),chatLines.map(l=>l.text));
+  return {text:replies.shift()};
+ });
+ assert.deepEqual(replies,[]);assert.equal(result.text,answer);
+ assert.deepEqual(result.decisionSources.map(s=>s.sourceId),['my-words','their-words']);
+});
+
+test('两次选择之间的见闻要有本轮可见出处，照引原句可回指最初的发言者',async()=>{
+ const {decisionSources,revisitsDecision}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
+ const entries=['你喜欢哪家？','我更喜欢看画。','我读了店员写的话：“雨后才开门。”','这句话真让我好奇。','你更想先去哪家？'];
+ const lines=entries.map((text,i)=>({role:i%2?'assistant':'user',text,sourceId:'line-'+i}));
+ assert.ok(revisitsDecision(lines));
+ assert.equal(revisitsDecision(lines.map((l,i)=>i===2?{...l,text:'你去看过吗？'}:l)),false);
+ const seen=[];
+ const refs=await decisionSources(lines,'“雨后才开门”这句话让我想去看看。',async wire=>{
+  seen.push(JSON.parse(wire[1].content[0].text));
+  return seen.length===1?'{"sentences":[3]}':'{"sentences":[1]}';
+ });
+ assert.deepEqual(seen[1].候选.map(r=>r.原话),['我更喜欢看画。']);
+ assert.ok(refs.some(r=>r.sourceId==='line-1'));
+ assert.ok(refs.some(r=>r.sourceId==='line-2'&&r.role==='user'&&r.quote.includes('雨后才开门')));
+ const visible=[lines[0],lines[1],lines[4]];
+ const wire=visible.map(({role,text})=>({role,content:[{type:'text',text}]}));
+ const replies=['今天我还是选看画。','{"conflicts":[]}','[]','{"problems":[]}'];
+ const answer=await generatePublicReply({workspace:'own',choiceDialogue:lines,currentDialogue:[lines[4]]},wire,async(_,input)=>{
+  assert.ok(!JSON.stringify(input).includes('雨后才开门'));return {text:replies.shift()};
+ });
+ assert.equal(answer.text,'今天我还是选看画。');assert.deepEqual(answer.decisionSources,[]);
+});
+
 test('共用一套照片前情，口味归错人时回到原话再答，未核实的改写不交付',async()=>{
  const {checkedDecision}=await import('../../claude-code/product/companion-state/decision-sources.mjs');
  const dialogue=[{role:'assistant',text:'我自己更喜欢乙。'},{role:'user',text:'我喜欢甲。'}];

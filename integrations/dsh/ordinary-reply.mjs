@@ -1,7 +1,7 @@
 import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
 import {screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject} from '../../claude-code/product/companion-state/programme-evidence.mjs';
-import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksDecision,checkedDecision,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
@@ -16,6 +16,20 @@ import {respondToOutingWitnesses} from './outing-witnesses.mjs';
 function asksOnlyForSpace(line){
  if(typeof line!=='string'||/[?“”「」"<>？]|如果|假如|要是|才怪/u.test(line))return false;
  return /^(?:我们|咱们)?先(?:不聊|别聊|别提|不谈|别谈)[^，,。！!；;\n]{0,32}(?:[，,。 ]+等我(?:想聊|想说|愿意聊)(?:了)?再(?:说|聊|提))?[。！! ]*$/u.test(line.trim());
+}
+
+// A saved receipt may be replayed with a different message list. Only use its
+// speaker labels and source IDs when the matching turns are still on the wire.
+function sameChoiceDialogue(lines,chat){
+ if(!lines?.length)return false;
+ const visible=chat.filter(m=>{
+  if(!m.content.every(b=>b.type==='text'))return false;
+  if(m.role==='assistant')return !m.source||m.source.kind==='model'&&m.source.provider!=='fish-rings-local-recorder';
+  if(m.role!=='user')return false;
+  return m.source?m.source.kind==='user':!m.content[0]?.text.startsWith('鱼的年轮 · 本轮相关记忆\n');
+ }).slice(-lines.length);
+ return lines.length===visible.length&&lines.every((l,i)=>l.role===visible[i].role&&(!visible[i].id||visible[i].id===l.sourceId)&&
+  l.text===visible[i].content.map(b=>b.text).join('\n'));
 }
 
 // Extract the identifying detail from the question. Require literal support in
@@ -105,7 +119,15 @@ async function retainFeelingAnswer(corrections,source,read){
      const issue=c.待核原句??c.草稿所述;
      return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
    });
-   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>eligible(q,i)).map(text=>({draft:i+1,text})));
+   const choices=[];
+   const seen=new Set();
+   for(const [i,sentences] of drafts.entries()){
+     for(const text of sentences){
+       if(!eligible(text,i)||seen.has(text))continue;
+       seen.add(text);
+       choices.push({draft:i+1,text});
+     }
+   }
    // The owner sometimes asks an open question and both drafts mix an
    // invented scene with a complete, independently intelligible feeling.
    // Keep the model's own words and review the selected answer again.
@@ -221,10 +243,15 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const facts=frame.publicFacts??new Map();
  const previous=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
- const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
- const isChoice=/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选/u.test(current.at(-1)?.text??'');
+ const isChoice=asksDecision(current.at(-1)?.text);
+ const privateChoice=isChoice&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
+ const decisionDialogue=privateChoice?frame.choiceDialogue:[...previous,...current];
+ const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
+ const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
+ if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&revisitsDecision(decisionDialogue))
+  return reconsiderChoice(decisionDialogue,chat,call);
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
  let messages=chat;
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
@@ -257,7 +284,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){
-   answer=await checkedDecision([...previous,...current],answer,read,wire=>call('low',wire));
+   answer=await checkedDecision(decisionDialogue,answer,read,wire=>call('low',wire));
    if(answer.withheld)return {...answer,corrections};
   }
   if(frame.viewRecall){
@@ -296,6 +323,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
   if(Array.isArray(review?.problems)){
    for(const p of review.problems){
     if(!['另添既成事实','声称先前说错'].includes(p?.issue)||typeof p.draft!=='string'||!p.draft.trim()||!answer.text.includes(p.draft)||typeof p.source!=='string'||!p.source.trim())continue;
+    if(privateChoice&&p.issue==='声称先前说错'&&/改(?:了)?主意|改选|换(?:了)?(?:个)?想法/u.test(p.draft)&&!/错|记岔|弄混|误以为/u.test(p.draft))continue;
     const cited=source.find(s=>s.原话.includes(p.source));
     if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
    }
@@ -303,7 +331,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
 
   if(!conflicts.length){
    if(isChoice){
-    const sources=await decisionSources([...previous,...current],answer.text,read);
+    const sources=await decisionSources(decisionDialogue,answer.text,read);
     answer={...answer,decisionSources:sources};
    }
    if(frame.reflection)return {...answer,corrections,reflectionSources:await reflectionCitations(frame,answer.text,read,chat)};
