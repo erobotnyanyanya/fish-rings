@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-TASK-PAGES-2026-12-01",
-  "previousCommit": "700310755e6f20075d1fb47bfe6c90f1b57f538a",
+  "exportId": "FISH-RINGS-DSH-ALIGNED-TABS-2026-12-01",
+  "previousCommit": "f88048e954e950b26b3ac2b8cfdcd8a92ae1782b",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "64d5e2ba1628abfb08124565e45df903cb80f7579a65eecbe06071e1d801d6c2",
+  "previousManifestSha256": "23e510582612d104efeba7690414366c7a4893ead0cb9ea4e9d7828a9c0d7324",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -741,7 +741,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "e08bd5b9f060b759b1dd30176f738519085c31cd8802409b5544eaa74bce182e"
+      "sha256": "2b0e95308680b260ced3399a8ba8d03303846df4031eb820a13ea4339bbc2b3b"
     },
     {
       "path": "claude-code/product/memory-tree/memory-lenses.ts",
