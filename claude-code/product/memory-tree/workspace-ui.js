@@ -108,13 +108,41 @@
  // Original positions of the 48 luminous patches packed into the 8-column atlas.
  const grainCells=[121,324,98,147,76,102,52,128,251,129,205,122,301,77,277,154,130,299,250,226,153,325,96,283,298,127,257,252,103,51,78,227,79,305,249,280,302,300,179,281,97,304,279,225,101,282,120,104];
  const grainAtlas=new Image();
- // Packed under the dust tiles, each cloud of stars travels as one drawing.
- // Positions and periods use painting pixels and seconds, independent of zoom.
+ // Midpoint Beziers meet with the same velocity. New control points stay
+ // inside the original patch of sky, so the stars can wander indefinitely.
+ function waypoint(radius){
+  const angle=Math.random()*Math.PI*2,length=radius*Math.sqrt(Math.random());
+  return {x:Math.cos(angle)*length,y:Math.sin(angle)*length};
+ }
+ function drift(radius,duration){
+  const pivot=waypoint(radius);
+  return {radius,duration:duration*(.85+.3*Math.random()),t:0,x:0,y:0,
+   previous:{x:-pivot.x,y:-pivot.y},pivot,next:waypoint(radius)};
+ }
+ function advanceDrift(path,seconds){
+  path.t+=seconds/path.duration;
+  if(path.t>=1){
+   path.t-=1;path.previous=path.pivot;path.pivot=path.next;path.next=waypoint(path.radius);
+  }
+  const before=.5*(1-path.t)**2,after=.5*path.t**2,middle=1-before-after;
+  path.x=before*path.previous.x+middle*path.pivot.x+after*path.next.x;
+  path.y=before*path.previous.y+middle*path.pivot.y+after*path.next.y;
+ }
+ // Diffuse light and bright cores occupy separate parts of the atlas. Each
+ // core inherits its cluster's drift and adds a smaller path of its own.
  const starClusters=[
-  {x:198,y:115,w:408,h:214,sourceY:386,dx:12,dy:5,period:26,phase:.4,halo:[.241,.215,70,0,1.2,11]},
-  {x:1068,y:604,w:325,h:127,sourceY:604,dx:-9,dy:6,period:32,phase:1.3,halo:[.751,.727,63,1,3.4,17]},
-  {x:132,y:408,w:140,h:126,sourceY:735,dx:5,dy:-3,period:36,phase:.8,halo:[.100,.524,53,2,2.1,13]}
+  {x:198,y:115,w:408,h:214,sourceY:386,path:drift(15,6.2)},
+  {x:1068,y:604,w:325,h:127,sourceY:604,path:drift(12,7.5)},
+  {x:132,y:408,w:140,h:126,sourceY:735,path:drift(8,8)}
  ];
+ const focalStars=[
+  [.177,.275,0],[.209,.242,0],[.229,.255,0],[.241,.215,0],[.263,.205,0],[.287,.187,0],[.311,.162,0],[.328,.168,0],
+  [.681,.698,1],[.720,.703,1],[.751,.727,1],[.756,.721,1],[.793,.749,1],[.820,.744,1],[.100,.524,2],[.116,.502,2]
+ ].map(([x,y,cluster],i)=>({x:x*artWidth,y:y*artHeight,cluster:starClusters[cluster],
+  sx:i%6*72,sy:864+Math.floor(i/6)*72,path:drift(3+Math.random()*3,4+Math.random()*2)}));
+ focalStars[3].halo={size:70,style:0,phase:1.2,period:11};
+ focalStars[10].halo={size:63,style:1,phase:3.4,period:17};
+ focalStars[14].halo={size:53,style:2,phase:2.1,period:13};
  const atlasUrl=getComputedStyle(document.body).getPropertyValue('--grain-atlas').trim();
  const atlasMatch=/^url\(["']?(.*?)["']?\)$/.exec(atlasUrl);
  if(atlasMatch)grainAtlas.src=atlasMatch[1];
@@ -164,14 +192,18 @@
   }
   if(grainAtlas.complete && grainAtlas.naturalWidth){
    for(const cluster of starClusters){
-    const angle=skyTime*2*Math.PI/cluster.period;
-    const dx=cluster.dx*Math.sin(angle);
-    const dy=cluster.dy*(Math.sin(angle+cluster.phase)-Math.sin(cluster.phase));
     context.globalAlpha=1;
-    context.drawImage(grainAtlas,0,cluster.sourceY,cluster.w,cluster.h,cluster.x+dx,cluster.y+dy,cluster.w,cluster.h);
-    const [x,y,size,style,phase,period]=cluster.halo;
-    context.globalAlpha=.14+.075*Math.sin(phase+skyTime*2*Math.PI/period);
-    stamp(bright[style].halo,x*artWidth+dx,y*artHeight+dy,size);
+    context.drawImage(grainAtlas,0,cluster.sourceY,cluster.w,cluster.h,cluster.x+cluster.path.x,cluster.y+cluster.path.y,cluster.w,cluster.h);
+   }
+   for(const star of focalStars){
+    const x=star.x+star.cluster.path.x+star.path.x,y=star.y+star.cluster.path.y+star.path.y;
+    context.globalAlpha=1;
+    context.drawImage(grainAtlas,star.sx,star.sy,72,72,x-36,y-36,72,72);
+    if(star.halo){
+     const {size,style,phase,period}=star.halo;
+     context.globalAlpha=.14+.075*Math.sin(phase+skyTime*2*Math.PI/period);
+     stamp(bright[style].halo,x,y,size);
+    }
    }
   }
   context.restore();
@@ -248,6 +280,8 @@
   if(elapsed>=32){
    const seconds=Math.min(elapsed,100)/1000;
    skyTime+=seconds;
+   for(const cluster of starClusters)advanceDrift(cluster.path,seconds);
+   for(const star of focalStars)advanceDrift(star.path,seconds);
    for(const star of stars)advance(star,seconds);
    draw();
    lastTime=now;

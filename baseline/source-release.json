@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-GLASS-GALAXY-2026-12-01",
-  "previousCommit": "b6dfd76505d4de0ab32904bf052101748b9f27de",
+  "exportId": "FISH-RINGS-DSH-STELLAR-DRIFT-2026-12-01",
+  "previousCommit": "43baa1ce86a0667cc9bb013fc8f99df5e1be6c9c",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "8a4405b7fa450e72cfde2707583290691a7b0d72fde72e5ebe4bd883fe7ccca7",
+  "previousManifestSha256": "d70d2d47f0348c228fe91c01456297c58c958350606f91cd10b434980d3ca972",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -645,7 +645,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/galactic-grain.webp",
-      "sha256": "1a81d3198c0369dc55e413030a5b6b272a50bd6cc80ddfa0302697c4d8048752"
+      "sha256": "ba576d1fa65308dd5d6d2e90513eb5ea7968a0cc4cf6df2f627764e179a014ca"
     },
     {
       "path": "claude-code/product/memory-tree/growth-removal.test.mjs",
@@ -1045,7 +1045,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workspace-ui.js",
-      "sha256": "9d46ac78f86a0bb1025484d03e885ca5901947e3a70ca19c687d2012f4b58df5"
+      "sha256": "9b8ecbf58e664acd609bc1cb982f0d9788bbfbce4849e119dc46dfb4df46beaf"
     },
     {
       "path": "claude-code/product/memory-tree/youtube-list.test.mjs",
