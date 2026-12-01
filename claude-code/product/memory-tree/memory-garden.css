@@ -204,7 +204,6 @@
 .cluster-frame .zoom-drawing { position:absolute;inset:0;width:100%;height:100%;pointer-events:none; }
 .cluster-frame .camera-surface.zoom-hit-map { will-change:transform; }
 .zoom-hit-map .map-world>g:not(.glass-surfaces) { opacity:0; }
-.zoom-hit-map .group-surface { stroke:none; }
 .memory-library .memory-reference.reviewed_relation { stroke:#d6bd88;stroke-width:1.65;stroke-dasharray:none; }
 .memory-library .memory-reference.shared_source,.memory-library .memory-reference.shared_quote { stroke-dasharray:none; }
 .memory-library .cluster-frame svg { min-height:0; }
@@ -216,8 +215,9 @@
 .cluster-frame [data-family="说话风格"] { --family-color:#b4b5eb; }
 .cluster-frame [data-family="兴趣爱好"] { --family-color:#8abbe7; }
 .cluster-frame [data-family="厌恶与边界"] { --family-color:#e0acb0; }
-.cluster-frame .group-surface { stroke:#bfcee6a8;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none; }
-.cluster-frame .linked-pane { stroke:#f3cf9e;stroke-width:1.6; }
+.cluster-frame .group-surface { stroke:#c9dcf78c;stroke-width:.85;vector-effect:non-scaling-stroke;pointer-events:none; }
+.cluster-frame .linked-pane { stroke:#f5d6a6ce;stroke-width:1.2; }
+.cluster-frame .zoom-hit-map .group-surface { stroke:none; }
 .cluster-frame .group-heading { cursor:zoom-in;outline:none; }
 .cluster-frame .heading-hit,.cluster-frame .node-label-hit { fill:transparent;stroke:none;pointer-events:all; }
 .cluster-frame .cluster-node .cluster-dot { fill:var(--family-color); }
@@ -230,9 +230,12 @@
 .cluster-frame .caption-leader { stroke:#ffd99bba;stroke-width:.8;vector-effect:non-scaling-stroke;pointer-events:none; }
 .cluster-frame :is(.edge-end,.selected) .cluster-selection { fill:#ffdc9c38; }
 .cluster-frame .group-heading:is(:hover,:focus-visible) .heading-hit { fill:#304561;stroke:#8faecd;stroke-width:1;vector-effect:non-scaling-stroke; }
-.cluster-frame .cluster-node text { display:block;visibility:visible; }
+.cluster-frame .cluster-node text {
+ display:block;visibility:visible;fill:#e6eefb;stroke:#17254199;
+ stroke-width:1.15px;stroke-linejoin:round;vector-effect:non-scaling-stroke;
+}
 .cluster-frame .edge-end .cluster-selection { stroke:#f4dfb0;stroke-opacity:1;stroke-width:2; }
-.cluster-frame .edge-end text { fill:#fff0c9;font-weight:650; }
+.cluster-frame .cluster-node.edge-end text { fill:#fff0c9;font-weight:650; }
 .memory-library .cluster-frame .map-legend {
  position:static;grid-row:3;max-width:none;margin:0 10px 8px;background:none;padding:0;
 }
@@ -243,7 +246,8 @@
 .cluster-frame [data-file-kind="memory"] { --file-color:#a9c4e3; }
 .cluster-frame [data-file-kind="skill"] { --file-color:#6bd4bd; }
 .cluster-frame [data-file-kind="imported"] { --file-color:#b8a2ed; }
-.cluster-frame .cluster-node[data-file-kind] .cluster-dot { fill:var(--file-color); }
+.cluster-frame .cluster-node[data-file-kind] .cluster-dot { fill:var(--bead,var(--file-color));stroke:#dcefffad;stroke-width:.75; }
+.cluster-frame .cluster-node.neighbor .cluster-dot { stroke:#ceedff;stroke-width:1.4; }
 .cluster-frame .cluster-node.label-deferred text,
 .cluster-frame .cluster-node.label-deferred .node-label-hit { visibility:hidden;pointer-events:none; }
 .memory-library .cluster-frame .map-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;color:#becddd;font-size:11px!important; }

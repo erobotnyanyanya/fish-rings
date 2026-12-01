@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-STELLAR-DRIFT-2026-12-01",
-  "previousCommit": "43baa1ce86a0667cc9bb013fc8f99df5e1be6c9c",
+  "exportId": "FISH-RINGS-DSH-MEMORY-GLASS-2026-12-01",
+  "previousCommit": "362dfa7f12c3894264f38c5e56b9e0cf7e1f42ec",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "d70d2d47f0348c228fe91c01456297c58c958350606f91cd10b434980d3ca972",
+  "previousManifestSha256": "76a27c862d7acc931af7094a84fdabf4fa45e1fc997d07cd5d33bb51c7e386f7",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -741,7 +741,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-garden.css",
-      "sha256": "8988164f30d2c03feaa852867e0ba395ae1c10459cc306360315000e63581fee"
+      "sha256": "1116fe9fc4bece9f2e0385da340dd853f54c361cea8d2c0f52779dffa2be8032"
     },
     {
       "path": "claude-code/product/memory-tree/memory-lenses.ts",
@@ -749,7 +749,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.js",
-      "sha256": "4cbc5962ce2b78d7c2a9a7b8a999288a212e4d2065de321b77fef326a31fdc80"
+      "sha256": "d97b55c27ce4388385543d2020a888279da8ba0f573c2d81f1cfc27560f6b856"
     },
     {
       "path": "claude-code/product/memory-tree/memory-map.test.mjs",

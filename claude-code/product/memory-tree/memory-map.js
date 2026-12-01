@@ -271,11 +271,11 @@
   const model=clusters(view,Math.max(.5,Math.min(3,bounds.width/Math.max(1,bounds.height)||1.45)));
   const fileTypes={identity:'核心身份',memory:'日常记忆',imported:'导入资料',skill:'技能'};
   const defs=s('defs'),clip=s('clipPath',{id:'fish-group-windows'}),wash=s('linearGradient',{id:'fish-group-wash',x2:'.9',y2:'1'});
-  const washStops=[[0,'#50618f',.72],[.42,'#283752',.80],[1,'#121e37',.87]];
+  const washStops=[[0,'#849ac0',.21],[.38,'#1e3156',.35],[1,'#112344',.48]];
   for(const [offset,color,opacity] of washStops)wash.append(s('stop',{offset,'stop-color':color,'stop-opacity':opacity}));
   defs.append(clip,wash);svg.prepend(defs);
   const frostUrl=/^url\(["']?(.*?)["']?\)$/.exec(getComputedStyle(frame).getPropertyValue('--frosted-sky').trim())?.[1];
-  const glass=s('image',{preserveAspectRatio:'none',opacity:.78});
+  const glass=s('image',{preserveAspectRatio:'none',opacity:.30});
   if(frostUrl)glass.setAttribute('href',frostUrl);
   const windows=s('g',{'clip-path':'url(#fish-group-windows)','pointer-events':'none'});
   windows.append(glass);surfaces.append(windows);
@@ -428,6 +428,7 @@
   for(const n of model.nodes){
    const node=s('g',{class:'cluster-node '+(n.item.kind==='identity'?'identity':'memory'),role:'button',tabindex:0,'aria-pressed':'false','aria-label':n.title+'，'+n.group.heading+'，查看内容和原话'});
    node.dataset.memoryPath=n.id;node.dataset.family=n.group.family;node.dataset.fileKind=n.fileKind;
+   node.style.setProperty('--bead','url(#fish-bead-'+n.fileKind+')');
    const fileInfo=fileTypes[n.fileKind]+' · '+(Number.isFinite(n.item.fileBytes)?n.item.fileBytes.toLocaleString()+' 字节':'大小未提供');
    node.setAttribute('aria-description',fileInfo);
    node.append(s('circle',{r:n.radius+10,class:'cluster-hit'}),
@@ -543,10 +544,23 @@
   const zoomCanvas=document.createElement('canvas'),ink=zoomCanvas.getContext('2d');
   zoomCanvas.className='zoom-drawing';zoomCanvas.hidden=true;zoomCanvas.setAttribute('aria-hidden','true');viewport.append(zoomCanvas);
   let projection=null;
-  const palette=new Map();
+  // Share the same small set of glass colours between the SVG and the zoom
+  // canvas. Bake the four possible bead faces once, outside the gesture loop.
+  const beads=new Map();
   const fontFamily=sample?getComputedStyle(sample).fontFamily:'sans-serif';
-  for(const n of model.nodes)if(!palette.has(n.fileKind)){
-   palette.set(n.fileKind,getComputedStyle(elementById.get(n.id).querySelector('.cluster-dot')).fill);
+  for(const n of model.nodes)if(!beads.has(n.fileKind)){
+   const base=getComputedStyle(elementById.get(n.id)).getPropertyValue('--file-color').trim();
+   const stops=[[0,'color-mix(in srgb,'+base+' 32%,white)'],[.38,base],[1,'color-mix(in srgb,'+base+' 65%,#23375b)']];
+   const face=s('radialGradient',{id:'fish-bead-'+n.fileKind,cx:'.33',cy:'.28',r:'.81'});
+   const stamp=document.createElement('canvas');stamp.width=64;stamp.height=64;
+   const ctx=stamp.getContext('2d'),shine=ctx?.createRadialGradient(21.12,17.92,0,21.12,17.92,51.84);
+   for(const [offset,color] of stops){
+    face.append(s('stop',{offset,'stop-color':color}));
+    shine?.addColorStop(offset,color);
+   }
+   defs.append(face);
+   if(ctx){ctx.fillStyle=shine;ctx.beginPath();ctx.arc(32,32,32,0,2*Math.PI);ctx.fill();}
+   beads.set(n.fileKind,stamp);
   }
   function startZoomDrawing(){
    if(!ink)return;
@@ -580,7 +594,7 @@
     const x=g.x*scale+tx,y=g.y*scale+ty,w=g.width*scale,h=g.height*scale;
     const linked=selectedEdge?.a.group===g||selectedEdge?.b.group===g;
     ink.beginPath();ink.roundRect(x,y,w,h,g.corner*scale);
-    ink.strokeStyle=linked?'#f3cf9e':'#bfcee6a8';ink.lineWidth=linked?1.6:1;ink.stroke();
+    ink.strokeStyle=linked?'#f5d6a6ce':'#c9dcf78c';ink.lineWidth=linked?1.2:.85;ink.stroke();
    }
    for(const {e} of edgeElements.values()){
     const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation';
@@ -616,8 +630,9 @@
      const x=n.x*scale+tx,y=n.y*scale+ty,rad=n.radius*scale;
      const font=labelFont(scale)*scale,pos=layout.names.get(n.id);
      if(!visible(x-rad,y-rad,2*rad,2*rad)&&(!pos||!visible(x+pos.left*scale,y+pos.top*scale,pos.width*scale,pos.height*scale)))continue;
-     ink.beginPath();ink.arc(x,y,rad,0,Math.PI*2);ink.fillStyle=palette.get(n.fileKind);ink.fill();
-     ink.lineWidth=neighbors.has(n.id)?2:1;ink.strokeStyle=neighbors.has(n.id)?'#92c2ff':'#e5f0ff';ink.stroke();
+     ink.drawImage(beads.get(n.fileKind),x-rad,y-rad,2*rad,2*rad);
+     ink.beginPath();ink.arc(x,y,rad,0,Math.PI*2);
+     ink.lineWidth=neighbors.has(n.id)?1.4:.75;ink.strokeStyle=neighbors.has(n.id)?'#ceedff':'#dcefffad';ink.stroke();
      const end=selectedEdge&&(n===selectedEdge.a||n===selectedEdge.b);
      if(end||n.id===selectedPath){
       ink.beginPath();ink.arc(x,y,rad+8*scale,0,Math.PI*2);ink.fillStyle='#ffdc9c38';ink.fill();
@@ -630,7 +645,8 @@
      }
      const lx=Math.round((x+pos.x*scale)*dx)/dx,ly=Math.round((y+pos.baseline*scale)*dy)/dy;
      ink.font=(end?'650 ':'')+font+'px '+fontFamily;
-     ink.fillStyle=end?'#fff0c9':'#c9d9ed';ink.fillText(n.title,lx,ly);
+     ink.strokeStyle='#17254199';ink.lineWidth=1.15;ink.lineJoin='round';ink.strokeText(n.title,lx,ly);
+     ink.fillStyle=end?'#fff0c9':'#e6eefb';ink.fillText(n.title,lx,ly);
     }
    }
   }
