@@ -1,4 +1,5 @@
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
+import {moodQuestions,reviewSpeech,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
@@ -12,6 +13,17 @@ export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!read||!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ const earlierSpeech=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
+ if(/昨天.*问过|昨天.*问.{0,8}(?:心情|感觉)/u.test(question)){
+   const yesterday=speechSources(earlierSpeech).filter(l=>l.when==='昨天发言');
+   const asked=await moodQuestions(yesterday,read);
+   const hint='\n主人正在核对昨天有没有问过心情。昨天能查到的实际问候为'+JSON.stringify(asked?.map(l=>l.text)??'尚未核清')+'。今天问昨天有没有问，只算今天在回顾。按能查到的对话回答；记录不足时可以说拿不准，然后说你此刻的感受。';
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ if(/(?:谁|你|我)先(?:提|说)/u.test(question)&&earlierSpeech.length){
+   const hint='\n主人在回顾谁先提出聊法。按发言顺序核对本人说的话，把小鲸鱼提出的请求和主人自己的承诺分别说清。'+JSON.stringify(earlierSpeech.map(l=>[l.when,l.role==='user'?'主人':'小鲸鱼',l.text]));
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
  if(/愿意听|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
@@ -138,7 +150,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.viewRecall){
+  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>c.核实项==='问候与聊法')){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -159,7 +171,8 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
   const conflicts=[];
-  const screening=await screeningProblem(answer.text,[...previous,...current],read);
+  const speech=await reviewSpeech(answer.text,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(answer.text,[...previous,...current],read);
   if(screening)conflicts.push(screening);
   if(frame.operator?.主人原话){
    const coverage=await readJournalJson(read,[
@@ -193,6 +206,11 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&conflicts.some(c=>c.核实项==='问候与聊法')){
+   const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
+   continue;
+  }
   if(attempt<2&&conflicts.some(c=>c.核实项==='现场与交流')){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用一两句自己的话回应最后的发言。主人问想聊什么，就说自己现在最想聊的一件事或自己的心情。想提到访，原话只见到你去了就只说到访。想说被听见的感受，就说此刻的感觉。现场的动作、天气和景物可以留白。'+JSON.stringify({公开发言:source})}]}].filter(Boolean);
    continue;

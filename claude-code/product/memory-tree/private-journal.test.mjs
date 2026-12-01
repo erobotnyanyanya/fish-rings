@@ -1103,6 +1103,36 @@ test('今天想起前天收相机，应查动作日和目击人',async()=>{
  assert.equal(await datedActivityProblem('三天前我对着红浮标举起相机。',[],read,[line(3)]),null);
 });
 
+test('又问心情须有两次不同的主人发言，询问昨天是否问过只算今天的追问',async()=>{
+ const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
+ const today={role:'user',text:'你现在心里是什么感觉？这个问题我昨天问过你吗？'};
+ const old={role:'user',when:'昨天发言',text:'你心情怎么样？'};
+ const body='主人今天又问我心里是什么感觉。我心里还有点闷。';
+ const read=()=>JSON.stringify({questions:[]});
+ for(const [prior,repeat] of [[[],false],[[{...old,role:'assistant'}],false],[[{...old,text:'撤档原因公布了吗？'}],false],[[old],true]]){
+   const review=await reviewSpeech(body,[...prior,today],read);
+   assert.equal(review.text,repeat?body:body.replace('又问','问'));
+ }
+});
+
+test('私下概括中愿意听和缓给建议各自需要那个说话人的原句',async()=>{
+ const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
+ const text='主人说愿意听我随便说说，不用急着出主意。';
+ const review=await reviewSpeech(text+'我安心了一点。',[{role:'user',text:'我愿意听你说。'},
+  {role:'assistant',text:'不用急着给我出主意。'}],msgs=>{
+   const q=JSON.parse(msgs[1].content[0].text);
+   if(q.分句)return JSON.stringify({claims:[{ref:1,owner:1,part:1,first:false}]});
+   return JSON.stringify({ref:1,words:'愿意听'});
+ });
+ assert.equal(review.issues.length,1);
+ assert.equal(review.text,'主人说愿意听我随便说说。我安心了一点。');
+ const said=[{role:'user',text:'我先听你慢慢说，不急着给你出主意。'}];
+ const wrong=await reviewSpeech('主人让我先听他说，不用急着给他出主意。',said,()=>assert.fail('明确的两个人称可以直接核对'));
+ assert.equal(wrong.text,null);
+ const right=await reviewSpeech('主人说先听我慢慢说，不急着给我出主意。',said,()=>assert.fail('原话直接见证这两个事项'));
+ assert.equal(right.issues.length,0);
+});
+
 test('愿意听和聊起码头保留为谈话，陪坐及到访须有相应目击',async()=>{
  const {currentPresence,presenceProblem}=await import('../companion-state/journal-presence.mjs');
  const line=text=>({role:'user',text}),seat='我现在就坐在你旁边。',dock='今天我亲眼看见你去了码头。';
