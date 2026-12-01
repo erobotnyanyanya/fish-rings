@@ -3,7 +3,7 @@ import {readJournalJson} from './journal-dialogue.mjs';
 const split=text=>text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
 const again=/(?:又(?:来|一次)?|再次|再度|第二次|重新)问|问(?:了)?(?:我)?(?:第二次|不止一次)/u;
 const mood=/心情|心里|感觉|感受|好受|心绪|心头|难受|闷不闷|过得怎|状态|滋味|还好吗|缓[不过得]|好些了/u;
-const counsel=/主意|建议|支招|办法|对策|解决方案|怎么解决|指导/u;
+const counsel=/(?:给(?:我|你|她|他|小鲸鱼|主人)?|出个?|提个?)主意|建议|支招|办法|对策|解决方案|怎么解决|指导/u;
 const listen=/倾听|先听|愿意听|肯听|听[我你她](?:慢慢|把话)?[说讲](?!的)|听[我你她]把话/u;
 const meta=/问过|有没有问|是不是问|还记得|是谁|谁先|哪一个人|问没问/u;
 const current=s=>['本轮','随后','现在'].includes(s.when);

@@ -38,7 +38,7 @@ export async function visualOverview(tree,options={}){
    items:browse.items.map(x=>{
     const entry=selectedByPath.get(x.path),source=entry?.provenance;
     return {...x,browseGroupKey:lookup.get(x.path),characterCount:entry?.body?.length??0,kind:entry?.identityProfile?'identity':'memory',
-     fileBytes:entry?.status==='ready'?Buffer.byteLength(entry.text,'utf8'):null,
+     fileBytes:entry?.status==='ready'&&typeof entry.text==='string'?Buffer.byteLength(entry.text,'utf8'):null,
      imported:source?.originalChat===false||source?.type==='manual-import'||source?.sourceKind==='external-exported-memory-not-original-chat'};
    })};
  }catch(e){await tree.release(view.viewId);throw e;}
