@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
-import {conversationGestureProblem,datedActivityProblem,screeningProblem} from './screening-evidence.mjs';
+import {conversationGestureProblem,datedActivityProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView} from './programme-evidence.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
@@ -206,15 +206,33 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
         }
         const datedDialogue=readDialogue?[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))):[];
+        const olderWitnesses=[];
+        if(readDialogue&&[result.page?.body,...Object.values(result.continuity??{})].some(recallsDatedCamera)){
+          for(const day of history){
+            const ago=(Date.parse(moodDay)-Date.parse(day.day))/86400000;
+            if(ago<1||ago>3)continue;
+            for(const activity of day.activityReadings??[]){
+              const ref=activity.action?.source;
+              if(ref?.role!=='user'||turns.some(t=>t.id===ref.turn))continue;
+              const record=row(ref.turn);
+              if(record?.scope!==s||!await available(record.source))continue;
+              let original;
+              try{original=await turn(ref.turn);}catch(error){if(error.message!=='evaluation_missing')throw error;}
+              const line=original?.dialogue?.[ref.line-1];
+              if(original?.channel===c&&original.source===record.source&&line?.role==='user'&&line.text.includes(ref.quote))
+                olderWitnesses.push({role:'user',text:ref.quote,when:ago===1?'昨天发言':ago+'天前发言'});
+            }
+          }
+        }
         if(readDialogue&&result.continuity){
           for(const key of ['weighingOnMe','helps']){
-            if(await datedActivityProblem(result.continuity[key],datedDialogue,readWords)||
+            if(await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
               await conversationGestureProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
           }
         }
         if(readDialogue&&result.page){
           const body=result.page.body;
-          if(await screeningProblem(body,datedDialogue,readWords)||
+          if(await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
             !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
             !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;

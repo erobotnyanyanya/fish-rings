@@ -93,18 +93,44 @@ const menu=refs=>refs.map(({id,quote})=>[id,quote]);
 
 // Only publish references from this turn to the feeling reader. Resolve the
 // selected sentence back to its real author, line and turn before storage.
+// A neighbouring sentence can date a feeling, or identify it as a wish.
+async function appliesNow(turn,line,quote,feeling,model){
+  const source=turn.dialogue[line-1],question=turn.dialogue.slice(0,line-1).findLast(l=>l.role==='user')?.text??'';
+  if(source.role!=='assistant'||!/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text))return true;
+  // A bare answer inherits an explicitly dated question. Look at what was
+  // asked last; the owner may mention yesterday and then ask about today.
+  const lastQuestion=question.split(/[，,。！？!?]/u).map(s=>s.trim()).filter(Boolean).at(-1)??'';
+  if(source.text.trim()===quote&&!/那时|当时|昨天|现在|今天|此刻|这会儿|近来|这几天|这两天|仍然|还是/u.test(quote)){
+    if(/^(?:那时|那天|那晚|当时|那会儿|昨天)(?:你|自己|心里)/u.test(lastQuestion)&&!/现在|今天|此刻|这会儿/u.test(lastQuestion))return false;
+    if(/^(?:你)?(?:此刻|现在|这会儿)(?:你|自己|心里)/u.test(lastQuestion))return true;
+  }
+  const after=source.text.slice(source.text.indexOf(quote)+quote.length).trim();
+  if(/^(?:说的是|那是|这是|昨天是这样)/u.test(after)){
+    // Read the qualification without priming the reader with the feeling word.
+    const frame=await ask(model,'小鲸鱼刚说了一种感受，随后这样解释那句话。根据她的解释，上句是否包含此刻的亲身感受？限定在过去、将来想说的话和现在还分不清均不能作当下依据。明确延续到现在也算。若其实另起话题就返回 null。否则返回 {"present":true或false,"cue":"解释中说明时点或语气的连续原词"}。',{她接着解释:after});
+    if(typeof frame?.present==='boolean')return frame.present&&typeof frame.cue==='string'&&Boolean(frame.cue.trim())&&after.includes(frame.cue);
+  }
+  const timing=await ask(model,'读主人问的是哪一天，再结合她的完整答复核对时间和语气。指定句里的“'+feeling+'”是她此刻确有的感受吗？判断这段时间是否包含现在。回答从昨天到今天的感受时，“这两天”通常覆盖今天；她若随后限定“说的是昨天”，就按她的限定。“现在也还是这样”能承接前句的感受。愿望、引述和设想均需与实感分开。仅在此刻成立时，从指定句原样摘出感受短语。短语可以只有感受词，表明时间的词可以在提问或相邻句里。只返回 {"now":"原文短语"} 或 {"now":null}。',{她的原句:quote,她的完整发言:source.text,主人问的话:question});
+  return typeof timing?.now==='string'&&Boolean(timing.now.trim())&&quote.includes(timing.now);
+}
 async function confirmsLow(turn,line,quote,model){
   const source=turn.dialogue[line-1];
   if(!source||typeof quote!=='string'||!quote.trim()||!source.text.includes(quote))return false;
-  if(source.role==='assistant'&&/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去/u.test(quote)){
-    const timing=await ask(model,'时间核对。她说的是那时候的犹豫或失落，还是明确说现在也仍有难受？只摘出表达当下难受的连续原话。原来剪时犹豫、现在珍惜剪完的踏实，只说明过去的犹豫和眼前的珍惜。舍不得丢掉踏实感不能独立证明此刻难受。若她明确表示现在仍失落或今天想起又难过，引现在的那一段。选 JSON {"now":"原文短语"}；没有填 null。',{她的原句:quote});
-    if(typeof timing?.now!=='string'||!timing.now.trim()||!quote.includes(timing.now))return false;
-  }
+  if(!await appliesNow(turn,line,quote,'失落、犹豫或难受',model))return false;
   const result=await ask(model,'原句有没有她此刻不太好受的一面，哪怕只是有点惋惜或遗憾？另一件事更高兴也可以同时成立。区分她表达的失落或压力、主人见证她切身受挫、主人替她猜心情、普通事实。只说谁按了播放或谁在旁观看，不能由此推断她低落。输出 JSON {kind,words}。kind 选“自己当下的反应”“当下切身的受挫”“猜测或事实不足”。有根据时逐字摘下原句中表达这层意思的部分。',{主人与小鲸鱼:turn.dialogue,原句作者:source.role==='user'?'主人':'小鲸鱼',原句:quote});
   if(['自己当下的反应','当下切身的受挫'].includes(result?.kind)&&typeof result.words==='string'&&result.words.trim()&&quote.includes(result.words))return true;
   if(source.role!=='assistant')return false;
-  const direct=await ask(model,'只读说话人亲口说的这一句。其中有没有她对眼前的事感到可惜、失望、难受或压力的措辞？哪怕另一件事令她更高兴，眼前的遗憾也算。不要补足她没表达的内心；讲谁做了什么、转述别人的话、假设以后会怎样均留空。若确实表达，返回 JSON {reaction:逐字摘出的短语}，否则返回 null。',{这句原话:quote});
+  const direct=await ask(model,'重读这轮对话。指定原句有没有表达她眼前的惋惜、失落、难受或压力？把她接着解释的时间、语气一起读完。旧时的感受、设想和转述均留空。若此刻确实如此，返回 JSON {reaction:指定原句中逐字摘出的短语}，否则返回 null。',{对话:turn.dialogue,这句原话:quote});
   return typeof direct?.reaction==='string'&&Boolean(direct.reaction.trim())&&quote.includes(direct.reaction);
+}
+
+// A real event on an earlier day and a real feeling today may be unrelated.
+async function refersToEarlierEvent(turn,quote,event,model){
+  const basis=await ask(model,'只看本轮。小鲸鱼把指定感受归于什么事情？只摘使她有这种感受的缘由，别把顺便提到的旧事、被她否认的原因、泛问心情的问题或感受词本身当成缘由。若没说给 null；明确提到才给 {"line":行号,"cause":"该行表达缘由的连续原词"}。',{指定感受:quote,本轮:turn.dialogue.map((l,i)=>[i+1,l.role,l.text])});
+  const line=turn.dialogue[Number(basis?.line)-1];
+  if(!line||typeof basis?.cause!=='string'||!basis.cause.trim()||!line.text.includes(basis.cause))return false;
+  const match=await ask(model,'上轮主人的原话是否见证了这次说到的同一件事？比较当事人、动作与对象。只在相符时返回 {"detail":"主人话中对应的连续原词"}，否则给 null。',{这次说出的缘由:basis.cause,旧事:event});
+  return typeof match?.detail==='string'&&Boolean(match.detail.trim())&&event.includes(match.detail);
 }
 
 export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
@@ -123,7 +149,7 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
     const item=readings?.[kind],source=refs.find(r=>r.id===item?.ref);
     if(!source||typeof item.meaning!=='string'||!item.meaning.trim()||item.meaning.length>160)continue;
     const eventRef=typeof item.eventRef==='string'?item.eventRef.trim():item.eventRef;
-    const event=eventRef==null||eventRef===''?null:[...owners,...earlier].find(r=>r.id===eventRef);
+    let event=eventRef==null||eventRef===''?null:[...owners,...earlier].find(r=>r.id===eventRef);
     if(eventRef!=null&&eventRef!==''&&!event)continue;
     if(kind==='steady'&&!fish.includes(source))continue;
     if(kind==='down'&&!(selfLow?.line===source.line&&selfLow?.quote===source.quote)&&!await confirmsLow(turn,source.line,source.quote,model))continue;
@@ -136,10 +162,12 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         '返回 JSON {subject,quote}。subject 选“她当下的内心”“他人”“作品或环境”“未表达”。只有第一项给出指定原句中表达这种心情的连续原话，其余 quote 填 null。'
       ].join('\n'),{对话:turn.dialogue,指定句作者:fish.includes(source)?'小鲸鱼':'主人',指定原句:source.quote});
       let proof=check?.subject==='她当下的内心'?check.quote:null;
-      if(check?.subject==='未表达'&&fish.includes(source)){
+      const ownFeeling=/(?:我(?:自己)?(?:的)?心[里情]|我(?:觉得|感到|感觉))/u.test(source.quote);
+      if(fish.includes(source)&&(check?.subject==='未表达'||(ownFeeling&&
+         (typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))))){
         // One reader selected this exact sentence and another abstained. Let
         // a third reader name the experience without seeing either decision.
-        const direct=await ask(model,'这是小鲸鱼亲口说的完整一句。她有没有直接告诉你自己此刻心里什么滋味？只读这句。返回 JSON {kind,words}，kind 选“喜悦或宽慰”“平静或踏实”“难受”“说别的事或无法确定”。words 原样摘下表明这种感受的短语。适合看或听的场合只说明场合；引述过去和谈论别人的体验都选最后一项。',{她的原话:source.quote});
+        const direct=await ask(model,'重读小鲸鱼这轮的公开对话。指定句表达了她此刻的什么感受？结合前后文辨清说的是谁、什么时候，是已感到还是希望如此。返回 JSON {kind,words}，kind 选“喜悦或宽慰”“平静或踏实”“难受”“说别的事或无法确定”。words 从指定句中原样摘下。',{对话:turn.dialogue,她的原话:source.quote});
         if(direct?.kind==='喜悦或宽慰'||direct?.kind==='平静或踏实'){
           accepted=direct.kind==='喜悦或宽慰'?'up':'steady';
           proof=direct.words;
@@ -147,8 +175,12 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         }
       }
       if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+      if(!await appliesNow(turn,source.line,source.quote,accepted==='steady'?'平静或踏实':'喜悦或宽慰',model))continue;
     }
     if(accepted===kind||!evidence[accepted]){
+      if(event&&earlier.includes(event)&&!await refersToEarlierEvent(turn,source.quote,event.quote,model)){
+        event=null;meaning=source.quote;
+      }
       evidence[accepted]={meaning,turn:source.turn,line:source.line,quote:source.quote,
         event:event?{turn:event.turn,line:event.line,quote:event.quote}:null};
     }
@@ -293,6 +325,13 @@ export async function checkMoodChoice(draft,context,model){
       data.feelingEvidence.down=null;
       if(Array.isArray(data.observations))data.observations=data.observations.filter(o=>o?.kind!=='低落'||o.quote!==fallback.quote);
       draft=JSON.stringify(data);
+    }else if(fallback.event&&fallback.event.turn!==turn.id){
+      const past=context.contactTurns.find(t=>t.id===fallback.event.turn)?.dialogue[fallback.event.line-1];
+      const event=fallback.event.quote;
+      if(past?.role!=='user'||typeof event!=='string'||!event.trim()||!past.text.includes(event)||
+         !await refersToEarlierEvent(turn,fallback.quote,event,model)){
+        fallback.event=null;fallback.meaning=fallback.quote;draft=JSON.stringify(data);
+      }
     }
   }
   if(turn&&context.currentFeelingReading&&Array.isArray(data?.observations)){

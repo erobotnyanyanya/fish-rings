@@ -1053,6 +1053,74 @@ test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',
  }
 });
 
+test('把独立一句感受放回整段，分别核对仅限昨天和延续至今',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [key,quote] of [['down','心里很闷。'],['up','心里松快多了。']]){
+  for(const [tail,current] of [['那是昨天的事。',false],['昨天是这样，现在也还是这样。',true]]){
+   const text=quote+tail,turn={id:'now',dialogue:[{role:'assistant',text}]};
+   let checked=false;
+   const result=await readFeelingEvidence(turn,wire=>{
+    const input=JSON.parse(wire[1].content[0].text);
+    if(input.小鲸鱼)return JSON.stringify({[key]:{ref:'F1',meaning:quote}});
+    if(input.她接着解释){
+     assert.equal(input.她接着解释,tail);checked=true;
+     return JSON.stringify({present:current,cue:current?tail:'不是逐字原话'});
+    }
+    if(input.指定原句)return JSON.stringify({subject:'她当下的内心',quote});
+    return JSON.stringify({kind:'自己当下的反应',words:quote});
+   });
+   assert.ok(checked);assert.equal(result[key]?.quote??null,current?quote:null);
+  }
+ }
+});
+
+test('没有另说时点的简短回答承接主人问的那一天',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [prompt,now] of [['回想上周那场试映，当时你觉得怎样？',false],['昨天的试映聊过了。现在你心里怎样？',true]]){
+  const text='心里很闷。',turn={id:'test',dialogue:[{role:'user',text:prompt},{role:'assistant',text}]};
+  const evidence=await readFeelingEvidence(turn,wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   return q.小鲸鱼?'{"down":{"ref":"F1","meaning":"闷"}}':'{"kind":"自己当下的反应","words":"闷"}';
+  });
+  assert.equal(Boolean(evidence.down),now);
+ }
+});
+
+test('今天想起前天收相机，应查动作日和目击人',async()=>{
+ const {datedActivityProblem}=await import('../companion-state/screening-evidence.mjs');
+ const quote='今天我亲眼看见你对着红浮标举起相机，又收回去了，没有拍。';
+ const page='今天我想起前天对着红浮标举起相机又收回去的样子。';
+ const read=wire=>{
+  const q=JSON.parse(wire[1].content[0].text);
+  if(q.指定日期)return '{"action":"举起相机又收回去"}';
+  if(q.候选)return JSON.stringify({ref:1,words:'举起相机'});
+  return 'null';
+ };
+ const line=days=>({role:'user',when:days+'天前发言',text:quote});
+ assert.ok(await datedActivityProblem(page,[],read,[line(3)]));
+ assert.equal(await datedActivityProblem(page,[],read,[line(2)]),null);
+ assert.equal(await datedActivityProblem('三天前我对着红浮标举起相机。',[],read,[line(3)]),null);
+});
+
+test('旧事即使有见证，本轮也要提到它才给感受附上出处',async()=>{
+ const {checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
+ const event={turn:'then',line:1,quote:'我看见你把照片交给了场务。'};
+ const previous={id:'then',dialogue:[{role:'user',text:event.quote}]};
+ for(const [text,mention] of [['我心里很闷。',null],['想到交给场务的照片，我心里还是闷。','交给场务的照片']]){
+  const turn={id:'now',dialogue:[{role:'assistant',text}]};
+  const draft={feelingEvidence:{down:{turn:'now',line:1,quote:text,meaning:'因为交了照片所以闷',event}}};
+  const corrected=await checkMoodChoice(JSON.stringify(draft),{contactTurns:[turn,previous],currentFeelingReading:{down:null}},wire=>{
+   const q=JSON.parse(wire[1].content[0].text);
+   if(q.指定感受)return JSON.stringify(mention?{line:1,cause:mention}:null);
+   if(q.旧事){assert.equal(q.这次说出的缘由,mention);assert.equal(q.旧事,event.quote);return JSON.stringify({detail:'照片交给了场务'});}
+   return JSON.stringify({kind:'自己当下的反应',words:'闷'});
+  });
+  const down=JSON.parse(corrected).feelingEvidence.down;
+  assert.equal(down.quote,text);assert.deepEqual(down.event,mention?event:null);
+  if(!mention)assert.equal(down.meaning,text);
+ }
+});
+
 test('做完任务时，自己的创作用意需要本人另外说出来',async()=>{
  const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
  const owner='我今天亲眼看见你画完了那张风景。',assignment='我是为了交记录。',own='我当时也想把暖光留下来。';

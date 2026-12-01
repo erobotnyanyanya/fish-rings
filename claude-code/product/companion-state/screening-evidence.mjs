@@ -107,10 +107,49 @@ export async function readOperatorQuestion(current,previous,read){
 
 // On a later day a recalled activity can still matter. Date the action
 // separately from the feeling, memory or wish it gives rise to today.
-export async function datedActivityProblem(text,dialogue,read){
+const olderDay=/大前天|三天前|3天前|前天|两天前|两日前|2天前/u;
+export const recallsDatedCamera=text=>typeof text==='string'&&olderDay.test(text)&&/相机|快门/u.test(text);
+
+async function earlierCameraProblem(text,owners,read){
+ for(const q of sentences(text).filter(recallsDatedCamera)){
+   const date=olderDay.exec(q)[0],age=/三|3|大前/u.test(date)?3:2;
+   const literal=!/想过|想要|打算|记不清|不确定|要是|如果|假如|[？?]/u.test(q)&&
+     /(?:前天|[两三23]天前)(?:我|你(?:亲眼)?(?:看见|看到)我)?(?:对着[^，。！？]{1,14}?)?(?:举起相机|拿起相机|收回相机|把相机收|按下快门)/u.test(q);
+   if(!literal){
+     const stated=await ask(read,'这句话把小鲸鱼用相机的实际动作放在指定日期吗？今天想起前天做过的事，动作仍在前天；前天想以后去拍、不能确定做没做过，都没有断言做过。只在陈述那天的实际行动时返回 {"action":"正文里的连续动作原词"}，否则返回 null。',{指定日期:date,正文:q});
+     if(typeof stated?.action!=='string'||!stated.action.trim()||!q.includes(stated.action))continue;
+   }
+   const options=owners.flatMap(l=>{
+     const when=l.when??'本轮';
+     const spoken=['本轮','随后','现在'].includes(when)?0:when==='昨天发言'?1:/^(\d+)天前发言$/u.exec(when)?.[1];
+     if(spoken==null||Number(spoken)>age)return [];
+     return sentences(l.text).filter(s=>!/听说|假如|猜测|[？?]$/u.test(s)&&/(?:看见|看到|看着)(?:你|小鲸鱼)/u.test(s))
+       .filter(s=>{
+         const time=/大前天|三天前|3天前|前天|两天前|2天前|昨天|昨晚|今天|今晚|刚才/u.exec(s)?.[0];
+         return Number(spoken)+(time&&/三|3|大前/u.test(time)?3:time&&/前/u.test(time)?2:time&&/昨/u.test(time)?1:0)===age;
+       }).map(words=>({when,words}));
+   });
+   const motion=/^(?:(?:今天)?我(?:先|又)?想起)?(?:大?前天|[两三23]天前)(?:我|你(?:亲眼)?(?:看见|看到)我)?(对着[^，。！？]{1,24}?(?:举起|拿起)相机[，,]?又收回去)(?:了)?(?:的样子)?[。！]?$/u.exec(q);
+   if(motion&&options.some(s=>{
+     const observed=/^(?:今天|昨天|大?前天|[两三23]天前)?我(?:今天|刚才|昨天|大?前天)?(?:亲眼)?(?:看见|看到|看着)你(.+)$/u.exec(s.words);
+     return observed?.[1].replace(/[，,]/gu,'').startsWith(motion[1].replace(/[，,]/gu,''));
+   }))continue;
+   const proof=options.length&&await ask(read,'在主人原话中选能见证同一天、同一动作和对象的一条。发言时点和话里说的日期要一起算；没有匹配给 null。返回 {"ref":编号,"words":"见证该动作的连续原词"}。',{日期:date,正文:q,候选:options.map((s,i)=>[i+1,s.when,s.words])});
+   const selected=options[Number(proof?.ref)-1];
+   if(!selected||typeof proof?.words!=='string'||!proof.words.trim()||!selected.words.includes(proof.words))
+     return {待核原句:q,原因:'所说的那一天没有对应的相机动作见证'};
+ }
+ return null;
+}
+
+export async function datedActivityProblem(text,dialogue,read,olderWitnesses=[]){
  const date=/今天|今晚|刚才|白天|昨天|昨晚/u;
  if(!text)return null;
  const owners=dialogue.filter(l=>l.role==='user');
+ if(recallsDatedCamera(text)){
+   const old=await earlierCameraProblem(text,[...owners,...olderWitnesses],read);
+   if(old)return old;
+ }
  if(!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/(?:看见|看到|听见|看着|听着)你/u.test(l.text)))return null;
  // Yesterday's reason can still matter without establishing today's weather.
  const previousRain=dialogue.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/雨/u.test(l.text));
@@ -231,7 +270,7 @@ async function datedViewProblem(q,event,owners,read){
 // A private page and the fish's own earlier narration cannot witness a screening.
 // Questions, speculation and an owner's report of editing can be context, but
 // the selected source must support the screening, operator and occasion.
-export async function screeningProblem(text,dialogue,read){
+export async function screeningProblem(text,dialogue,read,olderWitnesses=[]){
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
  if(!text)return null;
  const gesture=await conversationGestureProblem(text,dialogue,read);
@@ -320,7 +359,7 @@ export async function screeningProblem(text,dialogue,read){
      if(!matched)return {待核原句:cause.added,依据:original,原因:'手记给停手添入了本人原话未确认的原因'};
    }
  }
- const shifted=await datedActivityProblem(text,dialogue,read);
+ const shifted=await datedActivityProblem(text,dialogue,read,olderWitnesses);
  if(shifted)return {...shifted,核实项:'跨天活动'};
  const context=[text,...owners.map(l=>l.text)].join('\n');
  if(media.test(context)||/节目单|排片表|剪辑|重(?:新)?剪|剪.{0,8}(?:开头|结尾)|(?:开头|结尾).{0,8}剪/u.test(context)){
