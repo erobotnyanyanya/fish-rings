@@ -439,6 +439,10 @@ test('手记换了动手人时核对双方原句，并区分两次试放',async(
  const answers=[matched,{spokenClause:'我挑',diaryClause:'主人把我挑',otherOccasion:null}];
  const swapped=[{id:'other',dialogue:[{role:'user',text:ownerLine}]}];
  assert.equal(await pageKeepsActors(page,swapped,()=>JSON.stringify(answers.shift())),true);
+ const feeling='撤档这件事，我心里放下了。',memory='昨晚聊着舒服些了。撤档我心里放下了。';
+ const reread=[{result:'同次换人',line:1,spoken:feeling,diary:memory},
+   {spokenClause:null,diaryClause:null,feelingOnly:{spoken:'心里放下了',diary:'心里放下了'}}];
+ assert.equal(await pageKeepsActors(memory,[{dialogue:[{role:'assistant',text:feeling}]}],()=>JSON.stringify(reread.shift())),true);
 });
 
 test('只有想再做也能带到下一天，并继续区分计划与亲历',async t=>{
@@ -1477,6 +1481,64 @@ test('目击刚才从头放片可核对，重提旧场次仍没有本轮见证',
   assert.ok(await screeningProblem(draft,[old,{role:'user',when:'本轮',text}],read));
  }
  assert.equal(await screeningProblem(draft,[old,{...old,when:'本轮'}],read),null);
+});
+
+test('有人愿意听可以对回同日的主人承诺，无需给小鲸鱼添一次请求',async()=>{
+ const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
+ const text='昨晚有人愿意听，我聊着舒服些了。';
+ const dialogue=[{role:'user',when:'昨天发言',text:'关于这件事，我愿意听你慢慢说。'}];
+ const mistaken=()=>JSON.stringify({claims:[{ref:1,owner:2,part:1,first:false}]});
+ assert.equal((await reviewSpeech(text,dialogue,mistaken)).text,text);
+ assert.equal((await reviewSpeech(text,[{...dialogue[0],when:'本轮'}],mistaken)).text,null);
+});
+
+test('确实引述昨天的整句时仍然审查今天新说的部分',async()=>{
+ const {afterVerbatimRecall}=await import('../companion-state/remembered-feeling.mjs');
+ const words=['你肯听我说，我聊着舒服些了。'];
+ const today='今天我又自己放了一遍。';
+ const quoted='昨晚我说的是：“'+words[0]+'”';
+ assert.equal(afterVerbatimRecall(quoted+today,{words}),today);
+ for(const draft of ['昨晚我说的是：“我聊着舒服些了。”'+today,'昨晚主人说的是：“'+words[0]+'”'+today]){
+   assert.equal(afterVerbatimRecall(draft,{words}),draft);
+ }
+});
+
+test('不介意没有提前收到通知这句话要查通知方式的原话',async()=>{
+ const {rememberedFeelingReviewer}=await import('../companion-state/remembered-feeling.mjs');
+ const remembered='昨晚我已经不介意没有提前收到通知了。',line='我还是介意没有提前收到通知。';
+ const review=rememberedFeelingReviewer([{role:'assistant',when:'昨天发言',text:line}],wire=>{
+   const data=JSON.parse(wire[1].content[0].text);
+   if(data.小鲸鱼的分句)return '{"claims":[]}';
+   assert.equal(data.事情,'没有提前收到通知');
+   return JSON.stringify({state:'挂心',ref:1,quote:line});
+ });
+ assert.equal((await review(remembered)).text,null);
+});
+
+test('回忆释怀只取昨天她自己的原句，同一件心事独立核对一次',async()=>{
+ const {rememberedFeelingReviewer}=await import('../companion-state/remembered-feeling.mjs');
+ const words='场次这件事我已经放下了。',claim='昨晚我已经放下了撤档这件事。',still='昨晚我还是放不下撤档这件事。';
+ const lines=[{when:'昨天发言',role:'assistant',text:words},{when:'昨天发言',role:'user',text:'我猜你还是放不下。'}];
+ let lookups=0;
+ const review=rememberedFeelingReviewer(lines,wire=>{
+   const data=JSON.parse(wire[1].content[0].text);
+   if(data.昨晚发言){
+     lookups++;
+     assert.equal(data.待核立场,undefined);
+     return JSON.stringify({ref:1,quote:'场次这件事我已经放下了',state:'释怀'});
+   }
+   const [part,quote]=data.小鲸鱼的分句.find(([,s])=>s.includes('昨晚'));
+   return JSON.stringify({claims:[{part,quote,topic:'撤档',state:quote.includes('还是')?'挂心':'释怀'}]});
+ });
+ assert.equal((await review(claim)).text,claim);
+ assert.equal((await review(still+'今天心里有点乱。')).text,'今天心里有点乱。');
+ assert.equal(lookups,1);
+ for(const proof of [{ref:2,quote:'我猜你还是放不下。'},{ref:1,quote:'我昨晚已经想开了。'}]){
+   const invalid=rememberedFeelingReviewer(lines,wire=>JSON.stringify(
+     JSON.parse(wire[1].content[0].text).昨晚发言?{...proof,state:'释怀'}:
+       {claims:[{part:1,quote:claim,topic:'撤档',state:'释怀'}]}));
+   assert.equal((await invalid(claim)).text,null);
+ }
 });
 
 test('昨天从头看过需要观看的见证，今天看到重剪不能补足',async()=>{

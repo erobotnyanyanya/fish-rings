@@ -277,6 +277,7 @@ export async function pageKeepsActors(body,turns,model,witness){
   const decision=await ask(model,[
     '比较小鲸鱼手记里的实际动作和双方已经说过的话。逐场核对，谁操作，谁旁观，谁只是挑选了对象或说了感受。可以用当事人明确说出的亲身行动。手记中“我”始终指小鲸鱼；公开对话中的“我”取决于该行的作者。',
     '若同一次已经发生的动作，在手记中明确换成了另一个人完成，找出这一处。昨晚和今晚、打算和已做、操作和观看要分别核对。若一个动作没有说谁做、手记只是设想或只写自己的感觉，都不构成这种矛盾。',
+    '放下物品是动作，放下一件心事、有人愿意听以后觉得舒服是感受。选“同次换人”需找出同一次实际动作的两位不同执行人。',
     '只返回 JSON {result,line,spoken,diary}。result 取“同次换人”“一致”“未能对照”。同次换人时 line 是公开原话序号；spoken 和 diary 要分别从公开原话、手记中逐字摘出同时包含主语和具体动作的短句。其余字段可以留空。'
   ].join('\n'),{公开原话:rows.map((r,i)=>[i+1,r.speaker,r.text]),本轮已核实的活动:seen,小鲸鱼手记:body});
   if(decision?.result!=='同次换人')return true;
@@ -298,8 +299,13 @@ export async function pageKeepsActors(body,turns,model,witness){
   }
   const check=await ask(model,[
     '独立阅读两段话，各自找亲自动手的人。区分动作句的主语与修饰语中的人，旁观与播放是两件事。每段中没有写实际完成或写不清谁做，就给该段 null。',
-    '只输出 JSON {spokenClause,diaryClause,otherOccasion}。两个 Clause 各从执行动作的语法主语起，逐字摘到动作，保留主语原样的我、你、主人或小鲸鱼。不要把代词重写成名字。若无明确主语且无法摘取，填 null。若文本明确标明所指是两个不同时间或对象，otherOccasion 给 {spoken,diary}，分别摘出明确区分场次的时间或对象原话，否则填 null。两个主语不同本身不能证明有两场。'
+    '只输出 JSON {spokenClause,diaryClause,otherOccasion,feelingOnly}。两个 Clause 各从执行动作的语法主语起，逐字摘到动作，保留主语原样的我、你、主人或小鲸鱼。不要把代词重写成名字。若无明确主语且无法摘取，填 null。若文本明确标明所指是两个不同时间或对象，otherOccasion 给 {spoken,diary}，分别摘出明确区分场次的时间或对象原话，否则填 null。两个主语不同本身不能证明有两场。',
+    '若被指换人的两段话都只涉及聊天意愿或内心感受，两边都没有声称实际动手，两个 Clause 均填 null，feelingOnly 分别给 {spoken,diary} 两段原话里表明感受的词。若还写了实际动作，则 feelingOnly 填 null。'
   ].join('\n'),{原话作者:source.speaker,原话:decision.spoken,该句全文:source.text,手记作者:'小鲸鱼',手记原话:decision.diary,手记全文:body});
+  const feeling=check?.feelingOnly;
+  const quotedFeeling=(excerpt,words)=>typeof words==='string'&&Boolean(words.trim())&&excerpt.includes(words);
+  if(check?.spokenClause===null&&check.diaryClause===null&&
+     quotedFeeling(decision.spoken,feeling?.spoken)&&quotedFeeling(decision.diary,feeling?.diary))return true;
   const other=check?.otherOccasion;
   const separate=(word,here,there)=>typeof word==='string'&&word.trim()&&word.length<=20&&
     here.includes(word)&&!there.includes(word)&&!/[，。；,;\n]/u.test(word);

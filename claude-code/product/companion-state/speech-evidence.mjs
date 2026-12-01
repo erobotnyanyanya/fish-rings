@@ -73,6 +73,16 @@ function reportedActor(words,part){
 // Review one private sentence or public draft sentence at a time. Evidence is
 // always drawn from attributed public turns, never from a previous diary.
 async function checkSentence(sentence,rows,read){
+  // Repeating her own dated words (“你肯听我说”) is evidence that
+  // she said them, without making her the person who offered to listen.
+  const pastQuote=/^(?:昨天|昨晚)我(?:说的是|说过|说)[：:,，\s]*[“「"]([^”」"]+)[”」"]?[。！!]?$/u.exec(sentence.trim());
+  if(pastQuote&&rows.some(r=>r.role==='assistant'&&r.when==='昨天发言'&&r.text===pastQuote[1]))return null;
+  const datedAsk=/^(?:昨晚|昨天)(?:主人|你|对方)(?:又)?(?:问起|问我|问了|询问)([^，,。！？；;]+)/u.exec(sentence);
+  if(datedAsk&&!/[？?]|假如|要是/u.test(datedAsk[0])){
+    const last=rows.filter(r=>r.when==='昨天发言'&&r.role==='user');
+    const proof=last.length&&await ask(read,'只在昨天主人的这些发言里找本人确实在问所述事项的原话。说起一件事或主动表示我愿意听，均不能证明问过。今天回顾昨天的问句不能作昨天的来源。允许同义问法。返回 {"ref":编号,"quote":"主人实际发问的连续原句"}，没有则返回 null。',{回忆中的问话:datedAsk[0],主人昨天的发言:last.map((r,i)=>[i+1,r.text])});
+    if(!refOK(last[Number(proof?.ref)-1],proof?.quote))return {reason:'昨晚主人实际发问的原句未能对上'};
+  }
   const repeatedQuestion=again.exec(sentence);
   const attributed=repeatedQuestion?sentence.slice(0,repeatedQuestion.index).split(/[，,；;]/u).at(-1):'';
   const questionTopic=repeatedQuestion?sentence.slice(repeatedQuestion.index+repeatedQuestion[0].length).split(/[，,；;]/u)[0]:'';
@@ -110,7 +120,16 @@ async function checkSentence(sentence,rows,read){
   let speaker=null;
   for(const [i,clause] of clauses.entries()){
     const subject=/^(?:昨天|昨晚|刚才|今天)?(?:是)?(我|小鲸鱼|主人|你|他|她)(?:自己)?(?:请(?:主人|你|他|她|我)|让(?:主人|你|他|她|我)|请求(?:主人|你|他|她|我)|愿意(?=听)|说(?:了)?|表示|答应|提出)/u.exec(clause);
-    if(subject&&listen.test(clause)&&!/[？?]|没(?:有)?说|如果|会不会/u.test(clause)){
+    // “有人愿意听” names no initiator. An actual offer by the other
+    // participant at that time suffices; a request by the fish does not.
+    const unnamed=/^(昨天|昨晚|刚才|今天)?有人(?:愿意|肯)听(?:我(?:慢慢)?(?:说|讲)(?:话)?)?[。！!]?$/u.exec(clause);
+    const offered=unnamed&&rows.some(r=>r.role==='user'&&
+      (!unnamed[1]||(/昨/u.test(unnamed[1])?r.when==='昨天发言':current(r)))&&
+      /(?:^|[，,])我(?:也)?(?:愿意|可以|会|先)听你/u.test(r.text)&&directActor(r,'先听')==='主人');
+    if(offered){
+      known.set(i+1,{words:clause,who:'主人',part:'先听',first:false});
+      speaker=null;
+    }else if(subject&&listen.test(clause)&&!/[？?]|没(?:有)?说|如果|会不会/u.test(clause)){
       speaker=['我','小鲸鱼'].includes(subject[1])?'小鲸鱼':'主人';
       known.set(i+1,{words:clause,who:speaker,part:'先听',first:false});
     }else if(speaker&&/^(?:不(?:用|急|必)|先(?:不|别)|别急)[^。！？]{0,14}(?:主意|建议|办法|支招)[。！!]?$/u.test(clause)){

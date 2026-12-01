@@ -1,6 +1,7 @@
 import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {moodQuestions,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
+import {lastNightRecall} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {outingWitnessGuide} from './outing-witnesses.mjs';
 
@@ -23,6 +24,12 @@ export async function prepareReplyContext(frame,read){
    const asked=await moodQuestions(yesterday,read);
    const hint='\n主人正在核对昨天有没有问过心情。昨天能查到的实际问候为'+JSON.stringify(asked?.map(l=>l.text)??'尚未核清')+'。今天问昨天有没有问，只算今天在回顾。按能查到的对话回答；记录不足时可以说拿不准，然后说你此刻的感受。';
    if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ frame.lastNight=await lastNightRecall(question,earlierSpeech,read);
+ if(frame.lastNight){
+   const style=frame.lastNight.reliefOnly?'昨晚对这件事是否释怀没有查到原话。用「昨晚我说的是」引出一对中文双引号，原样引用 reliefOnly。引号后从「今天」起用自己的话讲当下，可以继续难受也可以高兴。':'可以直接引用自己当时谈这件心事的一小句，讲清当时的感受和今天的变化。';
+   const guidance='\n主人正在回顾昨晚。'+style+JSON.stringify(frame.lastNight);
+   if(surface.length+guidance.length<=9000)surface+=guidance;
  }
  if(/(?:谁|你|我)先(?:提|说)/u.test(question)&&earlierSpeech.length){
    const hint='\n主人在回顾谁先提出聊法。按发言顺序核对本人说的话，把小鲸鱼提出的请求和主人自己的承诺分别说清。'+JSON.stringify(earlierSpeech.map(l=>[l.when,l.role==='user'?'主人':'小鲸鱼',l.text]));
