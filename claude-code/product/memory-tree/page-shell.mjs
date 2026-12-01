@@ -1,11 +1,11 @@
 // One navigation definition for the HTTP preview and the DSH iframe.
 const sections=[
  ['记下与找回', [['/','记忆树'],['/workbench','记录原话'],['/manage','整理记忆'],['/library','学习与保管']]],
- ['与伙伴相处', [['/talk','对话与理解'],['/agency','心情与主动安排'],['/companion','伙伴与后台']]],
+ ['与伙伴相处', [['/talk','对话与理解'],['/agency#panel=diary','鱼的日记'],['/agency#panel=mood','心情'],['/agency#panel=interests','兴趣'],['/agency#panel=plans','主动安排'],['/companion','伙伴与后台']]],
  ['设置与检查', [['/init','初始身份'],['/ordinary','普通对话接入'],['/dsh','本轮输入检查']]],
 ];
 export function pageShell(html,route){
- const selected=route==='/memory'?'/':route==='/offline'?'/dsh':route;
+ const selected=route==='/memory'?'/':route==='/offline'?'/dsh':route==='/agency'?'/agency#panel=mood':route;
  let current='';
  const groups=sections.map(([label,items])=>{
   const links=items.map(([href,title])=>{

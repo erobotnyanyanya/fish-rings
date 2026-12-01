@@ -51,7 +51,16 @@ exports.apply=function(ctx){
   const [html,setHtml]=React.useState(''),[error,setError]=React.useState(''),[path,setPath]=React.useState('/'),[sourceLink,setSourceLink]=React.useState(null);
   React.useEffect(()=>{
    const ticket=++epoch.current,controller=new AbortController();setError('');setHtml('');setSourceLink(null);
-   ctx.connection.rpc.call('/api','fish-rings/page',{path},controller.signal).then(r=>{if(ticket!==epoch.current)return;if(!r.ok)throw Error(r.error.message);setHtml(r.value.html);}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'记忆插件未准备好。');});
+   ctx.connection.rpc.call('/api','fish-rings/page',{path},controller.signal).then(r=>{
+    if(ticket!==epoch.current)return;
+    if(!r.ok)throw Error(r.error.message);
+    let page=r.value.html;
+    // The embedded pages share the host's preference even with an opaque origin.
+    try{
+     if(localStorage.getItem('fish-rings-motion')==='off')page=page.replace('<body class="garden','<body class="motion-paused garden');
+    }catch{}
+    setHtml(page);
+   }).catch(e=>{if(!controller.signal.aborted)setError(e.message||'记忆插件未准备好。');});
    return()=>{controller.abort();epoch.current++;};
   },[path]);
   React.useEffect(()=>{
@@ -61,6 +70,10 @@ exports.apply=function(ctx){
    const receive=async e=>{
     if(e.source!==frame.current?.contentWindow||e.data?.nonce!==nonce)return;
     const m=e.data;
+    if(m.type==='fish-rings-motion-save'&&typeof m.enabled==='boolean'){
+     try{localStorage.setItem('fish-rings-motion',m.enabled?'on':'off');}catch{}
+     return;
+    }
     if(m.type==='fish-rings-video-source'&&typeof m.url==='string'&&/^https:\/\/(?:www\.youtube\.com\/watch\?v=[\w-]{11}&t=\d{1,6}|www\.bilibili\.com\/video\/BV[a-zA-Z0-9]{10}\?t=\d{1,6})$/.test(m.url)){
      setSourceLink(m.url);return;
     }

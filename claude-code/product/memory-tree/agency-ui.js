@@ -1,12 +1,48 @@
 'use strict';
 const $=id=>document.getElementById(id),el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const params=new URLSearchParams((window.FISH_ROUTE_HASH||location.hash).slice(1));
+let currentPanel;
+function openPanel(route){
+ const links=[...document.querySelectorAll('#taskNav a[href^="/agency#"]')];
+ const panel=route.get('diary')==='latest'?'diary':route.get('panel');
+ const tabFor=link=>new URLSearchParams(link.getAttribute('href').split('#')[1]).get('panel');
+ const active=links.find(link=>tabFor(link)===panel)??links.find(link=>tabFor(link)==='mood');
+ if(!active)return;
+ for(const link of links){
+  if(link===active)link.setAttribute('aria-current','page');
+  else link.removeAttribute('aria-current');
+ }
+ currentPanel=tabFor(active);
+ const title=active.textContent;
+ document.title='鱼的年轮 · '+title;
+ $('agencyTitle').textContent=title;
+ $('navToggle').textContent=title+' · 切换页面';
+ for(const section of document.querySelectorAll('[data-agency-pane]'))section.hidden=section.dataset.agencyPane!==tabFor(active);
+ $('detail').classList.add('hidden');
+}
+openPanel(params);
+if(!window.fishNavigate)window.addEventListener('hashchange',()=>{
+ const route=new URLSearchParams(location.hash.slice(1));
+ if((route.get('workspace')||'own')!==workspace||(route.get('channel')||'local')!==channel){location.reload();return;}
+ openPanel(route);
+ if(currentPanel==='diary'&&state&&!diaryDay)void act(()=>openDiary());
+ $('navToggle').setAttribute('aria-expanded','false');
+ $('agencyTitle').scrollIntoView({block:'nearest'});
+});
 let workspace=params.get('workspace')==='example'?'example':'own',channel=params.get('channel')||'local',state,busy=false;
 const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动，稍后再考虑',needs_confirmation:'模型认为有一项约定，等你核对',eligible:'可以准备',waiting:'等一会儿',ready:'草稿已准备 · 尚未发送',not_due:'还没到时间',quiet_hours:'等安静时段结束',quiet_style:'安静陪伴中，先保留',paused:'主动已暂停',daily_limit:'今日已达到上限',cooldown:'先留一点间隔',expired:'已过期，可重新安排',dismissed:'这次先不聊',completed:'已标记完成',cancelled:'已取消',source_unavailable:'依据已变化'};
 const origins={owner:'你手动设置',model:'模型判断',rehearsal:'本地演练'};
 const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace,channel})}),v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成，请刷新后重试。');return v;}
-async function act(fn){if(busy)return;busy=true;$('channel').disabled=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;$('channel').disabled=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
+async function act(fn){
+ if(busy)return;
+ busy=true;
+ const controls=document.querySelectorAll('.main button:enabled, #channel:enabled');
+ controls.forEach(control=>control.disabled=true);
+ try{await fn();}
+ catch(e){$('status').textContent=e.message;}
+ finally{busy=false;controls.forEach(control=>control.disabled=false);}
+}
 function action(label,fn){const b=el('button',label);b.onclick=()=>act(fn);return b;}
 async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 async function change(j,kind,minutes){await api('agency/change',{id:j.id,action:kind,minutes});await refresh();$('status').textContent='安排已更新，旧记录仍保留。';}
@@ -162,10 +198,11 @@ async function refresh(reset=false){if(reset)clearDiary();state=await api('agenc
  $('localActivities').checked=p.localActivities===true;
  $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}
+ if(currentPanel==='diary')await openDiary();
  }}
 for(const [id,type,key,next] of [['moreHistory','event','history','historyNext'],['moreIntents','intent','intents','intentsNext']])$(id).onclick=()=>act(async()=>{const page=await api('agency/page',{type,before:state[next]});state[key].push(...page.items);state[next]=page.nextBefore;render();$('status').textContent='已载入更早记录。';});
-$('refresh').onclick=()=>act(async()=>{await refresh(true);if(params.get('diary')==='latest')await openDiary();});
-$('channel').onchange=()=>act(async()=>{channel=$('channel').value;$('detail').classList.add('hidden');await refresh(true);});
+$('refresh').onclick=()=>act(()=>refresh(true));
+$('channel').onchange=()=>act(async()=>{channel=$('channel').value;window.FishWorkspace?.set(workspace,channel);$('detail').classList.add('hidden');await refresh(true);});
 for(const w of ['own','example'])$(w).onclick=()=>act(async()=>{workspace=w;window.FishWorkspace?.set(w);channel='local';$('detail').classList.add('hidden');await refresh(true);});
 $('pause').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,paused:!p.paused});await refresh(true);$('status').textContent=state.settings.paused?'主动安排已暂停，旧安排保留。':'已恢复主动安排。';});
 $('savePolicy').onclick=()=>act(async()=>{const p=state.settings;await api('agency/settings',{...p,expectedRevision:p.revision,localActivities:$('localActivities').checked,style:$('style').value,dailyLimit:Number($('limit').value),cooldownMinutes:Number($('cooldown').value),quietStart:Number($('quietStart').value),quietEnd:Number($('quietEnd').value),utcOffsetMinutes:480});await refresh(true);$('status').textContent='主动节奏已保存。';});
@@ -324,4 +361,4 @@ async function activityDetail(id){
 }
 $('moreActivities').onclick=()=>act(async()=>{const p=await api('activity/page',{before:state.activities.next});state.activities.items.push(...p.items);state.activities.next=p.next;renderActivities();});
 setInterval(()=>{if(!busy&&!document.hidden&&state?.activities.items.some(j=>j.status==='running'))void act(()=>refresh());},1500);
-act(async()=>{await refresh(true);if(params.get('diary')==='latest')await openDiary();});
+act(()=>refresh(true));
