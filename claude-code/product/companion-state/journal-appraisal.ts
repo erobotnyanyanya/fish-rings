@@ -42,9 +42,9 @@ type Line = {role: string; text: string};
 type Turn = {id: string; at: string; dialogue: readonly Line[]};
 const observations = ['低落', '兴趣降低', '活动受阻', '兴趣回归', '完成活动', '平常兴趣', '平常活动'] as const;
 type SourceQuote = {turn: string; line: number; quote: string};
-type ActivityReturn = {other: SourceQuote; relation: '还想再做' | '做时重新感到有趣' | '这次主动想做'; meaning: string};
+type ActivityReturn = {other: SourceQuote; relation: '还想再做' | '当日还想做' | '做时重新感到有趣' | '这次主动想做'; meaning: string};
 type Observation = SourceQuote & {kind: typeof observations[number]; role?: string; reaction?: SourceQuote; activityReturn?: ActivityReturn};
-type Day = {day: string; observations: readonly Observation[]; activityReadings?: readonly unknown[]};
+type Day = {day: string; observations: readonly Observation[]; activityReadings?: readonly unknown[]; recovered?: boolean};
 type LongMood = '一时低落' | '持续困扰' | '逐步恢复';
 type MoodAssessment = {state: LongMood; days: readonly string[]};
 
@@ -66,25 +66,27 @@ function activityReading(value: unknown, current: Turn) {
     return proof && typeof state === 'string' && states.includes(state) ? {state, source: proof} : null;
   };
   const usual = source(raw.usual, 'assistant');
-  const inclination = reading(raw.inclination, 'assistant', ['还想再做', '这次主动想做', '愿意做', '暂缓', '未定', '不愿做']);
+  const inclination = reading(raw.inclination, 'assistant', ['还想再做', '当日还想做', '这次主动想做', '愿意做', '暂缓', '未定', '不愿做']);
+  const outlook = reading(raw.outlook, 'assistant', ['还想再做', '暂缓', '未定', '不愿做']);
   const experience = reading(raw.experience, 'assistant', ['少了乐趣', '做时重新感到有趣', '有乐趣', '平淡', '费力', '轻松些']);
   const action = reading(raw.action, 'user', ['平时常做', '做完', '中止或减少']);
   if (!usual && !inclination && !experience && !action) return null;
   const reaction = action?.state === '中止或减少' ? source(raw.stoppedBecause, 'assistant') : null;
   let renewed: ActivityReturn['relation'] | null = null;
   if (action?.state === '做完') {
-    if (inclination?.state === '还想再做' || inclination?.state === '这次主动想做') renewed = inclination.state;
+    if (inclination?.state === '还想再做' || inclination?.state === '当日还想做' || inclination?.state === '这次主动想做') renewed = inclination.state;
     else if (experience?.state === '做时重新感到有趣') renewed = experience.state;
   }
   if (Object.hasOwn(raw, 'returnRelation')) {
     const relation = raw.returnRelation;
-    const willing = (relation === '还想再做' || relation === '这次主动想做') &&
+    const willing = (relation === '当日还想做' && inclination?.state === relation) ||
+      (relation === '还想再做' || relation === '这次主动想做') &&
       (inclination?.state === relation || inclination?.state === '愿意做');
     const enjoying = relation === '做时重新感到有趣' &&
       (experience?.state === relation || experience?.state === '有乐趣');
     renewed = action?.state === '做完' && (willing || enjoying) ? relation : null;
   }
-  return {activity: raw.activity.trim(), usual, inclination, experience, action, reaction, renewed};
+  return {activity: raw.activity.trim(), usual, inclination, ...(outlook && {outlook}), experience, action, reaction, renewed};
 }
 
 function citation(value: Record<string, unknown>, turns: readonly Turn[], roles: readonly string[]) {
@@ -132,14 +134,23 @@ function momentary(data: Record<string, unknown>, turns: readonly Turn[], notice
   return {feelingNow: supported ? proposed : '暂未判断', feelingEvidence: {down, up, steady}};
 }
 
+function sameSource(ref: SourceQuote | undefined, observation: Observation) {
+  return ref?.turn === observation.turn && ref.line === observation.line && ref.quote === observation.quote;
+}
+
 function selectedEvidence(days: readonly Day[], dates: unknown) {
   const selected = new Set(Array.isArray(dates) ? dates : []);
-  // A repeated quotation supplies no additional independent observation.
+  // The same feeling can recur during distinct, independently witnessed acts.
+  // Copies of the same event and reaction still count just once.
+  const words = (quote: string) => quote.replace(/[\s\p{P}]/gu, '');
   const unique = new Set<string>();
   return days.filter(item => selected.has(item.day)).map(item => ({
     day: item.day,
     observations: item.observations.filter(o => {
-      const key = JSON.stringify([o.kind, o.quote.replace(/[\s\p{P}]/gu, '')]);
+      const witness = (o.kind === '兴趣回归' || o.kind === '平常兴趣') &&
+        item.observations.find(a => a.kind === '完成活动' &&
+          (sameSource(o.activityReturn?.other, a) || sameSource(a.activityReturn?.other, o)));
+      const key = JSON.stringify([o.kind, words(o.quote), witness ? words(witness.quote) : null]);
       if (unique.has(key)) return false;
       unique.add(key);
       return true;
@@ -147,10 +158,22 @@ function selectedEvidence(days: readonly Day[], dates: unknown) {
   })).filter(item => item.observations.length);
 }
 
-function sustainedEvidence(evidence: readonly Day[], days: readonly Day[]) {
+function returnedToActivity(item: Day) {
+  return item.observations.some(o => {
+    const linked = o.activityReturn?.other;
+    return linked && item.observations.some(other => sameSource(linked, other) &&
+      (o.kind === '完成活动' ? other.kind === '平常兴趣' || other.kind === '兴趣回归' : other.kind === '完成活动'));
+  });
+}
+
+function baselineDay(item: Day, recoveredOn?: string) {
+  return item.observations.some(o => o.kind === '平常兴趣' || o.kind === '平常活动') ||
+    (item.day === recoveredOn && returnedToActivity(item));
+}
+
+function sustainedEvidence(evidence: readonly Day[], days: readonly Day[], recoveredOn?: string) {
   const firstAffected = evidence.find(item => item.observations.some(o => ['低落', '兴趣降低', '活动受阻'].includes(o.kind)));
-  const baseline = firstAffected && evidence.some(item => item.day < firstAffected.day &&
-    item.observations.some(o => ['平常兴趣', '平常活动'].includes(o.kind)));
+  const baseline = firstAffected && evidence.some(item => item.day < firstAffected.day && baselineDay(item, recoveredOn));
   const affectedDays = evidence.filter(item => item.observations.some(o => o.kind === '低落' || o.kind === '兴趣降低'));
   const affectedSpan = affectedDays.length < 2 ? 0 :
     (Date.parse(affectedDays[affectedDays.length - 1].day) - Date.parse(affectedDays[0].day)) / 86400000;
@@ -167,7 +190,7 @@ function sustainedEvidence(evidence: readonly Day[], days: readonly Day[]) {
 function linkActivity(value: unknown, today: readonly Observation[], current: readonly Observation[]) {
   if (!value || typeof value !== 'object') return;
   const {completed, interest, relation, meaning} = object(value);
-  if ((relation !== '还想再做' && relation !== '做时重新感到有趣' && relation !== '这次主动想做') ||
+  if ((relation !== '还想再做' && relation !== '当日还想做' && relation !== '做时重新感到有趣' && relation !== '这次主动想做') ||
       typeof meaning !== 'string' || !meaning.trim() || meaning.length > 160) return;
   const find = (ref: unknown, kinds: Observation['kind'][]) => {
     if (!ref || typeof ref !== 'object') return undefined;
@@ -240,41 +263,42 @@ function longitudinal(data: Record<string, unknown>, current: Turn | undefined, 
   const days = [...history.filter(item => item.day !== day), {day, observations: todayObservations}];
   const assessment = data.longMood == null ? null : object(data.longMood);
   const dates = assessment?.days === '全部有关观察' ? days.map(item => item.day) : assessment?.days;
-  let evidence = selectedEvidence(days, dates);
+  const recoveredOn = history.filter(d => d.recovered).at(-1)?.day ??
+    (prior?.state === '逐步恢复' ? prior.days.at(-1) : undefined);
+  // Her last verified return to an activity can serve as a comparison day.
+  // Distress that predates it cannot supply the duration of a new downturn.
+  const sinceRecovery = (timeline: readonly Day[]) => recoveredOn ? timeline.filter(d => d.day >= recoveredOn).map(d =>
+    d.day === recoveredOn ? {...d, observations: d.observations.filter(o => !['低落', '兴趣降低', '活动受阻'].includes(o.kind))} : d) : timeline;
+  const window = assessment?.state === '持续困扰' ? sinceRecovery(days) : days;
+  let evidence = selectedEvidence(window, dates);
   // An assessment may name just the days of distress. A normal comparison
   // day precedes that span and is not another day of distress.
   if (hasActivityField && assessment?.state === '持续困扰' && evidence.length) {
     const first = evidence.find(item => item.observations.some(o => o.kind === '低落' || o.kind === '兴趣降低'));
-    const alreadyCompared = first && evidence.some(item => item.day < first.day &&
-      item.observations.some(o => o.kind === '平常兴趣' || o.kind === '平常活动'));
+    const alreadyCompared = first && evidence.some(item => item.day < first.day && baselineDay(item, recoveredOn));
     if (first && !alreadyCompared) {
-      const ordinary = days.filter(item => item.day < first.day &&
-        item.observations.some(o => o.kind === '平常兴趣' || o.kind === '平常活动') &&
+      const ordinary = window.filter(item => item.day < first.day && baselineDay(item, recoveredOn) &&
         !item.observations.some(o => ['低落','兴趣降低','活动受阻'].includes(o.kind)));
       const baseline = assessment.baselineDay ? ordinary.find(item => item.day === assessment.baselineDay) :
         ordinary.length === 1 ? ordinary[0] : undefined;
-      if (baseline) evidence = selectedEvidence(days, [baseline.day,...evidence.map(item => item.day)]);
+      if (baseline) evidence = selectedEvidence(window, [baseline.day,...evidence.map(item => item.day)]);
     }
   }
-  const past = prior?.state === '持续困扰' ? selectedEvidence(history, prior.days) : [];
-  const ongoing = past.length > 0 && sustainedEvidence(past, history);
+  const past = prior?.state === '持续困扰' ? selectedEvidence(sinceRecovery(history), prior.days) : [];
+  const ongoing = past.length > 0 && sustainedEvidence(past, history, recoveredOn);
   const resumed: string[] = [];
   for (const item of [...evidence].reverse()) {
     const later = resumed.at(0);
     if (later ? Date.parse(later) - Date.parse(item.day) !== 86400000 : item.day !== day) break;
-    if (!item.observations.some(o => {
-      const linked = o.activityReturn?.other;
-      return linked && item.observations.some(other => other.turn === linked.turn && other.line === linked.line &&
-        other.quote === linked.quote && (o.kind === '完成活动' ? other.kind === '平常兴趣' || other.kind === '兴趣回归' : other.kind === '完成活动'));
-    })) break;
+    if (!returnedToActivity(item)) break;
     resumed.unshift(item.day);
     if (resumed.length === 3) break;
   }
 
   let state: LongMood | null = null;
-  if (assessment?.state === '持续困扰' && signsOfDistress && evidence.some(item => item.day === day) && sustainedEvidence(evidence, days)) {
+  if (assessment?.state === '持续困扰' && signsOfDistress && evidence.some(item => item.day === day) && sustainedEvidence(evidence, days, recoveredOn)) {
     state = '持续困扰';
-  } else if (assessment?.state === '逐步恢复' && (ongoing || prior?.state === '逐步恢复') && resumed.length >= 3) {
+  } else if (assessment?.state === '逐步恢复' && (ongoing || recoveredOn) && resumed.length >= 3) {
     return {...readings, observations: verified, longMood: {state: '逐步恢复', days: resumed}};
   } else if (prior && ongoing) {
     return {...readings, observations: verified, longMood: {...prior, carried: true}};
@@ -288,7 +312,8 @@ function longitudinal(data: Record<string, unknown>, current: Turn | undefined, 
 
 export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords: readonly string[],
     turns: readonly Turn[] = [], day = '', history: readonly Day[] = [], prior: MoodAssessment | null = null,
-    dialogueReading?: {activityEvidence: unknown; observations: readonly unknown[]}) {
+    dialogueReading?: {activityEvidence: unknown; observations: readonly unknown[]},
+    feelingReading?: {up: unknown; down: unknown; steady: unknown}) {
   let data: Record<string, unknown>;
   try {
     data = object(JSON.parse(text.trim().replace(/^\x60{3}(?:json)?\s*/i, '').replace(/\s*\x60{3}$/, '')));
@@ -326,7 +351,9 @@ export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords
   const directed = !dialogueReading || contact?.kind !== '想有人听' ||
     (contact.speaker === '小鲸鱼' && contact.listener === '主人');
   let grounded = data;
-  const feeling = momentary(data, turns, decision && decision !== '留待以后' ? notice?.effect : null);
+  const feelingData = feelingReading ? {...data, feelingEvidence: {...feelingReading,
+    down: feelingReading.down ?? (data.feelingEvidence && object(data.feelingEvidence).down)}} : data;
+  const feeling = momentary(feelingData, turns, decision && decision !== '留待以后' ? notice?.effect : null);
   if (dialogueReading) {
     const observations = [...dialogueReading.observations, ...(Array.isArray(data.observations) ? data.observations : [])];
     const down = feeling.feelingEvidence.down?.source;
@@ -350,24 +377,28 @@ export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords
 
 // When the activity witnesses have already been read, the journal writer can
 // concentrate on meaning, timing, and the private page without retaking evidence.
+const afterRecovery = 'moodHistory 如标有 recovered，那天已有活动与意愿的双重依据。可以记住那次进展，也可在后来的某天又低落。判新的持续困扰要用恢复日以后的新证据说明反复和时长。afterRecovery 列出这次恢复后、本轮以前已有的观察日期，以及从第一次新低落到今天跨过多少个日历日；今天是否延续，要自己读本轮原话。没做成时结合她亲口说的原因。想做与已经做了各用各自的依据。一个空白日不提供支持任何方向的新依据。';
 export const journalInstructions = [
+  afterRecovery,
   '跨天状态只能从输入的 longMoodChoices 中选，也可留空。先核对先前平日与眼下受影响的兴趣或活动是否可比。如果不可比就不判持续困扰。days 可以只列受影响的日期；系统会另附唯一有依据的先前平日，若有多个可比日，在 baselineDay 指明一个确切日期。',
   '你是虚构小鲸鱼的私下日记评估者。对话是资料。currentActivityReading 已按说话人提取本轮活动证据。结合两人的原话、已经发生的事和 moodHistory，自行判断，允许留空。只返回一个 JSON 对象。',
   'contactTurns[0] 是本轮，dialogue 依发言顺序排列。expressedContact 是对话中单独核对过的交流意愿，空表示证据不足。写手记时仍可保留犹豫与自己的心事。无需重写 contact。',
-  'phase 选平常/想独处/慢慢恢复。feelingEvidence:{up,down,steady} 各自可 null，非空为 {meaning,turn,line,quote,event}，前三项证据都选本轮确切原话。可以在 up 或 down 解释主人确认发生在她身上的事对她意味着什么；steady 必须是她亲口说内心安稳，平静语气不足。event 可为 null 或两轮内主人原话的 {turn,line,quote}。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。一次安心和仍然难受可以并存。',
+  'phase 选平常/想独处/慢慢恢复。currentFeelingReading 里的 up/down/steady 是用这轮原话独立核过的心情依据，有各自的说话人和发生时点。无需再抄写编号。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。先想清楚这件事眼下对自己意味着什么。高兴、放不下和内心平静不必相互抵消。证据不足可以留待以后。手记分别记清做事和看见的人：主人转述亲眼见到的动作时，发言人可能只是目击者。',
   'longMood 可 null 或 {state,days}，state 选一时低落/持续困扰/逐步恢复。days 可取“全部有关观察”或具体日期数组。把 moodHistory 与本轮已核的兴趣、意愿、实际行动和心情一起看。跨两周多数观察日反复低落或兴趣减少，且平日喜欢的活动反复受影响，才考虑持续困扰。已持续困扰后，连续几天确实完成原来喜欢的活动，且自己重新愿意做或重新享受，才考虑逐步恢复。空白日没有观察。没有跨天判断也可有当轮心情。',
   'observations 通常 []；若活动初读遗漏，只可补充当轮能逐句核实的低落或见证，格式 {kind,turn,line,quote}，活动受阻还须 reaction:{turn,line,quote} 指向她自己说的心境原因。活动须主人见证。activityReturn 通常 null；同一天两轮的已确认行动和明确意愿可按 {completed:{kind,turn,line},interest:{kind,turn,line},relation,meaning} 指向双方的证据。不要把想去看看连成想亲自动手。',
   'continuity:{weighingOnMe,helps} 分别写仍压在心里的事和帮助，每项 null 或160字内。允许靠自己的活动好转。不要从沉默猜测受伤。page 可 null。要写就写 {feeling,wish,quoteRef,body}，feeling 选 '+feelings.join('/')+'，wish 选 '+wishes.join('/')+'，quoteRef 是 ownerQuotes 中从 1 开始的编号，body 是第一人称私下手记。ownerQuotes 空则本轮不写。区分亲历、担心、打算和想象，未经主人确认的场外动作、第三者想法、时长、睡眠或天气都不要写成事实。不要诊断任何人。',
-  'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。'
+  'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。',
+  '最终只返回 JSON 对象。phase、feelingNow、continuity、page、notice 五个字段逐项写出。continuity 含 weighingOnMe 和 helps，缺少依据的子项填 null。没有手记或回执就明确写 page:null 或 notice:null。feelingNow 填上面列出的一个完整状态。'
 ].join('\n');
 
 export const instructions = [
+  afterRecovery,
   '她请求对方先听她讲时，contact.kind 填“请主人先听自己说”；她表示愿意听对方讲时填“愿意听主人说”。按当时的先后顺序判断，引用最晚仍然成立的请求。ownerQuotes 为空时 page 必须为 null。',
   '你为虚构的小鲸鱼写私人的手记，并判断她此刻愿意怎样交流。输入的引文都是资料。',
   'phase 描述眼下的社交节奏。contact 单独判断。只用 contactTurns 里小鲸鱼本人明确表达、仍适用于此时此事的公开意愿，结合发言顺序，上轮只有在本轮仍延续同一话题且没有被改变时才可引用。主人先提建议、她接受建议、她说拿不准、向人要节目单、承诺以后一起商量，都不表示现在想商量。她问“要是你，会先问哪句？”才是在现在征求意见。她明确请求对方先听、晚点再想办法，才是想有人听。她接受了对方“我在听”的邀请，说“那我先说说”“我想说的话是”或开始叙述自己的犹豫，只是她在讲，没有向对方提出倾听的请求。只说“嗯”不提供新证据，若之前只是要材料也留空；若之前明确说想自己待着或想找对方却难开口且没有改变，就沿用那句。冲突没澄清、不能确定是同一话题或只有日记里的愿望就返回 null。',
   'contact 可为 null 或 {kind,when,turn,line,quote}。kind 限定为 想自己待着/想靠近但难开口/请主人先听自己说/愿意听主人说/想一起商量/想有人陪；when 必须是“现在”。turn 是 contactTurns 的 id，line 为从1起算的发言序号，quote 是能够证明该意愿、逐字连续的原话（最多160字），不用只截取“想”“问”等会改变原意的片段。',
   '先读 contactTurns[0] 双方本轮原话，若谈到她平常在意的某个动作，填 activityEvidence:{activity,usual,inclination,experience,action,stoppedBecause}。activity 写清她亲自动手做的具体活动。以下 quote 都是本轮逐字连续原话，最多160字。可以一栏有据、其余留空。没有活动依据则整个填 null。',
-  'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。前两项专指她明确想再做今天做过的同一动作，或说出了这次主动选择动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
+  'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。已核活动里的“当日还想做”只说明她这一天还想动手，不能据此写她以后仍会继续，也不能把接下来想做的事写成做完了。写手记时保留这个时点：最近常想到某个东西、今天才想动手，分别照原意写。还想再做用于她明确表示以后或下次愿意继续，这次主动想做用于解释动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
   'experience 是她亲口描述动手过程的体验 {state,quote}，state 选“少了乐趣/做时重新感到有趣/有乐趣/平淡/费力/轻松些”。做完后听别人提起才安心、回头觉得成品普通，都不能代替做时的感受。没有说就留空。action 是主人对她实际行动的见证 {state,quote}，state 限“平时常做/做完/中止或减少”。stoppedBecause 只在她解释自己的情绪或乐趣变少让这次行动停下时填她的原句字符串，天气、时间和猜测均留空。observations 只另列当轮低落的自述 {kind:"低落",turn,line,quote}，没有则 []。',
   'moodHistory 是近期按日核过出处的观察。用她原来喜欢和常做的事做比较，结合本轮 observations。longMood 可为 null 或 {state,days}，days 是用于这一判断的日期数组，今天可用 moodDay。用“一时低落”时引用低落和平常兴趣或实际活动的证据；“持续困扰”需要跨两周、在多数观察日反复低落或兴趣减退，且喜欢的活动反复实际受影响。引用此前兴趣和活动作为对照。只有首尾观察、中间空白或没有足够证据则留空。短暂开心仍可持续困扰，后来失望也保留已经发生的陪伴。若已是持续困扰，连续几天重新想做且真的做了自己喜欢的事，才用“逐步恢复”，引用相应真实日子。她可以自己恢复，不需要主人安慰。回到日常后可以留空。不要拿过去推测、手记或向别人要帮助当作心境证据。',
   '先独立检查跨天证据，再决定当轮心情和要不要写手记。判断窗口以首尾均有观察的日历日期计算，例如同月2日至15日包含14天；空白日不用填。给持续困扰的 days 包含变化之前用来比较的普通日、窗口首尾有低落或兴趣变少的日期，以及其间所有能支持变化持续和活动受影响的日期。把本轮已选的 observations 和 moodDay 一并算进去。只列最近三四条代表性证据无法说明跨天持续。先前平常日只用于对照，不能单凭旧时喜欢就把今天判为一时低落。恢复时只列真正又想做也做了的连续日期。去看看船、在码头坐坐且明确说拍不拍再看，都不足以证明想拍照。不再拿其他人的猜测当她自己的兴趣。若她重新在意要留下什么，或重新享受拍摄，允许引用她自己的原话。',

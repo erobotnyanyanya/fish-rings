@@ -59,6 +59,7 @@ import {privateJournal} from '../companion-state/private-journal.mjs';
 const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
 Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
+Object.assign(messages,{portrait_limit:'请减少勾选的主人原话，每次最多 100 行、12000 字。',portrait_original:'生成交流画像时请保留原文。',portrait_invalid:'模型没有返回可核对的建议，可重新生成或用本机模式。',portrait_route:'请先选择主人原话并连接模型，或使用本机模式。'});
 messages.identity_edit_via_init='请在 /init 中修改初始身份，并预览确认；普通记忆编辑不会悄悄改变身份。';
 Object.assign(messages,{diary_invalid:'请选择有效的日记日期。',agency_invalid:'请检查心情、时间和主动安排的填写范围。',agency_stale:'设置或依据已变化，请刷新后重新准备。',agency_conflict:'同次操作内容已改变，请刷新后再试。',agency_missing:'没有找到这项安排，请刷新。',agency_closed:'伙伴状态正在关闭，请稍后重新打开。'});
 Object.assign(messages,{journal_scope:'请在已开启日记的主人私聊中打开这篇手记。',journal_invalid:'模型返回的手记格式不完整，可以重试。',journal_model:'日记模型未完成，请检查模型连接后重试。',continuity_invalid:'请填写伙伴名称，并选择一段已连接的聊天。',continuity_confirmation:'请先确认要共享状态的范围。',continuity_missing:'请从普通对话接入打开对应聊天。',continuity_stale:'绑定已经变化，请刷新后再操作。',continuity_scope_mismatch:'这两段聊天的人设或私聊／群聊范围不同，请分别保留。',continuity_scope_changed:'这段聊天的人设范围已改变，请新建测试会话。',interest_stale:'这个兴趣已有新设置，请刷新后再操作。',interest_invalid:'兴趣信息不完整，请刷新后核对。',interest_missing:'没有找到这个兴趣。',evaluation_missing:'没有找到这次评估，请刷新记录。',evaluation_retry_invalid:'这次评估当前不能重试；已完成或已取消的记录继续保留。',evaluation_retry_limit:'这次已重试三次，请保留记录并检查错误原因。',post_turn_invalid:'本轮内容超过评估范围，原对话已保留，请缩短下一轮输入。'});
@@ -142,7 +143,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  db.exec('CREATE TABLE IF NOT EXISTS draft_pointer(slot INTEGER PRIMARY KEY CHECK(slot=1), data TEXT NOT NULL)');
  const getDraft=()=>{const r=db.prepare('SELECT data FROM draft_pointer WHERE slot=1').get();return r?JSON.parse(r.data):null;};
  const setDraft=d=>db.prepare('INSERT INTO draft_pointer VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(d));
- const initializer=createInitializer(tree,db);
+
  const offline=createOfflineRecorder(tree,db);let example;
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const scheduler=sharedWork(db,()=>activeChats.size>0);
@@ -156,7 +157,17 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
   return repair?.phase==='close'?null:repair;
  }
- async function companionContext(workspace,c='local',query='',participant,imageReceipt){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant,query,imageReceipt):null;return {...preferences,support,repair,...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function companionContext(workspace,c='local',query='',participant,imageReceipt,speaker){const w=await workFor({workspace}),a=await agencyFor({workspace}),preferences=await w.context(),view=await a.context(c);const support=view.paused?null:await (await postTurnFor({workspace})).supportFor(c);const repair=view.paused?null:await activeRepair(workspace,c);const relationsView=workspace==='own'&&!view.paused?await relationView(c,participant,query,imageReceipt):null;
+  const communicationScene=await ownerScene(workspace,c,view.paused,participant,speaker);
+  const communication=communicationScene?await initializer.advice(communicationScene):[];
+  return {...preferences,support,repair,...(communication?.length?{communication,communicationScene}:{}),...(relationsView?{relationsView}:{}),revision:preferences.revision+':'+view.policyRevision,agency:view,explorations:workspace==='own'?await exploration.context(c,query):[]};}
+ async function ownerScene(workspace,channel,paused,participant,speaker){
+  if(workspace!=='own'||paused)return null;
+  const {audience,identityKey}=await agency.binding(channel);
+  if(audience?.kind!=='private')return null;
+  if(speaker)return identityKey==='dsh-onebot-recorder'&&speaker.relation==='owner-private'&&speaker.room==='private:'+audience.key&&participant===speaker.participantId?'qq':null;
+  return audience.key==='local-owner'&&(!participant||participant==='local-owner')?'discussion':null;
+ }
  const billing=modelBilling(accountingDb??db);
  const simulation=simulatedQq && {...simulatedQq,async write(turnId,messages,signal){
   // The stable key also protects a restarted workbench from buying a second draft.
@@ -214,6 +225,18 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
+ async function readBackground(messages){
+   if(!configuredLink.state().route)throw Error('link_route_missing');
+   const done=scheduler.begin('evaluation');
+   if(!done)throw Error('shared_budget_full');
+   let ok=false;
+   try{
+    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',wire:{messages}},AbortSignal.timeout(90000));
+    if(!response?.ok||typeof response.text!=='string')throw Error(['model_timeout','model_failed','incomplete_output'].includes(response?.code)?response.code:'journal_model');
+    ok=true;return response.text;
+   }finally{done(ok);}
+ }
+ const initializer=createInitializer(tree,db,readBackground);
  const journal=privateJournal(db,{
   readDialogue:true,
   photoRevision:request=>journalPhotoRevision(request,query=>
@@ -229,17 +252,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const dialogue=j.input.dialogue.filter(m=>m.role==='user'||j.input.assistantKind!=='recorder_ack').map(m=>({role:m.role,text:m.text}));
    return {channel:j.channel,source:j.sourceId,dialogue};
   },
-  model:async(messages)=>{
-   if(!configuredLink.state().route)throw Error('link_route_missing');
-   const done=scheduler.begin('evaluation');
-   if(!done)throw Error('shared_budget_full');
-   let ok=false;
-   try{
-    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',wire:{messages}},AbortSignal.timeout(90000));
-    if(!response?.ok||typeof response.text!=='string')throw Error(['model_timeout','model_failed','incomplete_output'].includes(response?.code)?response.code:'journal_model');
-    ok=true;return response.text;
-   }finally{done(ok);}
-  },
+  model:readBackground,
  });
  db.exec('CREATE TABLE IF NOT EXISTS recall_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const recallSettings=()=>JSON.parse(db.prepare('SELECT data FROM recall_settings WHERE slot=1').get()?.data??'{"maxCandidates":128,"maxMemories":4,"maxCharacters":1200}');
@@ -326,6 +339,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function validateCompanion(workspace,view,{current=true}={}){const w=await workFor({workspace}),a=await agencyFor({workspace});await a.validate(view.agency,{current});if(Object.hasOwn(view,'support')&&(current||view.support)){const support= view.agency.paused?null:await (await postTurnFor({workspace})).supportFor(view.agency.channel,current?undefined:view.support?.id);if(JSON.stringify(support)!==JSON.stringify(view.support))throw Error('agency_stale');}if(Object.hasOwn(view,'repair')&&(current||view.repair)){
    const repair=view.agency.paused?null:await activeRepair(workspace,view.agency.channel,current?null:view.repair?.id);
    if(JSON.stringify(repair)!==JSON.stringify(view.repair))throw Error('agency_stale');
+  }if(view.communication){
+   const fresh=await initializer.advice(view.communicationScene);
+   if(JSON.stringify(view.communication)!==JSON.stringify(fresh))throw Error('agency_stale');
   }if(view.relationsView){
    const saved=view.relationsView,live=await relationView(view.agency.channel,saved.participant,saved.query,saved.imageReceipt);
    if(!live||!saved.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase))||

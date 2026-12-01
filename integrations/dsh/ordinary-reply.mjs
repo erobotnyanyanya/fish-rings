@@ -1,3 +1,6 @@
+import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
+import {screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
+import {answersViewedObject} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 import {checkedDecision,decisionSources} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
@@ -93,9 +96,83 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
  return {...checked,consultedMemories:note?[note.ref]:[],...(alignment?{matchedClue:{ref:note.ref,cue:alignment.cue,quote:alignment.quote}}:{}),corrections:[]};
 }
 
+// If a reply answers the question and then adds an unwitnessed visit, a model
+// can retain standalone clauses from its own public drafts. The selection goes
+// through the same review as a fresh answer before reaching the conversation.
+async function retainFeelingAnswer(corrections,source,read){
+   const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+   const eligible=(q,i)=>!corrections[i].conflicts.some(c=>{
+     const issue=c.待核原句??c.草稿所述;
+     return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
+   });
+   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>eligible(q,i)).map(text=>({draft:i+1,text})));
+   // The owner sometimes asks an open question and both drafts mix an
+   // invented scene with a complete, independently intelligible feeling.
+   // Keep the model's own words and review the selected answer again.
+   const scene=corrections.some(c=>c.conflicts.some(p=>p.核实项==='现场与交流'));
+   const directFeeling=/^(?:(?:现在|今天|这会儿|还是|我|倒是|其实|有点|嗯)[，, ]*)*(?:心里|心口|想聊|想说|觉得|闷闷的)/u;
+   if(scene&&!choices.length){
+     for(const [i,c] of corrections.entries()){
+       for(const part of c.draft.split(/[，,；;。！？!?\n]/u)){
+         const q=part.trim();
+         if(directFeeling.test(q)&&eligible(q,i))choices.push({draft:i+1,text:q});
+       }
+     }
+   }
+   if(!choices.length)return null;
+   const only=scene&&choices.length===1?choices[0]:null;
+   const selected=only?null:await readJournalJson(read,[
+     {role:'system',content:[{type:'text',text:'主人问的是今天的心情或接下来想怎样。选草稿里最能直接回答问题、单独说也完整的一个原句。可以只表达感受或打算，句中若附带未核实的消息、做过或没做过的事就换一句。返回 JSON {"ref":句子编号或null}。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({公开发言:source,原句:choices.map((v,i)=>[i+1,v.text])})}]}]);
+   const choice=only??choices[Number(selected?.ref)-1]??(scene&&choices.find(c=>directFeeling.test(c.text)));
+   return choice?{text:choice.text,parts:[choice.text],draft:choice.draft}:null;
+}
+
+async function retainProgrammeAnswer(corrections,source,read,reportOnly,followUp){
+ if(followUp){
+   const answer=await retainFeelingAnswer(corrections,source,read);
+   if(answer)return answer;
+ }
+ // Keep whole sentences when the reviewer has pinpointed the offending
+ // sentence. This retains the model's language and its original order.
+ for(const [i,c] of [...corrections.entries()].reverse()){
+   const issues=c.conflicts.map(p=>p.待核原句??p.草稿所述);
+   if(!issues.length||!issues.every(q=>typeof q==='string'&&q.trim()&&c.draft.includes(q)))continue;
+   const sentences=c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+   const parts=sentences.map(q=>q.trim()).filter(q=>q&&!issues.some(issue=>q.includes(issue)||issue.includes(q)));
+   const text=parts.join('');
+   const attributed=/(?:听.{0,6}(?:你|主人).{0,6}说|(?:你|主人).{0,8}(?:告诉我|跟我说|说的))/u.test(text);
+   const visit=/公告栏|(?:亲自|过去|走过去|自己去).{0,8}看|看[了到过].{0,12}(?:单子|节目单)/u.test(text);
+   if(parts.length&&parts.length<sentences.length&&(reportOnly?attributed:visit))return {text,parts,draft:i+1};
+ }
+ const drafts=corrections.map(c=>(c.draft.match(/[^，,。！？!?；;\n]+[，,。！？!?；;]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+ const choice=await readJournalJson(read,[
+  {role:'system',content:[{type:'text',text:'从同一份小鲸鱼草稿保留一到三个可以各自独立说出口的分句，用原话回答主人。第一句必须直接回答主人在问的事。问消息来源，听主人说或亲自去看按目击回答；无目击时去过及没去过都不选。能再留一句真实心情更好。只有贴榜消息时不选名单内容，不选残缺的连接语。选不中就返回 null。返回 JSON {"draft":草稿编号,"lines":[分句编号]}，按原文顺序。'}]},
+  {role:'user',content:[{type:'text',text:JSON.stringify({公开原话:source,草稿:drafts.map((qs,i)=>[i+1,qs.map((q,j)=>[j+1,q])])})}]}]);
+ let index=Number(choice?.draft)-1;
+ const qs=drafts[index],ids=Array.isArray(choice?.lines)?choice.lines.map(Number):[];
+ let parts=qs&&ids.length&&ids.length<=3&&ids.every((v,i)=>Number.isInteger(v)&&qs[v-1]&&(!i||v>ids[i-1]))?ids.map(v=>qs[v-1]):null;
+ if(!parts&&reportOnly){
+   const telling=/^(?:(?:消息|这件事)?是(?:你|主人)(?:刚才|刚刚|刚)?(?:跟我说|告诉我|和我说|对我说|说)的|我是听(?:你|主人)(?:刚才|刚刚)?说的)[呀啊呢]?[，,。！？!?；;]?$/u;
+   for(const [i,clauses] of drafts.entries()){
+     const sourceClause=clauses.find(q=>telling.test(q));
+     if(!sourceClause)continue;
+     index=i;parts=[sourceClause];
+     const feeling=clauses.find(q=>/^(?:现在|今晚|今天)?(?:我)?心里/u.test(q)&&!/[看贴排见听]/u.test(q));
+     if(feeling)parts.push(feeling);
+     break;
+   }
+ }
+ if(!parts)return null;
+ const text=parts.map(q=>/[。！？!?]$/u.test(q)?q:q.replace(/[，,；;]$/u,'')+'。').join('');
+ return {text,parts,draft:index+1};
+}
+
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
+ const firstAnswer=typeof pendingPhoto?.text==='string'&&!pendingPhoto.receiptId?pendingPhoto:null;
+ if(firstAnswer)pendingPhoto=null;
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
  const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
  if(witnessed)return witnessed;
@@ -142,7 +219,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  }
  const read=async wire=>(await call('dialogue',wire)).text;
  const facts=frame.publicFacts??new Map();
- const previous=(frame.publicDialogue??[]).map(l=>({...l,when:'先前'}));
+ const previous=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
@@ -156,8 +233,20 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    {role:'user',content:[{type:'text',text:current.at(-1).text}]}];
  }
 
- for(let attempt=0;attempt<2;attempt++){
-  let answer=await call('low',messages);
+ for(let attempt=0;attempt<3;attempt++){
+  let answer;
+  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>c.核实项==='问候与聊法')){
+   const conflicts=corrections.at(-1).conflicts;
+   let retained;
+   if(conflicts.some(c=>c.核实项==='看节目单')){
+     retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
+   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动'||c.核实项==='现场与交流')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点|些)?什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
+     retained=await retainFeelingAnswer(corrections,source,read);
+   }
+   if(!retained)break;
+   corrections.at(-1).retained=retained;
+   answer={text:retained.text};
+  }else answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
   if(frame.reflection){
    answer=await checkReflectionReply(frame,chat,answer,call);
    if(answer.withheld)return {...answer,corrections};
@@ -171,8 +260,24 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    answer=await checkedDecision([...previous,...current],answer,read,wire=>call('low',wire));
    if(answer.withheld)return {...answer,corrections};
   }
+  if(frame.viewRecall){
+   const witness=frame.viewRecall;
+   if(answersViewedObject(answer.text,witness))return {...answer,corrections};
+   corrections.push({draft:answer.text,conflicts:[{核实项:'观看对象和日期',依据:witness.q}]});
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，请只用一句简短的中文回答那次看的是哪样东西。保留见证里的完整名称。'+JSON.stringify({主人的问题:current.at(-1)?.text,公开见证:witness.q,观看距今天数:witness.daysAgo,原话里的对象:witness.object})}]}].filter(Boolean);
+   continue;
+  }
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
   const conflicts=[];
+  const speech=await reviewSpeech(answer.text,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(answer.text,[...previous,...current],read);
+  if(screening)conflicts.push(screening);
+  if(frame.operator?.主人原话){
+   const coverage=await readJournalJson(read,[
+    {role:'system',content:[{type:'text',text:'主人问这一次谁放片，他亲眼看见的操作者已有依据。草稿有没有清楚回答是这个人放的？若只说主人这样讲却最终说不能确认谁放，或把人换掉，填 false。承认有据的那一次，同时不知道别的时候有没有放，可以填 true。返回严格 JSON {"answered":true} 或 {"answered":false}。'}]},
+    {role:'user',content:[{type:'text',text:JSON.stringify({已确认:frame.operator,小鲸鱼草稿:answer.text})}]}]);
+   if(coverage?.answered!==true)conflicts.push({应答的放片人:frame.operator});
+  }
   for(const [key,proposed] of claims){
    const observed=facts.get(factKey(facts,key));
    if(observed?.结论&&proposed.结论&&observed.结论!==proposed.结论)conflicts.push({草稿所述:proposed.原话,核实项:key,依据:observed});
@@ -195,6 +300,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
     if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
    }
   }else conflicts.push({复核:'本次读数不完整'});
+
   if(!conflicts.length){
    if(isChoice){
     const sources=await decisionSources([...previous,...current],answer.text,read);
@@ -204,8 +310,31 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
+
+  if(attempt<2&&conflicts.some(c=>c.核实项==='问候与聊法')){
+   const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='现场与交流')){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用一两句自己的话回应最后的发言。主人问想聊什么，就说自己现在最想聊的一件事或自己的心情。想提到访，原话只见到你去了就只说到访。想说被听见的感受，就说此刻的感觉。现场的动作、天气和景物可以留白。'+JSON.stringify({公开发言:source})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。如果提起以前的行动，只按那次的日期和双方当时讲的原因来讲。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
+   const followUp=!frame.programmeSource||frame.programmeFollowUp;
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:(followUp?
+      '回答主人最后一句。问心情或打算就用自己的话聊今天最在意的事。之前的贴榜是旧消息，只在主人问到来历时提。':
+      '直接回答主人最后的提问。先用一个简短完整的句子说消息来源，说完这句就谈现在的心情。只取公开原话所能确定的事，不需要补写另一次相遇或去没去现场的解释。')+'\n'+JSON.stringify(followUp?{公开发言:source}:{主人原话:source,已知的来源:frame.programmeSource})}]}];
+   continue;
+  }
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-   {role:'user',content:[{type:'text',text:'根据公开发言与按时点核实的结果，直接用小鲸鱼的第一人称简短回应主人刚说的话。只说当下能答的部分。\n'+JSON.stringify({原话:source,各项已有依据:Object.fromEntries(facts)})}]}];
+   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。谈节目单时分别说消息来自谁、谁亲自去看了。由主人告诉你的事可以直接这样说；是否到过现场另找目击。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次节目单消息:frame.programmeSource,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
  }
  return {text:'',withheld:true,corrections};
 }

@@ -1,8 +1,17 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsSpeakers,readContact,readJournalDialogue} from './journal-dialogue.mjs';
+import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
+import {conversationGestureProblem,datedActivityProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
+import {onlyIdentifiesView} from './programme-evidence.mjs';
+import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
+
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
+
+function earlierDay(at,now){
+  const days=calendarDay(now)-calendarDay(at);
+  return days>0?(days===1?'昨天发言':days+'天前发言'):null;
+}
 
 export function privateJournal(db,{binding,available,turn,mood,model,readDialogue=false,routeReady,photoRevision,clock=Date.now}){
   db.exec(`
@@ -45,7 +54,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       if(seenDays.has(day))continue;
       seenDays.add(day);
       const item=JSON.parse(r.data);
-      days.push({at:new Date(r.at).toISOString(),phase:item.phase,feeling:item.feelingNow,continuity:item.continuity??null});
+      days.push({at:new Date(r.at).toISOString(),phase:item.phase,feeling:item.feelingNow,...(item.feelingBalance&&{balance:item.feelingBalance.focus}),continuity:item.continuity??null});
     }
     return days.reverse();
   }
@@ -81,10 +90,27 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       // Keep those private readings available on later days without counting
       // them as completed activity or copying any part of the diary page.
       if(data.activityEvidence)entry.activityReadings.unshift(data.activityEvidence);
-      if(recent.length||entry.activityReadings.length)days.set(day,entry);
+      if(data.presenceEvidence)(entry.presence??=[]).unshift(data.presenceEvidence);
+      if(data.longMood?.state==='逐步恢复'&&data.longMood.days?.at(-1)===day)entry.recovered=true;
+      if(recent.length||entry.activityReadings.length||entry.presence?.length)days.set(day,entry);
     }
-    return [...days.values()].reverse().map(({day,observations,activityReadings})=>
-      ({day,observations,...(activityReadings.length&&{activityReadings})}));
+    return [...days.values()].reverse().map(({day,observations,activityReadings,presence,recovered})=>
+      ({day,observations,...(activityReadings.length&&{activityReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
+  }
+  // Follow the same validated lineage as the journal. Only public
+  // sentences about these exchanges need to survive intervening turns.
+  async function olderSpeech(start,now,c,s){
+    const groups=[];
+    for(let r=start;r&&r.scope===s&&calendarDay(now)-calendarDay(r.at)<=1;r=r.prior?row(r.prior):null){
+      if(!await available(r.source))break;
+      let input;
+      try{input=await turn(r.id);}catch(e){if(e.message!=='evaluation_missing')throw e;}
+      if(input?.channel!==c||input.source!==r.source||!Array.isArray(input.dialogue))continue;
+      const when=earlierDay(r.at,now)??'上轮';
+      groups.push(input.dialogue.filter(l=>['assistant','user'].includes(l.role)&&typeof l.text==='string'&&relevantSpeech(l.role,l.text))
+        .map(l=>({role:l.role,text:l.text,when})));
+    }
+    return groups.reverse().flat();
   }
   async function contactTurns(previous,job,input,c){
     const current={id:job.id,at:new Date(job.at).toISOString(),dialogue:input.dialogue};
@@ -149,14 +175,35 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(!await current())throw Error('journal_stale');
           return model(messages,job.id,'dialogue');
         };
+        const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s):[];
+        // The private writer sees a bounded excerpt. The verifier still
+        // has the original public utterances to check each cited exchange.
+        const excerpt=[];
+        let speechChars=0;
+        for(const line of recentSpeech.slice().reverse()){
+          if(speechChars+line.text.length>4000)break;
+          excerpt.unshift(line);speechChars+=line.text.length;
+        }
+        if(excerpt.length)context.earlierPublicSpeech=excerpt;
         const dialogueReading=readDialogue?await readJournalDialogue(turns[0],readWords):undefined;
         const expressedContact=readDialogue?await readContact(turns,readWords):undefined;
         if(!await current()){forget();continue;}
         if(dialogueReading){
           context.currentActivityReading=dialogueReading;
+          context.currentFeelingReading=await readFeelingEvidence(turns[0],readWords,turns[1],dialogueReading.observations);
+          context.currentFeelingBalance=await readFeelingBalance(turns[0],context.currentFeelingReading,readWords);
           context.expressedContact=expressedContact;
           context.longMoodChoices=['一时低落','持续困扰'];
-          if(['持续困扰','逐步恢复'].includes(context.previousLongMood))context.longMoodChoices.push('逐步恢复');
+          const recovered=history.findLast(d=>d.recovered);
+          if(['持续困扰','逐步恢复'].includes(context.previousLongMood)||recovered)context.longMoodChoices.push('逐步恢复');
+          if(recovered){
+            const since=history.filter(d=>d.day>recovered.day&&d.day<moodDay);
+            const affected=since.filter(d=>d.observations.some(o=>o.kind==='低落'||o.kind==='兴趣降低'));
+            context.afterRecovery={lastVerifiedDay:recovered.day,observedBeforeToday:since.map(d=>d.day),
+              lowOrLostInterestBeforeToday:affected.map(d=>d.day),
+              interruptedWithReasonBeforeToday:since.filter(d=>d.observations.some(o=>o.kind==='活动受阻'&&o.reaction)).map(d=>d.day),
+              daysFromFirstLowThroughToday:affected.length?(Date.parse(moodDay)-Date.parse(affected[0].day))/86400000+1:null};
+          }
         }
         // Leave room for the bridge envelope even when both turns are long.
         let contextText=JSON.stringify(context);
@@ -164,16 +211,66 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           history.shift();
           contextText=JSON.stringify(context);
         }
-        const guide=dialogueReading?journalInstructions:instructions;
-        const messages=[{role:'system',content:[{type:'text',text:guide}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
+        const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
+        const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
+        const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
+        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
-          ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading);
-        if(readDialogue)result.contact=expressedContact;
+          ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
+        if(readDialogue){
+          result.contact=expressedContact;
+          if(dialogueReading.presenceEvidence)result.presenceEvidence=dialogueReading.presenceEvidence;
+          const earlier=turns[1];
+          const earlierLines=earlier?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(earlier.at),job.at)??'本轮'}))??[];
+          if(result.continuity&&!result.notice&&!expressedContact&&!Object.values(result.feelingEvidence??{}).some(Boolean)&&
+            onlyIdentifiesView(turns[0].dialogue,earlierLines)){
+            // Prior observations remain on their own dated rows. Moving a
+            // prior “yesterday” into a new row would give it a different date.
+            result.continuity={weighingOnMe:null,helps:null};
+          }
+        }
+        if(context.currentFeelingBalance){
+          const {focus}=context.currentFeelingBalance;
+          if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
+        }
+        const datedDialogue=readDialogue?[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))):[];
+        const reviewSpeech=speechReviewer([...recentSpeech,...datedDialogue],readWords);
+        const olderWitnesses=[];
+        if(readDialogue&&[result.page?.body,...Object.values(result.continuity??{})].some(recallsDatedCamera)){
+          for(const day of history){
+            const ago=(Date.parse(moodDay)-Date.parse(day.day))/86400000;
+            if(ago<1||ago>3)continue;
+            for(const activity of day.activityReadings??[]){
+              const ref=activity.action?.source;
+              if(ref?.role!=='user'||turns.some(t=>t.id===ref.turn))continue;
+              const record=row(ref.turn);
+              if(record?.scope!==s||!await available(record.source))continue;
+              let original;
+              try{original=await turn(ref.turn);}catch(error){if(error.message!=='evaluation_missing')throw error;}
+              const line=original?.dialogue?.[ref.line-1];
+              if(original?.channel===c&&original.source===record.source&&line?.role==='user'&&line.text.includes(ref.quote))
+                olderWitnesses.push({role:'user',text:ref.quote,when:ago===1?'昨天发言':ago+'天前发言'});
+            }
+          }
+        }
+        if(readDialogue&&result.continuity){
+          for(const key of ['weighingOnMe','helps']){
+            result.continuity[key]=(await reviewSpeech(result.continuity[key])).text;
+            if(await physicalPresenceProblem(result.continuity[key],datedDialogue,readWords)||
+              await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
+              await conversationGestureProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
+          }
+        }
         if(readDialogue&&result.page){
-          const body=result.page.body;
-          if(!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords))result.page=null;
+          const body=(await reviewSpeech(result.page.body)).text;
+          if(body)result.page.body=body;
+          if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
+            !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
+            !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
+            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
         }
         if(!await current()){forget();continue;}
         db.transaction(()=>{
@@ -200,7 +297,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
-    return {available:true,feelingNow:mood?.effect,phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
+    return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
     const s=await scope(c),r=row(id);
@@ -243,7 +340,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       const p=latestPage(s);
       if(p&&await valid(p,s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.data).page.wish};
     }
-    return {phase:result.phase,effect:result.feelingNow,contact,longMood:result.longMood?.state??null,words,...(pageBoundary?{pageBoundary}:{}),evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
+    return {phase:result.phase,effect:result.feelingNow,...(result.feelingBalance&&{balance:result.feelingBalance.focus}),contact,longMood:result.longMood?.state??null,words,...(pageBoundary?{pageBoundary}:{}),evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
   function claim(id,key){
     return db.prepare('UPDATE journal_turns SET offered_to=? WHERE id=? AND (offered_to IS NULL OR offered_to=?)').run(key,id,key).changes>0;
@@ -269,13 +366,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     if(!view?.evidence?.length)return [];
     await verify(c,view);
     const latest=row(view.evidence[0]),previous=latest.prior?row(latest.prior):null;
-    const lines=[];
+    const lines=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),clock(),c,latest.scope):[];
     for(const r of [previous,latest].filter(Boolean)){
       let input;
       try{input=await turn(r.id);}catch(error){if(error.message!=='evaluation_missing')throw error;}
       if(input?.channel!==c||input.source!==r.source||!Array.isArray(input.dialogue))continue;
       for(const {role,text} of input.dialogue){
-        if(['user','assistant'].includes(role)&&typeof text==='string')lines.push({role,text});
+        if(['user','assistant'].includes(role)&&typeof text==='string'){
+          const when=earlierDay(r.at,clock());
+          lines.push(when?{role,text,when}:{role,text});
+        }
       }
     }
     await verify(c,view);
