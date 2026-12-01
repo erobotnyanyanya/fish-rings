@@ -4,6 +4,7 @@ import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
+import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
 
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
@@ -107,7 +108,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       try{input=await turn(r.id);}catch(e){if(e.message!=='evaluation_missing')throw e;}
       if(input?.channel!==c||input.source!==r.source||!Array.isArray(input.dialogue))continue;
       const when=earlierDay(r.at,now)??'上轮';
-      groups.push(input.dialogue.filter(l=>['assistant','user'].includes(l.role)&&typeof l.text==='string'&&relevantSpeech(l.role,l.text))
+      groups.push(input.dialogue.filter(l=>['assistant','user'].includes(l.role)&&typeof l.text==='string'&&
+        (relevantSpeech(l.role,l.text)||(l.role==='assistant'&&mentionsRelief(l.text))))
         .map(l=>({role:l.role,text:l.text,when})));
     }
     return groups.reverse().flat();
@@ -237,7 +239,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(focus==='此刻还说不上来'||(result.feelingEvidence?.up&&result.feelingEvidence?.down))result.feelingBalance=context.currentFeelingBalance;
         }
         const datedDialogue=readDialogue?[...turns].reverse().flatMap(t=>t.dialogue.map(l=>({...l,when:t===turns[0]?'本轮':earlierDay(Date.parse(t.at),job.at)??'上轮'}))):[];
-        const reviewSpeech=speechReviewer([...recentSpeech,...datedDialogue],readWords);
+        const publicWords=[...recentSpeech,...datedDialogue];
+        const reviewSpeech=speechReviewer(publicWords,readWords);
+        const reviewMemory=rememberedFeelingReviewer(publicWords,readWords);
+        async function privateText(text){
+          return (await reviewMemory((await reviewSpeech(text)).text)).text;
+        }
         const olderWitnesses=[];
         if(readDialogue&&[result.page?.body,...Object.values(result.continuity??{})].some(recallsDatedCamera)){
           for(const day of history){
@@ -258,14 +265,14 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         }
         if(readDialogue&&result.continuity){
           for(const key of ['weighingOnMe','helps']){
-            result.continuity[key]=(await reviewSpeech(result.continuity[key])).text;
+            result.continuity[key]=await privateText(result.continuity[key]);
             if(await physicalPresenceProblem(result.continuity[key],datedDialogue,readWords)||
               await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
               await conversationGestureProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
           }
         }
         if(readDialogue&&result.page){
-          const body=(await reviewSpeech(result.page.body)).text;
+          const body=await privateText(result.page.body);
           if(body)result.page.body=body;
           if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||

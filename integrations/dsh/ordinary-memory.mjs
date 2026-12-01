@@ -1,5 +1,6 @@
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {moodQuestions,reviewSpeech,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
+import {afterVerbatimRecall,answersLastNight,lastNightRecall,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
@@ -19,6 +20,12 @@ export async function prepareReplyContext(frame,read){
    const asked=await moodQuestions(yesterday,read);
    const hint='\n主人正在核对昨天有没有问过心情。昨天能查到的实际问候为'+JSON.stringify(asked?.map(l=>l.text)??'尚未核清')+'。今天问昨天有没有问，只算今天在回顾。按能查到的对话回答；记录不足时可以说拿不准，然后说你此刻的感受。';
    if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ frame.lastNight=await lastNightRecall(question,earlierSpeech,read);
+ if(frame.lastNight){
+   const style=frame.lastNight.reliefOnly?'昨晚对这件事是否释怀没有查到原话。用「昨晚我说的是」引出一对中文双引号，原样引用 reliefOnly。引号后从「今天」起用自己的话讲当下，可以继续难受也可以高兴。':'可以直接引用自己当时谈这件心事的一小句，讲清当时的感受和今天的变化。';
+   const guidance='\n主人正在回顾昨晚。'+style+JSON.stringify(frame.lastNight);
+   if(surface.length+guidance.length<=9000)surface+=guidance;
  }
  if(/(?:谁|你|我)先(?:提|说)/u.test(question)&&earlierSpeech.length){
    const hint='\n主人在回顾谁先提出聊法。按发言顺序核对本人说的话，把小鲸鱼提出的请求和主人自己的承诺分别说清。'+JSON.stringify(earlierSpeech.map(l=>[l.when,l.role==='user'?'主人':'小鲸鱼',l.text]));
@@ -147,10 +154,11 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
+ const reviewMemory=rememberedFeelingReviewer([...previous,...current],read);
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>c.核实项==='问候与聊法')){
+  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -169,10 +177,13 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，请只用一句简短的中文回答那次看的是哪样东西。保留见证里的完整名称。'+JSON.stringify({主人的问题:current.at(-1)?.text,公开见证:witness.q,观看距今天数:witness.daysAgo,原话里的对象:witness.object})}]}].filter(Boolean);
    continue;
   }
-  const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
-  const conflicts=[];
-  const speech=await reviewSpeech(answer.text,[...previous,...current],read);
-  const screening=speech.issues[0]??await screeningProblem(answer.text,[...previous,...current],read);
+  const newText=afterVerbatimRecall(answer.text,frame.lastNight);
+  const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
+  const conflicts=(await reviewMemory(newText)).issues;
+  if(!conflicts.length&&!await answersLastNight(answer.text,frame.lastNight,read))
+    conflicts.push({核实项:'昨晚对事情的感受',依据:frame.lastNight});
+  const speech=await reviewSpeech(newText,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(newText,[...previous,...current],read);
   if(screening)conflicts.push(screening);
   if(frame.operator?.主人原话){
    const coverage=await readJournalJson(read,[
@@ -194,7 +205,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   const review=await readJournalJson(read,[
    {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'}]},
-   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:answer.text})}]}]);
+   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:newText})}]}]);
   if(Array.isArray(review?.problems)){
    for(const p of review.problems){
     if(!['另添既成事实','声称先前说错'].includes(p?.issue)||typeof p.draft!=='string'||!p.draft.trim()||!answer.text.includes(p.draft)||typeof p.source!=='string'||!p.source.trim())continue;
@@ -206,13 +217,18 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
 
-  if(attempt<2&&conflicts.some(c=>c.核实项==='问候与聊法')){
+  if(attempt<2&&!frame.lastNight&&conflicts.some(c=>c.核实项==='问候与聊法')){
    const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
    continue;
   }
   if(attempt<2&&conflicts.some(c=>c.核实项==='现场与交流')){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用一两句自己的话回应最后的发言。主人问想聊什么，就说自己现在最想聊的一件事或自己的心情。想提到访，原话只见到你去了就只说到访。想说被听见的感受，就说此刻的感觉。现场的动作、天气和景物可以留白。'+JSON.stringify({公开发言:source})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='昨晚对事情的感受'||(frame.lastNight&&c.核实项==='问候与聊法'))){
+   const how=frame.lastNight?.reliefOnly?'先用“昨晚我说的是”开头，冒号后用中文双引号原样引述 reliefOnly，然后另起一句从“今天”开始写自己的新感受。过去的部分只需这一句引语。':'先直接摘昨晚自己说过的关于这件事的原话，再谈今天感受。';
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用自己的话回答主人的问题。'+how+JSON.stringify({公开原话:source,昨晚所说:frame.lastNight})}]}].filter(Boolean);
    continue;
   }
   if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
