@@ -1,4 +1,5 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
+import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
 
 // Only public utterances of the current turn can supply an activity observation.
 // Role-specific menus keep the owner's witness separate from the fish's feelings.
@@ -124,12 +125,19 @@ async function confirmsLow(turn,line,quote,model){
   return typeof direct?.reaction==='string'&&Boolean(direct.reaction.trim())&&quote.includes(direct.reaction);
 }
 
-// A real event on an earlier day and a real feeling today may be unrelated.
-async function refersToEarlierEvent(turn,quote,event,model){
-  const basis=await ask(model,'只看本轮。小鲸鱼把指定感受归于什么事情？只摘使她有这种感受的缘由，别把顺便提到的旧事、被她否认的原因、泛问心情的问题或感受词本身当成缘由。若没说给 null；明确提到才给 {"line":行号,"cause":"该行表达缘由的连续原词"}。',{指定感受:quote,本轮:turn.dialogue.map((l,i)=>[i+1,l.role,l.text])});
+// A witnessed scene and a real feeling can have different causes.
+const sceneReference=quote=>typeof quote==='string'&&/陪坐|坐|码头/u.test(quote);
+async function refersToEvent(turn,quote,event,model,currentScene=false){
+  // Both clauses literally name the same visit and she supplies the
+  // causal verb herself. A statement about feeling heard cannot match.
+  if(currentScene&&onlyVisit(event)&&/^(?:今天|刚才)?(?:我)?去(?:了)?码头(?:这件事|这一趟)?(?:让|使)我(?:的)?(?:心里|心情|觉得|感觉)/u.test(quote)&&
+     turn.dialogue.some(l=>l.role==='assistant'&&l.text.includes(quote)))return true;
+  const lines=turn.dialogue.map((l,i)=>[i+1,l.role,l.text]);
+  const basis=await ask(model,'只看本轮。小鲸鱼把指定感受归于什么事情？只摘使她有这种感受的缘由，别把顺便提到的事、被她否认的原因、泛问心情的问题或感受词本身当成缘由。若没说给 null；明确提到才给 {"line":行号,"cause":"该行表达缘由的连续原词"}。',{指定感受:quote,本轮:currentScene?lines.filter(([,role])=>role==='assistant'):lines});
   const line=turn.dialogue[Number(basis?.line)-1];
-  if(!line||typeof basis?.cause!=='string'||!basis.cause.trim()||!line.text.includes(basis.cause))return false;
-  const match=await ask(model,'上轮主人的原话是否见证了这次说到的同一件事？比较当事人、动作与对象。只在相符时返回 {"detail":"主人话中对应的连续原词"}，否则给 null。',{这次说出的缘由:basis.cause,旧事:event});
+  if(!line||(currentScene&&line.role!=='assistant')||typeof basis?.cause!=='string'||!basis.cause.trim()||!line.text.includes(basis.cause))return false;
+  if(currentScene&&onlyVisit(event)&&/^(?:今天)?(?:我)?去(?:了)?码头(?:这件事)?$/u.test(basis.cause))return true;
+  const match=await ask(model,'主人的这句原话是否见证小鲸鱼自己归因的同一件事？比较动作、当事人和对象。主人亲眼看见她到访可以证明她去了一趟；如果她说是被听见让她轻松，就另需关于倾听的话。亲眼见她到访、坐在她身边、愿意听她说话分别核对。只在相符时返回 {"detail":"主人话中对应的连续原词"}，否则给 null。',{这次说出的缘由:basis.cause,...(currentScene?{本轮候选事件:event}:{旧事:event})});
   return typeof match?.detail==='string'&&Boolean(match.detail.trim())&&event.includes(match.detail);
 }
 
@@ -178,7 +186,21 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
       if(!await appliesNow(turn,source.line,source.quote,accepted==='steady'?'平静或踏实':'喜悦或宽慰',model))continue;
     }
     if(accepted===kind||!evidence[accepted]){
-      if(event&&earlier.includes(event)&&!await refersToEarlierEvent(turn,source.quote,event.quote,model)){
+      // An omitted optional reference can be recovered when she explicitly
+      // explains her feeling and there is a single matching witnessed scene.
+      if(!event&&fish.includes(source)&&/让我|使我|因为|想到|一想到|多亏|幸好/u.test(source.quote)){
+        const grounded=[];
+        for(const candidate of owners.filter(o=>sceneReference(o.quote)&&!/[？?]$/u.test(o.quote))){
+          if(await refersToEvent(turn,source.quote,candidate.quote,model,true))grounded.push(candidate);
+        }
+        if(grounded.length===1){
+          evidence[accepted]={meaning,turn:source.turn,line:source.line,quote:source.quote,
+            event:{turn:grounded[0].turn,line:grounded[0].line,quote:grounded[0].quote}};
+          continue;
+        }
+      }
+      const scene=event&&owners.includes(event)&&sceneReference(event.quote);
+      if(event&&(earlier.includes(event)||scene)&&!await refersToEvent(turn,source.quote,event.quote,model,scene)){
         event=null;meaning=source.quote;
       }
       evidence[accepted]={meaning,turn:source.turn,line:source.line,quote:source.quote,
@@ -325,11 +347,11 @@ export async function checkMoodChoice(draft,context,model){
       data.feelingEvidence.down=null;
       if(Array.isArray(data.observations))data.observations=data.observations.filter(o=>o?.kind!=='低落'||o.quote!==fallback.quote);
       draft=JSON.stringify(data);
-    }else if(fallback.event&&fallback.event.turn!==turn.id){
+    }else if(fallback.event&&(fallback.event.turn!==turn.id||sceneReference(fallback.event.quote))){
       const past=context.contactTurns.find(t=>t.id===fallback.event.turn)?.dialogue[fallback.event.line-1];
       const event=fallback.event.quote;
       if(past?.role!=='user'||typeof event!=='string'||!event.trim()||!past.text.includes(event)||
-         !await refersToEarlierEvent(turn,fallback.quote,event,model)){
+         !await refersToEvent(turn,fallback.quote,event,model,fallback.event.turn===turn.id)){
         fallback.event=null;fallback.meaning=fallback.quote;draft=JSON.stringify(data);
       }
     }
@@ -349,7 +371,7 @@ export async function checkMoodChoice(draft,context,model){
       if(['完成活动','活动受阻','平常活动'].includes(item?.kind)){
         const line=turn.dialogue[item.line-1];
         if(item.turn!==turn.id||line?.role!=='user'||typeof item.quote!=='string'||!line.text.includes(item.quote)||
-          item.quote===context.currentActivityReading.priorActionQuote)continue;
+          item.quote===context.currentActivityReading.priorActionQuote||onlySeated(item.quote))continue;
         const visits=context.currentActivityReading.programmeVisits;
         if(visits&&mentionsProgramme(item.quote)&&!visits.some(v=>v.state==='看了'&&v.q.includes(item.quote))){
           // Publishing a list alone cannot be used as a witnessed fish action.
@@ -549,6 +571,22 @@ export async function readJournalDialogue(turn,model){
   const gesture=await onlyMouthAction(owners,model);
   let seen=gesture?{activity:gesture.activity,state:'做完',ref:owners.find(s=>s.quote===gesture.quote).id}:
     owners.length?await ask(model,witnessPrompt,menu(owners)):null;
+  const presence=await currentPresence(turn,(prompt,input)=>ask(model,prompt,input));
+  const presenceEvidence=presence.seated?{kind:'主人在旁陪坐',actor:'主人',source:presence.seated}:null;
+  if(seen){
+    // The owner's posture isn't the fish's activity. A bare visit doesn't
+    // witness an extra action such as taking a picture.
+    const quote=quoteAt(owners,seen.ref);
+    if(onlySeated(quote)||onlyVisit(quote))seen=null;
+    else if(quote&&(quote===presence.seated?.quote||quote===presence.visit?.quote)){
+      const proof=await ask(model,'这句主人原话是否亲自见证了小鲸鱼本人做所选动作？主人坐着不能证明她也坐了。主人只见她到场，不能证明她在当地看见或做了别的事。返回 {"words":"证明她做这个动作的连续原话"} 或 null。',{主人原话:quote,所选动作:seen.activity});
+      if(typeof proof?.words!=='string'||!proof.words.trim()||!quote.includes(proof.words))seen=null;
+    }else if(isPresenceActivity(seen.activity)&&!/(?:看见|看到|遇见|碰到)你/u.test(quote??''))seen=null;
+  }
+  if(!seen&&presence.visit){
+    const cited=owners.find(o=>o.line===presence.visit.line&&o.quote===presence.visit.quote);
+    if(cited)seen={activity:'去码头',state:'做完',ref:cited.id};
+  }
   const visits=await programmeWitnesses(turn.dialogue,(prompt,input)=>ask(model,prompt,input));
   if(visits&&seen&&/看|扫|阅|读|瞧|瞥|浏览/u.test(seen.activity??'')){
     const source=quoteAt(owners,seen.ref);
@@ -616,7 +654,7 @@ export async function readJournalDialogue(turn,model){
   }
   const target=action?seen.activity:asked??words?.activity;
   const low=fish.find(r=>r.id===words?.low);
-  if(gesture&&action)return {activityEvidence:{activity:gesture.activity,action,
+  if(gesture&&action)return {...(presenceEvidence&&{presenceEvidence}),activityEvidence:{activity:gesture.activity,action,
     usual:null,inclination:null,experience:null,stoppedBecause:null,returnRelation:null},
     observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};
   // The first reader identifies the activity. Read the fish's words afresh
@@ -735,6 +773,7 @@ export async function readJournalDialogue(turn,model){
   return {activityEvidence:typeof activity==='string'&&activity.trim()&&activity.length<=100?
     {activity,action,usual,inclination,...(outlook&&{outlook}),experience,
       stoppedBecause,returnRelation}:null,
+    ...(presenceEvidence&&{presenceEvidence}),
     ...(priorActionQuote&&{priorActionQuote}),
     ...(visits&&{programmeVisits:visits}),
     observations:low&&await confirmsLow(turn,low.line,low.quote,model)?[{kind:'低落',turn:low.turn,line:low.line,quote:low.quote}]:[]};

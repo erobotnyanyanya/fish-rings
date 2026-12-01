@@ -829,6 +829,7 @@ test('日期错的句子扣住以后，仍能用她自己的原句回答此刻�
   const result=await generatePublicReply(frame,[],async(kind,messages)=>{
     if(kind==='low')return {text:good+bad};
     const prompt=messages[0].content[0].text;
+    if(prompt.includes('物理现场'))return {text:'{"claims":[]}'};
     if(prompt.includes('最能直接回答')){
       const choices=JSON.parse(messages[1].content[0].text).原句;
       assert.ok(choices.length&&choices.every(([,q])=>q===good));
@@ -1102,6 +1103,31 @@ test('今天想起前天收相机，应查动作日和目击人',async()=>{
  assert.equal(await datedActivityProblem('三天前我对着红浮标举起相机。',[],read,[line(3)]),null);
 });
 
+test('愿意听和聊起码头保留为谈话，陪坐及到访须有相应目击',async()=>{
+ const {currentPresence,presenceProblem}=await import('../companion-state/journal-presence.mjs');
+ const line=text=>({role:'user',text}),seat='我现在就坐在你旁边。',dock='今天我亲眼看见你去了码头。';
+ const check=async(_prompt,input)=>input.正文?{claims:[]}:null;
+ const source=await currentPresence({id:'today',dialogue:[line(seat+'我愿意听。')]},check);
+ assert.deepEqual(source.seated,{turn:'today',line:1,role:'user',quote:seat});
+ assert.equal(source.visit,null);
+ for(const [report,draft,ok] of [['我给你发消息。我愿意听。','主人坐在我旁边，我好受了一点。',false],
+   [seat,'主人坐在我旁边，我好受了一点。',true],['聊聊码头吧。','我想说说今天在码头看到的东西。',false],
+   [dock,'今天我去了码头。',true],[dock,'今天在码头我看见一艘红船。',false],
+   ['聊聊码头吧。','我其实还没去过。',false],['聊聊码头吧。','我想象那里有一艘小船。',true],
+   [seat,'我坐着，心里没那么沉了。',false]]){
+   assert.equal(!await presenceProblem(draft,[line(report)],check),ok);
+ }
+ assert.ok(await presenceProblem('今天我去了码头。',[{...line(dock),when:'昨天发言'}],check));
+ assert.ok(await presenceProblem('今天我去了码头。',[line(dock)],async()=>null));
+ const metaphor='好像有人坐在我旁边一样';
+ const misread=async()=>({claims:[{kind:'陪坐',words:'坐在我旁边',age:0}]});
+ assert.equal(await presenceProblem(metaphor+'，我松了口气。',[line('我愿意听。')],misread),null);
+ assert.ok(await presenceProblem(metaphor+'。现在你坐在我旁边。',[line('我愿意听。')],misread));
+ const postureMixup=async()=>({claims:[{kind:'小鲸鱼坐着',words:'我好像好一点',age:0}]});
+ assert.equal(await presenceProblem('你坐在旁边，我好像好一点。',[line(seat)],postureMixup),null);
+ assert.ok(await presenceProblem('你坐在旁边，我好像好一点。',[line('我给你发消息。')],postureMixup));
+});
+
 test('旧事即使有见证，本轮也要提到它才给感受附上出处',async()=>{
  const {checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
  const event={turn:'then',line:1,quote:'我看见你把照片交给了场务。'};
@@ -1201,7 +1227,10 @@ test('日记核对主人今天提的话题和自己说过的停手缘由',async(
  assert.ok(await screeningProblem(where,[message('user','就在这儿聊吧，你想说什么？')],()=>'null'));
  const visits='这几天你陪我在码头坐了一回又一回，我心里是记着的。';
  assert.ok(await screeningProblem(visits,[message('user','我可以陪你坐坐。')],()=>'null'));
- assert.equal(await screeningProblem(visits,[message('user','我陪你在码头坐了三回。')],()=>JSON.stringify({ref:1,words:'坐了三回'})),null);
+ const seatedReader=messages=>messages[0].content[0].text.includes('物理现场')
+   ?JSON.stringify({claims:[{kind:'陪坐',words:'你陪我在码头坐了一回又一回',age:null}]})
+   :JSON.stringify({ref:1,words:'坐了三回'});
+ assert.equal(await screeningProblem(visits,[message('user','我陪你在码头坐了三回。')],seatedReader),null);
  assert.equal(await screeningProblem(where,[message('user','你想在哪儿聊？')],()=>JSON.stringify({ref:1,proof:'在哪儿聊'})),null);
  const lines=[message('user','我看到你又收起相机。'),message('assistant','我心里闷得很。收相机是怕雨水进机器。')];
  const added='心里闷，加上雨大，我把相机收了。';

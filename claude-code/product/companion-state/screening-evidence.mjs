@@ -1,5 +1,6 @@
 import {directGestureWitness,gestureWitnessWords,mouthMovement,readJournalJson} from './journal-dialogue.mjs';
 import {withSpeakers} from './journal-facts.mjs';
+import {presenceProblem} from './journal-presence.mjs';
 import {datedWitness,namedViewTarget,programmeProblem,recallViewedObject} from './programme-evidence.mjs';
 
 const media=/短片|影片|片[子尾头段名]|成片|电影|镜头|放映|试[映放]|播[映放]|播完|展映|银幕|最后一格|放完|放到尾/u;
@@ -270,7 +271,13 @@ async function datedViewProblem(q,event,owners,read){
 // A private page and the fish's own earlier narration cannot witness a screening.
 // Questions, speculation and an owner's report of editing can be context, but
 // the selected source must support the screening, operator and occasion.
+export function physicalPresenceProblem(text,dialogue,read){
+ return presenceProblem(text,dialogue,(prompt,input)=>ask(read,prompt,input));
+}
+
 export async function screeningProblem(text,dialogue,read,olderWitnesses=[]){
+ const presenceIssue=await physicalPresenceProblem(text,dialogue,read);
+ if(presenceIssue)return {核实项:'现场与交流',...presenceIssue};
  const owners=dialogue.filter(l=>l.role==='user'&&typeof l.text==='string');
  if(!text)return null;
  const gesture=await conversationGestureProblem(text,dialogue,read);
@@ -499,7 +506,7 @@ export async function screeningProblem(text,dialogue,read,olderWitnesses=[]){
  // an entire showing without ever saying that somebody pressed play.
  const surroundings=/光线|灯|亮起|暗下|熄|声音|[浪水人掌笑]声|离[开场]|进[来场]|站起|坐下|(?:人|大家).{0,10}(?:走|站|坐|留)/u;
  const physical=draft.filter(q=>surroundings.test(q));
- const witnessedScene=sources.filter(s=>surroundings.test(s.原话)&&!/[？?]$/u.test(s.原话));
+ const witnessedScene=sources.filter(s=>(surroundings.test(s.原话)||/坐在你(?:的)?(?:旁边|身旁|身边)/u.test(s.原话))&&!/[？?]$/u.test(s.原话));
  const scene=physical.length?await ask(read,[
    '这是小鲸鱼讲述同一段短片的一段话。逐句核对回忆里的外部事实，包括她暗示已经发生的现场经过。公开见证只说剪辑时，作品里描绘的场景不能补成小房间里的亲历。声音或光线怎样变化、人何时离开、她之后去做什么，都各需见证。若是她明确的想象、愿望、此刻感受或不确定，可以照常表达。',
    '为每句选一项：没有外部断言、外部事实都有依据、含未经见证的细节。句中已有据的动作不能替同句中新增的细节作证。把被撤出节目单、做过的剪辑、观看或放映分开。她的公开自述能证明她说过或感受到什么，不能单独证明现场发生。简述已经有据的事不必和原话同字。',

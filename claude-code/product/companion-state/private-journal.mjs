@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
-import {conversationGestureProblem,datedActivityProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
+import {conversationGestureProblem,datedActivityProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView} from './programme-evidence.mjs';
+
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
@@ -88,11 +89,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       // Keep those private readings available on later days without counting
       // them as completed activity or copying any part of the diary page.
       if(data.activityEvidence)entry.activityReadings.unshift(data.activityEvidence);
+      if(data.presenceEvidence)(entry.presence??=[]).unshift(data.presenceEvidence);
       if(data.longMood?.state==='逐步恢复'&&data.longMood.days?.at(-1)===day)entry.recovered=true;
-      if(recent.length||entry.activityReadings.length)days.set(day,entry);
+      if(recent.length||entry.activityReadings.length||entry.presence?.length)days.set(day,entry);
     }
-    return [...days.values()].reverse().map(({day,observations,activityReadings,recovered})=>
-      ({day,observations,...(activityReadings.length&&{activityReadings}),...(recovered&&{recovered:true})}));
+    return [...days.values()].reverse().map(({day,observations,activityReadings,presence,recovered})=>
+      ({day,observations,...(activityReadings.length&&{activityReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
   }
   async function contactTurns(previous,job,input,c){
     const current={id:job.id,at:new Date(job.at).toISOString(),dialogue:input.dialogue};
@@ -185,13 +187,15 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         }
         const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
+        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
           ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
         if(readDialogue){
           result.contact=expressedContact;
+          if(dialogueReading.presenceEvidence)result.presenceEvidence=dialogueReading.presenceEvidence;
           const earlier=turns[1];
           const earlierLines=earlier?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(earlier.at),job.at)??'本轮'}))??[];
           if(result.continuity&&!result.notice&&!expressedContact&&!Object.values(result.feelingEvidence??{}).some(Boolean)&&
@@ -226,7 +230,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         }
         if(readDialogue&&result.continuity){
           for(const key of ['weighingOnMe','helps']){
-            if(await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
+            if(await physicalPresenceProblem(result.continuity[key],datedDialogue,readWords)||
+              await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
               await conversationGestureProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
           }
         }

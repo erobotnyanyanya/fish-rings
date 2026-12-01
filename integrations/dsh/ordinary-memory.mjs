@@ -12,6 +12,10 @@ export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!read||!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ if(/愿意听|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
+   const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
+   if(surface.length+guidance.length<=9000)surface+=guidance;
+ }
  if(/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
    const guidance='\n主人这次问到往后的打算。先说自己现在愿不愿意、有什么条件或还拿不准。旧聊天中说的“今天”指那句话发出的日子。回想一次实际行动时沿用当时说的日期与原因；如果今天有新想法，可以把它说成现在的感受。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
@@ -55,15 +59,30 @@ export async function prepareReplyContext(frame,read){
 // through the same review as a fresh answer before reaching the conversation.
 async function retainFeelingAnswer(corrections,source,read){
    const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
-   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>!corrections[i].conflicts.some(c=>{
+   const eligible=(q,i)=>!corrections[i].conflicts.some(c=>{
      const issue=c.待核原句??c.草稿所述;
      return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
-   })).map(text=>({draft:i+1,text})));
+   });
+   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>eligible(q,i)).map(text=>({draft:i+1,text})));
+   // The owner sometimes asks an open question and both drafts mix an
+   // invented scene with a complete, independently intelligible feeling.
+   // Keep the model's own words and review the selected answer again.
+   const scene=corrections.some(c=>c.conflicts.some(p=>p.核实项==='现场与交流'));
+   const directFeeling=/^(?:(?:现在|今天|这会儿|还是|我|倒是|其实|有点|嗯)[，, ]*)*(?:心里|心口|想聊|想说|觉得|闷闷的)/u;
+   if(scene&&!choices.length){
+     for(const [i,c] of corrections.entries()){
+       for(const part of c.draft.split(/[，,；;。！？!?\n]/u)){
+         const q=part.trim();
+         if(directFeeling.test(q)&&eligible(q,i))choices.push({draft:i+1,text:q});
+       }
+     }
+   }
    if(!choices.length)return null;
-   const selected=await readJournalJson(read,[
+   const only=scene&&choices.length===1?choices[0]:null;
+   const selected=only?null:await readJournalJson(read,[
      {role:'system',content:[{type:'text',text:'主人问的是今天的心情或接下来想怎样。选草稿里最能直接回答问题、单独说也完整的一个原句。可以只表达感受或打算，句中若附带未核实的消息、做过或没做过的事就换一句。返回 JSON {"ref":句子编号或null}。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({公开发言:source,原句:choices.map((v,i)=>[i+1,v.text])})}]}]);
-   const choice=choices[Number(selected?.ref)-1];
+   const choice=only??choices[Number(selected?.ref)-1]??(scene&&choices.find(c=>directFeeling.test(c.text)));
    return choice?{text:choice.text,parts:[choice.text],draft:choice.draft}:null;
 }
 
@@ -124,7 +143,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
      retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
-   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点)?什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
+   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动'||c.核实项==='现场与交流')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点|些)?什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
      retained=await retainFeelingAnswer(corrections,source,read);
    }
    if(!retained)break;
@@ -174,6 +193,10 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(!conflicts.length)return {...answer,corrections};
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&conflicts.some(c=>c.核实项==='现场与交流')){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用一两句自己的话回应最后的发言。主人问想聊什么，就说自己现在最想聊的一件事或自己的心情。想提到访，原话只见到你去了就只说到访。想说被听见的感受，就说此刻的感觉。现场的动作、天气和景物可以留白。'+JSON.stringify({公开发言:source})}]}].filter(Boolean);
+   continue;
+  }
   if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
    messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
     {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。如果提起以前的行动，只按那次的日期和双方当时讲的原因来讲。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
