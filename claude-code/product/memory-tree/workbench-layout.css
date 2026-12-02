@@ -21,7 +21,12 @@
 .workbench-page .writing{margin-top:28px}.workbench-page .step{color:var(--muted);font-size:13px;margin-bottom:8px}
 .workbench-page .main>footer,.offline-page .main>footer{padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.8}
 .workbench-page[data-fish-hosted] #closeWorkbench{display:none}
-.init-page .intro,.init-page .read-area,.init-page #writing{display:none}
+.init-page .intro,.init-page .read-area,.init-page #writing,.init-page .archive-sources{display:none}
+.archive-filters,.archive-columns{display:grid;gap:14px;grid-template-columns:minmax(160px,1fr) minmax(160px,2fr);align-items:start}
+.archive-filters{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));align-items:end}
+.archive-filters label{margin:0}.archive-source{display:block;width:100%;margin:0 0 6px;text-align:left;overflow-wrap:anywhere}
+.archive-source small{display:block;margin-top:3px}.archive-detail{min-width:0}
+@media(max-width:720px){.archive-columns{grid-template-columns:1fr;}}
 .init-page #initFlow { margin-top:0; }
 .init-page #initFlow>summary { font-size:18px;line-height:1.6; }
 .init-page #initFlow[open]>summary {

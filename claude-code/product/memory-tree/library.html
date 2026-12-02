@@ -2,7 +2,39 @@
 <header class="top"><div><h1>学习与保管</h1><p class="muted">整理我的资料、回看经历，或为记忆做备份。</p></div><button id="refresh">刷新进度</button></header><p id="status" role="status" aria-live="polite"></p>
 <nav class="manage-tabs" aria-label="学习与保管"><button data-tab="learn" aria-pressed="true">分类与整理</button><button data-tab="language">用词习惯</button><button data-tab="explore">兴趣探索</button><button data-tab="experience">回看经历</button><button data-tab="versions">回看与交换版本</button><button data-tab="protect">备份与移除</button></nav>
 <div id="channelScope"><label for="channel">这次使用哪段聊天的范围</label><select id="channel"></select><details id="chooseChannel"><summary>找更早的聊天</summary><label for="channelQuery">对象名称或会话编号</label><input id="channelQuery" type="search" maxlength="200"><button type="button" id="findChannels">查找聊天</button><div id="channelResults" aria-live="polite"></div></details><p class="muted">自动整理、用词和兴趣使用所选聊天。手动挑选资料时可查当前库。</p></div>
-<section id="learn" class="manage-section"><div class="manage-columns"><div class="panel"><h2>先选择这次要看的资料</h2><details><summary>查看这段聊天里还在处理的误会</summary><button id="relationsRefresh">按人和话题查看</button><div id="relationsResult" aria-live="polite"></div></details>
+<section id="learn" class="manage-section">
+<section class="panel" aria-labelledby="wholeReviewTitle">
+ <h2 id="wholeReviewTitle">整理全部已导入的记忆</h2>
+ <p>按内容自动分批，汇总分类和连线建议。核对后点「确认发布」才会写入记忆库。</p>
+ <div id="wholeReviewActions">
+  <div class="field-row">
+   <div><label for="wholeMode">整理方式</label><select id="wholeMode"><option value="local">本地规则 · 无需模型</option><option value="model">用 DSH 模型深入整理</option></select></div>
+   <div id="wholeModelFields" hidden>
+    <label for="wholeModel">本次使用的模型</label><select id="wholeModel"><option value="">正在读取 DSH 模型…</option></select>
+    <button id="wholeModels" type="button">重新读取模型</button>
+    <label for="wholeEffort">本次整理档位</label><select id="wholeEffort"><option value="high">high · 日常整理</option><option value="max">max · 复杂对照</option></select>
+   </div>
+  </div>
+  <p id="wholeModelInfo" class="muted" hidden>模型只用于本次整理，遵守当前的整理时段和共享预算。</p>
+  <button id="wholeStart" class="primary" type="button">生成整理预览</button>
+ </div>
+ <div id="wholeReviewStatus" role="status" aria-live="polite"></div>
+ <div id="wholeReviewResult"></div>
+</section>
+<section id="topic-summaries" class="panel" aria-labelledby="topicSummaryTitle">
+ <h2 id="topicSummaryTitle">主题摘要</h2>
+ <p id="topicSummaryIntro">按主题生成简短摘要。每份摘要可以回查原记忆，确认发布后仍保留原条目。</p>
+ <button id="topicSummaryStart" type="button" class="primary">生成主题摘要预览</button>
+ <div id="topicSummaryModelFields" hidden>
+  <label for="topicSummaryModel">用 DSH 模型细分剩余条目</label>
+  <select id="topicSummaryModel"><option value="">正在读取 DSH 模型…</option></select>
+  <button id="topicSummaryModels" type="button">刷新 DSH 模型</button>
+  <button id="topicSummaryRefine" type="button">生成新版摘要预览</button>
+ </div>
+ <div id="topicSummaryStatus" role="status" aria-live="polite"></div>
+ <div id="topicSummaryResult"></div>
+</section>
+<div class="manage-columns"><div class="panel"><h2>先选择这次要看的资料</h2><details><summary>查看这段聊天里还在处理的误会</summary><button id="relationsRefresh">按人和话题查看</button><div id="relationsResult" aria-live="polite"></div></details>
 <details><summary>模型费用和每日上限</summary><p>按供应商和模型填写报价。输入、输出单价按每百万个词元计算，金额与所选币种一致。正式账单到达后可更正预留金额。</p>
 <label>供应商<input id="billProvider"></label><label>模型<input id="billModel"></label><label>币种<select id="billCurrency"><option>CNY</option><option>USD</option><option>EUR</option></select></label><label>输入单价<input type="number" min="0" step="0.000001" id="billInput"></label><label>输出单价<input type="number" min="0" step="0.000001" id="billOutput"></label><label>每请求输入上限<input type="number" min="1" id="billContext"></label><label>该币种每日上限<input type="number" min="0" step="0.000001" id="billCap"></label><button id="billSet">应用报价和上限</button><button id="billRefresh">查看费用</button><div id="billResult" aria-live="polite"></div><label>核对请求<select id="billCall"></select></label><label>供应商确认的总价<input type="number" min="0" step="0.000001" id="billActual"></label><button id="billSettle">按账单核销所选请求</button></details>
 <details><summary>QQ 接收与投递</summary><p>请输入本机 OneBot 的端口和允许交流的编号。可手动回复，也可让她在允许的群里回答关于约定的问题。</p><label>本机端口<input type="number" id="qqPort"></label><label>机器人 QQ 号<input id="qqBot"></label><label>主人 QQ 号<input id="qqOwner"></label><label>允许的群号（逗号分隔）<input id="qqGroups"></label><label>允许私聊的 QQ 号<input id="qqPrivate"></label><label>允许参与的成员 QQ 号<input id="qqMembers"></label><label><input type="checkbox" id="qqAutoGroup">自动接群里的约定（本地判断，仅回复原群）</label><button id="qqStart">核验账号并启用</button><button id="qqStop">断开</button><button id="qqRefresh">刷新来信</button><label>选择来信<select id="qqMessage"></select></label><button id="qqRead">核对原消息</button><button id="qqHear">本机听写来件</button><label>回复内容<input id="qqText" maxlength="4000"></label><button id="qqReply">确认回复这条消息</button><button id="qqShare">仅把所选群消息转给主人</button><div id="qqResult" aria-live="polite"></div></details><p>这里是“我的记忆”。每次最多选择 20 条；大批原话可以分批排队。</p><label for="search">找记忆</label><input id="search" maxlength="200" placeholder="主题或关键词"><button id="searchGo">查找</button><div id="memories" class="source-picker"></div><button id="moreMemories">再看 50 条</button><button id="classify">为选中的记忆建议分类和关联</button><details><summary>选择尚待整理的原话</summary><div id="originals" class="source-picker"></div><button id="moreOriginals">继续读取原话</button><button id="organize">把选中的原话排入整理</button></details><details><summary>为原话保存或查看附件</summary>
@@ -35,4 +67,4 @@
 <label for="dailyHour">每天从几点开始</label><input id="dailyHour" type="number" min="0" max="23" value="3">
 <button id="dailyEnable">启用每日备份</button><button id="dailyNow" hidden>现在备份</button><button id="dailyPause" hidden>暂停每日备份</button>
 <p id="dailyState" role="status"></p><p id="dailyLast"></p></section><section id="transferReceive" hidden><h3>从另一台电脑接收</h3><p>把原机生成的整个文件夹复制到下面的位置，保留文件夹名称。</p><p id="transferInbox" class="muted"></p><label for="transferCode">原机给出的核对码</label><input id="transferCode" spellcheck="false" autocomplete="off" maxlength="64"><button id="transferPreview">核对换机副本</button><div id="transferResult" role="status"></div></section><section id="libraryLocations" hidden><h3>正在使用的库</h3><p id="currentLibrary"></p><div id="switchChoices"></div><button id="chatInLibrary">在当前库继续聊天</button></section></div><div class="panel"><h2>明确这次移除的范围</h2><p>先在“分类与整理”勾选记忆，或原话，再预览影响。</p><label for="removalMode">怎样处理</label><select id="removalMode"><option value="memory">移出当前记忆，保留原话和历史</option><option value="source">停止使用相关原话及所有引用</option><option value="permanent">从当前库永久删除，保留旧备份</option></select><label id="stoppedPlanLabel" hidden>处理以前停用的原话<select id="stoppedPlan"><option value="">使用这次勾选的记忆或原话</option></select></label><button id="removalPreview">预览影响范围</button><div id="removalDetail"></div><p class="muted">旧备份仍可能含有原文；此处不是磁盘彻底擦除。初始身份请到“初始身份”单独修改。</p></div></div></section>
-</main></div><script nonce="__TOKEN__">const token='__TOKEN__';</script><script nonce="__TOKEN__" src="/video-evidence.js"></script><script nonce="__TOKEN__" src="/library-ui.js"></script><script nonce="__TOKEN__" src="/owner-services.js"></script><script nonce="__TOKEN__" src="/video-ui.js"></script><script nonce="__TOKEN__" src="/experience-ui.js"></script></body></html>
+</main></div><script nonce="__TOKEN__">const token='__TOKEN__';</script><script nonce="__TOKEN__" src="/video-evidence.js"></script><script nonce="__TOKEN__" src="/memory-diff.js"></script><script nonce="__TOKEN__" src="/library-ui.js"></script><script nonce="__TOKEN__" src="/owner-services.js"></script><script nonce="__TOKEN__" src="/video-ui.js"></script><script nonce="__TOKEN__" src="/experience-ui.js"></script></body></html>

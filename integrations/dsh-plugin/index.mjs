@@ -11,17 +11,18 @@ import {embeddedPage} from './page.mjs';
 import {attachOrdinary} from '../dsh/ordinary.mjs';
 import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 import {nativeLink} from './native-link.mjs';
+import {installQqOwnerRecall} from '../dsh/qq-owner-recall.mjs';
 
 export {nativeLink};
 
 export const name='fish-rings';
 export const inject=['connection','llm','agents','sessionProjections','tools'];
-export async function activate(ctx,{dataHome=join(homedir(),process.platform==='win32'?'AppData/Local/FishRings':'.local/share/fish-rings'),previewPort}={}){
+export async function activate(ctx,{dataHome=join(homedir(),process.platform==='win32'?'AppData/Local/FishRings':'.local/share/fish-rings'),previewPort,qqOwnerRecall}={}){
  // Data is outside the package, so upgrading or disabling the plugin preserves
  // all originals and receipts. No chat directories or provider config are read.
  dataHome=resolve(dataHome);
  const bridge=await startBridge(ctx.llm,{port:0,pairCode:randomBytes(32).toString('hex'),listen:false,timeoutMs:120000,maxOutputTokens:8192});
- const registry=libraryRegister(dataHome);let app,ordinary,dispose,lease,closed=false,switching=false,inflight=0;
+ const registry=libraryRegister(dataHome);let app,ordinary,dispose,qqRecall,lease,closed=false,switching=false,inflight=0;
  async function openStore(home){
   lease??=libraryLease(home);
   if(lease.home!==home)throw Error('library_stale');
@@ -76,6 +77,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
    if(id==='original'||existsSync(join(dataHome,'..',id))){const location=registry.pathFor(id);if(erasurePending(location)){const temporaryLease=libraryLease(location);try{await resumeErasure(location);}finally{temporaryLease.close();}}registry.collectStops(location);}
   }
   await openStore(registry.pathFor(registry.active()));
+  qqRecall=installQqOwnerRecall(ctx,qqOwnerRecall,()=>closed||switching?null:app);
+  await qqRecall?.sync();
   dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
    if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
    try{
@@ -92,7 +95,9 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
      else{
       inflight++;
       try{
+       if(path==='/api/ordinary/state'||path==='/api/agency/state'||path.startsWith('/api/journal/'))await qqRecall?.sync();
        if(path==='/api/library/locations')value=registry.state();
+       else if(path==='/api/library/qq-owner-recall-check'&&qqRecall)value=await qqRecall.check(body.query,signal);
        else{value=await app.invoke(path,body);if(path==='/api/library/restore')value={...value,libraryId:registry.record(value)};}
       }finally{inflight--;}
      }
@@ -101,7 +106,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
     return {ok:true,value};
    }catch(e){return {ok:false,error:{code:'fish-rings/operation_failed',message:app?.publicError(e.message)??'资料库尚未开放。请重新打开插件，它会先接着完成清理。',details:{}}};}
   });
-  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;await dispose?.();while(inflight||switching)await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
- }catch(e){await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
+  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;await qqRecall?.dispose();await dispose?.();while(inflight||switching)await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
+ }catch(e){await qqRecall?.dispose();await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
 }
 export async function apply(ctx,config){const plugin=await activate(ctx,config);ctx.effect(()=>()=>plugin.close());}

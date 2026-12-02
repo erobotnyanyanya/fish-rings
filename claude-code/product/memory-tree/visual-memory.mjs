@@ -3,22 +3,41 @@ import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {browseGroup,groupKey} from './browse-groups.mjs';
 import {evidencedLinks} from './visual-links.mjs';
+import {contentPreviewLinks} from './content-preview.mjs';
+import {importedSourceParts,importedSummaryScope} from './topic-summary-plan.mjs';
 
 // Current control checks apply to every historical node too. The graph only
 // represents topic membership and shared readable sources, never guessed links.
-export async function visualOverview(tree,options={}){
- const graphLimit=options.graphLimit??50;if(![50,250,1000,2000].includes(graphLimit))throw Error('invalid_input');
+export async function visualOverview(tree,options={},{getTopicPreview=null,getEventPreview=null,getOriginalTopics=null,contentPreview=false}={}){
+ const focus=contentPreview&&options.contentFocus===true;
+ const graphLimit=focus?2000:options.graphLimit??50;if(![50,250,1000,2000].includes(graphLimit))throw Error('invalid_input');
  const {view,entries}=await tree.openEntries();
  if(view.status==='empty')return {status:'empty',viewId:null,items:[],topics:[],links:[],history:[],total:0};
  try{
+  const archived=contentPreview?await getOriginalTopics?.()??new Map():new Map();
+  const categoryFor=entry=>{
+   const row=archived.get(entry.path);
+   return row&&entry.status==='ready'&&entry.originals.some(o=>o.eventId===row.sourceId)?row:null;
+  };
+  const displayEntries=entries.map(e=>{const r=categoryFor(e);return r?{...e,topic:r.topic}:e;});
   const groups=new Map(),lookup=new Map(),topic=options.topic?normalizeTopic(options.topic):'';
-  for(const e of entries){
+  for(const e of displayEntries){
    const savedTopic=normalizeTopic(e.topic);
    if(topic&&savedTopic!==topic&&!savedTopic.startsWith(topic+'/'))continue;
-   const group=browseGroup(e),key=groupKey(group);lookup.set(e.path,key);
+   const origin=importedSummaryScope(e);
+   const speaker=origin==='qq'&&e.status==='ready'&&e.originals[0]?importedSourceParts(e,origin).speaker:null;
+   const sourceGroup=origin==='owner'?{family:'私聊',name:'主人私聊',method:'旧记忆来源'}:
+    origin==='qq'?{family:'群聊导出',name:speaker??'未识别署名',method:'旧记忆来源'}:
+    origin==='emotion'?{family:'归属待核实',name:'其他导出',method:'旧记忆来源'}:null;
+   const legacy=sourceGroup&&e.topic===origin?{family:'原话来源',name:origin==='qq'?'群聊导出':sourceGroup.name,method:'旧记忆来源'}:null;
+   const stored=categoryFor(e);
+   const group=options.sourceGroups===true&&sourceGroup?sourceGroup:stored?
+    {family:origin==='owner'?'主人私聊':origin==='qq'?'群聊导出':'归属待核实',name:stored.topic,method:'原话归档'}:
+    legacy??browseGroup(e),key=groupKey(group);
+   lookup.set(e.path,key);
    const row=groups.get(key)??{...group,key,count:0};row.count++;row.samples??=[];if(row.samples.length<3)row.samples.push(e.title);groups.set(key,row);
   }
-  const pool=options.group?entries.filter(e=>lookup.get(e.path)===options.group):entries;
+  const pool=options.group?displayEntries.filter(e=>lookup.get(e.path)===options.group):displayEntries;
   const browse=browseEntries(pool,{query:options.query??'',topic:options.topic??'',offset:options.offset??0,includeOriginals:true,limit:50},{resultLimit:graphLimit});
   if(options.related===true&&options.query?.trim()){
    const filtered=pool.filter(e=>!browse.topic||e.topic===browse.topic||e.topic?.startsWith(browse.topic+'/'));
@@ -29,15 +48,48 @@ export async function visualOverview(tree,options={}){
   const paths=new Set(browse.items.map(e=>e.path)),selected=entries.filter(e=>paths.has(e.path));
   // Common export boilerplate stays common even when a search narrows the screen.
   const linkedPool=entries;
-  const links=paths.size?evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:options.similarLinks===true,incident:paths}):[];
+  const links=paths.size?evidencedLinks(linkedPool.filter(e=>e.status==='ready'),{similar:!focus&&options.similarLinks===true,incident:paths}):[];
+  const preview=await getTopicPreview?.(view.snapshotId,selected,!focus&&options.topicPreview!==false);
+  const content=contentPreview&&options.contentPreview!==false&&paths.size>1?contentPreviewLinks(linkedPool,paths):[];
+  const events=contentPreview&&options.contentPreview!==false?await getEventPreview?.(view.snapshotId,paths)??[]:[];
+  const proposed=[...events,...content,...(preview?.links??[])];
+  if(proposed.length){
+   const key=edge=>[edge.from,edge.to].sort().join('\0');
+   const expected=new Set(proposed.map(key));
+   for(let i=links.length-1;i>=0;i--)if(links[i].kind==='similar_words'&&expected.has(key(links[i])))links.splice(i,1);
+   const seen=new Set(links.map(key));
+   for(const edge of proposed){const id=key(edge);if(!seen.has(id)){links.push(edge);seen.add(id);}}
+  }
+  for(let i=links.length-1;i>=0;i--){
+   const a=archived.get(links[i].from),b=archived.get(links[i].to);
+   if(a&&b&&a.scope!==b.scope)links.splice(i,1);
+  }
+  if(focus){
+   const gold=links.filter(e=>['preview_content','reviewed_relation'].includes(e.kind)&&paths.has(e.from)&&paths.has(e.to));
+   const endpoints=new Set(gold.flatMap(e=>[e.from,e.to]));
+   links.splice(0,links.length,...gold);
+   browse.items=browse.items.filter(e=>endpoints.has(e.path));
+   browse.total=browse.items.length;
+   browse.nextOffset=null;
+  }
   const titles=new Map(linkedPool.map(e=>[e.path,e.title]));
   for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);edge.fromGroup=lookup.get(edge.from);edge.toGroup=lookup.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
   const selectedByPath=new Map(selected.map(e=>[e.path,e]));
-  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
+  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,contentPreview,topicPreviewHash:preview?.hash,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
    items:browse.items.map(x=>{
-    const entry=selectedByPath.get(x.path),source=entry?.provenance;
-    return {...x,browseGroupKey:lookup.get(x.path),characterCount:entry?.body?.length??0,kind:entry?.identityProfile?'identity':'memory',
+    const entry=selectedByPath.get(x.path),source=entry?.provenance,origin=entry&&importedSummaryScope(entry);
+    let graphTitle=x.title;
+    if(origin==='owner')graphTitle=graphTitle.replace(/^(?:和主人|与主人|主人)\s*[:：]\s*/u,'');
+    if(origin==='qq'&&entry.status==='ready'&&entry.originals[0]){
+     const speaker=importedSourceParts(entry,origin).speaker;
+     if(speaker){
+      const prefix=graphTitle.match(/^([^：:]{1,40})\s*[:：]\s*/u);
+      if(prefix?.[1].trim().normalize('NFC')===speaker)graphTitle=graphTitle.slice(prefix[0].length);
+     }
+    }
+    if(origin)graphTitle=graphTitle.replace(/^(.{6,50})\s+\1(?=\s|$)/u,'$1');
+    return {...x,graphTitle:graphTitle||x.title,browseGroupKey:lookup.get(x.path),characterCount:entry?.body?.length??0,kind:entry?.identityProfile?'identity':'memory',
      fileBytes:entry?.status==='ready'&&typeof entry.text==='string'?Buffer.byteLength(entry.text,'utf8'):null,
      imported:source?.originalChat===false||source?.type==='manual-import'||source?.sourceKind==='external-exported-memory-not-original-chat'};
    })};

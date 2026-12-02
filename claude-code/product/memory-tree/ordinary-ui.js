@@ -323,7 +323,11 @@ async function findWords(more){
 }
 $('findMyWords').onclick=()=>action($('findMyWords'),()=>findWords(false));
 $('earlierWords').onclick=()=>action($('earlierWords'),()=>findWords(true));
-async function refresh(){resetWords();const s=await api('state');$('start').disabled=!s.available;$('availability').textContent=s.available?'接入已就绪：只使用本地记录器，不会调用已配置的真实模型。':'请在 DSH 中安装并打开鱼的年轮插件。独立网页预览不具备普通对话接入。';$('sessions').replaceChildren();
+async function refresh(){resetWords();const s=await api('state');
+ const diary=$('productionDiary');
+ $('productionStatus').textContent=s.qqOwnerSession&&s.publishedGeneration?'主人私聊已连接 · 已发布记忆第 '+s.publishedGeneration+' 版':s.publishedGeneration?'已发布记忆第 '+s.publishedGeneration+' 版 · 等待主人私聊连接':'还没有已发布的记忆。';
+ diary.hidden=!s.qqOwnerSession;
+ if(s.qqOwnerSession)diary.href='/agency#'+new URLSearchParams({workspace:'own',channel:s.qqOwnerSession,panel:'diary'});$('start').disabled=!s.available;$('availability').textContent=s.available?'接入已就绪：只使用本地记录器，不会调用已配置的真实模型。':'请在 DSH 中安装并打开鱼的年轮插件。独立网页预览不具备普通对话接入。';$('sessions').replaceChildren();
  const old=$('wordChat').value;
  $('wordChat').replaceChildren(...s.sessions.filter(b=>b.workspace==='own'&&b.enabled).map(b=>new Option(b.id,b.id)));
  if([...$('wordChat').options].some(o=>o.value===old))$('wordChat').value=old;

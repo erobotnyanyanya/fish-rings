@@ -1,7 +1,19 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>鱼的年轮 · 记录原话</title><link nonce="__TOKEN__" rel="stylesheet" href="/visual.css"><link nonce="__TOKEN__" rel="stylesheet" href="/memory-garden.css"><link nonce="__TOKEN__" rel="stylesheet" href="/workbench-layout.css"></head><body class="garden workbench-page"><div class="shell"><aside class="rail"></aside><main class="main">
 <header class="top"><div><h1>记录原话</h1><p class="muted">原话逐字保留，整理后的记忆由你确认。</p></div><div><span class="tag">当前资料库：我的记忆</span><div class="actions"><button id="closeWorkbench" class="secondary small">结束本次使用</button></div></div></header>
 <div id="notice" role="status" aria-live="polite"></div>
-<details open id="writing" class="writing"><summary>保存原话或整理记忆</summary><p class="muted">先保存原话。需要加入记忆树时，选中来源，整理并确认发布。</p><div class="columns"><section class="panel"><h2>留下当时说的话</h2><p class="muted">逐字保存。后来改口，用补充更正保留前后经过。</p><label for="originalText">要保存的原话</label><textarea id="originalText" placeholder="例如：我们周六去看海吧，记得带相机。" maxlength="20000"></textarea><div class="actions"><button id="saveOriginal">保存原话</button><button id="fillExample" class="secondary">填入示例</button></div><p class="muted">勾选下方来源，用来整理记忆草稿。</p><div id="originals" class="list"></div><button id="more" class="secondary" hidden>加载更多原话</button>
+<section id="original-topics" class="panel archive-sources" aria-labelledby="originalTopicTitle">
+ <h2 id="originalTopicTitle">原话主题归档</h2>
+ <div id="archiveScopes" class="actions" aria-label="原话范围"></div>
+ <div class="archive-filters">
+  <label id="archiveSpeakerField" hidden>导出署名<select id="archiveSpeaker"><option value="">所有署名</option></select></label>
+  <label>主题<select id="archiveTopic"><option value="">所有主题</option></select></label>
+  <label>搜原话<input id="archiveQuery" type="search" maxlength="120"></label><button id="archiveSearch" class="secondary">查找</button>
+ </div>
+ <p id="archiveStatus" role="status" aria-live="polite"></p>
+ <div class="archive-columns"><div id="archiveRows"></div><article id="archiveOriginal" class="archive-detail" hidden></article></div>
+ <div class="actions"><button id="archivePrev" class="secondary" hidden>上一页原话</button><button id="archiveNext" class="secondary" hidden>下一页原话</button></div>
+</section>
+<details open id="writing" class="writing"><summary>保存原话或整理记忆</summary><p class="muted">先保存原话。需要加入记忆树时，选中来源，整理并确认发布。</p><div class="columns"><section class="panel"><h2>留下当时说的话</h2><p class="muted">逐字保存。后来改口，用补充更正保留前后经过。</p><label for="originalText">要保存的原话</label><textarea id="originalText" placeholder="例如：我们周六去看海吧，记得带相机。" maxlength="20000"></textarea><label for="originalArchiveTopic">原话归档主题</label><input id="originalArchiveTopic" maxlength="160" placeholder="可留空，例如：生活/出行"><div class="actions"><button id="saveOriginal">保存原话</button><button id="fillExample" class="secondary">填入示例</button></div><p class="muted">勾选下方来源，用来整理记忆草稿。</p><div id="originals" class="list"></div><button id="more" class="secondary" hidden>加载更多原话</button>
 <div id="correctionBox" hidden><h3>补充更正</h3><p id="correctionTarget" class="raw muted"></p><label for="correctionText">后来怎样更正了这句话</label><textarea id="correctionText" maxlength="20000"></textarea><p class="muted">保存后，引用旧说法的记忆会提示待修订；原话仍保留。</p><div class="actions"><button id="saveCorrection">保存更正</button><button id="cancelCorrection" class="secondary">取消</button></div></div></section>
 <section class="panel"><h2 id="editorHeading">整理一条记忆</h2><p class="muted">用自己的话概括，保留所选来源。</p><label for="draftTitle">记忆标题</label><input id="draftTitle" maxlength="150" placeholder="例如：看海计划"><label for="draftTopic">主题分类</label><input id="draftTopic" maxlength="160" value="未分类" list="topicSuggestions" placeholder="例如：生活/出行"><datalist id="topicSuggestions"></datalist><p class="muted">用 / 分开主题与子主题；分类随这条记忆一起发布。</p><label for="draftText">整理后的内容</label><textarea id="draftText" maxlength="20000" placeholder="例如：计划周六一起看海，准备带相机。"></textarea><p id="selectedCount" class="muted">尚未选择来源</p><div class="actions"><button id="saveDraft">保存草稿</button><button id="newDraft" class="secondary">另写一条</button></div><p id="draftStatus" class="muted">尚未保存草稿。</p><div class="actions"><button id="checkDraft" class="secondary" disabled>检查来源</button><button id="publish" disabled>明确发布</button></div><p class="muted">检查只确认来源可读、未过期；内容是否准确，由你确认。</p></section>
 </div></details>
@@ -18,6 +30,58 @@ let state,selected=new Set(),editingPath=null,savedId=null,dirty=false,busy=fals
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';}
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error);return data;}
+const archiveLabels={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实',local:'本机记录'};
+let archiveScope='owner',archiveOffset=0,archiveTopic='',archiveSpeaker='',archivePage;
+const replaceOptions=(id,empty,values,value)=>{
+ const node=$(id);node.replaceChildren(new Option(empty,''));
+ for(const [key,label] of values)node.append(new Option(label,key));
+ node.value=value;
+};
+async function readArchive(row){
+ const source=await api('original-topics/read',{scope:archiveScope,sourceId:row.sourceId});
+ const detail=$('archiveOriginal'),input=el('input'),label=el('label','移动到主题');
+ input.value=source.topic;input.maxLength=160;label.append(input);
+ const move=el('button','保存归档主题');
+ move.onclick=()=>task(async()=>{
+  const next=await api('original-topics/assign',{scope:source.scope,sourceId:source.sourceId,expectedTopic:source.topic,topic:input.value.trim()});
+  archiveTopic=next.topic;archiveOffset=0;
+  await showArchive();await readArchive(row);
+  notice('原话的归档主题已保存。');
+ });
+ detail.hidden=false;
+ detail.replaceChildren(el('h3',source.title??'本机记录'),el('small',source.topic+(source.corrected?' · 已有更正':'')),el('pre',source.text),label,move);
+}
+async function showArchive(){
+ const r=await api('original-topics',{scope:archiveScope,speaker:archiveSpeaker,topic:archiveTopic,query:$('archiveQuery').value,offset:archiveOffset});
+ archivePage=r;
+ const tabs=$('archiveScopes');tabs.replaceChildren();
+ for(const [scope,label] of Object.entries(archiveLabels)){
+  const b=el('button',label+' · '+r.scopes[scope],'secondary');
+  b.setAttribute('aria-pressed',String(scope===archiveScope));
+  b.onclick=()=>task(async()=>{archiveScope=scope;archiveTopic='';archiveSpeaker='';archiveOffset=0;await showArchive();});
+  tabs.append(b);
+ }
+ $('archiveSpeakerField').hidden=archiveScope!=='qq';
+ replaceOptions('archiveSpeaker','所有署名',r.speakers.map(n=>[n,n]),archiveSpeaker);
+ replaceOptions('archiveTopic','所有主题',r.topics.map(([name,count])=>[name,name+' · '+count]),archiveTopic);
+ $('archiveStatus').textContent=(archiveTopic||archiveLabels[archiveScope])+' · '+r.total+' 条原话';
+ $('archiveOriginal').hidden=true;
+ const list=$('archiveRows');list.replaceChildren();
+ for(const row of r.items){
+  const button=el('button',row.title,'secondary archive-source');
+  button.append(el('small',row.topic+(row.speaker?' · '+row.speaker:'')));
+  button.onclick=()=>task(()=>readArchive(row));
+  list.append(button);
+ }
+ if(!r.items.length)list.append(el('p','这个范围内没有符合条件的原话。','muted'));
+ $('archivePrev').hidden=archiveOffset===0;$('archiveNext').hidden=r.next===null;
+}
+$('archiveSpeaker').onchange=()=>task(async()=>{archiveSpeaker=$('archiveSpeaker').value;archiveTopic='';archiveOffset=0;await showArchive();});
+$('archiveTopic').onchange=()=>task(async()=>{archiveTopic=$('archiveTopic').value;archiveOffset=0;await showArchive();});
+$('archiveSearch').onclick=()=>task(async()=>{archiveOffset=0;await showArchive();});
+$('archiveQuery').onkeydown=e=>{if(e.key==='Enter')$('archiveSearch').click();};
+$('archivePrev').onclick=()=>task(async()=>{archiveOffset=Math.max(0,archiveOffset-20);await showArchive();});
+$('archiveNext').onclick=()=>task(async()=>{archiveOffset=archivePage.next;await showArchive();});
 function buttons(){document.querySelectorAll('button').forEach(b=>b.disabled=busy);document.querySelectorAll('input,textarea,select').forEach(e=>e.disabled=busy||e.dataset.unavailable==='true');$('checkDraft').disabled=busy||dirty||!savedId;$('publish').disabled=busy||dirty||!savedId||!state?.draft?.reviewId;window.syncInitButtons?.();}
 async function task(fn){if(busy)return;busy=true;buttons();try{await fn();}catch(e){notice(e.message,true);}finally{busy=false;buttons();}}
 function changed(){dirty=true;notice('编辑中的内容尚未保存。');buttons();}
@@ -36,7 +100,7 @@ $('includeOriginals').onchange=()=>task(async()=>{activeOriginals=$('includeOrig
 $('clearSearch').onclick=()=>task(async()=>{activeQuery='';activeTopic='';$('searchText').value='';await browse();notice('已清空关键词和主题筛选。');});
 $('moreMemories').onclick=()=>task(()=>browse(false,browseResult.nextOffset));$('firstPage').onclick=()=>task(()=>browse());
 $('fillExample').onclick=()=>{$('originalText').value='我们周六去看海吧。记得带相机。';$('originalText').focus();};
-$('saveOriginal').onclick=()=>task(async()=>{const r=await api('original',{text:$('originalText').value,operationId:crypto.randomUUID()});selected.add(r.eventId);$('originalText').value='';await refresh();changed();notice('原话已保存，并已选为草稿来源。');});
+$('saveOriginal').onclick=()=>task(async()=>{const sourceTopic=$('originalArchiveTopic').value.trim()||undefined;const r=await api('original',{text:$('originalText').value,sourceTopic,operationId:crypto.randomUUID()});selected.add(r.eventId);$('originalText').value='';await refresh();if(!document.body.classList.contains('init-page'))await showArchive();changed();notice('原话已保存，并已选为草稿来源。');});
 $('saveDraft').onclick=()=>task(async()=>{const d=await api('draft',{title:$('draftTitle').value,text:$('draftText').value,topic:$('draftTopic').value,sourceIds:[...selected],path:editingPath,baseSnapshotId:editorBase,expectedDraftId});savedId=d.candidateId;expectedDraftId=d.candidateId;editingPath=d.path;dirty=false;await refresh();notice('草稿与分类已保存。已发布记忆和搜索结果尚未改变。');});
 $('checkDraft').onclick=()=>task(async()=>{await api('check',{candidateId:savedId});await refresh();notice('来源检查通过。请确认整理内容准确，再点“明确发布”。');});
 $('publish').onclick=()=>task(async()=>{await api('publish',{candidateId:savedId});savedId=null;editingPath=null;expectedDraftId=null;$('editorHeading').textContent='整理一条记忆';selected.clear();$('draftTitle').value='';$('draftText').value='';$('draftTopic').value='未分类';dirty=false;await refresh();editorBase=state.current?.snapshotId??null;notice('已发布。可以按主题浏览，或用关键词找到记忆、核对原话。');});
@@ -48,5 +112,11 @@ $('cancelCorrection').onclick=()=>{correcting=null;$('correctionBox').hidden=tru
 for(const n of ['draftTitle','draftText','draftTopic'])$(n).addEventListener('input',changed);
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 $('closeWorkbench').onclick=()=>task(async()=>{if((dirty||window.initUnsaved)&&!confirm('还有尚未保存的编辑。结束本次使用？'))return;await api('close');dirty=false;notice('本次使用已结束。已保存的原话、草稿和记忆都保留，双击入口即可继续。');document.querySelectorAll('button,input,textarea').forEach(e=>e.disabled=true);buttons=()=>{};});
-task(()=>refresh(true));
+task(async()=>{
+ await refresh(true);
+ if(!document.body.classList.contains('init-page')){
+  await showArchive();
+  if(window.FISH_ROUTE_HASH==='#original-topics')$('original-topics').scrollIntoView({block:'start'});
+ }
+});
 </script><script nonce="__TOKEN__" src="/init-ui.js"></script></body></html>

@@ -116,7 +116,7 @@ async function findChannels(after=null,query=$('channelQuery').value.trim()){
  if(!page.channels.length&&!after)out.append(el('p','没有找到匹配的已登记聊天。'));
  if(page.next){const more=button('再看较早的聊天',async()=>{await findChannels(page.next,query);more.remove();});out.append(more);}
 }
-async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待回执和重试分别记账。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;selectedModel=s.learning.route;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待回执和重试分别记账。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
  const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels)addChannel(c);if(s.selectedChannel?.id===channel)addChannel(s.selectedChannel);
  $('channel').value=channel;
@@ -218,6 +218,453 @@ function proposalEvidence(basis,units){
  return details;
 }
 async function proposal(id){const p=await api('library/proposal',{id}),out=$('proposalDetail');out.replaceChildren(el('h3','分类和关联预览'));if(!p.proposal){out.append(el('p','模型结果尚未返回。'));return;}if(p.proposal.newTopics?.length)out.append(el('p','准备新增主题：'+p.proposal.newTopics.join('、')+'。请核对是否应沿用已有主题。'));for(const c of p.proposal.categories)out.append(el('p',(p.nodes.find(n=>n.path===c.path)?.title??c.path)+' → '+c.topic),proposalEvidence(c.basis,p.evidence.units));for(const r of p.proposal.relations)out.append(el('p',(p.nodes.find(n=>n.path===r.from)?.title??r.from)+' ↔ '+(p.nodes.find(n=>n.path===r.to)?.title??r.to)),el('p',r.reason),proposalEvidence(r.basis,p.evidence.units));for(const q of p.proposal.questions)out.append(el('p','待确认：'+q));if(p.status==='preview'&&p.stale)out.append(button('对照建议所用版本和现在的正文',async()=>{const v=await api('library/conflict-detail',{id});if(!v.changes.length)out.append(el('p','这批记忆及其同源条目没有改动。'));for(const n of v.changes){const d=el('details');d.append(el('summary',(n.sharedSource?'引用了同一份原话 · ':'')+n.path),el('p',n.before?.topic??'当时没有这条记忆'),el('blockquote',n.before?.text??''),el('p',n.after?.topic??'已移出或不可读'),el('blockquote',n.after?.text??''));out.append(d);}}));if(p.status==='preview'&&p.stale)out.append(el('p','记忆已有新版本。先核对所选内容是否仍一致，再确认应用。'),button('重新核对当前版本',async()=>{const fresh=await api('library/rebase',{id});await refresh();await proposal(fresh.id);}));if(p.status==='preview'&&!p.stale)out.append(button('确认应用这些分类和关联',async()=>{await api('library/apply',{id,previewHash:p.previewHash,confirm:true});await refresh();await catalog(true);out.replaceChildren(el('p','已发布为新的记忆版本。旧版本保留。'));}));}
+let wholeRoutes=[],wholePage={},wholeTimer,wholeRequest=0,modelsRead=false;
+function loadWholeModels(){
+ const select=$('wholeModel');
+ return api('library/whole-review-models').then(({routes})=>{
+  wholeRoutes=routes;
+  const previous=select.value;
+  select.replaceChildren(new Option(routes.length?'请选择本次整理模型':'当前 DSH 没有可用的整理模型',''));
+  for(const route of routes)select.append(new Option(route.label??route.model,JSON.stringify([route.provider,route.model])));
+  if(routes.some(r=>JSON.stringify([r.provider,r.model])===previous))select.value=previous;
+  modelsRead=true;
+ }).catch(()=>{
+  select.replaceChildren(new Option('模型列表读取失败，可重新读取',''));
+  modelsRead=false;
+ });
+}
+function showWhole(r){
+ clearTimeout(wholeTimer);
+ const out=$('wholeReviewResult'),notice=$('wholeReviewStatus');
+ const working=r.status==='working';
+ $('wholeReviewActions').hidden=working;
+ out.replaceChildren();
+ if(r.status==='empty'){notice.textContent='';return;}
+ if(r.status==='cancelled'){notice.textContent='已停止这次整理。';return;}
+ if(r.status==='stale'){notice.textContent='预览所用的记忆版本已有变化，请重新生成预览。';return;}
+ if(r.status==='published'){notice.textContent='分类和连线已发布为第 '+r.publication.generation+' 版。';return;}
+ const method=r.model?' · '+r.model:' · 本地规则';
+ const progress=r.progress;
+ if(working){
+  const waiting=progress.running?' · 模型正在处理当前批次':({budget:' · 今日可用于整理的次数已用完',queue:' · 等待其他任务结束',schedule:' · 等待整理时段'}[progress.waiting]??'');
+  notice.textContent='正在整理 '+r.eligible+' 条 · 完成 '+progress.ready+' / '+progress.batches+' 批'+(progress.failed?' · '+progress.failed+' 批未完成':'')+waiting+method;
+  out.append(button('停止本次整理',async()=>showWhole(await api('library/whole-review-cancel',{id:r.id}))));
+  wholeTimer=setTimeout(pollWhole,3500);
+  return;
+ }
+ const skipped=r.total-r.eligible;
+ notice.textContent=(r.status==='incomplete'?'部分批次待重试':'预览待确认')+' · 已扫描 '+r.eligible+' / '+r.total+' 条'+(skipped?' · '+skipped+' 条不可整理':'')+method;
+ if(r.status==='incomplete'){
+  out.append(el('p',progress.failed+' 批尚未完成。已有建议可先查看，等全部完成后可以发布。'));
+  const detail=el('details');
+  detail.append(el('summary','查看处理状态'),el('p',progress.errors.join('、')));
+  out.append(detail,button('核对回执并重试未完成批次',async()=>showWhole(await api('library/whole-review-retry',{id:r.id}))));
+ }
+ out.append(el('h3',r.categories+' 条分类建议 · '+r.relations+' 条连线建议'),
+  el('p',(r.eligible-r.categories)+' 条暂保留原分类。展开建议可以看依据。'));
+ const nav=el('div');nav.className='actions';
+ for(const [key,label] of [['categories','分类'],['relations','连线']]){
+  const b=button(label,()=>refreshWhole({section:key}));
+  b.setAttribute('aria-pressed',String(r.section===key));nav.append(b);
+ }
+ out.append(nav);
+ if(r.section==='categories'&&r.topics.length){
+  const filters=el('details'),select=el('select');
+  select.setAttribute('aria-label','按主题筛选分类建议');
+  select.append(new Option('全部主题',''));
+  for(const t of r.topics)select.append(new Option(t.topic+' · '+t.count,t.topic));
+  select.value=wholePage.topic??'';
+  select.onchange=()=>refreshWhole({section:'categories',topic:select.value||null});
+  filters.open=true;filters.append(el('summary','按主题查看 · '+r.topics.length+' 类'),select);out.append(filters);
+ }
+ const relationNames={same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突',rescheduled:'同一计划改期'};
+ for(const row of r.items){
+  const detail=el('details');
+  detail.append(el('summary',r.section==='categories'?row.title+' → '+row.topic:row.from+' ↔ '+row.to));
+  if(row.reason)detail.append(el('p',relationNames[row.kind]+' · '+row.reason));
+  for(const quote of [...new Set(row.quotes)])detail.append(el('blockquote',quote));
+  out.append(detail);
+ }
+ if(!r.items.length)out.append(el('p',r.section==='categories'?'这一范围没有分类建议。':'没有找到依据充分的连线。'));
+ if(r.offset||r.next!==null){
+  const pages=el('div');pages.className='actions';
+  if(r.offset)pages.append(button('上一页',()=>refreshWhole({...wholePage,offset:r.offset-30})));
+  if(r.next!==null)pages.append(button('下一页',()=>refreshWhole({...wholePage,offset:r.next})));
+  out.append(pages);
+ }
+ if(r.status==='preview'&&(r.categories||r.relations)){
+  const confirmation=el('details');
+  confirmation.append(el('summary','发布这份预览'),el('p','确认后会把这 '+r.categories+' 条分类和 '+r.relations+' 条连线写入一个新版本。'),
+   button('确认发布分类和连线',async()=>{
+    await api('library/whole-review-apply',{id:r.id,previewHash:r.previewHash,confirm:true});
+    await refreshWhole();await catalog(true);
+   }));
+  out.append(confirmation);
+ }
+}
+function pollWhole(){
+ if(busy){wholeTimer=setTimeout(pollWhole,1500);return;}
+ void refreshWhole();
+}
+async function refreshWhole(page=wholePage){
+ const request=++wholeRequest;
+ try{
+  const r=await api('library/whole-review',page);
+  if(request===wholeRequest){wholePage=page;showWhole(r);}
+ }catch(e){
+  if(request===wholeRequest)$('wholeReviewStatus').textContent=e.message;
+ }
+}
+$('wholeMode').onchange=()=>{
+ const model=$('wholeMode').value==='model';
+ $('wholeModelFields').hidden=$('wholeModelInfo').hidden=!model;
+ if(model&&!modelsRead)void loadWholeModels();
+};
+$('wholeModels').onclick=()=>act(loadWholeModels);
+$('wholeStart').onclick=()=>act(async()=>{
+ const mode=$('wholeMode').value,value=$('wholeModel').value;
+ const selected=wholeRoutes.find(r=>JSON.stringify([r.provider,r.model])===value);
+ if(mode==='model'&&!selected)throw Error('请先选择本次整理使用的模型。');
+ const r=await api('library/whole-review-start',{mode,provider:selected?.provider,model:selected?.model,effort:$('wholeEffort').value});
+ wholePage={};++wholeRequest;showWhole(r);
+});
+let topicPage={},topicRequest=0,topicTimer,topicModelsRead=false;
+const summaryScopes={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实'};
+async function readTopicModels(){
+ const select=$('topicSummaryModel'),previous=select.value;
+ try{
+  const {routes}=await api('library/topic-summaries-models');
+  select.replaceChildren(new Option(routes.length?'请选择本次模型':'DSH 还没有可用模型',''));
+  for(const route of routes)select.append(new Option(route.label??route.model,JSON.stringify([route.provider,route.model])));
+  if([...select.options].some(o=>o.value===previous))select.value=previous;
+  topicModelsRead=true;
+ }catch{
+  select.replaceChildren(new Option('读取失败，请刷新模型列表',''));
+  topicModelsRead=false;
+ }
+}
+function showTopicSummaries(r){
+ $('topicSummaryTitle').textContent='主题摘要';
+ $('topicSummaryIntro').hidden=false;
+ clearTimeout(topicTimer);
+ const out=$('topicSummaryResult'),notice=$('topicSummaryStatus');
+ const refining=['working','incomplete'].includes(r.status);
+ $('topicSummaryStart').hidden=refining;
+ $('topicSummaryModelFields').hidden=r.status!=='preview'||!r.pendingTopics;
+ if(!$('topicSummaryModelFields').hidden&&!topicModelsRead)void readTopicModels();
+ out.replaceChildren();
+ if(r.status==='empty'){notice.textContent='';return;}
+ if(r.status==='stale'){notice.textContent='记忆资料已变化，请重新生成摘要预览。';return;}
+ if(refining){
+  const p=r.progress,wait={budget:' · 今日可用于整理的次数已用完',queue:' · 等待其他任务结束',schedule:' · 等待整理时段'}[p.waiting]??'';
+  notice.textContent=p.model+' · 已复核 '+p.reviewed+' / '+p.total+' 条'+wait;
+  if(r.status==='working')topicTimer=setTimeout(pollTopicSummaries,3500);
+  else out.append(el('p',p.failed+' 批待处理。'+(p.reasons.length?'状态 '+p.reasons.join('、')+'。':'')),
+   button('重试待处理批次',async()=>showTopicSummaries(await api('library/topic-summaries-refine'))));
+  out.append(button('停止细分并保留上一版预览',async()=>showTopicSummaries(await api('library/topic-summaries-cancel'))));
+  return;
+ }
+ const total=Object.values(r.totals).reduce((a,b)=>a+b,0),covered=Object.values(r.covered).reduce((a,b)=>a+b,0);
+ notice.textContent=(r.status==='preview'?'待确认':'已发布为第 '+r.publication.generation+' 版')+
+  ' · '+r.totalCards+' 份短摘要 · 涵盖 '+covered+' / '+total+' 条原记忆'+
+  (r.pendingTopics?' · '+r.pendingTopics+' 条主题待细分':'');
+ if(r.modelReview)out.append(el('p',r.modelReview.model+' 已复核 '+r.modelReview.total+' 条，其中 '+r.modelReview.added+' 条补上了主题。'));
+ const filters=el('div');filters.className='actions';
+ for(const [scope,label] of [['','全部'],...Object.entries(summaryScopes)]){
+  const nav=button(label+(scope?' · '+r.covered[scope]:''),()=>refreshTopicSummaries({scope}));
+  nav.setAttribute('aria-pressed',String(r.scope===scope));
+  filters.append(nav);
+ }
+ out.append(filters);
+ if(r.scope==='qq'){
+  out.append(el('p','旧导出没有可核实的群号和 QQ 账号。'+r.namedRecords+' 条可按 '+r.speakerLabels+' 个导出署名浏览。'));
+  if(r.speakers.length){
+   const who=el('select');who.setAttribute('aria-label','按导出署名筛选');
+   who.append(new Option('所有署名',''));
+   for(const name of r.speakers)who.append(new Option(name,name));
+   who.value=r.speaker;
+   who.onchange=()=>refreshTopicSummaries({scope:'qq',speaker:who.value});
+   out.append(who);
+  }
+ }
+ if(r.status==='preview'&&r.scope&&r.items.length){
+  const digestBox=el('div');
+  out.append(button('阅读整组摘要预览',async()=>{
+   const digest=await api('library/topic-summaries-digest',{id:r.id,scope:r.scope,speaker:r.speaker});
+   if(!digestBox.isConnected)return;
+   const sections=[el('h3',digest.title+' · '+digest.count+' 条原记忆')];
+   for(const card of digest.cards){
+    const section=el('details');
+    section.append(el('summary',card.title+' · '+card.count+' 条'),el('p',card.report));
+    for(const source of card.evidence){
+     const quote=el('blockquote',source.quote);
+     section.append(quote,button('展开原文 · '+source.title.slice(0,32),async()=>{
+      const exact=await api('library/topic-summaries-source',{id:r.id,cardId:card.id,path:source.path});
+      quote.textContent=exact.original;
+     }));
+    }
+    sections.push(section);
+   }
+   digestBox.replaceChildren(...sections);
+  }),digestBox);
+ }
+ for(const card of r.items){
+  const item=el('details');
+  item.append(el('summary',card.title+' · '+card.count+' 条 · '+summaryScopes[card.scope]),el('p',card.report));
+  for(const source of card.evidence){
+   const reading=el('div');
+   reading.append(el('blockquote',source.quote),button('核对出处 · '+source.title.slice(0,32),async()=>{
+    const exact=await api('library/topic-summaries-source',{id:r.id,cardId:card.id,path:source.path});
+    reading.replaceChildren(el('strong',exact.title),el('blockquote',exact.original),el('code',exact.path));
+   }));
+   item.append(reading);
+  }
+  out.append(item);
+ }
+ if(!r.items.length)out.append(el('p','这一范围暂时没有摘要。'));
+ if(r.previous!==null||r.next!==null){
+  const pages=el('div');pages.className='actions';
+  if(r.previous!==null)pages.append(button('上一页',()=>refreshTopicSummaries({...topicPage,offset:r.previous})));
+  if(r.next!==null)pages.append(button('下一页',()=>refreshTopicSummaries({...topicPage,offset:r.next})));
+  out.append(pages);
+ }
+ if(r.status==='preview'){
+  const confirm=el('details');
+  confirm.append(el('summary','发布这份摘要预览'),el('p','将 '+r.totalCards+' 份摘要写入记忆库，原记忆继续保留。'),
+   button('确认发布主题摘要',async()=>{
+    await api('library/topic-summaries-apply',{id:r.id,previewHash:r.previewHash,confirm:true});
+    await refreshTopicSummaries();await catalog(true);
+   }));
+  out.append(confirm);
+ }
+}
+let documentScope='owner',documentVersion='current';
+async function showDraftTaxonomy(bundle,r){
+ clearTimeout(topicTimer);
+ const out=$('topicSummaryResult'),notice=$('topicSummaryStatus');
+ $('topicSummaryTitle').textContent='模型拟名与分类';
+ const back=button('返回草稿目录',async()=>{
+  documentVersion='current';showTopicDocuments(bundle,await api('library/topic-document-refinement'));
+ });
+ const refresh=async suffix=>showDraftTaxonomy(bundle,await api('library/draft-taxonomy'+suffix));
+ out.replaceChildren(back);
+ if(r.status==='empty'||r.status==='stale'){
+  notice.textContent=r.status==='stale'?'底稿已更新，可按最新版重新拟名。':'模型会按私聊和群聊分别起名，再逐条提议分类。';
+  out.append(button('用 DeepSeek 拟名与分类',()=>refresh('-start')));
+  return;
+ }
+ const step=r.phase==='names'?'拟定主题和串联名称':'逐条归类';
+ if(r.status==='working'||r.status==='incomplete'){
+  notice.textContent=r.model+' · '+step+' · '+r.ready+' / '+r.batches+' 批'+(r.failed?' · '+r.failed+' 批待重试':'');
+  if(r.failed)out.append(button('重试未完成批次',()=>refresh('-retry')));
+  if(r.status==='working')topicTimer=setTimeout(()=>{
+   if(back.isConnected)void refresh('').catch(e=>{notice.textContent=e.message;});
+  },5000);
+  return;
+ }
+ notice.textContent=r.model+' · '+r.total+' 条已检查 · 待确认';
+ const filters=el('div'),body=el('section');filters.className='actions';out.append(filters,body);
+ function scopeView(scope){
+  const group=r.scopes[scope],list=el('div'),detail=el('div');
+  for(const t of filters.children)t.setAttribute('aria-pressed',String(t.dataset.scope===scope));
+  body.replaceChildren();
+  if(group.events.length){
+   const headings=el('details');headings.append(el('summary','串联名称建议 · '+group.events.length+' 组'));
+   for(const {current,name} of group.events)headings.append(el('p',current+' → '+name));
+   body.append(headings);
+  }
+  async function read(index,offset){
+   const page=await api('library/draft-taxonomy-page',{scope,topic:index,offset});
+   if(!detail.isConnected)return;
+   if(!offset)detail.replaceChildren(el('h3',page.label+' · '+page.count+' 条'),el('p',page.note));
+   for(const row of page.items){
+    const section=el('section'),original=el('div');
+    section.className='file-row';
+    section.append(el('small',[row.speaker,row.currentTopic].filter(Boolean).join(' · ')),el('p',row.excerpt),
+     button('查看原话',async()=>{
+      const raw=await api('library/document-workspace-original',{bundleId:r.bundleId,id:row.id,path:row.path,sourceId:row.sourceId});
+      original.replaceChildren(el('pre',raw.text));
+     }),original);
+    detail.append(section);
+   }
+   if(page.next!==null){
+    const more=button('再看 30 条',async()=>{await read(index,page.next);more.remove();});
+    detail.append(more);
+   }
+  }
+  list.className='source-picker';
+  group.topics.forEach(({label,count},index)=>list.append(button(label+' · '+count+' 条',()=>read(index,0))));
+  body.append(list,detail);
+ }
+ for(const [scope,{label}] of Object.entries(r.scopes)){
+  const t=button(label,()=>scopeView(scope));t.dataset.scope=scope;filters.append(t);
+ }
+ scopeView(r.scopes[documentScope]?documentScope:Object.keys(r.scopes)[0]);
+}
+
+async function showDraftRelease(bundle){
+ const out=$('topicSummaryResult'),r=await api('library/draft-release');
+ $('topicSummaryTitle').textContent='发布已确认串联';
+ $('topicSummaryStatus').textContent=r.status==='published'?'已发布 · 第 '+r.generation+' 版':r.status==='preview'?'待发布 · 当前记忆第 '+r.generation+' 版':'草稿中暂无已确认的串联。';
+ out.replaceChildren(button('返回草稿目录',async()=>showTopicDocuments(bundle,await api('library/topic-document-refinement'))));
+ for(const item of r.items)out.append(el('p',summaryScopes[item.scope]+' · '+item.title+' · '+item.originals+' 条出处'));
+ if(r.status==='preview')out.append(button('确认发布这些串联',async()=>{
+  await api('library/draft-release-publish',{previewHash:r.previewHash,generation:r.generation,confirmed:true});
+  await showDraftRelease(bundle);
+ }));
+}
+function showTopicDocuments(bundle,review={}){
+ clearTimeout(topicTimer);
+ $('topicSummaryTitle').textContent='记忆草稿待确认区';
+ $('topicSummaryIntro').hidden=true;
+ $('topicSummaryStart').hidden=true;
+ $('topicSummaryModelFields').hidden=true;
+ $('topicSummaryStatus').textContent='待确认 · '+bundle.documents.length+' 份 Markdown · '+bundle.originals+' 条原文';
+ const out=$('topicSummaryResult'),filters=el('div');
+ filters.className='actions';
+ const reviewBar=el('div');reviewBar.className='actions';
+ reviewBar.append(button('模型拟名与分类',async()=>showDraftTaxonomy(bundle,await api('library/draft-taxonomy'))),button('发布已确认串联',()=>showDraftRelease(bundle)));
+ const refresh=async action=>{
+  const next=await api('library/topic-document-refinement'+action);
+  documentVersion='current';
+  showTopicDocuments(bundle,next);
+ };
+ if(!review.status||['empty','stale','preview'].includes(review.status))reviewBar.append(button('用 DeepSeek 整理当前草稿',()=>refresh('-start')));
+ if(review.status==='working'||review.status==='incomplete'){
+  reviewBar.append(el('span','DeepSeek 复整 · '+review.ready+' / '+review.batches+' 批'));
+  if(review.failed)reviewBar.append(el('span',review.failed+' 批待重试'));
+  if(review.status==='incomplete')reviewBar.append(button('重试未完成批次',()=>refresh('-retry')));
+  else topicTimer=setTimeout(pollTopicSummaries,5000);
+ }
+ if(review.status==='preview'){
+  const base=button('当前草稿',()=>{documentVersion='current';showTopicDocuments(bundle,review);});
+  const suggestion=button('DeepSeek 整理建议',()=>{documentVersion='suggestion';showTopicDocuments(bundle,review);});
+  base.setAttribute('aria-pressed',String(documentVersion==='current'));suggestion.setAttribute('aria-pressed',String(documentVersion==='suggestion'));
+  reviewBar.append(base,suggestion,el('span','归并 '+review.metrics.merge+' 组 · 经过建议 '+review.metrics.event+' 组'));
+ }
+ for(const [scope,label] of Object.entries(summaryScopes)){
+  const nav=button(label+' · '+bundle.counts[scope],()=>{documentScope=scope;showTopicDocuments(bundle,review);});
+  nav.setAttribute('aria-pressed',String(documentScope===scope));
+  filters.append(nav);
+ }
+ const list=el('div');
+ list.className='source-picker';
+ for(const card of bundle.documents.filter(d=>d.scope===documentScope)){
+  list.append(button(card.label+' · '+card.count+' 条',()=>openTopicDocument(bundle,card,review)));
+ }
+ out.replaceChildren(reviewBar,filters,list);
+}
+const displayDraftText=value=>value.replace(/\\([\\\[\]*_~`])/gu,'$1')
+ .replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');
+function appendDraftParagraphs(container,text,openSource,sources){
+ const links=new Map(sources.map(row=>[row.offlinePath,row]));
+ container.replaceChildren();
+ for(const line of text.split(/\r?\n/u)){
+  if(!line.trim())continue;
+  const heading=/^(#{1,3}) (.+)$/u.exec(line);
+  const node=el(heading?['h2','h3','h4'][heading[1].length-1]:line.startsWith('> ')?'blockquote':'p');
+  const content=heading?heading[2]:line.startsWith('> ')?line.slice(2):line;
+  let cursor=0;
+  for(const match of content.matchAll(/(?<!\\)\[([^\]\n]+)\]\((\.\.\/\.\.\/[^()\s]+\.txt)\)/gu)){
+   let path;
+   try{path=decodeURIComponent(match[2].slice(6));}catch{continue;}
+   const source=links.get(path);
+   if(!source)continue;
+   node.append(document.createTextNode(displayDraftText(content.slice(cursor,match.index))),
+    button(displayDraftText(match[1]),()=>openSource(source)));
+   cursor=match.index+match[0].length;
+  }
+  node.append(document.createTextNode(displayDraftText(content.slice(cursor))));
+  container.append(node);
+ }
+}
+async function openTopicDocument(bundle,card,review){
+ clearTimeout(topicTimer);
+ const out=$('topicSummaryResult'),ref={bundleId:bundle.id,id:card.id};
+ const refined=review?.status==='preview'&&documentVersion==='suggestion';
+ let file=await api(refined?'library/topic-document-refinement-read':'library/topic-document-read',ref);
+ const reader=el('section'),body=el('div'),editor=el('details'),area=el('textarea'),sourceList=el('details');
+ area.value=file.text;area.rows=16;area.maxLength=180000;
+ area.setAttribute('aria-label','Markdown 待确认稿');
+ const revisionLabel=()=> '当前草稿 · Git '+file.revision.slice(0,10);
+ const revision=el('small',refined?(file.unchanged?'本轮没有改动':file.adopted?'建议已保存为草稿':file.baseChanged?'整理建议 · 当前草稿已有更新':'DeepSeek 整理建议 · 待确认'):revisionLabel());
+ const showOriginal=async row=>{
+  const source=await api('library/topic-document-original',{...ref,path:row.path,sourceId:row.sourceId});
+  reader.replaceChildren(el('h3',source.title),el('pre',source.text),el('code',source.path));
+  reader.scrollIntoView({block:'nearest'});
+ };
+ appendDraftParagraphs(body,file.text,showOriginal,file.sources);
+ editor.append(el('summary','编辑 Markdown 草稿'),area,button('保存待确认稿',async()=>{
+  const saved=await api('library/topic-document-save',{...ref,revision:file.revision,text:area.value});
+  file={...file,...saved,text:area.value};
+  revision.textContent=revisionLabel();
+  appendDraftParagraphs(body,file.text,showOriginal,file.sources);
+ }));
+ sourceList.append(el('summary','原话按主题 · '+file.sources.length+' 条'));
+ const groups=new Map();
+ for(const row of file.sources){
+  const topic=row.topic||'待细分',section=groups.get(topic)??el('details');
+  if(!groups.has(topic)){section.append(el('summary',topic));groups.set(topic,section);}
+  section.append(button(row.title,()=>showOriginal(row)));
+ }
+ sourceList.append(...groups.values());
+ out.replaceChildren(button('返回草稿目录',async()=>showTopicDocuments(bundle,await api('library/topic-document-refinement'))),revision);
+ if(!refined)out.append(editor);
+ if(refined){
+  const panel=el('section'),tabs=el('div');
+  panel.className='topic-review-diff';
+  tabs.className='actions';
+  panel.hidden=true;
+  const markdown=button('查看整理稿',()=>{panel.hidden=true;body.hidden=false;});
+  const compare=button('对比本轮改动',async()=>{
+   const d=await api('library/topic-document-refinement-compare',{...ref,revision:file.revision,sha256:file.sha256});
+   if(!panel.isConnected)return;
+   panel.replaceChildren(el('h3','本轮改动对比'),el('p','整理前 Git '+d.revision.slice(0,10)+' · 对照本轮待确认稿','muted'));
+   if(d.unchanged)panel.append(el('p','本轮没有改动这份文件。'));
+   else FishMemoryDiff.render(panel,d.before,d.after);
+   panel.hidden=false;body.hidden=true;
+  });
+  tabs.append(markdown,compare);out.append(tabs,panel);
+ }
+ if(refined&&!file.unchanged&&!file.adopted&&!file.baseChanged)out.append(button('采用为草稿',async()=>{
+  await api('library/topic-document-refinement-accept',{...ref,revision:file.revision,sha256:file.sha256});
+  documentVersion='current';
+  await openTopicDocument(bundle,card,review);
+ }));
+ out.append(sourceList,reader,body);
+}
+function pollTopicSummaries(){
+ if(busy){topicTimer=setTimeout(pollTopicSummaries,1500);return;}
+ void refreshTopicSummaries();
+}
+async function refreshTopicSummaries(page=topicPage){
+ const request=++topicRequest;
+ try{
+  const documents=await api('library/topic-documents');
+  if(request!==topicRequest)return;
+  if(documents.status==='preview'){
+   const review=await api('library/topic-document-refinement');
+   if(request===topicRequest)showTopicDocuments(documents,review);
+   return;
+  }
+  const r=await api('library/topic-summaries',page);
+  if(request===topicRequest){topicPage=page;showTopicSummaries(r);}
+ }catch(e){if(request===topicRequest)$('topicSummaryStatus').textContent=e.message;}
+}
+$('topicSummaryStart').onclick=()=>act(async()=>{
+ const request=++topicRequest;
+ const r=await api('library/topic-summaries-start');
+ if(request===topicRequest){topicPage={};showTopicSummaries(r);}
+});
+$('topicSummaryModels').onclick=()=>act(readTopicModels);
+$('topicSummaryRefine').onclick=()=>act(async()=>{
+ const key=$('topicSummaryModel').value;
+ if(!key)throw Error('请先选择本次整理的模型。');
+ const [provider,model]=JSON.parse(key);
+ const request=++topicRequest;
+ const result=await api('library/topic-summaries-refine',{provider,model});
+ if(request===topicRequest){topicPage={};showTopicSummaries(result);}
+});
 async function showWordSuggestions(channel,before){
  const data=await api('library/word-suggestions',{channel,before});
  if($('channel').value!==channel)return;
@@ -356,7 +803,7 @@ async function exploreDetail(id){const j=await api('library/explore-inspect',{id
  out.append(note,answers,history);
 }}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));$('channelScope').classList.toggle('hidden',!['learn','language','explore'].includes(b.dataset.tab));document.querySelectorAll('.manage-section').forEach(s=>s.classList.toggle('hidden',s.id!==b.dataset.tab));});
-$('refresh').onclick=()=>act(refresh);$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);
+$('refresh').onclick=()=>act(()=>Promise.all([refresh(),refreshWhole(),refreshTopicSummaries()]));$('searchGo').onclick=()=>act(()=>catalog(true));$('moreMemories').onclick=()=>act(()=>catalog());$('moreOriginals').onclick=()=>act(sourcePage);
 $('moveLeaf').onclick=()=>act(async()=>{
  if(selectedPaths.size!==1)throw Error('请先勾选一条记忆。');
  await previewLeaf({action:'move',path:[...selectedPaths][0],title:$('moveTitle').value,topic:$('moveTopic').value},$('movePreview'));
@@ -377,8 +824,20 @@ $('loadUsage').onclick=()=>act(async()=>{
  }
 });
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value),dailyCallLimit:$('dailyCallLimit').value===''?null:Number($('dailyCallLimit').value)});await refresh();});
-$('loadModels').onclick=()=>act(async()=>{models=(await api('talk/link-models')).routes;$('model').replaceChildren();models.forEach((m,i)=>{const o=el('option',m.label??m.model);o.value=i;$('model').append(o);});});
-$('chooseModel').onclick=()=>act(async()=>{const m=models[Number($('model').value)];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
+let selectedModel=null;
+async function readSharedModels(){
+ const select=$('model');
+ try{
+  models=(await api('talk/link-models')).routes.filter(m=>m.provider!=='fish-rings-local-recorder');
+  select.replaceChildren(new Option(models.length?'请选择 DSH 模型':'DSH 尚未提供模型',''));
+  for(const [i,m] of models.entries()){
+   const o=new Option(m.label??m.model,String(i));select.add(o);
+   if(m.provider===selectedModel?.provider&&m.model===selectedModel?.model)select.value=String(i);
+  }
+ }catch{models=[];select.replaceChildren(new Option('模型读取失败，点上方按钮重试',''));}
+}
+$('loadModels').onclick=()=>act(readSharedModels);
+$('chooseModel').onclick=()=>act(async()=>{const m=models[$('model').value];if(!m)throw Error('请先读取并选择模型。');await api('talk/link-choose',{provider:m.provider,model:m.model,reasoningEffort:'low'});await refresh();});
 function connectSearch(input,submit,run){
  $(submit).onclick=()=>act(run);
  $(input).onkeydown=event=>{
@@ -588,9 +1047,12 @@ $('removalPreview').onclick=()=>act(async()=>{
  }
  out.append(button('确认按此范围处理',async()=>{await api('library/remove',{id:p.id,previewHash:p.previewHash,confirm:true});selectedPaths.clear();await catalog(true);out.replaceChildren(el('p','范围处理已完成。'));}));
 });
-act(async()=>{await refresh();await catalog(true);await sourcePage();
+void refreshWhole();
+void refreshTopicSummaries();
+act(async()=>{await refresh();await readSharedModels();await catalog(true);await sourcePage();
  const mediaRoute=(window.FISH_ROUTE_HASH||location.hash).match(/^#media\/([^/]{1,220})$/);
  if(mediaRoute){const source=decodeURIComponent(mediaRoute[1]);$('mediaSource').closest('details').open=true;
   if(!Array.from($('mediaSource').options).some(o=>o.value===source)){const o=el('option','从记忆树选中的原话');o.value=source;$('mediaSource').append(o);}
   $('mediaSource').value=source;await listMedia();$('mediaRows').scrollIntoView({block:'center'});}
+ if(window.FISH_ROUTE_HASH==='#topic-summaries')$('topic-summaries').scrollIntoView({block:'start'});
  if(window.FISH_ROUTE_HASH?.startsWith('#locations-'))document.querySelector('[data-tab="protect"]').onclick();if(window.FISH_ROUTE_HASH==='#locations-erased')$('removalDetail').textContent='当前库的原话和相关记录已删除。旧备份仍可恢复。';});

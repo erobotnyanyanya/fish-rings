@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import Database from 'better-sqlite3';
+import {nativeLink} from '../dsh-plugin/native-link.mjs';
+
+test('a private chat waits for a running review and goes before another background call',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const route={provider:'test',model:'test'};
+ const calls=[],billed=[];
+ let finish;
+ const bridge={models:async()=>({routes:[route]}),call:async request=>{
+  calls.push(request.attemptId);
+  if(request.attemptId==='first')await new Promise(resolve=>{finish=resolve;});
+  return {ok:true};
+ }};
+ const link=nativeLink(db,bridge,{dispatch:(request,send)=>{billed.push(request.attemptId);return send(request);}});
+ await link.choose(route);
+ const job=id=>({id,route,effort:'high',wire:{messages:[]}});
+ const first=link.callBackground(job('first'));
+ const second=link.callBackground(job('second'));
+ const abort=new AbortController();
+ const skipped=link.callBackground(job('cancel'),abort.signal);
+ const chat=link.call(job('chat'));
+ abort.abort();await assert.rejects(skipped);
+ assert.deepEqual(billed,['first']);
+ finish();await Promise.all([first,second,chat]);
+ assert.deepEqual(calls,['first','chat','second']);
+ assert.deepEqual(billed,calls);
+});

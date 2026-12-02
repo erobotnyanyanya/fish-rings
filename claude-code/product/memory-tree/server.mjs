@@ -45,6 +45,18 @@ import {createKnowledge} from './knowledge.mjs';
 import {createLanguageDiscovery} from './language-discovery.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
 import {createLearningJobs} from './learning-jobs.mjs';
+import {createWholeReview} from './whole-review.mjs';
+import {createTopicSummaries} from './topic-summaries.mjs';
+import {createTopicDocuments} from './topic-documents.mjs';
+import {createDocumentRefinement} from './document-refinement.mjs';
+import {createOriginalTopics} from './original-topics.mjs';
+import {createDocumentGraph} from './document-graph.mjs';
+import {createDraftTaxonomy} from './draft-taxonomy.mjs';
+import {createDraftRelease} from './draft-release.mjs';
+import {createDocumentWorkspace} from './document-workspace.mjs';
+import {createEventPreview} from './event-preview.mjs';
+import {relatedEntries} from './recall.mjs';
+import {factStatus} from './fact-window.mjs';
 import {sharedWork} from '../../../dist/plugin/claude-code/product/memory-tree/shared-work.js';
 import {publicURL,readPublicPage} from './public-reader.mjs';
 import {externalByteLimit,sourceMedia} from '../../../dist/plugin/claude-code/product/memory-tree/source-media.js';
@@ -57,6 +69,21 @@ import {organizationEvidence} from './organization-model.mjs';
 
 import {privateJournal} from '../companion-state/private-journal.mjs';
 const messages={base_changed:'已发布版本已更新，请刷新后重新保存草稿。',publication_conflict:'已有新版本发布，请刷新后重新检查草稿。',review_stale:'来源状态已变化，请重新检查草稿。',source_corrected_needs_revision:'草稿仍引用已纠正的原话，请改用更正后的来源。',source_unavailable:'这条来源目前无法使用，请刷新后重新选择。',invalid_input:'请填写完整内容并选择来源。',stale_draft:'草稿已在别处改变，请刷新后重试。',not_checked:'请先检查来源，再明确发布。'};
+Object.assign(messages,{
+ topic_summary_busy:'主题摘要正在处理，请刷新后重试。',
+ topic_documents_invalid:'待确认稿件或出处索引没有通过核对。',
+ topic_documents_active:'整组 Markdown 稿已经接到待确认区，请在那里继续整理。',
+ topic_documents_changed:'另一处已保存这份草稿，请重新打开后再编辑。',
+ document_git_unavailable:'暂时无法读取档案稿的版本记录，请检查本机 Git 和档案目录。',
+ document_workspace_modified:'磁盘上的文件有其他改动。你的编辑还在，请先核对磁盘稿。',
+ topic_summary_invalid:'这份摘要或出处已更新，请刷新后重试。',
+ topic_summary_empty:'当前没有可以整理的旧插件记忆。'
+});
+Object.assign(messages,{
+ whole_review_busy:'整库整理正在处理，请查看进度或停止当前任务。',
+ whole_review_invalid:'这份整库预览已更新，请刷新后重试。',
+ whole_review_empty:'当前范围没有可整理的导入记忆或可发布的改动。'
+});
 Object.assign(messages,{invalid_topic:'主题请写成“生活/出行”这样的形式，最多四层，每层不超过 40 字。',invalid_search:'请缩短关键词或使用有效的翻页位置。',view_expired:'这次浏览已经结束，请点“刷新读取”重新打开。'});
 Object.assign(messages,{init_invalid:'请填写名称、角色，并检查选中的候选内容。',init_file:'只支持手动选择 UTF-8 的 .txt/.md，最多 4 份，每份 64 KB；过大的资料请先拆分。',init_encoding:'这份文件不是可读取的 UTF-8 文本，请先另存为 UTF-8。',init_missing:'未找到这次初始化，请重新准备。',init_stale:'初始化内容已变化，请重新预览后再确认。',init_locked:'这次任务已进入发布阶段。可以重试原预览，或重新准备一个新任务；旧资料仍保留。',init_confirmation:'请先确认预览，再明确发布初始化。'});
 Object.assign(messages,{portrait_limit:'请减少勾选的主人原话，每次最多 100 行、12000 字。',portrait_original:'生成交流画像时请保留原文。',portrait_invalid:'模型没有返回可核对的建议，可重新生成或用本机模式。',portrait_route:'请先选择主人原话并连接模型，或使用本机模式。'});
@@ -149,6 +176,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const scheduler=sharedWork(db,()=>activeChats.size>0);
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
+ let qqOwnerSession=null;
+ const qqIdentity='qq-owner-production';
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
  const agency=createAgency(tree,db,{scheduler,reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const postTurn=createPostTurn({db,sources:tree,agency,scheduler});let examplePostTurn;
@@ -241,7 +270,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   readDialogue:true,
   photoRevision:request=>journalPhotoRevision(request,query=>
    createConversationChanges(tree,db,c=>agency.binding(c),ordinary?.ownerPlans).datedRecall(query),ordinary?.datedChanges),
-  binding:async c=>diaryEnabled(c,'own')?agency.binding(c):null,
+  binding:async c=>{
+   if(!diaryEnabled(c,'own'))return null;
+   const b=await agency.binding(c);
+   return b.identityKey===qqIdentity&&c!==qqOwnerSession?null:b;
+  },
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
   mood:async c=>(await agency.context(c)).mood,
@@ -265,13 +298,28 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const knowledge=createKnowledge(tree,db),attachments=sourceMedia(db);
  const localWords=createLanguageDiscovery(tree,db,{knowledge,binding:channel=>agency.binding(channel)});
  const learning=createLearningJobs(tree,db,{maintenance,knowledge,scheduler,link:configuredLink,intakeBinding:channel=>agency.binding(channel),idle:()=>!activeChats.size&&!exploration.busy()});
+ const wholeReview=createWholeReview(tree,db,{knowledge,learning,link:configuredLink});
+ const topicSummaries=createTopicSummaries(tree,db,{learning,link:configuredLink});
+ const topicDocuments=createTopicDocuments(tree,db,topicSummaries,dataHome);
+ const documentRefinement=createDocumentRefinement(tree,db,topicDocuments,{learning,link:configuredLink,workspace:()=>managedDocuments});
+ const originalTopics=createOriginalTopics(tree,db,topicDocuments);
+ const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
+ const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
+ const documentGraph=createDocumentGraph(managedDocuments,originalTopics,documentRefinement);
+ const draftRelease=createDraftRelease(tree,{workspace:managedDocuments,refinement:documentRefinement});
+ const draftTaxonomy=createDraftTaxonomy(tree,db,{learning,link:configuredLink,workspace:managedDocuments,refinement:documentRefinement});
  const intake=createLearningIntake(tree,db,{binding:channel=>agency.binding(channel),learning});
  const exploration=createExploration(tree,db,{agency,scheduler,idle:()=>!activeChats.size&&!learning.busy()});
  const backups=createBackup(tree,db,{dataHome,transfer,idle:()=>!activeChats.size&&!background.busy()&&!learning.busy()&&!exploration.busy()});
  const daily=dailyPlan?createDailyBackup({store:dailyPlan,backup:backups,idle:()=>!activeChats.size&&!ordinary?.busy()&&!learning.busy()&&!exploration.busy()}):null;
- // The current product milestone is offline-only. A saved route, a forged UI
- // request or resuming an old job must not reopen a paid transport.
- const cognitionLink={...configuredLink,state:()=>({...configuredLink.state(),offlineOnly:true}),async call(){throw Error('offline_only');}};
+ const offlineLink={...configuredLink,state:()=>({...configuredLink.state(),offlineOnly:true}),async call(){throw Error('offline_only');}};
+ const nativeTalk=configuredLink.state().integration==='dsh-native';
+ const cognitionLink=nativeTalk?{...configuredLink,async call(attempt,signal){
+  const finish=await scheduler.chat(signal);
+  let ok=false;
+  try{const response=await configuredLink.call(attempt,signal);ok=response.ok;return response;}
+  finally{finish(ok);}
+ }}:offlineLink;
  const cognition=createCognition(tree,db,{link:cognitionLink,companion:c=>companionContext('own',c),agency});let exampleCognition;
  async function offlineFor(b){
   if(b.workspace==='own'||b.workspace===undefined)return offline;
@@ -347,7 +395,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(!live||!saved.incidents.every(old=>live.incidents.some(x=>x.id===old.id&&x.topic===old.topic&&x.phase===old.phase))||
     (saved.evidence&&JSON.stringify(saved.evidence)!==JSON.stringify(live.evidence)))throw Error('agency_stale');
   }if(workspace==='own')await exploration.validateContext(view.agency.channel,view.explorations);if(view.revision!==(await w.context()).revision+':'+view.agency.policyRevision)throw Error('agency_stale');}
- async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:cognitionLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
+ async function cognitionFor(b){await workFor(b);const a=await agencyFor(b);return b.workspace==='example'?(exampleCognition??=createCognition(example.tree,example.db,{link:offlineLink,companion:c=>companionContext('example',c),agency:a})):cognition;}
  const token=randomBytes(32).toString('hex');let origin,tail=Promise.resolve(),closing,activeSpeech;
  const page=pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/workbench').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
  const offlinePage=pageShell(readFileSync(join(import.meta.dirname,'offline.html'),'utf8'),'/offline').replace('__CSRF__',token).replaceAll('__TOKEN__',token);
@@ -404,6 +452,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  async function action(route,b){
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
+   if(route==='/api/ordinary/state'){
+    const state=ordinary.state(),released=await tree.current();
+    return {...state,publishedGeneration:released?.generation??null,qqOwnerSession};
+   }
    if(route==='/api/ordinary/tradition-source'){
     const r=ordinary.inspect({id:b.id});
     if(r.workspace!=='own'||r.status!=='recorded'||!r.enabled||r.traditionCue?.kind!=='recollection')throw Error('source_unavailable');
@@ -477,6 +529,64 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
    case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([attributeDialogue(db,s)]).units}))};}
    case '/api/library/enqueue':return learning.enqueue(b);
+   case '/api/library/whole-review':return wholeReview.status(b);
+   case '/api/library/whole-review-models':return wholeReview.models();
+   case '/api/library/whole-review-start':return wholeReview.start(b);
+   case '/api/library/whole-review-cancel':return wholeReview.cancel(b);
+   case '/api/library/whole-review-retry':return wholeReview.retry(b);
+   case '/api/library/whole-review-apply':return wholeReview.apply(b);
+   case '/api/library/event-preview':return eventPreview.status();
+   case '/api/library/event-preview-start':return eventPreview.start(b);
+   case '/api/library/event-preview-retry':return eventPreview.retry();
+   case '/api/library/event-preview-exclude':return eventPreview.exclude(b);
+   case '/api/library/topic-documents':return managedDocuments.status();
+   case '/api/library/topic-documents-attach':{
+    const catalog=await managedDocuments.catalog();
+    if(catalog){if(catalog.id!==b.id)throw Error('topic_documents_active');return managedDocuments.status();}
+    const attached=await topicDocuments.attach(b);
+    return attached;
+   }
+   case '/api/library/topic-document-read':
+   case '/api/library/document-workspace-read':return managedDocuments.read(b);
+   case '/api/library/topic-document-original':
+   case '/api/library/document-workspace-original':return managedDocuments.original(b);
+   case '/api/library/topic-document-save':
+   case '/api/library/document-workspace-save':return managedDocuments.save(b);
+   case '/api/library/draft-release':return draftRelease.status();
+   case '/api/library/draft-release-publish':return draftRelease.publish(b);
+   case '/api/library/draft-taxonomy':return draftTaxonomy.status();
+   case '/api/library/draft-taxonomy-start':return draftTaxonomy.start();
+   case '/api/library/draft-taxonomy-retry':return draftTaxonomy.retry();
+   case '/api/library/draft-taxonomy-page':return draftTaxonomy.page(b);
+   case '/api/library/topic-document-refinement':return documentRefinement.status();
+   case '/api/library/topic-document-refinement-start':return documentRefinement.start();
+   case '/api/library/topic-document-refinement-retry':return documentRefinement.retry();
+   case '/api/library/topic-document-refinement-read':return documentRefinement.read(b);
+   case '/api/library/topic-document-refinement-compare':return documentRefinement.compare(b);
+   case '/api/library/topic-document-refinement-accept':return documentRefinement.accept(b);
+   case '/api/library/document-workspace-history':return managedDocuments.history(b);
+   case '/api/library/document-workspace-change':return managedDocuments.change(b);
+   case '/api/original-topics':return originalTopics.page(b);
+   case '/api/original-topics/read':return originalTopics.read(b);
+   case '/api/original-topics/assign':return originalTopics.assign(b);
+   case '/api/visual/document-graph':return b.workspace==='example'?{ready:false,items:[],groups:[],links:[]}:documentGraph.overview(b);
+   case '/api/visual/document-graph-proof':
+    if(b.workspace==='example')throw Error('source_unavailable');
+    return documentGraph.proof(b);
+   case '/api/library/topic-summaries':return topicSummaries.status(b);
+   case '/api/library/topic-summaries-start':
+    if(await topicDocuments.active())throw Error('topic_documents_active');
+    return topicSummaries.start();
+   case '/api/library/topic-summaries-models':return topicSummaries.models();
+   case '/api/library/topic-summaries-refine':
+    if(await topicDocuments.active())throw Error('topic_documents_active');
+    return topicSummaries.refine(b);
+   case '/api/library/topic-summaries-cancel':return topicSummaries.cancelRefinement();
+   case '/api/library/topic-summaries-source':return topicSummaries.source(b);
+   case '/api/library/topic-summaries-digest':return topicSummaries.digest(b);
+   case '/api/library/topic-summaries-apply':
+    if(await topicDocuments.active())throw Error('topic_documents_active');
+    return topicSummaries.apply(b);
    case '/api/library/intake-preview':return intake.preview(b);
    case '/api/library/intake-submit':return intake.submit(b);
    case '/api/library/intake-watch':return intake.configure(b);
@@ -572,7 +682,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/agency/interest-page':return (await agencyFor(b)).interestPage(b);
    case '/api/agency/interest-inspect':return (await agencyFor(b)).interestInspect(b);
    case '/api/agency/interest-choice':return (await agencyFor(b)).interestChoice(b);
-   case '/api/journal/list':return b.workspace==='example'?{available:false,items:[]}:journal.list(b.channel??'local',b.before);
+   case '/api/journal/list':{
+    if(b.workspace==='example')return {available:false,items:[]};
+    const result=await journal.list(b.channel??'local',b.before);
+    return result.available?{...result,model:configuredLink.state().route?.model??null}:result;
+   }
    case '/api/journal/settings':
    case '/api/journal/page':
    case '/api/journal/shown':
@@ -584,7 +698,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(route.endsWith('/shown'))return journal.shown(c,b.id,b.ticket);
     await journal.assess(c,true);return journal.list(c);
    }
-   case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
+   case '/api/agency/state':{
+    const a=await agencyFor(b),s=await a.state(b.channel);
+    if(b.workspace==='example')return s;
+    const channels=[];
+    for(const c of s.channels)if(c===qqOwnerSession||(await a.binding(c)).identityKey!==qqIdentity)channels.push(c);
+    return {...s,channels,qqOwnerSession};
+   }
    case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
    case '/api/agency/repair-history':{
@@ -649,9 +769,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/work/pause':return (await workFor(b)).pause(b.paused);
    case '/api/talk/state':return (await cognitionFor(b)).state();
    case '/api/talk/session':return (await cognitionFor(b)).create(b.label);
-   case '/api/talk/start':if(b.mode!=='demo')throw Error('offline_only');return (await cognitionFor(b)).start(b);
+   case '/api/talk/start':if(b.mode!=='demo'&&(!nativeTalk||b.workspace==='example'))throw Error('offline_only');return (await cognitionFor(b)).start(b);
    case '/api/talk/inspect':return (await cognitionFor(b)).inspect(b.id);
-   case '/api/talk/retry':{const flow=await cognitionFor(b);if((await flow.inspect(b.id)).mode!=='demo')throw Error('offline_only');return flow.retry(b.id);}
+   case '/api/talk/retry':{const flow=await cognitionFor(b);if((!nativeTalk||b.workspace==='example')&&(await flow.inspect(b.id)).mode!=='demo')throw Error('offline_only');return flow.retry(b.id);}
    case '/api/talk/cancel':return (await cognitionFor(b)).cancel(b.id);
    case '/api/talk/preview':return (await cognitionFor(b)).preview(b);
    case '/api/talk/publish':return (await cognitionFor(b)).publish(b);
@@ -706,19 +826,24 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/visual/state':{
     const selected=await selectedTree(b);await expireVisual();
     const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
-    const result=await visualOverview(selected,b);if(result.viewId)visualViews.set(result.viewId,{tree:selected,time:Date.now(),edges:result.links});return result;
+    const result=await visualOverview(selected,b,selected===tree?{getTopicPreview:topicSummaries.graphPreview,getEventPreview:eventPreview.graph,getOriginalTopics:originalTopics.projection,contentPreview:true}:{});
+    const {topicPreviewHash,links,...view}=result;
+    if(view.viewId)visualViews.set(view.viewId,{tree:selected,time:Date.now(),edges:links,snapshotId:view.snapshotId,topicPreviewHash});
+    return {...view,topicPreview:!!topicPreviewHash,links:links.map(({basis,checks,...edge})=>edge)};
    }
    case '/api/visual/edge':{
     await expireVisual();const v=visualViews.get(b.viewId);
     if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();
     const e=v.edges.find(e=>e.from===b.from&&e.to===b.to||e.from===b.to&&e.to===b.from);
     if(!e)throw Error('source_unavailable');
-    return v.tree.run(async()=>explainEdge(e,await v.tree.readEntry(b.viewId,e.from),await v.tree.readEntry(b.viewId,e.to)));
+    const proof=await v.tree.run(async()=>explainEdge(e,await v.tree.readEntry(b.viewId,e.from),await v.tree.readEntry(b.viewId,e.to)));
+    if(e.kind==='preview_topic')await topicSummaries.checkGraphPreview(v.snapshotId,v.topicPreviewHash);
+    return proof;
    }
    case '/api/visual/trail':{
     await expireVisual();const v=visualViews.get(b.viewId);
     if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');
-    if(!Array.isArray(b.paths)||!v.edges.some(e=>e.kind!=='similar_words'&&
+    if(!Array.isArray(b.paths)||!v.edges.some(e=>!['similar_words','preview_topic','preview_content'].includes(e.kind)&&
       ((e.from===b.paths[0]&&e.to===b.paths[1])||(e.to===b.paths[0]&&e.from===b.paths[1]))))throw Error('source_unavailable');
     v.time=Date.now();return citationTrail(await v.tree.entries(b.viewId),b.paths,b.offset??0);
    }
@@ -758,7 +883,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    }
    case '/api/memory':{await expireViews();const handle=viewId(b.viewId);return {path:id(b.path),...await tree.read(handle,b.path)};}
    case '/api/originals/page':return tree.originalPage(b.next);
-   case '/api/original':return tree.appendOriginal(required(b.text),id(b.operationId));
+   case '/api/original':{
+    const sourceTopic=normalizeTopic(b.sourceTopic);
+    const result=await tree.appendOriginal(required(b.text),id(b.operationId));
+    originalTopics.record(result.eventId,sourceTopic);return result;
+   }
    case '/api/correct':{
     await tree.original(id(b.originalId));
     const replacement=await tree.appendOriginal(required(b.text),id(b.operationId));
@@ -814,7 +943,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   if(!req.headers['content-type']?.startsWith('application/json'))return send(415,{error:'json_required'});
   const chunks=[];let size=0;
   try{
-   for await(const chunk of req){size+=chunk.length;if(size>(req.url==='/api/talk/speech-preview'?930000:req.url==='/api/init/prepare'?400000:(req.url==='/api/init/preview'||req.url==='/api/library/import-preview'||req.url==='/api/library/import-confirm')?1000000:131072)){send(413,{error:'内容过长，请拆成较小的资料或减少候选。'});req.resume();return;}chunks.push(chunk);}
+   const limit=req.url==='/api/talk/speech-preview'?930000:req.url==='/api/init/prepare'?400000:
+    ['/api/init/preview','/api/library/import-preview','/api/library/import-confirm','/api/library/topic-document-save','/api/library/document-workspace-save'].includes(req.url)?1000000:131072;
+   for await(const chunk of req){size+=chunk.length;if(size>limit){send(413,{error:'内容过长，请拆成较小的资料或减少候选。'});req.resume();return;}chunks.push(chunk);}
    const b=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!b||typeof b!=='object'||Array.isArray(b))throw Error('invalid_input');
    send(200,await dispatch(req.url,b));
   }catch(e){writeFileSync(join(root,'workbench-errors.log'),JSON.stringify({time:new Date().toISOString(),route:req.url,code:e.message})+'\n',{flag:'a'});send(400,{error:messages[e.message]??'操作未完成，已保存的原话与版本仍保留。请刷新后重试。',code:Object.hasOwn(messages,e.message)?e.message:'operation_failed'});}
@@ -831,11 +962,43 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,panelToken:token,
-  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||wholeReview.busy()||topicSummaries.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
   companionContext,
+  async bindQqOwner(session){
+   if(session!==null)await agency.registerChannel({channel:session,audience:{kind:'private',key:'local-owner'},identityKey:qqIdentity});
+   qqOwnerSession=session;
+  },
+  async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
+   if(qqOwnerSession!==channel||!await current()||!(await journal.list(channel)).enabled)return;
+   const binding=await agency.binding(channel);
+   if(binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
+   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}});
+   if(!job.repeated)await journal.enqueue(channel,job.id);
+  },
+  async recallImportedOwner(query){
+   if(typeof query!=='string'||!query.trim()||query.length>120)throw Error('invalid_search');
+   const controlHead=await tree.head(),{view,entries}=await tree.openEntries();
+   if(view.status!=='ready')return {matches:0,items:[],generation:0};
+   try{
+    const now=Date.now();
+    const released=e=>e.provenance?.kind==='confirmed_draft_event'&&e.provenance.scope==='owner'&&e.provenance.audience==='owner-private';
+    const owner=entries.filter(e=>e.status==='ready'&&factStatus(e.validity,now).current&&(released(e)||
+     e.provenance?.kind==='portable_import'&&e.provenance.exportLibrary==='fish-memory-store'&&
+     (e.provenance.semanticReview?.importTopic??e.topic)==='owner'));
+    const {total,items}=relatedEntries(owner,query,{limit:4});
+    const candidates=new Map(owner.map(e=>[e.path,e]));
+    const results=items.map(row=>{const e=candidates.get(row.path);return {
+     标题:e.title.slice(0,140),摘录:(released(e)?e.body:e.originals[0].text).slice(0,480),出处:e.path,
+     ...(released(e)?{类型:'已确认串联',引文:e.provenance.witnesses.map(s=>s.quote)}:{})};
+    });
+    const expires=items.map(row=>factStatus(candidates.get(row.path).validity,now).next).filter(t=>t!==null);
+    await tree.validateRequest(view.snapshotId,controlHead,expires.length?Math.min(...expires):null);
+    return {matches:total,items:results,released:items.filter(row=>released(candidates.get(row.path))).length,generation:view.generation};
+   }finally{await tree.release(view.viewId);}
+  },
   validateJournal:frame=>journal.verify(frame.sessionId,frame.journalExpression),
   journalExpression:(w,c,turn,preview,query)=>w==='own'?journal.expression(c,turn,preview,query):null,
   journalPublicDialogue:(w,c,view)=>w==='own'?journal.publicDialogue(c,view):[],

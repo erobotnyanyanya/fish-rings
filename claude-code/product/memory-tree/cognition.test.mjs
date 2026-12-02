@@ -6,6 +6,13 @@ import {join} from 'node:path';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {createCognition} from './cognition.mjs';
 import {demoModel,parseModel} from './cognition-model.mjs';
+import {recallQueries} from './cognition-model.mjs';
+
+test('a concrete clue repeated across compound searches is tried before weaker matches',()=>{
+ const queries=recallQueries(['泡面 改口','吃什么 泡面','旧记忆 吃饭'],'之前吃泡面，后来改口吃什么？');
+ assert.equal(queries[0],'泡面');assert.ok(queries.includes('泡面 改口'));
+ assert.deepEqual(recallQueries(['New York'],'It happened in New York.'),['New York','New','York']);
+});
 
 // Unit boundary fixture, deliberately distinct from the real DSH host test below.
 const assembled=async(_,{parts,conversation})=>({wire:{messages:[{role:'system',content:parts.map(p=>({type:'text',text:p.text}))},...conversation.map(m=>({...m,content:[{type:'text',text:m.content}]}))]},parts,messages:parts.map(p=>({category:'identity',text:p.text})),checks:{toolsEmpty:true,systemMatches:true,memoryMatches:true,conversationMatches:true,freshHostSession:true}});

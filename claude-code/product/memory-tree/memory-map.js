@@ -1,13 +1,13 @@
 (function(){
  'use strict';
- function relationDescription(e){if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
+ function relationDescription(e){if(e.kind==='preview_content')return '强关联预览 · '+e.reason;if(e.kind==='preview_topic')return '同主题预览 · '+e.topic;if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
  function layout(items,collapsed=new Set(),{compact=false}={}){
   const root={id:'root',label:'我们的记忆',kind:'root',depth:0,children:[]},map=new Map([['root',root]]);
   for(const item of items){
    const parts=item.kind==='identity'?['伙伴身份']:compact?[item.topic||'未分类']:(item.topic||'未分类').split('/');let parent=root,path='';
    for(const part of parts){path+=(path?'/':'')+part;const id='topic:'+path;let n=map.get(id);
     if(!n){n={id,label:part,kind:'topic',depth:parent.depth+1,children:[],parent};map.set(id,n);parent.children.push(n);}parent=n;}
-   parent.children.push({id:'memory:'+item.path,label:item.title,kind:item.kind??'memory',path:item.path,depth:parent.depth+1,parent,item,children:[]});
+   parent.children.push({id:'memory:'+item.path,label:item.graphTitle??item.title,kind:item.kind??'memory',path:item.path,depth:parent.depth+1,parent,item,children:[]});
   }
   const nodes=[],edges=[];let row=0;
   function visit(n){
@@ -204,17 +204,18 @@
   const groups=[...buckets.values()].sort((a,b)=>a.key.localeCompare(b.key)),nodes=[];
   for(const g of groups){
    g.count=g.items.length;
-   const rows=Math.max(1,Math.round(Math.sqrt(g.count)*(.83+.44*phase('shape:'+g.key))));
+   const evidence=g.items.every(item=>item.kind==='event_evidence');
+   const rows=evidence?Math.ceil(g.count/2):Math.max(1,Math.round(Math.sqrt(g.count)*(.83+.44*phase('shape:'+g.key))));
    // Wider through the middle. Offset the rows without moving names into
    // neighbouring slots, and keep every memory in the same plane.
-   const rowSizes=Array(rows).fill(0);
+   const rowSizes=Array(rows).fill(evidence?2:0);
    const weights=rowSizes.map((_,i)=>Math.sqrt(1-((2*i+1)/rows-1)**2));
-   for(let i=0;i<g.count;i++){
+   for(let i=0;!evidence&&i<g.count;i++){
     let next=0;
     for(let j=1;j<rows;j++)if(weights[j]/(rowSizes[j]+.5)>weights[next]/(rowSizes[next]+.5))next=j;
     rowSizes[next]++;
    }
-   const titles=g.items.map(n=>n.title?.trim()||n.path.split('/').at(-1));
+   const titles=g.items.map(n=>(n.graphTitle??n.title)?.trim()||n.path.split('/').at(-1));
    g.pitch=Math.max(100,Math.min(145,Math.max(...titles.map(t=>Array.from(t).length))*13+24));
    g.heading=(g.family&&g.family!==g.name?g.family+' · ':'')+g.name;
    g.width=Math.max(150,Math.min(24,Array.from(g.heading).length)*15+56,(Math.max(...rowSizes)+.2)*g.pitch+20);
@@ -224,13 +225,13 @@
    for(const [row,rowCount] of rowSizes.entries())for(let col=0;col<rowCount;col++){
     const item=ordered[index++],jitter=phase(item.path);
     const bytes=item.fileBytes;
-    const radius=!Number.isFinite(bytes)?8:bytes<512?7:bytes<2048?11:16;
-    const fileKind=item.kind==='identity'?'identity':item.imported?'imported':
+    const radius=item.kind==='event_evidence'?7:!Number.isFinite(bytes)?8:bytes<512?7:bytes<2048?11:16;
+    const fileKind=item.kind==='event_evidence'?'evidence':item.kind==='identity'?'identity':item.imported?'imported':
      g.family==='技能与做法'||item.topic?.split('/')[0]==='技能'?'skill':'memory';
     const offset=rowCount>1?((row%2-.5)*.19+(jitter-.5)*.1)*g.pitch:0;
     const tx=g.width/2+(col-(rowCount-1)/2)*g.pitch+offset;
     const ty=84+row*62+(phase('y'+item.path)-.5)*18;
-    const title=item.title?.trim()||item.path.split('/').at(-1);
+    const title=(item.graphTitle??item.title)?.trim()||item.path.split('/').at(-1);
     const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,vx:0,vy:0};
     g.members.push(n);nodes.push(n);
    }
@@ -246,7 +247,7 @@
    }
   }
   const byId=new Map(nodes.map(n=>[n.id,n])),seen=new Set(),edges=[];
-  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
+  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words','preview_topic','preview_content'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,topic:edge.topic,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
   return {groups,nodes,edges,width:width*spread,height:height*vertical};
  }
  function relax(model){
@@ -269,7 +270,7 @@
   world.append(surfaces,connections,headings);svg.append(world);surface.append(svg);viewport.append(surface);frame.append(viewport);parent.append(frame);
   const bounds=svg.getBoundingClientRect();
   const model=clusters(view,Math.max(.5,Math.min(3,bounds.width/Math.max(1,bounds.height)||1.45)));
-  const fileTypes={identity:'核心身份',memory:'日常记忆',imported:'导入资料',skill:'技能'};
+  const fileTypes={identity:'核心身份',memory:'日常记忆',imported:'导入资料',skill:'技能',evidence:'串联出处'};
   const defs=s('defs'),clip=s('clipPath',{id:'fish-group-windows'}),wash=s('linearGradient',{id:'fish-group-wash',x2:'.9',y2:'1'});
   const washStops=[[0,'#849ac0',.21],[.38,'#1e3156',.35],[1,'#112344',.48]];
   for(const [offset,color,opacity] of washStops)wash.append(s('stop',{offset,'stop-color':color,'stop-opacity':opacity}));
@@ -318,12 +319,12 @@
   const dense=model.edges.length>Math.max(100,Math.min(240,model.nodes.length*2));
   const incident=new Map(),pairCounts=new Map();
   const distance=e=>Math.hypot(e.a.x-e.b.x,e.a.y-e.b.y);
-  const priority=e=>e.kind==='reviewed_relation'?0:e.a.group!==e.b.group?1:2;
+  const priority=e=>e.kind==='reviewed_relation'?0:e.kind==='preview_topic'?1:e.a.group!==e.b.group?2:3;
   let baseEdges=model.edges;
   if(dense){
-   baseEdges=[];
-   const limit=Math.min(96,Math.max(12,model.groups.length*5));
-   for(const edge of [...model.edges].sort((a,b)=>priority(a)-priority(b)||distance(a)-distance(b))){
+   baseEdges=model.edges.filter(e=>e.kind==='preview_content');
+   const limit=Math.min(96,Math.max(12,model.groups.length*5,baseEdges.length+20));
+   for(const edge of model.edges.filter(e=>e.kind!=='preview_content').sort((a,b)=>priority(a)-priority(b)||distance(a)-distance(b))){
     const key=JSON.stringify([edge.a.group.key,edge.b.group.key].sort()),count=pairCounts.get(key)??0;
     if(count>=2)continue;
     pairCounts.set(key,count+1);baseEdges.push(edge);
@@ -338,8 +339,9 @@
   const edgeElements=new Map();
   function attachEdge(e){
    const label=e.a.title+' 与 '+e.b.title+' · '+relationDescription(e);
-   const line=s('line',{class:'memory-reference '+e.kind});
-   const hit=s('line',{class:'inspect-edge',role:'button',tabindex:0,'aria-label':'核对依据：'+label});
+   const event=e.proof?.reviewId;
+   const line=s('line',{class:'memory-reference '+e.kind+(event?' reviewed-event':'')});
+   const hit=s('line',{class:'inspect-edge'+(event?' reviewed-event-hit':''),role:'button',tabindex:0,'aria-label':'核对依据：'+(event?e.proof.title:label)});
    hit.append(s('title',{},label));
    const open=()=>{cancelCamera();selectedEdge=e;emphasize();selectEdge?.(e.proof??e);};
    hit.onclick=ev=>{ev.stopPropagation();open();};
@@ -459,8 +461,12 @@
   const headingFont=scale=>Math.max(13,Math.min(56,13/scale));
   const priorityNames=()=>new Set(selectedEdge?[selectedEdge.a.id,selectedEdge.b.id]:selectedPath?[selectedPath]:[]);
   function groupLabels(g,scale,priority){
-   const heading=headingFont(scale),pad=Math.max(7,Math.min(g.width*.08,12/scale));
-   const cy=pad*.65+heading*.62,baseline=cy+heading*.34,bottom=cy+heading*.85;
+   const heading=headingFont(scale),basePad=Math.max(7,Math.min(g.width*.08,12/scale));
+   const cy=basePad*.65+heading*.62,baseline=cy+heading*.34,bottom=cy+heading*.85;
+   // Keep both the title and its badge inside the rounded glass at every zoom.
+   const cornerY=Math.max(0,g.corner-Math.max(0,cy-heading*.65));
+   const inset=g.corner-Math.sqrt(Math.max(0,g.corner*g.corner-cornerY*cornerY));
+   const pad=Math.min(g.width*.27,Math.max(basePad,Math.ceil(inset+Math.max(3,heading*.18))));
    const desired=measure(g.name)*heading;
    const countWidth=Math.max(heading*1.7,measure(String(g.count))*heading*.82+heading*.85);
    const room=g.width-2*pad;
@@ -516,7 +522,7 @@
     if(outside||Math.abs((g.labelScale??0)-scale)<1e-6)continue;
     g.labelScale=scale;
     const {heading,pad,cy,baseline,bottom,ring,titleX,name,familyX,family,countWidth,countX,hasCount,names}=groupLabels(g,scale,priority);
-    setAttrs(g.hit,{x:pad/2,y:pad/4,width:g.width-pad,height:bottom-pad/4,rx:g.corner*.5});
+    setAttrs(g.hit,{x:pad,y:Math.max(1,cy-heading*.68),width:g.width-2*pad,height:heading*1.6,rx:heading*.35});
     setAttrs(g.ring,{cx:pad+ring,cy,r:ring});
     setAttrs(g.titleText,{x:titleX,y:baseline});g.titleText.textContent=name;
     setAttrs(g.familyText,{x:familyX,y:baseline});g.familyText.textContent=family;
@@ -597,10 +603,10 @@
     ink.strokeStyle=linked?'#f5d6a6ce':'#c9dcf78c';ink.lineWidth=linked?1.2:.85;ink.stroke();
    }
    for(const {e} of edgeElements.values()){
-    const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation';
-    ink.globalAlpha=lit?1:connected.size ? .24 : similar ? .4 : .65;
-    ink.strokeStyle=e===selectedEdge?'#ffdaa2':reviewed?'#d6bd88':similar?'#b5a477':'#91bbec';
-    ink.lineWidth=e===selectedEdge?2.5:lit||reviewed?1.65:1;ink.setLineDash(similar?[4,5]:[]);
+    const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation',preview=e.kind==='preview_topic',strong=e.kind==='preview_content';
+    ink.globalAlpha=e.proof?.reviewId ? (lit ? .78 : .55) : lit ? .9 : connected.size ? .17 : strong ? .54 : preview ? .34 : similar ? .32 : .54;
+    ink.strokeStyle=e===selectedEdge?'#ffdaa2':strong?'#f4ce82':reviewed?'#d6bd88':preview?'#80dfde':similar?'#b5a477':'#91bbec';
+    ink.lineWidth=e===selectedEdge?2.5:strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(preview?[5,3]:similar?[4,5]:[]);
     ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
    }
    ink.setLineDash([]);ink.globalAlpha=1;
