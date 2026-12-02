@@ -971,12 +971,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(session!==null)await agency.registerChannel({channel:session,audience:{kind:'private',key:'local-owner'},identityKey:qqIdentity});
    qqOwnerSession=session;
   },
+  qqJournalEpoch(channel){return qqOwnerSession===channel?journal.enabledEpoch(channel):null;},
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
    if(qqOwnerSession!==channel||!await current()||!(await journal.list(channel)).enabled)return;
    const binding=await agency.binding(channel);
    if(binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
    const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}});
-   if(!job.repeated)await journal.enqueue(channel,job.id);
+   if(await current())await journal.enqueue(channel,job.id);
   },
   async recallImportedOwner(query){
    if(typeof query!=='string'||!query.trim()||query.length>120)throw Error('invalid_search');

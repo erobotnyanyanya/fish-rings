@@ -93,15 +93,16 @@ export function createWholeReview(tree,db,{knowledge,learning,link}){
   return {categories:[...categories.values()],relations:[...relations.values()]};
  }
 
- function preview(run,proposals,{section='categories',offset=0,topic=null}={}){
-  if(!['categories','relations'].includes(section)||!Number.isSafeInteger(offset)||offset<0||topic!==null&&typeof topic!=='string')fail('whole_review_invalid');
+ function preview(run,proposals,questions,{section='categories',offset=0,topic=null}={}){
+  if(!['categories','relations','questions'].includes(section)||!Number.isSafeInteger(offset)||offset<0||topic!==null&&typeof topic!=='string')fail('whole_review_invalid');
   const topics=new Map(),titles=new Map(run.entries.map(e=>[e.path,e.title]));
   for(const c of proposals.categories)topics.set(c.topic,(topics.get(c.topic)??0)+1);
-  const selected=section==='categories'&&topic?proposals.categories.filter(c=>c.topic===topic):proposals[section];
-  const items=selected.slice(offset,offset+30).map(r=>section==='categories'?{
-   topic:r.topic,title:titles.get(r.path),quotes:r.basis.map(b=>b.quote)
-  }:{from:titles.get(r.from),to:titles.get(r.to),kind:r.kind,reason:r.reason,quotes:r.basis.map(b=>b.quote)});
-  return {categories:proposals.categories.length,relations:proposals.relations.length,
+  const scopeByPath=new Map(run.entries.map(e=>[e.path,JSON.parse(e.scope)[1]]));
+  const selected=section==='questions'?questions:section==='categories'&&topic?proposals.categories.filter(c=>c.topic===topic):proposals[section];
+  const items=selected.slice(offset,offset+30).map(r=>section==='questions'?r:section==='categories'?{
+   scope:scopeByPath.get(r.path),path:r.path,basis:r.basis,topic:r.topic,title:titles.get(r.path),quotes:r.basis.map(b=>b.quote)
+  }:{scope:scopeByPath.get(r.from),fromPath:r.from,toPath:r.to,basis:r.basis,from:titles.get(r.from),to:titles.get(r.to),kind:r.kind,reason:r.reason,quotes:r.basis.map(b=>b.quote)});
+  return {questions:questions.length,categories:proposals.categories.length,relations:proposals.relations.length,
    topics:[...topics].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([topic,count])=>({topic,count})),
    section,items,offset,next:offset+items.length<selected.length?offset+items.length:null};
  }
@@ -118,9 +119,11 @@ export function createWholeReview(tree,db,{knowledge,learning,link}){
    waiting:jobs.some(j=>j.status==='running')?null:learning.wholeWaiting(),errors:[...new Set(failed.map(j=>j.error??j.status))]};
   if(jobs.some(j=>!terminal.has(j.status)))return {...view,status:'working',progress};
   const proposals=suggestions(run,ready);
+  const scopes=new Map(run.entries.map(e=>[e.path,JSON.parse(e.scope)[1]]));
+  const questions=ready.flatMap(j=>knowledge.wholeProposal(j.result.proposalId,run.id).questions.map(text=>({text,scope:scopes.get(j.firstPath)})));
   return {...view,status:failed.length?'incomplete':'preview',progress,
    ...(failed.length?{}:{previewHash:hash([run.id,run.snapshotId,run.controlHead,proposals])}),
-   ...preview(run,proposals,page)};
+   ...preview(run,proposals,questions,page)};
  }
 
  async function cancel({id}){

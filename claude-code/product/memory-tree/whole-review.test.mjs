@@ -97,3 +97,15 @@ test('reviews an imported library in one snapshot and publishes only the confirm
   assert.equal(evidencedLinks(entries).filter(r=>r.kind==='reviewed_relation').length,1);
  }finally{await tree.release(view.viewId);}
 });
+
+test('whole review keeps grounded categories and routes unsupported relationships to questions',()=>{
+ const req={wholeReview:'one',nodes:[{path:'a',title:'甲',sourceIds:['a1']},{path:'b',title:'乙',sourceIds:['b1']}],
+  evidence:{units:[{sourceId:'a1',ref:'A',speaker:'source',text:'甲的原话'},{sourceId:'b1',ref:'B',speaker:'source',text:'乙的原话'}]}};
+ const r=reviewReferences(req);
+ const answer={version:1,categories:[{path:'m1',topic:'兴趣',basis:['q1']}],
+  relations:[{from:'m1',to:'m2',kind:'continues',basis:['q1']}],questions:[{node:'m1',question:'是哪一次？'}]};
+ const out=r.expand(JSON.stringify(answer));
+ assert.equal(out.categories[0].basis[0].quote,'甲的原话');assert.equal(out.relations.length,0);
+ assert.equal(out.questions[0],'是哪一次？');assert.match(out.questions[1],/甲 \/ 乙/);
+ assert.throws(()=>r.expand(JSON.stringify({...answer,categories:[],questions:[]})),/knowledge_evidence/);
+});

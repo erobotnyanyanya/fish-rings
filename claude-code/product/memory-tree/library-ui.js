@@ -263,7 +263,7 @@ function showWhole(r){
  out.append(el('h3',r.categories+' 条分类建议 · '+r.relations+' 条连线建议'),
   el('p',(r.eligible-r.categories)+' 条暂保留原分类。展开建议可以看依据。'));
  const nav=el('div');nav.className='actions';
- for(const [key,label] of [['categories','分类'],['relations','连线']]){
+ for(const [key,label] of [['categories','分类'],['relations','连线'],['questions','待核对 · '+r.questions]]){
   const b=button(label,()=>refreshWhole({section:key}));
   b.setAttribute('aria-pressed',String(r.section===key));nav.append(b);
  }
@@ -279,13 +279,17 @@ function showWhole(r){
  }
  const relationNames={same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突',rescheduled:'同一计划改期'};
  for(const row of r.items){
+  if(r.section==='questions'){
+   const label={owner:'主人私聊',qq:'群聊',emotion:'情绪资料'}[row.scope]??'其他来源';
+   out.append(el('p',label+' · '+row.text));continue;
+  }
   const detail=el('details');
   detail.append(el('summary',r.section==='categories'?row.title+' → '+row.topic:row.from+' ↔ '+row.to));
   if(row.reason)detail.append(el('p',relationNames[row.kind]+' · '+row.reason));
   for(const quote of [...new Set(row.quotes)])detail.append(el('blockquote',quote));
   out.append(detail);
  }
- if(!r.items.length)out.append(el('p',r.section==='categories'?'这一范围没有分类建议。':'没有找到依据充分的连线。'));
+ if(!r.items.length)out.append(el('p',r.section==='questions'?'没有待核对的问题。':r.section==='categories'?'这一范围没有分类建议。':'没有找到依据充分的连线。'));
  if(r.offset||r.next!==null){
   const pages=el('div');pages.className='actions';
   if(r.offset)pages.append(button('上一页',()=>refreshWhole({...wholePage,offset:r.offset-30})));

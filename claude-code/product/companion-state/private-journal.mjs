@@ -130,7 +130,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     if(!s||typeof enabled!=='boolean')throw Error('journal_scope');
     if(enabled&&!routeReady())throw Error('link_route_missing');
     if(Boolean(setting(s)?.enabled)!==enabled){
-      db.prepare('INSERT OR REPLACE INTO journal_settings VALUES(?,?,?)').run(s,Number(enabled),randomUUID());
+      db.prepare('INSERT OR REPLACE INTO journal_settings VALUES(?,?,?)').run(s,Number(enabled),clock()+':'+randomUUID());
       db.prepare('DELETE FROM journal_queue WHERE scope=?').run(s);
     }
     return {enabled};
@@ -392,5 +392,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const channels=db.prepare('SELECT DISTINCT channel FROM journal_queue WHERE retry=0').all();
     for(const {channel} of channels)void assess(channel).catch(()=>{ /* A failed model attempt needs an explicit retry. */ });
   }
-  return {configure,enqueue,assess,list,page,shown,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
+  async function enabledEpoch(c){
+    const s=await scope(c), cfg=s&&setting(s);
+    return cfg?.enabled?cfg.epoch:null;
+  }
+  return {enabledEpoch,configure,enqueue,assess,list,page,shown,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
 }

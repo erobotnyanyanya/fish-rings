@@ -58,7 +58,7 @@ export function createKnowledge(tree,db){
  async function stage({id,requestHash,output}){
   const p=get('knowledge_proposals',id);await guard(p);await sourceCheck(p.sourceIds);if(p.requestHash!==requestHash||p.status!=='requested')throw Error('knowledge_stale');
   const raw=typeof output==='string'?output:JSON.stringify(output);if(raw.length>100000)throw Error('knowledge_invalid');const o=JSON.parse(raw);
-  if(o.version!==1||!Array.isArray(o.categories)||o.categories.length>20||!Array.isArray(o.relations)||o.relations.length>60||!Array.isArray(o.questions)||o.questions.length>10)throw Error('knowledge_invalid');
+  if(o.version!==1||!Array.isArray(o.categories)||o.categories.length>20||!Array.isArray(o.relations)||o.relations.length>60||!Array.isArray(o.questions)||o.questions.length>(p.wholeReview?100:10))throw Error('knowledge_invalid');
   const byPath=new Map(p.nodes.map(n=>[n.path,n])),pending=[];
   const namedTopic=new Map(Object.entries(reviewTopics).map(([key,name])=>[name,key]));
   // Keep rare topics available for local matching without sending the full catalog to the model.

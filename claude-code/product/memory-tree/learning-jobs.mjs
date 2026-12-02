@@ -29,6 +29,17 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
  let running=null,closing=false,abort;
  const active=j=>{if(get(j.id).status==='cancelled')fail('learning_cancelled');if(closing)fail('learning_interrupted');};
  async function validate(j){if(j.wholeReview)await tree.validateRequest(j.wholeReview.snapshotId,j.wholeReview.controlHead);if(j.intake&&(!intakeBinding||(await intakeBinding(j.intake.channel)).hash!==j.intake.bindingHash))fail('learning_stale');if(j.sourceIds)for(const id of j.sourceIds)if((await tree.original(id)).corrected)fail('source_unavailable');if(j.request&&await tree.head()!==j.request.controlHead)fail('learning_stale');}
+ // Older versions detached the received answer when queuing a format repair.
+ // Recover its original call before spending another request on that batch.
+ for(const row of db.prepare("SELECT data FROM learning_jobs WHERE json_extract(data,'$.status')='queued' AND json_extract(data,'$.repair')=1 AND json_extract(data,'$.callId') IS NULL").all()){
+  const job=JSON.parse(row.data);
+  if(!job.request?.wholeReview)continue;
+  const raw=db.prepare('SELECT data FROM learning_calls WHERE job=? ORDER BY rowid DESC LIMIT 1').get(job.id);
+  const attempt=raw&&JSON.parse(raw.data);
+  if(attempt?.referenceFormat!==1||!attempt.response?.ok||attempt.requestHash!==hash(job.request)||job.recheckedCall===attempt.id)continue;
+  try{reviewReferences(job.request).expand(responseText(attempt));}catch{continue;}
+  job.recheckedCall=attempt.id;job.callId=attempt.id;save(job);
+ }
  function buildJob({kind='organize',sourceIds,paths,effort='high',dueAt=null,operationId,channel},section,intake){
   if(!['organize','semantic','vocabulary'].includes(kind)||!['high','max'].includes(effort)||dueAt!==null&&!Number.isSafeInteger(dueAt)||typeof operationId!=='string'||operationId.length>100)fail('learning_invalid');
   const selected=kind==='semantic'?paths:sourceIds;if(!Array.isArray(selected)||!selected.length||selected.length>20||new Set(selected).size!==selected.length||selected.some(x=>typeof x!=='string'||x.length>200))fail('learning_invalid');
@@ -215,7 +226,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
    ' 上次输出提前结束。只列最有依据的一项，给出足以核对的短引用，返回完整 JSON。';
   const instructions=compactReview
    ? j.request.instructions.replace('basis:[{ref,quote}]','basis:["q1"]').replace('basis:[{ref,quote}]','basis:["q1","q2"]')+
-     ' 分类的完整格式为 {"path":"m1","topic":"日常/饮食","basis":["q1"]}。path 填节点 id，topic 填主题名。from 和 to 也填节点 id。basis 只填对应节点内的 q 编号，程序会取回逐字原话。每个节点最多一个主要分类，关系只列依据最充分的几组。'
+     ' 分类的完整格式为 {"path":"m1","topic":"日常/饮食","basis":["q1"]}。path 填节点 id，topic 填主题名。from 和 to 也填节点 id。basis 只填对应节点内的 q 编号，程序会取回逐字原话。每个节点最多一个主要分类，关系只列依据最充分的几组。questions 只放不超过 10 个纯文本问题，每个最多 300 字。证据编号不能跨错条目。'
    : j.request.instructions+repair;
   const wire={messages:[{role:'system',content:[{type:'text',text:instructions+(j.shortReply?shortened:'')}]},{role:'user',content:[{type:'text',text:JSON.stringify(payload)}]}]};
   const response=await link.callBackground({id:a.id,receiptKey:a.receiptKey,effort:j.effort,wire,
@@ -337,7 +348,7 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
   return cancelled;
  }
  return {enqueue,batch,tick,refreshSection,history,dayUsage,stopWatching,settings,recoverReceipt,reconcileUsage,estimateUsage,enqueueWhole,
-  wholeProgress(ids){return ids.map(id=>{const j=get(id);return {id,status:j.status,error:j.error,result:j.result,count:j.paths?.length??0,partition:j.wholeReview?.eventScope};});},
+  wholeProgress(ids){return ids.map(id=>{const j=get(id);return {id,status:j.status,error:j.error,result:j.result,firstPath:j.paths?.[0],count:j.paths?.length??0,partition:j.wholeReview?.eventScope};});},
   wholeWaiting(){
    if(!inWindow())return 'schedule';
    if(dispatchBudget().remaining===0||scheduler?.hasAllowance?.('learning')===false)return 'budget';
@@ -356,15 +367,12 @@ export function createLearningJobs(tree,db,{maintenance,knowledge,link,intakeBin
     const a=JSON.parse(db.prepare('SELECT data FROM learning_calls WHERE id=?').get(j.callId).data);
     if(a.status!=='received'&&replaceUnknownCall!==a.id)fail('learning_delivery_unknown');
     let reusable=a.status==='received'&&a.response?.ok&&!a.validationError;
-    if(!reusable&&a.referenceFormat===1&&a.response?.ok&&a.validationError==='knowledge_evidence'&&j.recheckedCall!==a.id){
-     // Reprocess a previously rejected receipt once if its topic-as-path now
-     // resolves unambiguously. It still goes through the full staging checks.
+    if(!reusable&&a.referenceFormat===1&&a.response?.ok&&
+      ['knowledge_invalid','knowledge_evidence'].includes(a.validationError)&&j.recheckedCall!==a.id){
      try{
-      const raw=responseText(a),restored=reviewReferences(j.request).expand(raw);
-      if(JSON.parse(raw).categories.some((c,i)=>c.path===c.topic&&c.path!==restored.categories[i].path)){
-       reusable=true;j.recheckedCall=a.id;
-      }
-     }catch{/* A malformed or ambiguous reply needs a new model response. */}
+      reviewReferences(j.request).expand(responseText(a));
+      reusable=true;j.recheckedCall=a.id;
+     }catch{/* An unresolvable receipt needs a new response. */}
     }
     if(!reusable&&j.wholeReview?.summaryScope&&a.status==='received'&&a.response?.ok&&a.validationError){
      try{readSummaryRefinement(j.request,responseText(a));reusable=true;}
