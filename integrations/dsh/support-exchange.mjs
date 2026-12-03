@@ -53,14 +53,14 @@ function replyType(text){
  return 'other';
 }
 // Split outside quotations. Keep text in each proposed claim byte-for-byte.
-export function clauses(text,atBoundary=()=>false){
+export function clauses(text,atBoundary=()=>false,splitAfterQuote=true){
  const parts=[];let start=0,close='';
  for(let i=0;i<text.length;i++){
   const c=text[i];
   if(close){
    if(c===close){
     close='';
-    if(/^[我你主对那当是]/u.test(text.slice(i+1))||atBoundary(text.slice(i+1))){parts.push(text.slice(start,i+1).trim());start=i+1;}
+    if(splitAfterQuote&&(/^[我你主对那当是]/u.test(text.slice(i+1))||atBoundary(text.slice(i+1)))){parts.push(text.slice(start,i+1).trim());start=i+1;}
    }
    continue;
   }
