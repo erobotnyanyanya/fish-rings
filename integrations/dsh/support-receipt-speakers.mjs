@@ -123,7 +123,9 @@ export function receiptPieces(text,e){
  const parts=splitClaims(text);
  return e?.slots.length===1&&!e.phrase&&answersBoth(parts,e)?[text]:parts;
 }
-export function receiptClaim(part,key,e){
+export function receiptClaim(part,key,e,otherParts=[]){
+ if(key==='firstSpeaker'&&e.firstSpeaker&&e.slots.includes('speakers')&&e.speakers?.length===2&&
+    exact('(?:是)?'+who(e.firstSpeaker),clean(part))&&otherParts.some(p=>p!==part&&singleClaim(p,'speakers',e)))return true;
  return singleClaim(part,key,e)||(e.slots.length===1&&!e.phrase&&answersBoth(splitClaims(part),e));
 }
 function records(e){return (e.speakers??[]).map(r=>name(r)+'说：“'+r.text+'”').join('\n');}

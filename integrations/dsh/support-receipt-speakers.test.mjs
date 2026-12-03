@@ -104,6 +104,10 @@ test('合问时只重放原回合各一次；转述另一人说过可与首位�
  const p=receiptPrompt(evidence(s)).slice(1,-1).map(m=>[m.role,m.content[0].text]);
  assert.deepEqual(p,[['user','我看到了。'],['assistant','嗯。'],['user','嗯。'],['assistant','我看到了。']]);
  for(const text of ['主人最早说过“我看到了”，小鲸鱼也说过。','你先说了“我看到了”，我说过这句话。'])assert.equal((await send(s,text)).text,text);
+ const brief='是主人。我们两个都有说过“我看到了”。';
+ assert.equal((await send(s,brief)).text,brief);
+ const swapped=await send(scene(true),brief,async()=>({text:'是我先说的。'}));
+ assert.equal(swapped.text,'是我先说的。我们两个都有说过“我看到了”。');
  for(const swap of [false,true]){
   const simple=scene(swap,'之前那句“我看到了”，谁先说的？'),right=swap?'我':'主人';
   const draft='“我看到了”这句话，是'+right+'先说的。';assert.equal((await send(simple,draft)).text,draft);

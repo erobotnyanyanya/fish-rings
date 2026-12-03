@@ -125,8 +125,8 @@ function timeOf(s){
 function oneClaim(s,permission){
  return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&(/^(?:但是|可是|不过|所以|但|可)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest)||/^(?:当然)?(?:能|可以|不能|不行)[。！!]?$/u.test(rest)));
 }
-function supported(text,key,evidence){
- if('speakers' in evidence)return receiptClaim(text,key,evidence);
+function supported(text,key,evidence,parts){
+ if('speakers' in evidence)return receiptClaim(text,key,evidence,parts);
  if('wish' in evidence)return roleClaim(text,key,evidence);
  if(key==='past'||key==='now')return permissionClaim(text,key,evidence);
  const source=evidence[key]?.text,explicit=timeOf(text);
@@ -184,7 +184,7 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
  for(const key of slots){
   const src=evidence[key],unlinked=key==='later'&&evidence.link==='unspecified';
   const canWrite=!!src||key==='listener'&&evidence.differentReplies;
-  const keep=canWrite&&!unlinked&&pieces.findIndex((p,i)=>!kept.has(i)&&supported(p,key,evidence));
+  const keep=canWrite&&!unlinked&&pieces.findIndex((p,i)=>!kept.has(i)&&supported(p,key,evidence,pieces));
   if(typeof keep==='number'&&keep>=0){
    kept.add(keep);audit[key]={origin:'retained',text:pieces[keep]};parts.push(pieces[keep]);continue;
   }
@@ -207,7 +207,7 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
    const request='speakers' in evidence?receiptPrompt(evidence,key,undefined,usedFirstExchange):'wish' in evidence?roleRepair(key,evidence):'state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
    const repair=await call('low',request);
    const edits=answerPieces(repair.text,evidence);
-   const valid=edits.find(p=>supported(p,key,evidence));
+   const valid=edits.find(p=>supported(p,key,evidence,edits));
    if(valid){
     audit[key]={origin:'rewritten',text:valid};parts.push(valid);continue;
    }
