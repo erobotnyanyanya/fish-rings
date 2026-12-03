@@ -487,6 +487,24 @@ test('当轮心境可并存、可偏向一边，也可无从判断；原话和�
  assert.equal(await book.expression(channel),null);
 });
 
+test('陪坐和慢慢写只交代安排，同轮另说的宽慰可以单独留下',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const seat='我现在就坐在你旁边。',relief='你坐过来了，我心里松了一点。';
+ const request='你就在旁边坐着，我慢慢写，行吗？';
+ const turn={id:'company',dialogue:[{role:'user',text:seat},{role:'assistant',text:relief+request}]};
+ const attempts=[{up:{ref:'F1',meaning:'我松了一点。'},steady:{ref:'F2',meaning:'我可以慢慢写，已经安稳。'}},
+   {subject:'她当下的内心',quote:'我心里松了一点'}];
+ const reader=()=>{assert.ok(attempts.length);return JSON.stringify(attempts.shift());};
+ const found=await readFeelingEvidence(turn,reader);
+ assert.equal(found.up.quote,relief);assert.equal(found.steady,null);
+ const ownerOnly=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'O1',meaning:'他来了，她就好了。'}}));
+ assert.equal(ownerOnly.up,null);
+ const plan='我想就这样坐一会儿，把日记里那笔写下来。';
+ const samples=[{steady:{ref:'F1',meaning:'她平静了一些。'}},{subject:'她当下的内心',quote:plan},{felt:null,plan}];
+ const alone=await readFeelingEvidence({id:'plan',dialogue:[{role:'assistant',text:plan}]},()=>JSON.stringify(samples.shift()));
+ assert.equal(alone.steady,null);assert.equal(samples.length,0);
+});
+
 test('只按本轮句子编号保存喜悦，环境安静不能冒充自己的平静',async()=>{
  const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
  const turn={id:'screening:night',dialogue:[{role:'user',text:'你把短片放完了。'},
@@ -1303,6 +1321,19 @@ test('愿意听和聊起码头保留为谈话，陪坐及到访须有相应目�
  assert.ok(await presenceProblem('今天我去了码头。',[{...line(dock),when:'昨天发言'}],check));
  assert.ok(await presenceProblem('今天我去了码头。',[line(dock)],async()=>null));
  const metaphor='好像有人坐在我旁边一样';
+ const pen='笔拿在手里，先不急着写。';
+ const penClaim=async()=>({claim:'笔拿在手里',ref:1,proof:'握着笔'});
+ assert.ok(await presenceProblem(pen,[line(seat)],penClaim));
+ assert.equal(await presenceProblem(pen,[line('我刚才亲眼看见你握着笔。')],penClaim),null);
+ const offer='主人愿意陪我坐一会儿',message=line('我愿意陪你坐一会儿。');
+ const misreadOffer=async(_prompt,input)=>input.正文?{claims:[{kind:'陪坐',words:offer,age:0}]}:null;
+ assert.equal(await presenceProblem(offer+'，我心里有点暖。',[message],misreadOffer),null);
+ const wish='我现在就是想先坐着缓一缓';
+ assert.equal(await presenceProblem(offer+'，'+wish+'。',[message],()=>assert.fail('这两句都未断言现场姿势')),null);
+ assert.ok(await presenceProblem(wish+'。我坐在桌前。',[message],check));
+ const alsoArrived=offer+'，他现在坐在我旁边。';
+ assert.ok(await presenceProblem(alsoArrived,[message],misreadOffer));
+ assert.equal(await presenceProblem(alsoArrived,[message,line(seat)],misreadOffer),null);
  const misread=async()=>({claims:[{kind:'陪坐',words:'坐在我旁边',age:0}]});
  assert.equal(await presenceProblem(metaphor+'，我松了口气。',[line('我愿意听。')],misread),null);
  assert.ok(await presenceProblem(metaphor+'。现在你坐在我旁边。',[line('我愿意听。')],misread));

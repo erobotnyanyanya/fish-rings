@@ -63,8 +63,12 @@ export async function prepareReplyContext(frame,read){
    const hint='\n主人在回顾谁先提出聊法。按发言顺序核对本人说的话，把小鲸鱼提出的请求和主人自己的承诺分别说清。'+JSON.stringify(earlierSpeech.map(l=>[l.when,l.role==='user'?'主人':'小鲸鱼',l.text]));
    if(surface.length+hint.length<=9000)surface+=hint;
  }
- if(/愿意听|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
+ if(/愿意听|陪你坐|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
+   if(surface.length+guidance.length<=9000)surface+=guidance;
+ }
+ if(/陪你坐|坐在你(?:的)?(?:旁边|身旁|身边)/u.test(question)){
+   const guidance='\n你之前若请主人陪坐，先读他这次是回消息答应，还是已经坐到你身边。可以说此刻是否好受，仍放不下的也可以说。若想写手记，可以直说这个心愿。纸笔在哪里、自己动没动手，要看现场实际说过什么。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
  if(!frame.photoRecall&&/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){

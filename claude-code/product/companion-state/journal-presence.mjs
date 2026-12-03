@@ -6,6 +6,8 @@ const sight=/看[见到着]|亲眼见|见到|瞧见|撞见|碰见|遇[见到]|�
 const noVisit=/(?:没(?:有)?|未曾|从未)(?:真的|亲自)?(?:去|到|来)(?:过|了)?(?:那里|那儿|码头|[呢啊呀吧，,。！!?？]|$)/u;
 const privateClaimKinds=new Set(['陪坐','小鲸鱼坐着','到码头','现场见闻','未到码头']);
 const beside=/坐在(?:了)?(?:我|你|她)?(?:的)?(?:身边|身旁|旁边)|坐到(?:我|你|她)(?:的)?(?:身边|身旁|旁边)|挨着(?:我|你|她)坐|陪(?:我|你|她)坐/u;
+const offeredSeat=/(?:(?:主人|你|我|他|她)(?:说|表示)?)?(?:愿意|肯|答应(?:了)?)(?:来)?陪[我你她](?:一起)?坐(?:一会儿?|一阵子?)?/gu;
+const intendedSeat=/(?:我|自己)?(?:现在|这会儿)?(?:就是|只是|只|也)?(?:想|打算)(?:先|就这样|在这[儿里])*(?:坐着(?:缓一缓|歇一歇|等一等)?|坐一会儿?)/gu;
 const indirect=/假如|如果|要是|好像.{0,12}一样|就像|仿佛|想象|想像|梦[里见]|希望|盼着|打算|明天|下次|愿意.{0,8}坐|想去|想坐|没去|没有去|不是.{0,5}坐|没.{0,4}坐|[？?]/u;
 const sentences=text=>text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
 const exactSeat=/^(?:我(?:现在|今天|刚才|刚刚)?|(?:现在|今天|刚才)我)(?:就|正|已经)?(?:坐在你(?:的)?(?:旁边|身旁|身边)|在你(?:的)?(?:身边|旁边|身旁)坐着)[。！!]?$/u;
@@ -64,6 +66,14 @@ export async function presenceProblem(text,dialogue,ask){
   if(!text)return null;
   const owners=ownerReports(dialogue);
   const dockContext=place.test(text)||owners.some(s=>place.test(s.text));
+  const penInHand=/(?:笔(?:已经|还)?(?:拿|握|捏|攥)?在手[里上]|(?:手[里上](?:正|还)?(?:拿|握|捏|攥)着|拿起|握着)(?:了|那支|一支)?笔)/u;
+  for(const sentence of sentences(text).filter(s=>penInHand.test(s))){
+    const reading=await ask('只核对这里的纸笔。小鲸鱼是在说自己当时手里确实有笔，还是想象、打算、否定、询问、或说的是别人？仅有实际持笔断言时，返回 {"claim":"正文中的实际持笔原词","ref":能见证这次持笔的主人发言编号或null,"proof":"对应连续原词或null"}。手记已经写入不证明手里有实体笔。其余给 {"claim":null}。',{正文:sentence,主人原话:owners.map((o,i)=>[i+1,o.when,o.text])});
+    if(reading?.claim===null)continue;
+    const source=owners[Number(reading?.ref)-1];
+    if(!quoted(sentence,reading?.claim)||!source||!quoted(source.text,reading.proof)||!source.text.includes('笔'))
+      return {待核原句:sentence,原因:'手里实际拿着笔缺少当时的见证'};
+  }
   // An explicitly imagined view describes no physical visit. Remove
   // only that sentence, so any separate claim of attendance is still read.
   const imaginedWeather=/^(?:我)?(?:正在|在)?想[象像](?:着)?(?:那里|那儿|码头)(?:的[^，,。！？]{1,6})?[，,](?:那里|那儿)?(?:的)?风(?:挺|很|有点|特别)(?:大|小|凉|冷)的?[。！!]?$/u;
@@ -71,10 +81,20 @@ export async function presenceProblem(text,dialogue,ask){
   if(!text.trim())return null;
   // A follow-up may omit the place entirely: “我是去了。风挺大的。”
   if(!seats.test(text)&&!dockContext)return null;
+  // Only the concrete posture needs a witness. Leave other clauses intact,
+  // including a later confirmation that the proposed action took place.
+  const outsidePlans=text.replace(offeredSeat,'').replace(intendedSeat,'');
+  if(!dockContext&&!seats.test(outsidePlans)&&!/真的|当真|照做|这么做|这样做|来了|到了/u.test(outsidePlans))return null;
   const cases=await ask('判断小鲸鱼的正文有没有把物理现场写成亲历，找出肯定和否定的具体断言。分为“陪坐”（主人实际坐在她旁边）、“小鲸鱼坐着”（她自己确实坐着，需另外见证）、“到码头”（她本人实际到了或在码头）、“未到码头”（明确否认自己去过，包括从没去过）、“现场见闻”（她在码头看见、听见的东西，或进一步声称在那里做过的事）。聊起、听主人介绍、纯比喻、想象、计划和邀请不算。但是“想聊今天在那里看到的东西”已经断言今天在那里见过东西。地名可能只在主人的提问里。“我是去了。看了一会儿水面。风挺大的。”后两句分别新增小鲸鱼看水和当时风势。分开到访和额外现场细节。正文里的主人、你都是指主人，正文里的我是小鲸鱼；题目本身不是见证。返回 {"claims":[{"kind":"类别","words":"正文连续原话","age":0或1或2或null}]}，没有就给空数组。age 是行动距今天数，没有明说但指眼下用0，泛指往事用null。',{正文:text,本段话题:dockContext?'码头':null});
   if(!Array.isArray(cases?.claims))return {原因:'这段话里的在场或到访经历尚未核清'};
   const claims=[...cases.claims];
   for(const sentence of sentences(text)){
+    // An offer and a report of arrival may be in the very same sentence.
+    const beyondOffer=sentence.replace(offeredSeat,'');
+    if(beyondOffer!==sentence&&!indirect.test(beyondOffer)){
+      const actual=/(?:主人|你|他|她)(?:现在|已经|刚才|就|正)?坐[在到](?:了)?我(?:的)?(?:旁边|身旁|身边)/u.exec(beyondOffer);
+      if(actual&&sentence.includes(actual[0]))claims.push({kind:'陪坐',words:actual[0],age:/昨天|昨晚/u.test(sentence)?1:0});
+    }
     const add=(kind,words)=>{if(!claims.some(c=>c?.kind===kind&&quoted(sentence,c.words)))claims.push({kind,words,age:/昨天|昨晚/u.test(sentence)?1:0});};
     if(dockContext&&noVisit.test(sentence)&&/(?:我|自己)[^，,。！？]{0,10}(?:没|从未|未曾)/u.test(sentence)&&
         !/要是|如果|假如|不知道|不确定|说不准|[？?]/u.test(sentence))add('未到码头',sentence);
@@ -92,8 +112,8 @@ export async function presenceProblem(text,dialogue,ask){
   // The comparison has an explicit closing word. Only the words inside
   // it are figurative; a separate assertion in the same sentence survives.
   const figurativeSeat=/(?:好像|就像|仿佛)(?:有人|你|主人)(?:正|就)?坐在我(?:的)?(?:旁边|身旁|身边)(?:一样|似的)/gu;
-  const comparisons=text.match(figurativeSeat)??[];
-  const literalText=comparisons.length?text.replace(figurativeSeat,''):text;
+  const indirectSeats=[...text.matchAll(figurativeSeat),...text.matchAll(offeredSeat),...text.matchAll(intendedSeat)].map(m=>m[0]);
+  const literalText=outsidePlans.replace(figurativeSeat,'');
   for(const c of claims){
     if(c&&typeof c.words==='string'&&!text.includes(c.words)&&owners.some(l=>quoted(l.text,c.words)))continue;
     if(!c||!quoted(text,c.words)||!privateClaimKinds.has(c.kind))return {原因:'待核的在场断言无法对回正文'};
@@ -101,7 +121,8 @@ export async function presenceProblem(text,dialogue,ask){
     // “我好像好一点” says nothing about whose posture was witnessed.
     if((c.kind==='小鲸鱼坐着'||c.kind==='陪坐')&&!/坐|落座|就座|入座|并排|身[边旁]|旁边/u.test(c.words))continue;
     if(c.kind==='现场见闻'&&!dockContext)continue;
-    if(c.kind==='陪坐'&&!literalText.includes(c.words)&&comparisons.some(m=>m.includes(c.words)))continue;
+    if((c.kind==='陪坐'||c.kind==='小鲸鱼坐着')&&!literalText.includes(c.words)&&
+       (indirectSeats.some(m=>m.includes(c.words))||!seats.test(c.words.replace(offeredSeat,'').replace(intendedSeat,''))))continue;
     const age=c.age===null?null:Number.isInteger(c.age)?c.age:0;
     if(c.kind!=='现场见闻'){
       if(!await witness(c.kind,age,owners,ask,c.words))return {待核原句:c.words,原因:c.kind==='小鲸鱼坐着'?'主人坐在旁边没有证实小鲸鱼本人的姿势':c.kind==='陪坐'?'愿意听她说不能证明主人坐在她身边':'这段时间去没去码头缺少对应的见证'};

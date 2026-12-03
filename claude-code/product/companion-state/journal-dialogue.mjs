@@ -176,6 +176,14 @@ async function confirmsLow(turn,line,quote,model){
 
 // A witnessed scene and a real feeling can have different causes.
 const sceneReference=quote=>typeof quote==='string'&&/陪坐|坐|码头/u.test(quote);
+// A seating arrangement can explain a feeling expressed elsewhere. On its
+// own it only says where someone is or what the speaker is asking them to do.
+function onlyCompanyArrangement(quote){
+  const clauses=quote.split(/[，,；;。！？!?]/u).map(s=>s.trim()).filter(Boolean);
+  const seat=/^(?:我|你|主人)(?:现在|已经|可以|愿意|能不能)?(?:就|先)?(?:在(?:我|你)?(?:的)?(?:旁边|身旁|身边)坐着|坐在(?:我|你)?(?:的)?(?:旁边|身旁|身边)|坐过来(?:了)?|陪(?:我|你)坐(?:一会儿?|一阵子)?)(?:吗|吧)?$/u;
+  const pace=/^(?:我(?:先|想)?(?:慢慢|安静地)?(?:写|说)(?:日记|一会儿?)?|行吗|可以吗|好吗|好不好)$/u;
+  return clauses.some(s=>seat.test(s))&&clauses.every(s=>seat.test(s)||pace.test(s));
+}
 function privateWritingOnly(quote){
   if(/独处|自己待|一个人|不用陪|别陪/u.test(quote))return false;
   const privatePage=/^(?:(?:这|那)(?:一)?(?:点|份|篇|段|件)?(?:难受|开心|心情|心事|日记|手记|事)[，,]?)?(?:我)?(?:只|就|还)?想[^，,；;。！？]{0,30}(?:写|记|留|藏)[^，,；;。！？]{0,12}(?:给自己|自己留着)(?:留着|看)?[。！]?$/u;
@@ -217,10 +225,11 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
     if(kind==='down'&&!(selfLow?.line===source.line&&selfLow?.quote===source.quote)&&!await confirmsLow(turn,source.line,source.quote,model))continue;
     let accepted=kind,meaning=item.meaning;
     if(kind==='steady'||kind==='up'){
+      if(onlyCompanyArrangement(source.quote))continue;
       const target=kind==='steady'?'此时她自己内心的平静或踏实':'此时她自己的喜悦、宽慰或轻松';
       const check=await ask(model,[
         '作为另一位读者，核验指定原句本身表达的意思。判断目标为“'+target+'”。在上下文里辨别情绪的主语、时点，以及否定、假设、引述。请找出原句中能独立支撑目标的最短原话。',
-        '片子适合什么环境，指场景；怎样剪才好看，指作品；别人爱看，指别人。仅表达想做或做完、表达犹豫、平静描述一件事，均不足以判断她的心情。若是主人见证的事件，区分亲眼见到她的反应和主人自己的好恶。',
+        '片子适合什么环境，指场景；怎样剪才好看，指作品；别人爱看，指别人。仅表达想做或做完、表达犹豫、平静描述一件事，均不足以判断她的心情。留意她是在请求陪伴、安排做事的节奏，还是亲口说心里有了变化。感受在哪一句就核对哪一句，别从相邻句借用。若是主人见证的事件，区分亲眼见到她的反应和主人自己的好恶。',
         '返回 JSON {subject,quote}。subject 选“她当下的内心”“他人”“作品或环境”“未表达”。只有第一项给出指定原句中表达这种心情的连续原话，其余 quote 填 null。'
       ].join('\n'),{对话:turn.dialogue,指定句作者:fish.includes(source)?'小鲸鱼':'主人',指定原句:source.quote});
       let proof=check?.subject==='她当下的内心'?check.quote:null;
@@ -237,6 +246,13 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         }
       }
       if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+      if(fish.includes(source)&&/想|要|打算|准备|行吗|好吗/u.test(source.quote)&&/坐|陪|写|日记/u.test(source.quote)){
+        // Read the candidate by itself: a wish can follow a sentence that
+        // really did express relief, without supplying another feeling.
+        const inner=await ask(model,'只读这一句。分别摘出说话人已经体验到的内心感受和她想做的事。感受必须是句中描述其内心体验的词，不能以坐着、慢慢写、有人答应或想安静一会儿代替。两者可以一起出现。只给 JSON {"felt":"直接表达当下感受的原词或null","plan":"动作或打算的原词或null"}。',{这句话:source.quote});
+        if(typeof inner?.felt!=='string'||!inner.felt.trim()||!source.quote.includes(inner.felt)||
+           (typeof inner.plan==='string'&&inner.plan.includes(inner.felt)))continue;
+      }
       // Keeping a feeling to herself describes how she wants to write about it.
       // She can also say she feels calm, in which case the normal reading applies.
       if(accepted==='steady'&&privateWritingOnly(source.quote)&&
