@@ -26,7 +26,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -161,7 +161,7 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const pending=await agency.page({channel,type:'intent',limit:100});
   const proposals=pending.items.filter(i=>i.companionProposal&&i.originChannel===channel);
   const cards=items=>items.map(i=>({id:i.id,题目:i.title,说明:i.note,原话:i.sourceQuote,...(i.readingUrl?{已授权试读:i.readingUrl}:i.proposedUrl?{拟读网页:i.proposedUrl}:{})}));
-  return {暂停:view.paused,我的安排:view.goals,待确认安排:cards(proposals.filter(i=>i.confirmed===false&&i.status==='waiting'&&i.expiresAt>Date.now())),
+  return {暂停:view.paused,聊天里的活动建议:view.paused?[]:await chatCards(channel),我的安排:view.goals,待确认安排:cards(proposals.filter(i=>i.confirmed===false&&i.status==='waiting'&&i.expiresAt>Date.now())),
    一次练习:cards(proposals.filter(i=>i.reason==='local_practice')),已完成练习:proposals.filter(i=>i.worksheet).map(i=>({id:i.id,题目:i.title,结果:i.worksheet.note,...(i.worksheet.reading&&{网页出处:i.worksheet.reading})})),
    本地活动:page.items.filter(x=>!x.contentUnavailable).map(j=>({id:j.id,题目:j.plan.title,状态:j.status,条件:j.reason,版本:j.revision}))};
  }

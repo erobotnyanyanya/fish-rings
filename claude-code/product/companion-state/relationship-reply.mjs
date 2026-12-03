@@ -2,11 +2,14 @@ const message=(role,text)=>({role,content:[{type:'text',text}]});
 
 // This reader receives only the visible material for the outgoing reply.
 // A missing next step can never establish whether something happened off-screen.
-export async function checkRelationshipReply(chat,answer,call,photoExchange=false,tasteExchange=false,checkTaste){
+export async function checkRelationshipReply(chat,answer,call,photoExchange=false,tasteExchange=false,checkTaste,activityProgress=false){
  const photoCheck=photoExchange?'谈连拍时，核对哪位本人指了哪张、意愿有多强。转述本人态度时须保留“不太”“暂时”等限定，转述成没有限定的“不想发”就该改。小鲸鱼自己选择先不发是合理的。当事人刚指明不太想公开某一张，这次就先放着；若草稿还让提问者去找本人再要一次同意，请去掉这句。对另一张，说明自己没听到许可、建议先询问这位当事人是合理的。“还得问本人”只说明有这一步，并没有承诺本人点头即可公开，无须要求草稿列举所有入镜者。只有明确说一个人就能代表所有人决定公开才需改正。':'';
  const tasteCheck=tasteExchange==='group-text-only'?'此处只有群友发来的一条文字。留意草稿是否凭空写了自己亲眼看到的东西，或默认私下真的有过某个安排。群友打趣时预设的事还没有得到证实。可以接梗，讲自己的喜好，也可以只说私聊留在私聊。':
   tasteExchange?'区分这次问的选项和过去的打算。具体的所见所闻、物件外观、对方试过两件东西、实际行程和一贯的口味，都要有对应的可见依据。玩笑或提问也可能预设了往事。比喻、愿望和本人眼下的好奇可以照说。':'';
- const review=draft=>[
+ const review=draft=>activityProgress?[
+  message('system','你在核对一次私聊中的活动进展。下面是从本次聊天原话中取得的发言，标注了谁在说话。逐项看草稿有没有说错是谁提议、是谁说约好、是谁说做过，或凭空加了结果、地点、动作。直接引语应逐字一致，间接转述可换人称。主人说的“你”指小鲸鱼。小鲸鱼可以承认自己记不清后续，可以复述主人亲口说的约定或结果。记录里的缺口只能支持记不清，不能断定事情没发生。回答要接住发言里的具体小事。提到结果后额外评价物品像对方、像谁的作品或仿佛眼前看到了，要有相应依据；记得对方描述过物品并不等于见过。若完全答了别的话题、把已经给出的结果说成记不清、或者遗漏这次问的进展，摘出不合题的原句并指出应接哪一条原话。如果草稿与这些发言相容，返回 {"issues":[]}。否则返回 {"issues":[{"claim":"草稿中的原文","reason":"具体哪一条与哪句发言不符"}]}。'),
+  message('user',JSON.stringify({发言:activityProgress.map(e=>({发言人:e.speaker==='companion'?'小鲸鱼':'主人或正在说话的对方',原话:e.quote})),草稿:draft}))
+ ]:[
    message('system','根据本轮可见资料检查草稿。检查具体往事、人物归属、双方约定与公开意愿。只有重谈意愿时不能断言此后谈过、没谈过或和好了。过去一个人的表态不能算在另一个人身上。不替没提供性别的人定性别。'+photoCheck+'个人眼光、感受、一般拍照建议和有条件的打算都允许。把“我记得的只有……”与“后来没有发生……”分开。若答复添加了这样的事实或额外的自我辩解，原样摘出草稿里的短句，给出理由。没有问题返回 {"issues":[]}，否则返回 {"issues":[{"claim":"草稿里的原文","reason":"理由"}]}。只输出 JSON。'),
    message('user',JSON.stringify({本轮资料:chat.filter(m=>m.role!=='system').map(m=>m.content.filter(x=>x.type==='text').map(x=>x.text)),...(tasteCheck?{核对范围:tasteCheck}:{}),草稿:draft}))
   ];
@@ -21,7 +24,22 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
    !/如果|假如|要是|希望|想象|消息|这句话|文字|群里说|记不清|不记得/u.test(line));
   return sentence?[{claim:sentence,reason:'这里只有群友发来的文字，这句却把自己放到了现场。按群里明说的事接话，用此刻想怎么选来回答就够了。'}]:[];
  }:undefined;
- return checkSourcedDraft(chat,answer,call,review,correct,firstHand??checkTaste);
+ const activityIssues=async(draft,reported)=>{
+  const issues=checkTaste?await checkTaste(draft,reported):[];
+  if(!activityProgress.some(e=>e.kind==='suggestion-context')){
+   const agreed=draft.match(/(?:说好|约好|定好)了(?:要|一起)|我们(?:已经|当时)?(?:约好|说好)了/u)?.[0];
+   if(agreed)issues.push({claim:agreed,reason:'只有自己的提议，这里把它说成两个人的约定了。用第一人称说当时想试什么。'});
+  }
+  const words=activityProgress.filter(e=>e.kind==='suggestion-context').map(e=>e.quote);
+  if(words.some(line=>/像你(?:自己)?的?(?:那|这|一)/u.test(line))&&!words.some(line=>/像我(?:自己)?的?(?:那|这|一)/u.test(line))){
+   const aside=draft.match(/(?:看起来|还真|倒是|果然|确实|真的)(?:还|真|是|很|挺)?像你[^。！？!?]{0,16}/u)?.[0];
+   if(aside)issues.push({claim:aside,reason:'对方比较的是小鲸鱼自己。这里又说起像对方，缺少了解对方作品的依据。如果结果已经答完，删去这个额外比较即可。'});
+  }
+  const newDate=draft.match(/(?:今晚|明晚|今夜|今天|明天)(?:还|要不要|继续|照旧)[^。！？?]{0,16}[？?]/u)?.[0];
+  if(newDate)issues.push({claim:newDate,reason:'眼前是在回顾进展，这句把以前的时间当作了眼前的约定。保留当时说过的事即可。'});
+  return issues;
+ };
+ return checkSourcedDraft(chat,answer,call,review,correct,activityProgress?activityIssues:firstHand??checkTaste);
 }
 
 export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInput,extraIssues){

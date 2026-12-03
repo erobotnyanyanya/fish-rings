@@ -338,3 +338,36 @@ test('an evaluator which ignores cancellation times out, preserves the attempt a
  assert.equal(failed.status,'failed');assert.equal(failed.error,'evaluation_timeout');assert.equal(failed.attempts[0].status,'failed');assert.equal((await x.agency.state('A')).history.length,0);
  await x.reopen(async()=>result(answer()));await x.flow.retry(j.id);const done=await x.flow.wait(j.id);assert.equal(done.status,'completed');assert.equal(done.attempts.length,2);assert.equal(x.records.size,1);
 });
+
+test('聊天建议从自己的原话直接取回，重试、旧库和失效来源按同一条记录处理',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null})));
+ await register(x.agency,'A');
+ const text='下次我想试试用蓝墨水画两条潮线。';
+ const turn=await x.input('A','ink-proposal','none','model_reply');
+ turn.input.dialogue[1].text=text;
+ const job=await x.flow.submit(turn);
+ await x.flow.wait(job.id);
+ const cards=async(channel='A')=>(await relationshipCases(x.db,x.agency,x.sources,channel,undefined,'',null,{listSuggestions:true})).suggestions?.cards??[];
+ const [card]=await cards();
+ assert.equal(card.quote,text);
+ assert.equal(card.proposal+'。',text);
+ assert.equal((await x.flow.submit(turn)).id,job.id);
+ assert.equal((await cards()).length,1);
+ x.db.prepare("UPDATE companion_evaluations SET data=json_remove(data,'$.chatSuggestion') WHERE id=?").run(job.id);
+ x.db.exec('DROP INDEX chat_activity_suggestions');
+ await x.reopen();
+ assert.deepEqual(await cards(),[card]);
+ const since=async(key,role,words)=>{
+  const item=await x.input('A',key,'none',role==='assistant'?'model_reply':'recorder_ack');
+  item.input.dialogue[role==='assistant'?1:0].text=words;
+  await x.flow.wait((await x.flow.submit(item)).id);
+ };
+ await since('quoted','assistant','你说“我想试试用蓝墨水画两条潮线”。');
+ await since('withdrawn','assistant','我想试试用蓝墨水画两条潮线，不过算了。');
+ await since('ack','user','我想试试用蓝墨水画两条潮线。');
+ assert.deepEqual(await cards(),[card]);
+ await register(x.agency,'B',{audience:{kind:'private',key:'other'}});
+ assert.deepEqual(await cards('B'),[]);
+ x.records.get(card.sourceId).corrected=true;
+ assert.deepEqual(await cards(),[]);
+});
