@@ -60,7 +60,7 @@ export function clauses(text,atBoundary=()=>false){
   if(close){
    if(c===close){
     close='';
-    if(/^[我你主对那当是]/u.test(text.slice(i+1))){parts.push(text.slice(start,i+1).trim());start=i+1;}
+    if(/^[我你主对那当是]/u.test(text.slice(i+1))||atBoundary(text.slice(i+1))){parts.push(text.slice(start,i+1).trim());start=i+1;}
    }
    continue;
   }

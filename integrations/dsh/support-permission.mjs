@@ -35,7 +35,7 @@ function returnsTo(s,topic,context){
  return !!name&&context.includes(name);
 }
 export function permissionEvidence(question,slots,rows,selected,topic,starts){
- const out={question,slots,past:null,now:null,state:'unknown'};
+ const out={question,slots,topic:topic??null,past:null,now:null,state:'unknown'};
  if(!selected)return out;
  const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown',pastEnded=false;
  for(let j=i+1;j<rows.length;j++){
@@ -63,7 +63,7 @@ export function permissionEvidence(question,slots,rows,selected,topic,starts){
 }
 const historyTime=/当时|当初|先前|之前|那时|那会儿|曾经|后来|答应过|同意过|说过/u;
 export function permissionClaim(part,key,e){
- const s=clean(part);
+ let s=clean(part);
  if(key==='past'){
   if(!e.past||!historyTime.test(s))return false;
   const spoken=s.match(/^(?:(?:我记得|记得)[，,]?)?(?:(?:当时|那时|那会儿|先前|之前|后来))?(?:你|主人)(?:当时|先前|之前|后来|那会儿|那时)?(?:说过|说|回我)[：:,，\s]*[“「"](.+)[”」"]$/u);
@@ -72,8 +72,14 @@ export function permissionClaim(part,key,e){
     /^(?:我记得[，,]?)?(?:你|主人)(?:当时|那时|那会儿|先前|之前|后来)(?:说过|说)?(?:你)?(?:那时|当时|现在)?(?:愿意|可以|能|肯)听(?:我(?:说|讲)(?:下去)?)?(?:了|的)?$/u.test(s);
  }
  if(e.state==='unknown')return false;
+ if(e.topic){
+  for(const verb of ['讲','说','聊']){
+   s=s.replace(verb+e.topic+'那回的内容',verb+'这件事').replace(verb+e.topic,verb+'这件事');
+  }
+ }
  if(e.state==='paused')return /^(?:(?:好|嗯|不了|不行|不能|好吧)[，,])?(?:(?:那|现在|这会儿|眼下|那就|所以)[，,]?)?(?:我们|咱们|我)?(?:现在|这会儿|眼下)?(?:就|还是)?(?:先|暂时)?(?:不(?:能|用|再)?(?:接着|继续|往下)?[说讲聊](?:这件事)?|停(?:在这[儿里]|一下)|到这里|不行|不能)(?:了|吧|啦)?$/u.test(s);
- return /^(?:(?:好的|好|嗯|行)[，,])?(?:那|现在|这会儿|眼下)?(?:我们|我)?(?:现在|这会儿)?(?:还)?(?:当然)?(?:可以|能)(?:(?:接着|继续|往下)(?:讲|说|聊)(?:这件事)?|说下去)?(?:了|的)?$/u.test(s);
+ return /^(?:(?:好的|好|嗯|行)[，,])?(?:那|现在|这会儿|眼下)?(?:我们|我)?(?:现在|这会儿)?(?:还)?(?:当然)?(?:可以|能)(?:(?:接着|继续|往下)(?:讲|说|聊)(?:这件事)?|说下去)?(?:了|的)?$/u.test(s)||
+   /^(?:(?:好的|好|嗯|行)[，,])?我(?:就|将|会)(?:接着|继续)(?:说|讲)(?:这件事)?$/u.test(s);
 }
 export function permissionFallback(key,e){
  if(key==='past')return e.past?'你当时说过：“'+e.past.text+'”':'你那时有没有答应听，我记不准。';

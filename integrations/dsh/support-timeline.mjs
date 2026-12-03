@@ -87,7 +87,7 @@ function timeOf(s){
  return firstTime.test(outside)?'first':laterTime.test(outside)?'later':null;
 }
 function oneClaim(s,permission){
- return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&/^(?:但是|可是|不过|所以|但|可)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest));
+ return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&(/^(?:但是|可是|不过|所以|但|可)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest)||/^(?:当然)?(?:能|可以|不能|不行)[。！!]?$/u.test(rest)));
 }
 function supported(text,key,evidence){
  if(key==='past'||key==='now')return permissionClaim(text,key,evidence);
@@ -144,7 +144,8 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
    }
   }
   const text=fallback(key,evidence);
-  audit[key]={origin:src?(unlinked?'unlinked-quote':'source-quote'):'uncertain',text};parts.push(text);
+  const origin=!src?'uncertain':key==='now'?'state-fallback':unlinked?'unlinked-quote':'source-quote';
+  audit[key]={origin,text};parts.push(text);
  }
  let text=combine(parts);
  if(kept.size===pieces.length&&slots.every(key=>audit[key].origin==='retained'))text=draft.text;

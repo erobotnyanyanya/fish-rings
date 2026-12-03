@@ -70,3 +70,11 @@ test('在写完前才撤回，原历史半句留下，旧稿中允许继续的�
  assert.equal(count,2);assert.ok(a.supportTimeline.beforePause.discarded.includes('可以接着讲'));
  assert.equal(a.supportTimeline.past.origin,'retained');assert.equal(a.text,'你当时答应过听我讲。我先不讲了。');
 });
+
+test('完整历史引语紧接一句能，单独丢掉过期的能；带原话题名称的收住也保持原样',async()=>{
+ const kept='你当时说过：“我现在可以听。”';
+ const a=await send(scene(),kept+'能。',async()=>({text:'我先不讲了。'}));
+ assert.equal(a.supportTimeline.past.origin,'retained');assert.equal(a.text,kept+'我先不讲了。');
+ const now=scene('先不聊了。','树脂印章那回，现在还能继续讲吗？');
+ assert.equal((await send(now,'现在不能继续讲树脂印章了。',no)).text,'现在不能继续讲树脂印章了。');
+});
