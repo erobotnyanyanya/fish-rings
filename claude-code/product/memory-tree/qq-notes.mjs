@@ -10,7 +10,7 @@ export function createQqNotes(tree,db,originalTopics){
   originalTopics.record(source,'伙伴随手记','owner');
  });
  const select=db.prepare('SELECT source_id,recorded_at FROM qq_note_sources WHERE owner_scope=? ORDER BY recorded_at DESC,source_id');
- async function act(channel,input,origin,guard){
+ async function act(channel,input,origin,guard,subjectTerms){
   const {scope,callId}=origin??{};
   if(typeof scope!=='string'||!/^[a-f0-9]{64}$/.test(scope))throw Error('qq_companion_scope');
   const write=input.action==='note-write';
@@ -34,7 +34,9 @@ export function createQqNotes(tree,db,originalTopics){
    if(input.id&&input.id!==row.source_id)continue;
    let original;
    try{original=await tree.original(row.source_id);}catch(e){if(e.message==='source_unavailable')continue;throw e;}
-   if(original.corrected||!original.text.normalize('NFKC').toLowerCase().includes(needle))continue;
+   if(original.corrected)continue;
+   const text=original.text.normalize('NFKC').toLowerCase();
+   if(subjectTerms?!subjectTerms.some(term=>text.includes(term)):!text.includes(needle))continue;
    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text});
    if(items.length===10)break;
   }

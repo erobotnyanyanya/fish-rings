@@ -1,10 +1,11 @@
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
+import {chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
 
 export const companionOperations=Object.freeze({
- 'note-write':'随时记下自己的想法，立即保存到主人私聊草稿',
+ 'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
  self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
  interests:'兴趣目录',
@@ -25,7 +26,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,origin},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -54,17 +55,20 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
    }
   }
   const snapshot=await tree.publishedProfile(),profile=snapshot.status==='ready'?snapshot.profile:null;
-  let origin=null;
+  let initialSource=null;
   if(profile?.origin==='owner-confirmed-initialization'&&profile.sourceEventId){
    const original=await tree.original(profile.sourceEventId);
-   if(!original.corrected)origin={原话:original.text.slice(0,900),出处:profile.sourceEventId};
+   if(!original.corrected)initialSource={原话:original.text.slice(0,900),出处:profile.sourceEventId};
   }
   const view=await agency.context(channel),mood=await journal.expression(channel);
   const exchange=mood?await journal.publicDialogue(channel,mood):[];
   await agency.validate(view,{current:true});
   if(snapshot.snapshotId!==(await tree.publishedProfile()).snapshotId)throw Error('request_stale');
-  return {主人确认的初始身份:origin,当前心情:view.mood,此刻反应:view.emotion,延续心境:mood?.longMood??null,
-   心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests,
+  const terms=!view.paused&&origin?.scope&&/喜欢|偏爱|喜好|好奇|默契|约好|约定|说好|介意|分歧|和好|说开/u.test(input.query??'')?chatSubjectTerms(input.query):[];
+  const privateNotes=terms.length?await notes.act(channel,{action:'notes'},origin,guard,terms):null;
+  return {...(privateNotes?.条目.length?{自己私下记过:privateNotes}:{}),主人确认的初始身份:initialSource,当前心情:view.mood,此刻反应:view.emotion,延续心境:mood?.longMood??null,
+   心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests.filter(i=>!i.当时自己的原话),
+   ...(view.interests.some(i=>i.当时自己的原话)?{聊天中自己说过的兴趣:view.interests.filter(i=>i.当时自己的原话)}:{}),
    近期可核私聊:exchange.slice(-6).map(m=>({说话方:m.role==='assistant'?'我':'主人',原话:m.text.slice(0,460),时间:m.when})),回顾说明:reflectionGuide};
  }
  if(action==='diary'){

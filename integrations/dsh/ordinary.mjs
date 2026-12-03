@@ -1,5 +1,6 @@
 import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {quoteInstruction} from '../../claude-code/product/memory-tree/quote-memory.mjs';
+import {hasPersonalObservation} from '../../claude-code/product/companion-state/relationship-cases.mjs';
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
 import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionRecountPhrase,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
 import {randomUUID,createHash} from 'node:crypto';
@@ -97,7 +98,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const get=id=>db.prepare(localBindings+' AND id=?').get(id);
  const isHuman=m=>m.source?.kind==='user'||(!!channelBinding&&m.source?.kind==='plugin:dsh-onebot');
  const sessionOptions=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
- const deliveries=new Map(),quoteWrites=new Map();
+ const deliveries=new Map(),quoteWrites=new Map(),observationWrites=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
  async function awaitCapture(row,{originalOnly=false,forQuote=false}={}){
   if(!row)return null;
@@ -130,7 +131,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     t.error=e.message;
    }
    saveTurn(t);
-  })().finally(()=>{deliveries.delete(t.id);quoteWrites.delete(t.id);});
+  })().finally(()=>{deliveries.delete(t.id);quoteWrites.delete(t.id);observationWrites.delete(t.id);});
+  if(hasPersonalObservation(t.request?.input))observationWrites.set(t.id,{workspace:t.workspace,delivery});
   if(t.quoteOwner?.audienceId)quoteWrites.set(t.id,{account:t.quoteOwner.audienceId.split(':private:')[0],delivery});
   deliveries.set(t.id,delivery);return delivery;
  }
@@ -317,7 +319,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
-     if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
+     if(app.companionContext){
+      await Promise.all([...observationWrites.values()].filter(w=>w.workspace===binding.workspace).map(w=>w.delivery));
+      frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
+     }
      if(app.quoteAdvice&&['reference','choose'].includes(instruction?.kind)){
       const prior=priorQuoteTurn.get(agent.session),history=agent.session.deriveMessages();
       const last=history.filter(m=>isHuman(m)&&!frame.userIds.includes(m.id)).at(-1),reply=history.findLast(m=>m.role==='assistant');

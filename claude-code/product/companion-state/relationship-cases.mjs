@@ -1,14 +1,60 @@
 import {observedOriginal} from '../memory-tree/observed-original.mjs';
 
 const markers={resolved:['没有误会了','误会解开了','已经和好','我接受道歉','已经说清楚'],paused:['先别提','晚点再谈','先不聊','先放一放','先缓缓'],invited:['现在可以聊','我想接着谈','咱们再说说','我愿意继续谈'],open:['我有意见','我有点介意','我很介意','我觉得被误解','我们有误会','有点误会','我很生气']};
-const detailStarts={boundary:['我不愿意','我不同意','我同意'],practice:['我习惯','我们约好','我们说好']};
+const detailStarts={boundary:['我不愿意','我不同意','我同意'],practice:['我习惯','我们约好','我们说好','咱们说好','咱俩说好','咱们约好','咱俩约好']};
 const hints=[...Object.values(markers).flat(),...Object.values(detailStarts).flat()];
 const predicate="json_extract(data,'$.sourceId') IS NOT NULL AND ("+hints.map(word=>"instr(json_extract(data,'$.input.dialogue'),'"+word+"')>0").join(' OR ')+")";
 const indexed=new WeakSet();
+const preferenceQuestion=/(?:你(?:自己)?[^。！？?]{0,24})?(?:更?喜欢|偏爱|中意|想选|会选|更想去|更想要|更想看)[^。！？?]{0,6}哪|你(?:自己)?(?:的)?(?:喜好|口味)/u;
+const statedTaste=/(?:^|[。！？!？\n]\s*)我(?:自己|倒是|个人|这回|这次)?(?:更喜欢|比较喜欢|还是喜欢|会选|想选|偏爱|喜欢|好奇|想知道|想弄清|对[^。！？]{1,24}(?:感兴趣|好奇))/u;
+const segmenter=new Intl.Segmenter('zh',{granularity:'word'});
+const genericWords=new Set('上次 之前 当时 后来 先前 原来 从前 过去 记得 记住 回想 怎么 为什么 什么 哪个 哪张 哪家 哪种 哪本 选择 选项 理由 觉得 喜欢 中意 更喜欢 自己 你的 我的 一张 时候 主人 小鲸鱼 那次 比较 以前 最近 偏爱 口味 喜好 想选 还是 更想 好奇 兴趣 分歧 默契 介意 哪些 怎么样 说好 打算 哪儿 我们 咱们 咱俩 之间 已经 后续 修复 约定 意见 这件 事情 那件 感兴趣 偏好 这点 问过'.split(' '));
+
+function spokenPreference(input){
+ if(input?.assistantKind!=='model_reply'||input.rehearsal!=='none'||input.synthetic)return null;
+ const question=userWords({input});
+ const replies=input.dialogue.filter(m=>m.role==='assistant');
+ if(!question||replies.length!==1||replies[0].text.length>1400||/(?:上次|当时|还记得|之前).{0,30}(?:喜欢|选)|(?:以前|上次|之前)怎么想/u.test(question))return null;
+ const quote=replies[0].text.trim();
+ // A question about taste can receive a refusal or an uncertain answer. Keep
+ // the actual words as a reply, not as a categorical personality attribute.
+ if(!statedTaste.test(quote)&&!(preferenceQuestion.test(question)&&/你(?:自己)?[^，。！？?]{0,18}(?:喜欢|偏爱|中意|想选|会选|更想)/u.test(question)))return null;
+ return {question,quote};
+}
+
+export function hasPersonalObservation(input){
+ if(input?.rehearsal!=='none'||input.synthetic)return false;
+ const words=userWords({input},!!input.participant);
+ return !!words&&(!!relationStep(words)||!!detail(words)||!!spokenPreference(input)||photoPair(words)||photoWish.test(words)||
+  /^我(?:刚才|刚刚)?(?:说|指)的是/u.test(words)&&photoMention.test(words));
+}
+
+export function chatSubjectTerms(query){
+ const terms=new Set();
+ let previous='';
+ for(const {segment,isWordLike} of segmenter.segment(query)){
+  if(isWordLike&&segment.length>=2&&!genericWords.has(segment))terms.add(segment.toLowerCase());
+  // ICU can split a short noun such as 星图 into two one-character words.
+  const single=isWordLike&&/^\p{Script=Han}$/u.test(segment)&&!/[你我他她它的地得这那哪了对在有想和吗么呢是还会上下为]/u.test(segment);
+  if(single&&previous)terms.add(previous+segment);
+  previous=single?segment:'';
+ }
+ return [...terms];
+}
+
+function tasteTerms(query){
+ if(!preferenceQuestion.test(query)&&!(/你/u.test(query)&&/喜欢|偏爱|偏好|好奇|感兴趣/u.test(query))&&!/(?:你.{0,12}(?:当时|上次|之前)|(?:当时|那次)为什么).{0,16}(?:挑|选|喜欢)/u.test(query))return [];
+ return chatSubjectTerms(query);
+}
 
 function personalStatement(line){
  if(typeof line!=='string'||line.length>800||/[?？“「"<>]|如果|假如|要是|除非|听说|转述|代.{0,3}说/u.test(line))return null;
- const named=line.trim().match(/^(?:关于|说到|对于|因为|就)([^，。！：,:]{1,35}?)(?:这件事|那件事|的问题|这事|那事)?[，,：:]\s*(.+)$/u);
+ const words=line.trim();
+ let named=words.match(/^(?:关于|说到|对于|因为|就)([^，。！：,:]{1,35}?)(?:这件事|那件事|的问题|这事|那事)?[，,：:]\s*(.+)$/u);
+ if(!named){
+  const plain=words.match(/^([^，。！：,:]{1,35}?)(?:这件事|那件事|这事|那事|的时候)?[，,：:]\s*((?:我|咱们|咱俩|已经|误会|现在可以聊|先别提).+)$/u);
+  if(plain&&!/^(?:我|你|他|她|咱|已经|先别提)|说|转告|告诉|表示|提到|觉得|听到|听见/u.test(plain[1]))named=plain;
+ }
  return {topic:named?.[1]?.trim(),words:(named?.[2]??line).trim()};
 }
 export function relationStep(line){
@@ -102,6 +148,7 @@ function recentPhotoExchange(turns){
  }
  return evidence;
 }
+const archiveOptions=job=>({captured:!['completed','no_change'].includes(job.status)});
 async function photoEvidence(db,agency,sources,channel,bound,imageTurn){
  const rows=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=?
  AND json_extract(data,'$.bindingHash')=? ORDER BY rowid DESC LIMIT 24`).all(channel,bound.hash).reverse();
@@ -119,32 +166,45 @@ async function photoEvidence(db,agency,sources,channel,bound,imageTurn){
  // native-image turn that the recorder bound to this sender's clarification.
  const last=turns.at(-1),job=last&&jobs.get(last.id);
  if(imageTurn&&last?.quote==='[图片]'&&last.participant===imageTurn.participant&&
-    job.turnKey?.endsWith(':'+imageTurn.receipt)&&await observedOriginal(sources,c=>agency.binding(c),channel,last.id,job)){
+    job.turnKey?.endsWith(':'+imageTurn.receipt)&&await observedOriginal(sources,c=>agency.binding(c),channel,last.id,job,archiveOptions(job))){
   turns.pop();
  }
  const exchange=recentPhotoExchange(turns);
  for(const e of exchange){
-  const verified=await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id));
+  const verified=await observedOriginal(sources,c=>agency.binding(c),channel,e.id,jobs.get(e.id),archiveOptions(jobs.get(e.id)));
   if(!verified)return {multiple:true,photos:[]};
   if(Number.isSafeInteger(verified.turn.capturedAt))e.capturedAt=verified.turn.capturedAt;
  }
  return {multiple:exchange.length>0,photos:exchange};
 }
-export async function relationshipCases(db,agency,sources,channel,participant,query='',imageTurn=null){
+export async function relationshipCases(db,agency,sources,channel,participant,query='',imageTurn=null,{channels=[channel],reader=participant}={}){
  const bound=await agency.binding(channel),group=bound.audience?.kind==='group';
  if(!indexed.has(db)){
   db.exec("CREATE INDEX IF NOT EXISTS relation_source_channel ON companion_evaluations(json_extract(data,'$.channel'),json_extract(data,'$.bindingHash')) WHERE json_extract(data,'$.sourceId') IS NOT NULL");indexed.add(db);
  }
- const rows=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=?
- AND json_extract(data,'$.bindingHash')=? AND ${predicate} ORDER BY rowid`).all(channel,bound.hash);
+ const terms=tasteTerms(query),preferences=[];
+ const data=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
+ AND json_extract(data,'$.sourceId') IS NOT NULL AND (${predicate} OR (?=1 AND json_extract(data,'$.input.assistantKind')='model_reply')) ORDER BY rowid`);
+ const rows=data.all(JSON.stringify(channels),Number(terms.length>0));
  const events=[],visible=new Set();
  for(const row of rows){
   const job=JSON.parse(row.data),who=job.input.participant??'local-owner';
   if((group&&!job.input.participant)||(participant&&who!==participant)||job.input.rehearsal!=='none'||job.input.synthetic)continue;
-  const line=userWords(job);
-  if(!relationStep(line)&&!detail(line))continue;
-  events.push({id:job.id,sourceId:job.sourceId,at:job.createdAt,participant:who,quote:line});
-  if(await observedOriginal(sources,c=>agency.binding(c),channel,job.id,job))visible.add(job.id);
+  if(group&&reader&&!who.startsWith(reader.split(':user:')[0]+':user:'))continue;
+  const line=userWords(job,!!job.input.participant);
+  if(!line)continue;
+  const personal=terms.length&&who===(reader??'local-owner')&&spokenPreference(job.input);
+  const taste=personal&&terms.some(term=>personal.question.includes(term)||personal.quote.includes(term));
+  const relational=!!relationStep(line)||!!detail(line);
+  if(!taste&&!relational)continue;
+  if(job.bindingHash!==(await agency.binding(job.channel)).hash)continue;
+  const base={id:job.id,sourceId:job.sourceId,at:job.createdAt,participant:who};
+  if(relational)events.push({...base,quote:line});
+  // Once the captured original exists, its speaker and words can be checked
+  // while the evaluator is queued. Old completed recordings keep their format.
+  if(!await observedOriginal(sources,c=>agency.binding(c),job.channel,job.id,job,archiveOptions(job)))continue;
+  visible.add(job.id);
+  if(taste)preferences.push({...base,...personal});
  }
  const recent=group&&!participant&&photoMention.test(query)&&!photoPair(query)?await photoEvidence(db,agency,sources,channel,bound,imageTurn):null;
  const photos=recent?.photos??[];
@@ -153,5 +213,5 @@ export async function relationshipCases(db,agency,sources,channel,participant,qu
  // An old “this picture” cannot identify one frame in a new pair.
  const multiple=group&&(recent?.multiple||/(?:连拍|两张)/u.test(query));
  const statements=grouped.statements.filter(s=>visible.has(s.id)&&!(multiple&&s.kind==='boundary'&&singlePhotoBoundary(s.quote)));
- return {items,photos,statements,unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
+ return {items,photos,statements,...(preferences.length?{preferences:preferences.slice(-3)}:{}),unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
 }

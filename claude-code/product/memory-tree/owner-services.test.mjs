@@ -24,6 +24,18 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.equal((await history.find(['self'],planCues('上回数候鸟的那个，还记得吗？')))[0].id,'a');
  assert.equal(planIntent('另起一个计划，改到周日'),null);db.close();
 });
+test('直接记住口语里的约定，同人同事的修复需要后来确实有人说过',()=>{
+ const event=(id,quote,participant='甲')=>({id,quote,participant});
+ const events=[event('a','交换书签，咱俩说好先各挑一张。'),event('b','书签打孔这件事，我有点介意。'),
+  event('c','阿远说，已经说清楚了。'),event('d','书签打孔，如果我接受道歉就好了。'),
+  event('e','书签打孔，已经说清楚了。','乙')];
+ const before=projectRelations(events);
+ assert.deepEqual(before.statements.map(s=>[s.topic,s.quote]),[['交换书签',events[0].quote]]);
+ assert.deepEqual(before.items.map(c=>[c.topic,c.phase]),[['书签打孔','open']]);
+ const after=projectRelations([...events,event('f','书签打孔，已经说清楚了。这次孔留在了空白处。')]);
+ assert.deepEqual(after.items[0].steps.map(s=>s.id),['b','f']);
+ assert.equal(after.items[0].phase,'resolved');
+});
 test('两个成员和两件误会互不覆盖，模糊的重谈先留待核对',()=>{
  const rows=['关于排练这件事，我有点介意','关于照片这件事，我们有误会','我想接着谈','关于排练这件事，先放一放','关于照片这件事，我觉得被误解','关于照片这件事，现在可以聊','关于照片这件事，误会解开了'].map((quote,i)=>({id:String(i),quote,participant:i===4?'乙':'甲'}));
  const r=projectRelations(rows);assert.deepEqual(r.items.map(x=>[x.participant,x.phase]),[['甲','paused'],['甲','resolved'],['乙','open']]);assert.equal(r.unassigned.length,1);assert.equal(r.items[0].steps[1].quote,rows[3].quote);

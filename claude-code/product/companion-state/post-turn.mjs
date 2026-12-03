@@ -72,10 +72,10 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   db.prepare("UPDATE companion_evaluations SET data=json_set(data,'$.sourceId',?) WHERE id=?").run(eventId,j.id);
   return eventId;
  }
- async function ordinarySource(id,{ownerQuote=false}={}){
+ async function ordinarySource(id,{fromChat=false}={}){
   const j=get(id);
   if(j.mode==='qq-owner-model'||j.input.synthetic||j.input.rehearsal!=='none')return null;
-  if(ownerQuote){
+  if(fromChat){
    await guardSource(j);
    if(j.sourceId)return j.sourceId;
    const source=await archiveDialogue(j);

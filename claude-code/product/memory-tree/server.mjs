@@ -10,7 +10,7 @@ import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {privateDiaryChoices} from '../../../integrations/dsh/private-diary-choices.mjs';
-import {relationshipCases} from '../companion-state/relationship-cases.mjs';
+import {hasPersonalObservation,relationshipCases} from '../companion-state/relationship-cases.mjs';
 import {qqCompanion} from './qq-companion.mjs';
 import {asksAboutSelf} from '../companion-state/self-reflection.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
@@ -249,28 +249,38 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const interest=await checked();
   return accounts.action({op:b.op,site:b.site,confirm:b.confirm,owner:JSON.stringify([resolve(dataHome),binding.hash]),interest,guard:checked});
  }
- const relations=async(channel,participant,query,imageTurn)=>{
+ const relations=async(channel,participant,query,imageTurn,reader)=>{
   const empty={items:[],unassigned:[],waiting:false,invited:false};
   if(!diaryEnabled(channel,'own'))return empty;
-  const head=await tree.head(),result=await relationshipCases(db,agency,tree,channel,participant,query,imageTurn);
-  return diaryEnabled(channel,'own')&&head===await tree.head()?result:empty;
+  const head=await tree.head(),bound=await agency.binding(channel);
+  // A reopened chat may have a new DSH session. Match the registered audience
+  // and identity, never a display name. A stopped window stays unavailable.
+  const peers=()=>db.prepare(`SELECT id FROM companion_channels WHERE json_extract(data,'$.audience.kind')=?
+   AND json_extract(data,'$.audience.key')=? AND json_extract(data,'$.identityKey')=?
+   AND json_extract(data,'$.partnerId') IS ? ORDER BY id`).all(bound.audience?.kind??null,bound.audience?.key??null,bound.identityKey,bound.partnerId??null)
+   .map(row=>row.id).filter(id=>diaryEnabled(id,'own'));
+  const channels=query&&bound.audience?peers():[channel];
+  const result=await relationshipCases(db,agency,tree,channel,participant,query,imageTurn,{channels,reader});
+  return diaryEnabled(channel,'own')&&head===await tree.head()&&(!query||!bound.audience||JSON.stringify(channels)===JSON.stringify(peers()))?result:empty;
  };
  async function relationView(channel,participant,query='',imageReceipt){
   const bound=await agency.binding(channel);
   if(!participant&&(bound.audience?.kind!=='private'||bound.audience.key!=='local-owner'))return null;
   const speaker=participant??'local-owner',shared=bound.audience?.kind==='group'&&!!query;
-  const result=await relations(channel,shared?undefined:speaker,query,shared&&imageReceipt?{participant:speaker,receipt:imageReceipt}:null);
+  const result=await relations(channel,shared?undefined:speaker,query,shared&&imageReceipt?{participant:speaker,receipt:imageReceipt}:null,speaker);
   const own=result.items.filter(c=>c.participant===speaker);
   const incidents=own.filter(c=>c.phase!=='resolved').slice(-5).map(({id,topic,phase})=>({id,topic,phase}));
   const matches=topic=>topic&&query.includes(topic);
   const evidence=[];
   const add=(s,topic,kind)=>evidence.push({sourceId:s.sourceId,quote:s.quote,topic,kind,speaker:s.participant===speaker?'current':s.participant});
+  for(const t of result.preferences??[])evidence.push({sourceId:t.sourceId,quote:t.quote,question:t.question,kind:'spoken-taste',speaker:'companion'});
   for(const c of own.filter(c=>matches(c.topic)).slice(-3)){
-   for(const step of [c.steps[0],...c.steps.slice(1).slice(-1)])add(step,c.topic,'incident');
+   for(const step of new Set([c.steps[0],c.steps.at(-1)]))add(step,c.topic,'incident');
   }
   for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
   for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
-  return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
+  const relevant=evidence.length?incidents.filter(c=>matches(c.topic)):incidents;
+  return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
  async function readBackground(messages){
@@ -1032,7 +1042,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,origin},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
@@ -1116,12 +1126,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    return service[method](request);
   },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
-  async quoteSource(workspace,id){return (await postTurnFor({workspace})).ordinarySource(id,{ownerQuote:true});},
+  async quoteSource(workspace,id){return (await postTurnFor({workspace})).ordinarySource(id,{fromChat:true});},
   async quoteAdvice(workspace,speaker,channel,words,prior){return workspace==='own'?quotes.preview(speaker,channel,words,prior):null;},
   async rememberQuote(workspace,speaker,source,prior){if(workspace==='own')await quotes.remember(speaker,source,prior);},
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b);
+   if(workspace==='own'&&hasPersonalObservation(b.input))await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
    return job;
   },

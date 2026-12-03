@@ -44,6 +44,10 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.equal((await call('note-write',{body})).id,note.id);
  const latest=await call('notes',{query:'明信片'});
  assert.deepEqual(latest.条目.map(x=>x.正文),[body]);
+ const recall=await call('self',{query:'上次那张明信片，你自己喜欢什么？'});
+ assert.deepEqual(recall.自己私下记过.条目.map(x=>[x.id,x.正文]),[[note.id,body]]);
+ assert.equal((await call('self',{query:'我们关于雨伞的约定是什么？'})).自己私下记过,undefined);
+ await assert.rejects(call('self',{query:'你喜欢明信片吗？'},'group'),/denied/);
  assert.equal((await app.invoke('/api/original-topics/read',{scope:'owner',sourceId:note.id})).topic,'伙伴随手记');
  assert.equal((await app.recallImportedOwner('明信片')).matches,0);
  await assert.rejects(call('notes',{id:note.id},'group'),/denied/);
