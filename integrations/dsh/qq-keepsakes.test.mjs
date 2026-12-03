@@ -90,6 +90,11 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    const found=await run(room,'找找刚才的灯。',{action:'find',id:moment.id});
    assert.equal(found.status,'queried');assert.equal(found.returnedCount,1);
    assert.equal(moment.events[0].sources[1].userId,owner);
+   const dated=await run(room,'这个说法那天就说过吗？',{action:'find',query:'试亮了'});
+   assert.equal(dated.items.length,1);
+   assert.deepEqual(dated.items[0].selectedSource,{role:'主人',sender:yesterday.sender,messageId:yesterday.messageId,date:'2026-10-09',quote:yesterday.plain});
+   assert.equal(dated.items[0].matchedReplies,undefined);
+   assert.equal(dated.replyMessages,undefined);
    const correction=(await run(room,'纠正一下，昨天试亮，今天才换开关。',{action:'correct',id:moment.id,sourceIds:yesterday.messageId+','+today.messageId,title:lamp+'的两天'})).entry;
    assert.deepEqual(correction.events[0].sources.slice(1,3).map(s=>s.text),[yesterday.plain,today.plain]);
    assert.ok(today.time-yesterday.time>=86400000);
@@ -129,7 +134,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.equal(revisit.events[1].at-revisit.events[0].at>=86400000,true);
    const hits=(await run(room,'这句话是谁想起来的？',{action:'find',query:'想起了开关'})).items;
    assert.deepEqual(hits.map(h=>h.id),[question.id]);
-   assert.deepEqual(hits[0].selectedSource,{sender:yesterday.sender,messageId:yesterday.messageId,date:'2026-10-09',quote:yesterday.plain});
+   assert.deepEqual(hits[0].selectedSource,{role:'主人',sender:yesterday.sender,messageId:yesterday.messageId,date:'2026-10-09',quote:yesterday.plain});
    assert.deepEqual(hits[0].matchedReplies,[{speaker:'小鲸鱼',action:'revisit',date:'2026-10-11',at:revisit.events[1].at,quote:share.quote}]);
    if(!privateRoom){
     const ask='你怎么知道我说的是「想起了开关」？';
