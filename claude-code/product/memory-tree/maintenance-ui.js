@@ -9,8 +9,9 @@ function availability(){document.querySelectorAll('button,input,select,textarea'
 async function action(fn){if(busy)return;busy=true;availability();$('status').textContent='正在处理…';try{await fn();}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;availability();}}
 function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);location.hash=tab;}
 async function openTab(tab){activate(tab);if(tab==='files'||tab==='imagine'){clearComparison();await files(false);}if(tab==='context')await sessions();}
+function showPendingCount(){$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';}
 function renderSources(){originResult.replaceChildren();const list=$('sources');list.replaceChildren();for(const s of state.originals.slice(0,sourceLimit)){const label=node('label',undefined,'source-option');const c=document.createElement('input');c.type='checkbox';c.value=s.eventId;c.disabled=s.corrected||s.organizable===false;const text=node('span');text.append(node('small',s.organizable===false?'伙伴档案：请到身份页修改':s.corrected?'已更正，不能当作新依据':s.organized?'已整理，可再次核对':'待整理'),node('span',s.displayText??s.text,'source-text'));label.append(c,text);list.append(label);}
- $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';
+ $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);showPendingCount();
  $('probeSource').replaceChildren(new Option('检查能否找到这条记忆',''));for(const s of state.originals)$('probeSource').append(new Option((s.suggestedText??s.displayText??s.text).slice(0,80),s.eventId));}
 function renderJobs(){$('jobs').replaceChildren();for(const j of state.jobs){const b=node('button',`${new Date(j.createdAt).toLocaleString()} · ${({prepared:'待整理',previewed:'待确认',publishing:'发布待确认',published:'已发布'})[j.status]}`,'history-item');b.onclick=()=>action(async()=>{job=await api('manage/inspect',{id:j.id});renderJob();$('status').textContent=job.status==='published'?`已发布为第 ${job.publication.generation} 版。`:'已载入，核对后可继续。';});$('jobs').append(b);}}
 function invalidatePreview(){job.status='prepared';delete job.previewHash;delete job.duplicates;for(const tag of $('candidates').querySelectorAll('[data-duplicate]'))tag.remove();$('preview').classList.add('hidden');availability();}
@@ -43,7 +44,49 @@ function renderJob(){
  }
  if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。原话出处已检查，请核对草稿有没有记对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，可以移除，也可以保留。`:'');}
 }
-async function refresh(){state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
+let notePages=[null],nextNotePage=null;
+async function showWhaleNotes(){
+ const list=$('whaleNoteList'),own=workspace==='own';
+ $('whaleNotes').classList.toggle('hidden',!own);
+ list.replaceChildren();
+ $('newerWhaleNotes').classList.toggle('hidden',notePages.length<2);
+ $('olderWhaleNotes').classList.add('hidden');
+ nextNotePage=null;
+ if(!own)return;
+ const before=notePages.at(-1);
+ let result;
+ try{result=await api('manage/companion-notes',before===null?{}:{before});}
+ catch(e){list.append(node('p','随手记暂时没能读出来，可以点「刷新随手记」重试。','muted'));return false;}
+ for(const item of result.items){
+  const row=node('article',undefined,'whale-note');
+  const time=node('time',new Date(item.at).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'}),'muted');
+  time.dateTime=new Date(item.at).toISOString();
+  const words=node('p',item.text,'whale-note-words');
+  const keep=item.joined?node('strong','已加入记忆树','chip'):node('button','加入记忆树','primary');
+  if(!item.joined)keep.onclick=()=>action(async()=>{
+   await api('manage/keep-companion-note',{sourceId:item.id,confirm:true});
+   const source=state?.originals.find(o=>o.eventId===item.id);
+   if(source&&!source.organized){
+    source.organized=true;state.pending--;state.reminder=state.settings.remind&&state.pending>=state.settings.threshold;
+    const check=[...$('sources').querySelectorAll('input')].find(c=>c.value===item.id);
+    if(check)check.closest('label').querySelector('small').textContent='已整理，可再次核对';
+    showPendingCount();
+   }
+   const saved=node('strong','已加入记忆树','chip');
+   saved.tabIndex=-1;keep.replaceWith(saved);saved.focus({preventScroll:true});
+   $('status').textContent='这条随手记已加入记忆树，可以按「伙伴随手记」找回。';
+  });
+  row.append(time,words,keep);list.append(row);
+ }
+ if(!result.items.length)list.append(node('p','这里还没有可查看的随手记。','muted'));
+ nextNotePage=result.next;
+ $('olderWhaleNotes').classList.toggle('hidden',nextNotePage===null);
+ return true;
+}
+$('reloadWhaleNotes').onclick=()=>action(async()=>{notePages=[null];$('status').textContent=await showWhaleNotes()?'随手记已刷新。':'随手记读取失败，请重试。';});
+$('olderWhaleNotes').onclick=()=>action(async()=>{notePages.push(nextNotePage);$('status').textContent=await showWhaleNotes()?'已显示更早的随手记。':'随手记读取失败，请重试。';});
+$('newerWhaleNotes').onclick=()=>action(async()=>{notePages.pop();$('status').textContent=await showWhaleNotes()?'已返回上一页随手记。':'随手记读取失败，请重试。';});
+async function refresh(){await showWhaleNotes();state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
 async function files(rebuild){const r=await api('manage/files',{rebuild});$('fileStatus').textContent=r.recompiled?'目录已重建。原话、已发布记忆及版本均未改动。':r.cache==='current'?'目录校验记录与当前版本一致。':'显示当前可读目录；可点击“重建目录”记录校验结果。';catalog=r;$('directoryText').textContent=r.markdown;$('fileRows').replaceChildren();const groups=new Map();
  for(const n of r.nodes){
   if(!groups.has(n.section))groups.set(n.section,[]);
@@ -117,7 +160,7 @@ for(const id of ['compareLeft','compareRight','dreamCondition','compareQuote','c
 async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 预览聊天内容试一轮',''));compact=null;$('compactResult').replaceChildren();}
 async function command(value){const r=await api('manage/command',{command:value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=r.label+'。请在页面核对后操作。';}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>action(async()=>{await openTab(b.dataset.tab);$('status').textContent='';});
-for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
+for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;notePages=[null];window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
 const selected=()=>[...document.querySelectorAll('#sources input:checked')].map(x=>x.value);
 $('selectPending').onclick=()=>{let count=0;document.querySelectorAll('#sources input').forEach(c=>{const s=state.originals.find(s=>s.eventId===c.value);c.checked=!s.organized&&!s.corrected&&count++<20;});};
 $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};$('refresh').onclick=()=>action(async()=>{await refresh();$('status').textContent='原话列表已刷新。';});

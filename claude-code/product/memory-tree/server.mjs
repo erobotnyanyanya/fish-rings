@@ -53,6 +53,7 @@ import {createPrivateTrial} from './qq-private-trial.mjs';
 import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
+import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
 import {createQqInterestQuestions} from './qq-interest-questions.mjs';
 import {createOriginalTopics} from './original-topics.mjs';
@@ -166,7 +167,7 @@ function readVisualAsset(name){
  });
 }
 
-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
+async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,noteOwnerScope=null,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set(),momentInvites=new Map();
  mkdirSync(dataHome,{recursive:true});
  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
@@ -323,6 +324,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const documentRefinement=createDocumentRefinement(tree,db,topicDocuments,{learning,link:configuredLink,workspace:()=>managedDocuments});
  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
  const qqNotes=createQqNotes(tree,db,originalTopics);
+ const noteReview=createQqNoteReview(tree,db,noteOwnerScope);
  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
@@ -821,6 +823,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/talk/link-prepare':return cognitionLink.prepare(b);
    case '/api/talk/link-models':return cognitionLink.models();
    case '/api/talk/link-choose':return cognitionLink.choose(b);
+   case '/api/manage/companion-notes':
+    return b.workspace==='own'?noteReview.list(b.before):{items:[],next:null};
+   case '/api/manage/keep-companion-note':
+    if(b.workspace!=='own')throw Error('source_unavailable');
+    return noteReview.accept(b);
    case '/api/manage/state':return (await maintenanceFor(b)).state();
    case '/api/manage/prepare':return (await maintenanceFor(b)).prepare(b);
    case '/api/manage/inspect':return (await maintenanceFor(b)).inspect(b.id);

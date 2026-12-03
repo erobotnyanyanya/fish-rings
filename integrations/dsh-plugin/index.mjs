@@ -5,6 +5,7 @@ import {libraryRegister} from './libraries.mjs';
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
 import {startWorkbench} from '../../claude-code/product/memory-tree/server.mjs';
 import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 import {embeddedPage} from './page.mjs';
@@ -29,7 +30,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   await resumeErasure(home);
   registry.collectStops(home);
   const stoppedSources=registry.stops();
-  const next=await startWorkbench({accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
+  const noteOwnerScope=qqOwnerRecall?.ownerQQ?qqNoteOwnerScope(qqOwnerRecall.ownerQQ):null;
+  const next=await startWorkbench({noteOwnerScope,accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
  async function stopStore(holdLease=false){

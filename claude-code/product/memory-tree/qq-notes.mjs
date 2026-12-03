@@ -1,5 +1,7 @@
 import {createHash} from 'node:crypto';
 
+export const qqNoteOwnerScope=ownerQQ=>createHash('sha256').update('private:'+ownerQQ).digest('hex');
+
 export function createQqNotes(tree,db,originalTopics){
  db.exec(`CREATE TABLE IF NOT EXISTS qq_note_sources(
   source_id TEXT PRIMARY KEY, owner_scope TEXT NOT NULL, channel TEXT NOT NULL, recorded_at INTEGER NOT NULL);
@@ -40,7 +42,7 @@ export function createQqNotes(tree,db,originalTopics){
   }
   if(await tree.head()!==head)throw Error('request_stale');
   await guard();
-  return {状态:'未发布的私聊随手记',出处:'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
+  return {状态:'主人私聊的随手记',出处:'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
  }
  return {act};
 }
