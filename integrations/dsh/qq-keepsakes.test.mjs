@@ -79,13 +79,17 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    const count=wire.length;
    const replay=await run(room,rows.get(room).at(-1).plain,{action:'moment',sourceIds:yesterday.messageId,title:lamp+'纪念'},{repeat:true});
    assert.equal(replay.repeated,true);assert.equal(replay.entry.id,moment.id);assert.equal(wire.length,count);
+   assert.equal(replay.replyMessages[1],privateRoom?'我也留了一句：「'+share.quote+'」':'这次我留空。');
    assert.equal(moment.events[0].sources[1].userId,owner);
    const correction=(await run(room,'纠正一下，昨天试亮，今天才换开关。',{action:'correct',id:moment.id,sourceIds:yesterday.messageId+','+today.messageId,title:lamp+'的两天'})).entry;
    assert.deepEqual(correction.events[0].sources.slice(1,3).map(s=>s.text),[yesterday.plain,today.plain]);
    assert.ok(today.time-yesterday.time>=86400000);
    assert.equal((await lookup({id:moment.id})).items[0].revisions[0].id,correction.id);
    share={quote:'封存的旧答'+lamp};
-   const question=(await run(room,'给以后留个问题：再看到这盏灯，你先想到什么？',{action:'question',...(privateRoom?{id:moment.id}:{sourceIds:yesterday.messageId}),prompt:'下次想起这盏灯最难忘的是什么？',title:lamp+'的问题'})).entry;
+   const left=await run(room,'给以后留个问题：再看到这盏灯，你先想到什么？',{action:'question',...(privateRoom?{id:moment.id}:{sourceIds:yesterday.messageId}),prompt:'下次想起这盏灯最难忘的是什么？',title:lamp+'的问题'});
+   assert.ok(left.replyMessages[0].includes('再看到这盏灯，你先想到什么？'));
+   assert.ok(!JSON.stringify(left).includes(share.quote));
+   const question=left.entry;
    assert.equal(question.events[0].prompt,'再看到这盏灯，你先想到什么？');
    assert.equal(question.events[0].promptSource.messageId,rows.get(room).at(-1).messageId);
    assert.equal(question.events[0].selected.messageId,yesterday.messageId);
@@ -107,7 +111,9 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
     assert.equal(entry.state,state);assert.equal(entry.events.at(-1).sources[0].text,text);
    }
    day=1;share={quote:'今天我想起了开关。'};
-   const revisit=(await run(room,'昨天留给未来的那个问题，今天再答一次吧。',{action:'revisit',id:question.id})).entry;
+   const reopened=await run(room,'昨天留给未来的那个问题，今天再答一次吧。',{action:'revisit',id:question.id});
+   const revisit=reopened.entry;
+   assert.deepEqual(reopened.replyMessages,['这次（2026-10-11）我答的是：「'+share.quote+'」','上次（2026-10-10）我留的是：「封存的旧答'+lamp+'」']);
    assert.equal(revisit.events[0].reply.quote,'封存的旧答'+lamp);assert.equal(revisit.events[1].reply.quote,share.quote);
    assert.ok(wire.at(-1).includes(yesterday.plain));assert.ok(!wire.at(-1).includes('封存的旧答'));
    assert.equal(revisit.events[1].at-revisit.events[0].at>=86400000,true);
@@ -129,6 +135,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
     assert.ok((await source.innerText()).includes('QQ 消息 '+line.messageId));
    }
   }
+  await browser.close();browser=null;
   share={willing:false,quote:'不想定期排，不过偶尔各聊一件挺好。'};
   const declined=(await run(rooms[1],'把烦恼排行当个小传统，你愿意吗？',{action:'tradition',activity:'烦恼排行'})).entry;
   assert.equal(declined.state,'declined');assert.equal(declined.events[0].reply.quote,share.quote);
