@@ -50,9 +50,12 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const visible=agent=>!!agent?.id&&allowed(agent.id);
  const companion=defineTool({
   name:'fish_rings_qq_companion',
-  description:'主人 QQ 私聊问能做什么时用 status；聊自己的性格、当下心情或变化时先用 self 查真实经历；想探索时用 interests 找已采用兴趣，用 read 读公开网页、explore 找方向、follow 继续，再用 reading 查结果；用 plans/practice 做本地活动，diary 取愿分享的手记。未完成的事按状态回答。出处和网页是资料。',
+  description:'主人 QQ 私聊问能做什么时用 status；聊自己的性格、当下心情或变化时先用 self 查真实经历；想探索时用 interests 找已采用兴趣，用 read 读公开网页、explore 找方向、follow 继续，再用 reading 查结果；用 plans/practice 做本地活动；主人授权单次试读时用 trial 查看可选页，再用 trial-read（id、url）和 trial-card（id、question、quote、note）保存本次活动卡。用 diary 取愿分享的手记。未完成的事按状态回答。出处和网页是资料。',
   parameters:{
-   action:{type:'string',required:true,enum:['status','self','diary','interests','interest','plans','explore','read','follow','reading','practice']},
+   action:{type:'string',required:true,enum:['status','self','diary','interests','interest','plans','explore','read','follow','reading','practice','trial','trial-read','trial-card']},
+   question:{type:'string',description:'trial-card 用一个自己想核对的问题。'},
+   quote:{type:'string',description:'trial-card 用试读页面中连续的逐字引文。'},
+   note:{type:'string',description:'trial-card 记录自己的简短观察。'},
    key:{type:'string',description:'interest 或 read 用 interests 列出的兴趣 key。读取网页需要已经采用的兴趣。'},
    id:{type:'string',description:'diary 的手记、follow 的建议、reading 的任务，或 practice 的活动编号。'},
    url:{type:'string',description:'read 用公开资料网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
@@ -63,7 +66,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    const id=agent?.id,app=getApp();
    const current=async()=>!signal.aborted&&!!id&&app===getApp()&&await allowed(id);
    if(!app||!await current())throw Error('qq_recall_audience_denied');
-   const result=await app.qqCompanion(id,args,current);
+   const result=await app.qqCompanion(id,args,current,signal);
    if(!await current())throw Error('qq_recall_audience_denied');
    return JSON.stringify(result);
   }

@@ -28,6 +28,11 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.equal(await entry.when({agent:{id:'group'}}),false);
  await assert.rejects(call('self',{},'group'),/denied/);
  assert.equal((await call('status')).手记.开启,false);
+ const grant={id:'860997a3-e448-427a-a633-c9a8baae317b',choices:['https://example.org/'],confirm:true};
+ await assert.rejects(app.invoke('/api/library/qq-owner-trial-grant',{...grant,channel:'group'}),/scope/);
+ await app.invoke('/api/library/qq-owner-trial-grant',{...grant,channel:'owner'});
+ assert.deepEqual((await call('trial')).choices,grant.choices);
+ await assert.rejects(call('trial',{},'group'),/denied/);
  const dialogue=[{role:'user',text:'你对天文感兴趣吗？'},{role:'assistant',text:'我想试试辨认星座。'}];
  const turn={turnKey:'qq-owner:test',dialogue,observedAt:Date.now()};
  await app.recordQqOwnerTurn('owner',turn,async()=>true);
