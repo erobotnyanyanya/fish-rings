@@ -8,6 +8,7 @@ import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from '.
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
 import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation,answerPrivateContact} from './sensory-witnesses.mjs';
+import {quoteExchange,scopeReply} from './quote-scope.mjs';
 import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
@@ -137,6 +138,13 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
+ const exchange=quoteExchange(frame,chat);
+ if(exchange&&exchange.kind!=='review')return scopeReply(exchange,chat,call);
+ const answer=await ordinaryReply(frame,chat,call,pendingPhoto);
+ return exchange?scopeReply(exchange,chat,call,answer):answer;
+}
+
+async function ordinaryReply(frame,chat,call,pendingPhoto){
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
  const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
  if(witnessed)return witnessed;

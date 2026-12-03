@@ -1,0 +1,47 @@
+[
+  {
+    "id": "owner",
+    "run": "owner",
+    "title": "主人给出范围"
+  },
+  {
+    "id": "draft",
+    "run": "freshdraft",
+    "title": "草稿还未发布，阿远先问"
+  },
+  {
+    "id": "recipient",
+    "run": "recipient",
+    "title": "发布后，阿远在自己的私信问"
+  },
+  {
+    "id": "recipient",
+    "run": "second",
+    "title": "同一份已发布原句，独立再答"
+  },
+  {
+    "id": "more",
+    "run": "freshmore",
+    "title": "同一私信继续问这句以外的事"
+  },
+  {
+    "id": "group",
+    "run": "freshgroup",
+    "title": "阿远到群里问同一个问题"
+  },
+  {
+    "id": "other",
+    "run": "freshother",
+    "title": "另一位同名联系人来问"
+  },
+  {
+    "id": "different",
+    "run": "different",
+    "title": "同名联系人有自己的触感记录"
+  },
+  {
+    "id": "stopped",
+    "run": "freshstop",
+    "title": "停用来源后，阿远在新窗口问"
+  }
+]
