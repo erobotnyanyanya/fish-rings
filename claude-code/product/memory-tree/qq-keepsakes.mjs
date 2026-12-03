@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const roots=['correct','moment','question','tradition'];
@@ -36,7 +36,7 @@ export function createQqKeepsakes(db,tree,invite){
     if(original.corrected)return null;
     const line=JSON.parse(original.text);
     if(line.format!=='qq-companionship-message-v1'||line.scope!==row.scope)return null;
-    lines.push({sourceId:id,room:line.room,messageId:line.messageId,userId:line.userId,sender:line.sender,text:line.text,at:line.at});
+    lines.push({sourceId:id,room:line.room,messageId:line.messageId,userId:line.userId,sender:line.sender,text:line.text,at:line.at,date:dayLabel(calendarDay(line.at))});
    }catch(e){if(e.message==='source_unavailable')return null;throw e;}
   }
   return lines;
@@ -46,7 +46,7 @@ export function createQqKeepsakes(db,tree,invite){
   const events=[];
   for(const e of turns.all(row.id,row.scope)){
    const evidence=await sources(e);if(!evidence)return null;
-   events.push({action:e.action,at:e.at,...JSON.parse(e.data),sources:evidence});
+   events.push({action:e.action,at:e.at,date:dayLabel(calendarDay(e.at)),...JSON.parse(e.data),sources:evidence});
   }
   const first=events[0],latest=events.at(-1);
   const current=events.find(e=>e.action==='revisit');
@@ -62,7 +62,9 @@ export function createQqKeepsakes(db,tree,invite){
    const lines=await sources(correction);
    if(lines)revisions.push({id:correction.id,at:correction.at,original:lines[0]});
   }
-  return {id:row.id,kind:row.action,title:first.title,at:row.at,lastAt:latest.at,room:first.sources[0].room,state,events,revisions};
+  const source=first.sources.find(s=>s.messageId===first.selected.messageId);
+  const selectedSource=source&&{sender:source.sender,messageId:source.messageId,date:source.date,quote:first.selected.quote};
+  return {id:row.id,kind:row.action,title:first.title,at:row.at,lastAt:latest.at,room:first.sources[0].room,state,events,revisions,selectedSource};
  }
  async function history({scope,id,query='',before}={}){
   const limit=25;
@@ -80,8 +82,13 @@ export function createQqKeepsakes(db,tree,invite){
    const rows=sql.all(cursor,scope??null,scope??null);
    for(const row of rows){
     cursor=row.seq;const item=await detail(row);
-    if(!item||query&&![item.title,...item.events.flatMap(e=>e.sources.map(s=>s.text))].some(s=>s.includes(query)))continue;
-    items.push({id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state});
+    if(!item)continue;
+    // detail has already checked the current sources and hidden any sealed answer.
+    const matchedReplies=query?item.events.filter(e=>e.reply?.quote?.includes(query)).map(e=>({
+     speaker:'小鲸鱼',action:e.action,date:e.date,at:e.at,quote:e.reply.quote
+    })):[];
+    if(query&&!matchedReplies.length&&!item.title.includes(query)&&!item.events.some(e=>e.sources.some(s=>s.text.includes(query))))continue;
+    items.push({id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state,...(matchedReplies.length?{matchedReplies,selectedSource:item.selectedSource}:{})});
     if(items.length===limit){next=row.id;break;}
    }
    if(rows.length<32)break;

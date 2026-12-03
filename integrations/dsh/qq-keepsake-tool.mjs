@@ -30,7 +30,7 @@ function message(row){
     row.kind==='poke'||!Number.isSafeInteger(row.time)||row.time<=0)throw Error('这条 QQ 原消息暂时无法完整核对。');
  return {messageId:String(row.messageId),userId:String(row.userId),sender:String(row.sender??row.userId),text:row.plain,at:row.time};
 }
-const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
+const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。主人问你某个说法从哪来、怎么知道时，先用该说法中有辨识度的短词查 find。matchedReplies 是你当时说的话，selectedSource 是选中的 QQ 原话。按各自的 date 核对先后。引述从 quote 照摘，转述用自己的话。查完出处，用当前 QQ 会话的发送工具把结论告诉主人。自己的联想照原意说，拿不准可以直说。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
 export function attachQqKeepsakes(ctx,config,getApp){
  if(!config)return ()=>{};
  const {ownerQQ,bridgeHome}=config;
@@ -89,7 +89,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
    id:{type:'string',description:'主人顺着刚才的共同纪念留问题时，填那条纪念的 id（可先 find）；隔日重访填问题的 id，暂停或继续填小传统的 id。单独留新问题可以省略。'},
    title:{type:'string',description:'简短主题。'},prompt:{type:'string',description:'从主人 QQ 原消息直接摘出完整问题，保留原字。'},activity:{type:'string',description:'想一起做的活动。'},
    sourceIds:{type:'string',description:'逗号分隔的本聊天原消息 messageId，第一条是选中原话，后面可列纠正依据。省略时用主人当时这条 QQ 消息。'},
-   quote:{type:'string',description:'从第一条原消息选中的连续原话。'},query:{type:'string',description:'查本聊天的标题或原句关键词。'},before:{type:'string',description:'find 上一页的 next。'}},
+   quote:{type:'string',description:'从第一条原消息选中的连续原话。'},query:{type:'string',description:'用短词查本聊天的标题、QQ 原句或小鲸鱼已经分享的留言与回答；查不到可缩短关键词。'},before:{type:'string',description:'find 上一页的 next。'}},
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
   async execute(args,{agent,signal}){
    const id=agent?.id,turn=turns.get(id),request=turn?.request,app=turn?.app;

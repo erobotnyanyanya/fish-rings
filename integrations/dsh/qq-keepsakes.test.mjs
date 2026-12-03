@@ -95,6 +95,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.equal(question.events[0].selected.messageId,yesterday.messageId);
    assert.equal(question.events[0].relatedId,moment.id);
    assert.ok(!JSON.stringify(question).includes(share.quote));
+   assert.deepEqual((await run(room,'能按字句找那次回答吗？',{action:'find',query:share.quote})).items,[]);
    await run(room,'现在揭开吧。',{action:'revisit',id:question.id},{error:true});
    share={willing:true,quote:'愿意，偶尔聊一盏就好。'};
    const tradition=(await run(room,'我们偶尔各聊一盏喜欢的灯，好不好？',{action:'tradition',activity:'偶尔聊灯',title:lamp+'小传统'})).entry;
@@ -117,6 +118,12 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.equal(revisit.events[0].reply.quote,'封存的旧答'+lamp);assert.equal(revisit.events[1].reply.quote,share.quote);
    assert.ok(wire.at(-1).includes(yesterday.plain));assert.ok(!wire.at(-1).includes('封存的旧答'));
    assert.equal(revisit.events[1].at-revisit.events[0].at>=86400000,true);
+   const hits=(await run(room,'这句话是谁想起来的？',{action:'find',query:'想起了开关'})).items;
+   assert.deepEqual(hits.map(h=>h.id),[question.id]);
+   assert.deepEqual(hits[0].selectedSource,{sender:yesterday.sender,messageId:yesterday.messageId,date:'2026-10-09',quote:yesterday.plain});
+   assert.deepEqual(hits[0].matchedReplies,[{speaker:'小鲸鱼',action:'revisit',date:'2026-10-11',at:revisit.events[1].at,quote:share.quote}]);
+   const earlier=(await run(room,'上次的原答能找回来吗？',{action:'find',query:'封存的旧答'})).items;
+   assert.deepEqual(earlier.map(h=>h.matchedReplies[0].quote),['封存的旧答'+lamp]);
   }
   await plugin.close();plugin=await configure();
   assert.equal((await lookup()).items.length,8);
@@ -146,6 +153,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
   try{await tree.restrict(target.events[0].sources[1].sourceId);}finally{await tree.close();}
   plugin=await configure();
   assert.deepEqual((await lookup({id:target.id})).items,[]);
+  assert.deepEqual((await lookup({query:'封存的旧答蓝台灯'})).items,[]);
   assert.equal((await lookup({query:'绿壁灯纪念'})).items.length,1);
   writeFileSync(join(home,'synthetic-receipts.json'),JSON.stringify({evidence,partnerRequests:wire},null,2));
   console.log('合成 QQ 回执及作答输入',join(home,'synthetic-receipts.json'));
