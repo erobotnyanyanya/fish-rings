@@ -9,6 +9,7 @@ import {modelBilling} from './model-billing.mjs';
 import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
+import {privateDiaryChoices} from '../../../integrations/dsh/private-diary-choices.mjs';
 import {relationshipCases} from '../companion-state/relationship-cases.mjs';
 import {qqCompanion} from './qq-companion.mjs';
 import {asksAboutSelf} from '../companion-state/self-reflection.mjs';
@@ -230,7 +231,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    ok=true;return receipt.text;
   }finally{signal.removeEventListener('abort',cancel);release(ok);}
  }};
- const qq=qqDelivery(db,{outbox:accountingDb??db,simulation});
+ const diaryChoices=privateDiaryChoices(db,agency,tree);
+ const qq=qqDelivery(db,{outbox:accountingDb??db,simulation,diaryChoices});
  const clipActions=clipActionQueue();
  const accounts=accountReading(join(dataHome,'..','fish-rings-browser-profiles'));
  async function accountExplore(b){
@@ -694,7 +696,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/activity/schedule-history':return (await agencyFor(b)).activityScheduleHistory(b);
    case '/api/activity/choose':return (await agencyFor(b)).activityChoose(b);
    case '/api/activity/page':return (await agencyFor(b)).activityPage(b);
-   case '/api/activity/inspect':return (await agencyFor(b)).activityInspect(b);
+   case '/api/activity/inspect':{
+    const report=await (await agencyFor(b)).activityInspect(b);
+    if(b.workspace==='example'||!report.job||report.job.originChannel!==(b.channel??'local'))return report;
+    const records=diaryChoices.archiveFor(report.job);
+    return records.length?{...report,diaryChoices:records}:report;
+   }
    case '/api/activity/start':return (await agencyFor(b)).activityStart(b);
    case '/api/activity/cancel':return (await agencyFor(b)).activityCancel(b);
    case '/api/activity/feedback':return (await agencyFor(b)).activityFeedback(b);

@@ -385,6 +385,14 @@ async function activityDetail(id){
  if(r.contentUnavailable)d.append(el('p','兴趣、来源或归属已变化，旧正文不再展示。'));
  else{
   const j=r.job;d.append(el('h3',j.plan.title),el('p','为什么想做：'+j.plan.why),el('p','做到什么算完成：'+j.plan.successCriterion),el('p',activityWords[j.status]));
+  if(r.diaryChoices?.length){
+   const part=el('details');part.append(el('summary','采用与撤回记录'));
+   for(const record of r.diaryChoices){
+    part.append(el('p','主人在私聊选了第'+record.selection+'条。'));
+    part.append(el('p',record.recallObservedAt==null?'这里还没有与该选择编号相符的撤回记录。':time(record.recallObservedAt)+' 收到与该选择编号相符的撤回通知。'));
+   }
+   d.append(part);
+  }
   d.append(action('看排期依据',()=>showScheduleHistory(id)));
   if(j.status==='suggested'&&j.originChannel===channel){
    const label=el('label','固定日期（北京时间）'),date=el('input');date.type='date';label.append(date);

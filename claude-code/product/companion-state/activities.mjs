@@ -118,7 +118,44 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     return null;
   }
 
-  async function propose(channel, candidates) {
+  // Tie a selection from the activity page or owner chat to the draft shown there.
+  async function previewDraft(channel,key) {
+    if (!diaryEnabled(channel)) return null;
+    const b=binding(channel), current=await interest(b.stateChannel,key);
+    if (!current?.affectsResponse) return null;
+    const row=db.prepare('SELECT data FROM companion_activities WHERE channel=? AND topic=? ORDER BY rowid DESC LIMIT 1').get(b.stateChannel,key);
+    const parent=row && JSON.parse(row.data);
+    if (!parent || parent.originChannel!==channel) return null;
+    const readable=await available(parent);
+    const noFeedback=parent.status==='completed' && !parent.feedback && readable;
+    const hiddenBooking=Number.isSafeInteger(parent.fixedDay) && !readable;
+    const pendingSuccessor=parent.status==='suggested' && (hiddenBooking ||
+      (parent.researchConfirmation && (!readable || !(parent.fixedDay >= calendarDay(clock())))));
+    if (!noFeedback && !pendingSuccessor) return null;
+    const diary=await recentDiary(channel,current);
+    if (!diary?.turnId || diary.pending || diary.turnId===parent.diaryTurnId ||
+      (readable && diary.question===parent.plan.question)) return null;
+    const token=digest(['diary-confirm-round2',b,current.choice.revision,parent.id,parent.revision,readable,diary.turnId,diary.sourceId,diary.question]);
+    return {token,parent:parent.id,parentRevision:parent.revision,parentReadable:readable,turn:diary.turnId,question:diary.question};
+  }
+  async function acceptDraft({channel,key,token,confirm,commitWitness}) {
+    if (confirm!==true || typeof token!=='string' || !/^[a-f0-9]{64}$/.test(token)) fail('draft_invalid');
+    const findAccepted=()=>db.prepare("SELECT data FROM companion_activities WHERE channel=? AND topic=? AND json_extract(data,'$.researchConfirmation')=?").get(binding(channel).stateChannel,key,token);
+    const existing=findAccepted();
+    if (existing) {
+      const job=JSON.parse(existing.data);
+      if (job.originChannel!==channel || !(await available(job))) fail('draft_stale');
+      if(commitWitness)db.transaction(()=>commitWitness(job,settings().localActivities))();
+      return receipt(job);
+    }
+    const draft=await previewDraft(channel,key);
+    if (!draft || draft.token!==token) fail('draft_stale');
+    await propose(channel,[{key}],{...draft,commitWitness});
+    const created=findAccepted();
+    if (!created) fail('draft_stale');
+    return receipt(JSON.parse(created.data));
+  }
+  async function propose(channel, candidates, consent = null) {
     if (closed) return;
     const bound = binding(channel);
     let added=false;
@@ -132,12 +169,21 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
       let replaced = null, latestDiary = null;
       if (previous && sameBinding && previous.choiceRevision === current.choice.revision) {
         if (previous.status === 'suggested' && previous.originChannel === channel && (!bound.partnerId || previous.diaryTurnId || previous.reviewOf) && previous.plan.planningMethod !== 'owner-feedback-v1') {
+          // Keep a confirmed draft until an explicit adoption replaces it.
+          // A hidden booking is not a reason to block the next readable draft.
+          if (previous.researchConfirmation && !consent) continue;
+          if (Number.isSafeInteger(previous.fixedDay)) {
+            const readable = await available(previous);
+            if (readable ? previous.fixedDay >= calendarDay(clock()) : !consent) continue;
+          }
           latestDiary = await recentDiary(channel,current);
-          if (!latestDiary?.turnId || latestDiary.pending || latestDiary.turnId === previous.diaryTurnId || latestDiary.question === previous.plan.question) continue;
+          if (!latestDiary?.turnId || latestDiary.pending || latestDiary.turnId === previous.diaryTurnId ||
+            (latestDiary.question === previous.plan.question && consent?.parentReadable !== false)) continue;
           replaced = previous;
           previous = replaced.previousId ? get(replaced.previousId) : null;
+          if (consent?.parentReadable === false) previous = null;
           sameBinding = previous && digest(binding(previous.originChannel)) === previous.bindingHash;
-        } else if (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback) continue;
+        } else if (!terminal.has(previous.status) || previous.status === 'completed' && !previous.feedback && !consent) continue;
       }
       const observation = current.history.find(e => e.confidence !== 'low');
       const lastObservation = observation?.id;
@@ -147,6 +193,16 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
       const adjust = feedback?.kind === 'adjust';
       const fromDiary = adjust ? null : latestDiary ?? await recentDiary(channel, current);
       if (fromDiary?.pending) continue;
+      if (consent) {
+        const held=replaced??previous;
+        if (!held || held.id!==consent.parent || held.revision!==consent.parentRevision ||
+            (!!(await available(held)))!==consent.parentReadable ||
+            fromDiary?.turnId!==consent.turn || fromDiary?.question!==consent.question) continue;
+        if (!consent.parentReadable) {
+          // Do not pass on a cancelled card's hidden source or predecessor link.
+          previous=null; sameBinding=false;
+        }
+      }
       const diaryTurnId = adjust ? previous.diaryTurnId : fromDiary?.turnId;
       const sourceIds = [...(fromDiary ? [fromDiary.sourceId] : []),
         ...(feedback && (previous.diaryTurnId || previous.reviewOf) ? previous.sourceIds : [])];
@@ -165,11 +221,13 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
       const job = {id: randomUUID(), channel: bound.stateChannel, originChannel: channel,
         bindingHash: digest(bound), interestKey: candidate.key, interestTitle: current.title,
         choiceRevision: current.choice.revision, sourceIds: [...new Set([...sourceIds,...current.sourceIds])].slice(0, 8),
-        anchor, plan, ...(canInherit && previous.reviewOf ? {reviewOf:previous.id} : {}), ...(diaryTurnId ? {diaryTurnId} : {}), previousId: canInherit ? previous.id : null, priorFeedback: feedback,
+        anchor, plan, ...(canInherit && previous?.reviewOf ? {reviewOf:previous.id} : {}), ...(diaryTurnId ? {diaryTurnId} : {}), previousId: canInherit && previous ? previous.id : null, priorFeedback: previous ? feedback : null,
+        ...(consent ? {researchConfirmation:consent.token} : {}),
         status: 'suggested', revision: 0, createdAt: clock(), attempts: 0, result: null,
         feedback: null, error: null, automaticSend: false};
       try { await guard(job); } catch { continue; }
       db.transaction(() => {
+        consent?.commitWitness?.(job,settings().localActivities);
         db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(job.id, job.channel, job.interestKey, anchor, JSON.stringify(job));
         if (replaced) {
           replaced.status='cancelled'; replaced.revision++; put(replaced);
@@ -616,7 +674,7 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     }
     if(rows.length<100)automaticCursor=0;
   }
-  return {propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
+  return {previewDraft, acceptDraft, propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
     async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
   };
