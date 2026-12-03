@@ -154,7 +154,7 @@ function supported(text,key,evidence){
  }
 }
 function answerPieces(text,evidence){
- if('speakers' in evidence)return receiptPieces(text);
+ if('speakers' in evidence)return receiptPieces(text,evidence);
  if('wish' in evidence)return rolePieces(text);
  const pieces=oneClaim(text,'state' in evidence);
  // A whale can acknowledge the invitation and express uncertainty in two

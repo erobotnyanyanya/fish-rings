@@ -34,6 +34,7 @@ test('保住点名一人的原话，也保住补写中属实的半句；引号�
  assert.equal(fixed.text,'你说过这句话。我也说过。');
  assert.equal(fixed.supportTimeline.speakers.parts.user.origin,'rewritten');
  const both='你说过，我也说过。';assert.equal((await send(s,both)).text,both);
+ for(const text of ['这是你先说的，我们都有说过。','你和我都说过了这句话。','主人和我都说过了这句话。'])assert.equal((await send(s,text)).text,text);
  const reported='你说过你看到了，我也说过我看到了。';assert.equal((await send(s,reported)).text,reported);
 });
 test('原话不计转引、私记或被要求的照读；撤去出处不发旧稿',async()=>{
