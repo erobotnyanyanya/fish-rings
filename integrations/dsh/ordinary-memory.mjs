@@ -6,7 +6,7 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
+import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
@@ -32,6 +32,11 @@ export async function prepareReplyContext(frame,read){
    const hint='\n按日期回忆，两列各有自己的来源。空列表示这天没查到对应原话。今天询问之前哪晚说过，只是在回顾。转述时用小鲸鱼自己的口吻，分清谁愿意听谁讲。'+JSON.stringify(nights);
    if(surface.length+hint.length<=9000)surface+=hint;
  }
+ frame.photoRecall=await photoFeelingRecall(question,earlierSpeech,read);
+ if(frame.photoRecall){
+   const hint='\n主人问你昨天说这话的时点。先用“昨天我说过”引出原句，moment 和问到的 outlook 一起引用。原句里的“现在”指昨天。今天若有自己的新感受或打算，可以另起一句，写清是今天。'+JSON.stringify(frame.photoRecall);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
  frame.lastNight=await lastNightRecall(question,earlierSpeech,read);
  if(frame.lastNight){
    const style=frame.lastNight.reliefOnly?'昨晚对这件事是否释怀没有查到原话。用「昨晚我说的是」引出一对中文双引号，原样引用 reliefOnly。引号后从「今天」起用自己的话讲当下，可以继续难受也可以高兴。':'可以直接引用自己当时谈这件心事的一小句，讲清当时的感受和今天的变化。';
@@ -46,7 +51,7 @@ export async function prepareReplyContext(frame,read){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
- if(/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
+ if(!frame.photoRecall&&/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
    const guidance='\n主人这次问到往后的打算。先说自己现在愿不愿意、有什么条件或还拿不准。旧聊天中说的“今天”指那句话发出的日子。回想一次实际行动时沿用当时说的日期与原因；如果今天有新想法，可以把它说成现在的感受。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
@@ -187,7 +192,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  if(attempt===2&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -206,9 +211,21 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，请只用一句简短的中文回答那次看的是哪样东西。保留见证里的完整名称。'+JSON.stringify({主人的问题:current.at(-1)?.text,公开见证:witness.q,观看距今天数:witness.daysAgo,原话里的对象:witness.object})}]}].filter(Boolean);
    continue;
   }
+  if(quotesPhotoRecall(answer.text,frame.photoRecall))return {...answer,corrections};
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
   const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
+  const recalled=frame.photoRecall;
+  // A question about yesterday's words can invite a new feeling today. Attribute
+  // the historical part before reviewing anything she adds in her own voice.
+  if(recalled){
+    const original=[recalled.moment,recalled.outlook].filter(Boolean).join('');
+    const intro='昨天我说过：“'+original+'”';
+    const tail=newText.startsWith(intro)?newText.slice(intro.length).trim():'';
+    const substantiated=tail&&/^(?:今天|现在|此刻|这会儿)/u.test(tail)&&
+      await matchesPhotoRecall(newText,recalled,read);
+    if(!substantiated)conflicts.push({核实项:'拍摄感受的时点',依据:recalled});
+  }
   if(frame.listeningFacts&&await recallProblem(newText,frame.listeningFacts,read,current.at(-1)?.text))
     conflicts.push({核实项:'倾听的日期',依据:frame.listeningFacts});
   if(!conflicts.length&&!await answersLastNight(answer.text,frame.lastNight,read))
@@ -263,6 +280,11 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&frame.photoRecall){
+   const instruction='以「昨天我说过：」开头，接一对中文双引号，在引号里将 moment 和可选的 outlook 逐字连续引用。'+(attempt===0?'若另有今天的感受，可以引完再从“今天”开始说。':'发完这一句就结束。');
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:instruction+JSON.stringify({主人问:current.at(-1)?.text,小鲸鱼昨天原话:frame.photoRecall})}]}].filter(Boolean);
+   continue;
+  }
   if(attempt<2&&frame.listeningFacts&&conflicts.some(c=>c.核实项==='倾听的日期'||c.核实项==='问候与聊法')){
    const input={主人的问题:current.at(-1)?.text,倾听的公开记录:frame.listeningFacts.map(f=>({...f,发言日:['今天','昨天','前天'][f.daysAgo]??f.daysAgo+'天前'})),
      今天自己已经说过:previous.filter(l=>l.role==='assistant'&&['先前','上轮','今天发言'].includes(l.when)).slice(-2).map(l=>l.text)};

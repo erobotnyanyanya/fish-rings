@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
-import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
+import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
 import {listeningNights} from './listening-nights.mjs';
@@ -220,7 +220,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
         const dateGuide=readDialogue?' 旧概括里“今晚”属于 previousContinuityDay。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const photoGuide=readDialogue&&input.dialogue.some(l=>/拍|摄影|成片/u.test(l.text))?
+          ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
+        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
@@ -249,7 +251,15 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const yesterday=calendarDay(job.at)-1;
         const gapYesterday=!context.recentDays.some(d=>calendarDay(Date.parse(d.at))===yesterday);
         async function privateText(text){
-          return (await reviewMemory((await reviewSpeech(await nights.review(text,{gapYesterday}))).text)).text;
+          const reviewed=(await reviewMemory((await reviewSpeech(await nights.review(text,{gapYesterday}))).text)).text;
+          if(!reviewed)return reviewed;
+          const pieces=reviewed.match(/[^。！？!?\n]+[。！？!?]?/gu)??[],kept=[];
+          for(const sentence of pieces){
+            const field=/\b(?:ownerQuote|activityEvidence|previousContinuityDay|currentFeelingReading)\b/u.exec(sentence)?.[0];
+            if(field&&!publicWords.some(l=>l.text.includes(field)))continue;
+            if(!await photoDetailProblem(sentence,datedDialogue,readWords))kept.push(sentence);
+          }
+          return kept.length===pieces.length?reviewed:kept.join('').trim()||null;
         }
         const olderWitnesses=[];
         const accounts=[result.page?.body,...Object.values(result.continuity??{})];

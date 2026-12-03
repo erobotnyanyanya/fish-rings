@@ -13,6 +13,39 @@ test('引语里的今晚沿用原发言日期，并且核对实际说话的人',
    assert.equal(citedListeningWords(unsupported,facts),unsupported);
 });
 
+test('以后意愿由第二次阅读找到时，核对它自己引用的那句话',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const later='下次还想不想拍，我拿不准。';
+ const turn={id:'second-reading',dialogue:[{role:'user',text:'下次还想去拍船吗？'},
+   {role:'assistant',text:'今天不太想拍。'+later}]};
+ let verified=false;
+ const result=await readJournalDialogue(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼自己的话)return JSON.stringify({activity:'拍船'});
+   if(input.她的答复&&input.主人的提问)return JSON.stringify({ref:'F2',state:'未定',words:'我拿不准'});
+   if(input.用作未定的原句){
+     assert.equal(input.用作未定的原句,later);
+     verified=true;return JSON.stringify({kind:'做不做',words:'下次还想不想拍'});
+   }
+   return 'null';
+ });
+ assert.ok(verified);
+ assert.equal(result.activityEvidence.inclination.state,'未定');
+});
+
+test('私下概括里只保留她写给自己的话',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const page='这份高兴我想记下来。';
+ const input={channel:'owner',source:'source',dialogue:[{role:'user',text:'今天过得怎样？'},{role:'assistant',text:'我挺高兴。'}]};
+ const book=privateJournal(db,{clock:()=>Date.UTC(2026,9,5),binding:()=>({hash:'plain',audience:{kind:'private',key:'local-owner'}}),
+  available:()=>true,turn:()=>input,mood:()=>null,routeReady:()=>true,readDialogue:true,
+  model:async(_wire,_id,purpose)=>purpose==='dialogue'?'null':JSON.stringify({phase:'平常',feelingNow:'平稳',page:null,notice:null,
+   continuity:{helps:page+'ownerQuote 里写了主人的问话。',weighingOnMe:null}})});
+ await book.configure('owner',true);await book.enqueue('owner','today');await book.assess('owner');
+ const saved=JSON.parse(db.prepare('SELECT data FROM journal_turns WHERE id=?').get('today').data);
+ assert.equal(saved.continuity.helps,page);
+});
+
 function fixture(db=new Database(':memory:')){
  const replies=[],inputs=[],stopped=new Set();
  let stamp=0,owner=true,during=()=>{};

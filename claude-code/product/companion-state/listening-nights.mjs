@@ -53,6 +53,18 @@ export function listeningNights(dialogue,read,question=''){
       const kept=sentences.filter(s=>!/(?:昨天|昨晚)(?:我)?(?:也|还|仍然|仍旧|依旧|一直|就是|根本)*(?:提不起(?:劲|兴趣)|没(?:有)?(?:兴趣|心情)|心里(?:还)?(?:闷|发沉))/u.test(s));
       if(kept.length!==sentences.length)text=kept.join('').trim()||null;
     }
+    // Asking about yesterday's feeling can show attention. An offer to listen
+    // in that same exchange needs an independent source for the offer.
+    if(text&&rows.some(r=>r.age===0&&r.role==='user'&&/昨天|昨晚/u.test(r.text))){
+      const clauses=text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+      const kept=[];
+      for(const clause of clauses){
+        const attributes=/^(?:今天|这回|刚才)?(?:主人|你)(?:今天|这回|刚才)?(?:记得|还记得|问起|问了|问我)[^。！？]{0,32}[，,](?:还|也|又)愿意听我/u.test(clause);
+        if(attributes&&!(await facts()).some(f=>f.kind==='offer'&&f.daysAgo===0))continue;
+        kept.push(clause);
+      }
+      if(kept.length!==clauses.length)text=kept.join('').trim()||null;
+    }
     if(!text||!crossesDays||!(time.test(text)||repeatedSupport.test(text))||!(listening.test(text)||feeling.test(text)))return text;
     const parts=text.match(/[^；;。！？!?\n]+[；;。！？!?]?/gu)??[];
     const answer=await ask(read,'只读小鲸鱼的私下正文。逐段标出她确实归给某一天的两种事情：offer 是主人那天开口愿意听她讲，relief 是她那天因为有人听而舒服了一点。两件事各有时间，前文的原因可能用“因此”承接。今晚/今天=0，昨天=1，前晚=2，那晚但不确定哪一天=-1。每段每件事单独登记，同时说两晚都发生要列两次。回忆不会把事情移到回忆当天。她现在想拍东西、为自己的兴趣高兴、猜想如果有人听会安心、仅转述主人在问哪晚，都留空。返回 {"claims":[{"part":段号,"kind":"offer 或 relief","daysAgo":整数}]}。',{
