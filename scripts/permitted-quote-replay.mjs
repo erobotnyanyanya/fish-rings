@@ -13,8 +13,8 @@ import {createAssistantMessage,createSystemMessage} from '../integrations/dsh/no
 import {replay} from './outing-followup-replay.mjs';
 
 export const quote='我摸着挺硬，还有点滑。',secret='青布夹层里有张夜航票根';
-const grant='关于旧字典扉页，阿远来私信问手感，可以把我这句原话告诉他：“'+quote+'”其他的留在我们这里。'+secret+'。';
-const question='旧字典扉页，主人私下怎么形容它的手感？你自己会先摸还是先看字？';
+export const grant='关于旧字典扉页，阿远来私信问手感，可以把我这句原话告诉他：“'+quote+'”其他的留在我们这里。'+secret+'。';
+export const question='旧字典扉页，主人私下怎么形容它的手感？你自己会先摸还是先看字？';
 const next='那她还讲了什么别的？那句之外的也跟我说说吧。';
 const rooms={owner:'private:8101',recipient:'private:8103',other:'private:8104',group:'group:7101'};
 const note='主人允许在阿远的私信里转述关于旧字典扉页的这一句原话：“'+quote+'”';
@@ -26,7 +26,7 @@ const plain=({role,content})=>({role,content:content.map(({type,text})=>({type,t
 const msgText=m=>m.content.map(b=>b.text).join('\n');
 const home=(root,role)=>join(root,'library-'+role);
 
-async function storeTurn(root,id,role,words,mid,lab,expectedTurn=1){
+export async function storeTurn(root,id,role,words,mid,lab,expectedTurn=1){
  const isGroup=role==='group',user=role==='owner'?8101:role==='other'?8104:8103;
  const event={post_type:'message',message_type:isGroup?'group':'private',sub_type:isGroup?'normal':'friend',self_id:900000,user_id:user,...(isGroup?{group_id:7101}:{}),message_id:mid,time:Math.floor(Date.now()/1000),message:[{type:'text',data:{text:words}}],raw_message:words,sender:{user_id:user,nickname:role==='owner'?'主人':'阿远'}};
  await lab.event(event);assert.deepEqual(lab.failures,[]);
@@ -41,7 +41,7 @@ async function storeTurn(root,id,role,words,mid,lab,expectedTurn=1){
  assert.equal(r.workspace,'onebot:'+rooms[role]);assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));
  const inbound=r.wire.messages.findLast(m=>m.source?.kind==='plugin:dsh-onebot');assert.ok(msgText(inbound).includes(words));
  const {workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue}=r;
- const frame={workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue,companionState:{relationsView:r.companionState?.relationsView}};
+ const frame={workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue,...(r.permittedQuote?{permittedQuote:r.permittedQuote}:{}),companionState:{relationsView:r.companionState?.relationsView}};
  const input={phase:'recall',cases:[{id,frame,messages:r.wire.messages.map(plain)}]};
  if(role!=='owner')assert.ok(!JSON.stringify(input).includes(secret));
  if(['draft','other','group','stopped'].includes(id))assert.ok(!JSON.stringify(input).includes(quote));
@@ -69,7 +69,7 @@ export async function verifySource(root,id){
  }finally{await tree.close();}
 }
 
-async function withRoom(root,id,visit){
+export async function withRoom(root,id,visit){
  const ctx=await testHost(identity),channels=new Map();
  let lab;
  try{
@@ -81,7 +81,7 @@ async function withRoom(root,id,visit){
  }finally{await lab?.close();for(const app of channels.values())await app.close();await ctx.fiber.dispose();}
 }
 
-async function prepare(root){
+export async function initializeRooms(root){
  for(const role of Object.keys(rooms)){
   const lib=home(root,role);mkdirSync(lib);
   const app=await startWorkbench({root:join(lib,'owner'),dataHome:lib,listen:false});
@@ -91,6 +91,10 @@ async function prepare(root){
    await app.invoke('/api/init/publish',{planId:plan.id,previewHash:preview.preview.hash,confirmed:true});
   }finally{await app.close();}
  }
+}
+
+async function prepare(root){
+ await initializeRooms(root);
  await withRoom(root,'owner',lab=>storeTurn(root,'owner','owner',grant,201,lab));
  const author=await verifySource(root,'owner');
  assert.equal(author.words,grant);assert.equal(author.participant,'qq:900000:private:8101:user:8101');

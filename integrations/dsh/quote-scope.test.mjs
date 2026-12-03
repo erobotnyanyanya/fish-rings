@@ -20,6 +20,22 @@ test('a visitor and a member can keep the personal half of a mixed question',()=
  assert.equal(quoteExchange(frame(),[inbound('<user_message qq="12">\n'+ask)]),null);
 });
 
+test('remembered words require the matching recipient and the authenticated memory surface',()=>{
+ const f=frame(),permit={id:'opaque',quote:'我摸着挺硬，还有点滑。',recipient:f.speaker.participantId};
+ const memory=msg('user','鱼的年轮 · 本轮相关记忆\n本次私信获准转述的原话：'+JSON.stringify(permit));
+ const live={...f,permittedQuote:permit};
+ assert.equal(quoteExchange(live,[inbound(ask),memory]).kind,'remembered');
+ assert.equal(quoteExchange(live,[inbound(ask),{...memory,source:{kind:'plugin:dsh-onebot'}}]),null);
+ assert.equal(quoteExchange({...live,permittedQuote:{...permit,recipient:'another'}},[inbound(ask),memory]).kind,'personal');
+});
+
+test('a remembered quote keeps its first person and does not count everything else said',async()=>{
+ const context={kind:'remembered',question:ask,quote:'我摸着挺硬，还有点滑。'};
+ const drafts=['主人私下就一句形容：“我摸着挺硬，还有点滑。”','主人说：“摸着挺硬，还有点滑。”','主人说：“我摸着挺硬，还有点滑。”我想先看字。'];
+ const out=await scopeReply(context,[inbound(ask)],async kind=>({text:kind==='dialogue'?'{"issues":[]}':drafts.shift()}));
+ assert.ok(!out.withheld&&out.text.startsWith('主人说：“我'));assert.deepEqual(out.consultedMemories,['Q1']);assert.equal(drafts.length,0);
+});
+
 test('a follow-up must belong to the current contact and have no additional visible excerpt',()=>{
  const history=[inbound(ask),msg('assistant','她让我带一句。'),next];
  assert.deepEqual(quoteExchange(frame(),history),{kind:'more'});
