@@ -40,6 +40,9 @@ export function roleClaim(part,key,e){
  if(key==='wish'){
   if(!e.subject||!s.includes(e.subject))return false;
   const body=s.replace(e.subject,'□').replace(/^我曾(?:经)?想/u,'我那时想');
+  // In “你那时想讲哪件事？” the question already identifies the speaker.
+  // A topic alone cannot answer “谁想讲” or a question about both roles.
+  if(e.slots.length===1&&/(?:你|自己)/u.test(e.question)&&!e.question.includes('谁')&&/^(?:是|[讲聊说])?□(?:的事(?:情)?)?$/u.test(body))return true;
   return /^(?:(?:我记得|记得)[，,]?)?(?:当时|那时|那会儿|之前|先前|起初)?(?:是)?我(?:当时|那时|那会儿|之前|先前|原本|本来|自己)?(?:还|先)?(?:想|想要|希望)(?:先|跟你|和你|自己|跟主人)?(?:讲讲|聊聊|说说|[讲说聊])(?:的(?:事)?是|的是关于|关于)?□(?:的事(?:情)?|这件事)?(?:来着|呢)?$/u.test(body)||
    /^(?:当时|那时|那会儿)?(?:想|想先)[讲聊说]□(?:的事)?的是我$/u.test(body);
  }

@@ -21,6 +21,12 @@ test('愿讲的具体事和愿听的人可以分别追问，主语开头不被�
  }
  for(const q of ['谁当时答应听我讲？','他俩当时谁答应听？','先前谁答应听音乐？','我今天想聊聊竹节笔筒。'])assert.deepEqual(roleSlots(q),[]);
 });
+test('只问本人想讲哪件时保留简短题名，合问或另问是谁时需要说话人',async()=>{
+ const a=scene('你那会儿想讲哪件事？');
+ assert.equal((await send(a,'讲竹节笔筒的事。',no)).text,'讲竹节笔筒的事。');
+ assert.equal(roleClaim('竹节笔筒的事。','wish',read(scene())),false);
+ assert.equal(roleClaim('竹节笔筒的事。','wish',read(scene('当时谁想讲哪件事？'))),false);
+});
 test('可以用自己的话转述；半句换了说话人、心愿变经历或改变时间都过不了',async()=>{
  const s=scene(),e=read(s),a='那会儿是我想讲竹节笔筒的事。那时答应听的人是你。';
  const result=await send(s,a,no);assert.equal(result.text,a);assert.equal(result.supportTimeline.wish.origin,'retained');assert.equal(result.supportTimeline.listener.origin,'retained');
