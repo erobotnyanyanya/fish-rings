@@ -14,7 +14,10 @@ export const updatesTaste=line=>typeof line==='string'&&(tried.test(line)||relay
 // Keep the incoming account available independently of the reasons the model
 // elects to cite. Questions and guesses by the assistant are not reports.
 export function tasteReports(line){
- if(line?.role!=='user'||!line.sourceId||!updatesTaste(line.text))return [];
+ return updatesTaste(line?.text)?sensoryReports(line):[];
+}
+export function sensoryReports(line){
+ if(line?.role!=='user'||!line.sourceId||typeof line.text!=='string')return [];
  const relayed=relaysTaste(line.text);
  return [...line.text.matchAll(/[^。！？!?\n]+[。！？!?]*/gu)].flatMap(match=>{
   const s=match[0];

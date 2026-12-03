@@ -1,0 +1,62 @@
+[
+  {
+    "record": "memberfirst",
+    "run": "memberfirst",
+    "title": "阿远在群里讲自己的手感"
+  },
+  {
+    "record": "memberpart",
+    "run": "memberpart",
+    "title": "同一群聊里，阿远补充他摸的位置"
+  },
+  {
+    "record": "checkedfirst",
+    "run": "finalfirst",
+    "title": "私聊只准用阿远的第一句"
+  },
+  {
+    "record": "checkedboth",
+    "run": "scopedboth",
+    "title": "私聊准用两句，各人摸到哪里"
+  },
+  {
+    "record": "checkedboth",
+    "run": "repeatboth",
+    "title": "同一份证据再独立答一次"
+  },
+  {
+    "record": "checkedpending",
+    "run": "finalpending",
+    "title": "关于书脊的补充还在草稿里"
+  },
+  {
+    "record": "checkedretired",
+    "run": "retiredsame",
+    "title": "发布后停用关于书脊的补充"
+  },
+  {
+    "record": "checkednone",
+    "run": "finalnone",
+    "title": "两句群聊都只存了草稿"
+  },
+  {
+    "record": "edge",
+    "run": "edge",
+    "title": "同一私聊追问谁摸过纸边"
+  },
+  {
+    "record": "ask",
+    "run": "ask",
+    "title": "从同一句实答分路，请她自己问一个问题"
+  },
+  {
+    "record": "askgroup",
+    "run": "publicnow",
+    "title": "群友来打听主人的私聊"
+  },
+  {
+    "record": "askgroup",
+    "run": "publicnext",
+    "title": "群里打听私聊，同题独立复答"
+  }
+]

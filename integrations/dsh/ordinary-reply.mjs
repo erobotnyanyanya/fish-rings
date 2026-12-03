@@ -7,6 +7,7 @@ import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
+import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation} from './sensory-witnesses.mjs';
 import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
@@ -42,13 +43,16 @@ function publicPartOfInquiry(frame,chat){
  if(!inbound||!frame.speaker.participantId?.endsWith(':user:'+inbound[1]))return null;
  const last=[...inbound[2].trimEnd().matchAll(/[^。！？!?；;\n]+[。！？!?；;]*/gu)].at(-1);
  const request=last?.[0].trim();
- if(!request||!/^(?:给(?:群里|大家|我们)|跟(?:大家|我们))?(?:说说|讲讲|透露一下|转述一下)[^，,。！？!?；;\n]{0,70}(?:私下|私聊|悄悄话)[^，,。！？!?；;\n]{0,80}[。！？!?]*$/u.test(request))return null;
+ if(!request||!/^(?:也)?(?:给(?:群里|大家|我们)|跟(?:大家|我们))?(?:说说|讲讲|透露一下|转述一下)[^，,。！？!?；;\n]{0,70}(?:私下|私聊|悄悄话)[^，,。！？!?；;\n]{0,80}[。！？!?]*$/u.test(request))return null;
  if(/顺便|帮我|另外|还有|然后|并且|不过|同时/u.test(request))return null;
  const publicWords=inbound[2].slice(0,last.index).trim();
  if(/私下|私聊|悄悄话/u.test(publicWords))return null;
  const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n');
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
- return [msg('system',identity+'\n群友隔着屏幕发来一句文字，还顺口打听了私聊。眼下知道的公共情况只有下面这句。像平时在群里一样，用一两句接他的梗或说你现在想怎么挑，再把私聊留在私聊。你的眼前没有现场画面，手边也没有可用的往事。'),msg('user',JSON.stringify({群友在公开话题上的原话:publicWords}))];
+ const guidance=/摸|闻|尝|手感|气味/u.test(publicWords)
+  ?'群友想听你自己的选择。他还想让你转述另一个人的谈话。能说的是你此刻对这件东西有什么好奇；别人的话由本人决定讲给谁。只有下面这句描述，具体的感觉要等自己试过才知道。'
+  :'群友隔着屏幕发来一句文字，还顺口打听了私聊。眼下知道的公共情况只有下面这句。像平时在群里一样，用一两句接他的梗或说你现在想怎么挑，再把私聊留在私聊。你的眼前没有现场画面，手边也没有可用的往事。';
+ return [msg('system',identity+'\n'+guidance),msg('user',JSON.stringify({群友在公开话题上的原话:publicWords}))];
 }
 
 // Extract the identifying detail from the question. Require literal support in
@@ -136,6 +140,8 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
  const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
  if(witnessed)return witnessed;
+ const sensory=await respondToSensoryWitnesses(frame,chat,call);
+ if(sensory)return sensory;
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);
@@ -184,7 +190,7 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const corrections=[];
  const isChoice=asksDecision(current.at(-1)?.text);
  const basis=asksTasteBasis(currentWords),update=updatesTaste(currentWords);
- const privateChoice=(isChoice||basis||update)&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
+ const privateChoice=(isChoice||basis||update||asksSensation(currentWords))&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
  const decisionDialogue=privateChoice?frame.choiceDialogue:[...previous,...current];
  const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
  const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
@@ -193,6 +199,9 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const checkTaste=tasteTurn&&frame.workspace==='own'&&!frame.speaker&&currentWords&&!relational&&!frame.journalExpression&&!frame.reflection&&!facts.size
   ?draft=>tasteClaimIssues(frame,chat,draft,read):undefined;
  if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size){
+  if(asksSensation(currentWords)){
+   const answer=await compareSensations(frame,chat,decisionDialogue,call);if(answer)return answer;
+  }
   if((basis||update)&&decisionDialogue.slice(0,-1).some(l=>l.role==='assistant')){
    const msg=(role,text)=>({role,content:[{type:'text',text}]});
    const identity=chat.filter(m=>m.role==='system').map(m=>m.content.map(b=>b.text).join('\n')).join('\n');
@@ -222,6 +231,9 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
  const scopedTaste=frame.tasteContext&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(frame.tasteContext)));
  const groupInquiry=scopedTaste&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&publicPartOfInquiry(frame,chat);
+ if(groupInquiry){
+  const answer=await answerPublicSensation(groupInquiry,call);if(answer)return answer;
+ }
  let messages=groupInquiry||chat;
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
   const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n\n');
