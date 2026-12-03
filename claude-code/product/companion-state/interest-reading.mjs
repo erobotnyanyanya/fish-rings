@@ -2,6 +2,12 @@ const interestWords=/兴趣|乐趣|兴致|热情|热爱|提得起劲|提不起�
 export const mentionsInterest=text=>interestWords.test(text);
 export const interestGuide='兴趣回来多少由你自己判断。心里好受些、自己想不想动手、有没有实际做、做时有没有乐趣，各自用相应时刻的原话。可以只说自己有把握的那部分。';
 
+export async function shiftsOldComparison(sentence,prior,today,ask){
+  if(!prior||!mentionsInterest(sentence)||!/比(?:起)?(?:昨天|昨日|前一[天晚])/u.test(sentence))return false;
+  if(today.some(s=>s.includes(sentence)))return false;
+  const reading=await ask('核对旧比较有没有挪到今天。先读旧话是哪天说的，再看当前句把比较放在哪天。若当前句在回忆旧比较、表达疑问、只讲当下的愿望，允许记录。若把以前的“比昨天多一点”当成今天已经确定的程度，找出今天本人是否也表达了这个新比较。只记得昨天开心、今天想做或今天做时感受不同，都不能单独证明兴趣程度仍按同样方向变化。返回 {"kind":"回忆或开放感想/今天的兴趣比较","today":"今天本人表达同一个比较的连续原词或null"}。',{旧比较:prior.原话,旧比较的发言日:prior.发言日,今天本人原话:today,待核句:sentence});
+  return reading?.kind==='今天的兴趣比较'&&!(typeof reading.today==='string'&&reading.today.trim()&&today.some(s=>s.includes(reading.today)));
+}
 
 export async function interestPlan(activity,proposal,dialogue,ask){
   if(!activity||!dialogue.some(l=>mentionsInterest(l.text)))return proposal;

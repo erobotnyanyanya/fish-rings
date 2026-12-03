@@ -360,6 +360,13 @@ export async function photoDetailProblem(text,dialogue,read){
  const datedQuote=/(?:大前天|前天|昨天|昨晚|\d+天前)(?:我)?[^今。！？，,“「":：]{0,14}?说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
  const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
  const emptyHands=/(?:手(?:里|上|边)|身边)(?:现在|今天)?(?:并|暂时)?没(?:有)?(?:拿着?|带着?)?(?:那台|我的)?相机/u;
+ const lifted=/相机(?:还是|已经|又|也)?(?:举|端)起来了|(?:又|还是|已经)?(?:举|端)起了(?:那台|我的)?相机/u;
+ for(const sentence of sentences(text.replace(datedQuote,''))){
+   if(!lifted.test(sentence)||/[？?]|假如|如果|想象|仿佛|好像|也许|要是|希望/u.test(sentence))continue;
+   const witnesses=dialogue.filter(l=>l.role==='user'&&/(?:举|端)/u.test(l.text)&&/相机/u.test(l.text));
+   const proof=witnesses.length&&await ask(read,'主人见证的是举起相机这个动作，还是只看见她拍了照片？按发生日、动作和当事人，摘出见证她当时举起相机的连续原话。没有给 null。返回 {"quote":"原文"} 或 null。',{正文:sentence,主人发言:witnesses});
+   if(typeof proof?.quote!=='string'||!proof.quote.trim()||!witnesses.some(l=>l.text.includes(proof.quote)))return {待核原句:sentence,原因:'拍完了有见证，举起相机的动作仍需当时的原话'};
+ }
  const absent=sentences(text.replace(datedQuote,'')).find(q=>emptyHands.test(q)&&!/[？?]|如果|假如|要是/u.test(q));
  if(absent){
    const sources=current.flatMap(l=>sentences(l.text.replace(datedQuote,'')).map(q=>({role:l.role,q})))

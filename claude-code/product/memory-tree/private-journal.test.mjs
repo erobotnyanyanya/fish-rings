@@ -6,6 +6,23 @@ import {citedListeningWords} from '../companion-state/listening-nights.mjs';
 import {datedInvitationProblem,interestPlan} from '../companion-state/interest-reading.mjs';
 import {readInterest} from '../companion-state/journal-dialogue.mjs';
 
+test('一次没上回开心的原话保存在体验里，留出今天整体兴趣的判断',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const owner='今天我亲眼看见你又拍完了一张绿色渡轮的照片。';
+ const quote='今天拍绿色渡轮的时候，我没昨天拍蓝色渡轮那么开心。';
+ const turn={id:'today',dialogue:[{role:'user',text:owner},{role:'assistant',text:quote}]};
+ for(const state of ['少了乐趣','不如上次开心']){
+   const activityEvidence={activity:'拍船',action:{state:'做完',quote:owner},experience:{state,quote}};
+   const down={turn:'today',line:2,quote:'没昨天拍蓝色渡轮那么开心',meaning:'这次有些难受'};
+   const assessment=parseAppraisal(JSON.stringify({activityEvidence,observations:[{kind:'低落',...down}],feelingEvidence:{down},
+     phase:'平常',feelingNow:'有些低落',page:null,notice:null}),false,[owner],[turn],'2026-11-23');
+   assert.equal(assessment.feelingNow,'暂未判断');
+   assert.equal(assessment.activityEvidence.experience.state,'不如上次开心');
+   assert.equal(assessment.activityEvidence.experience.source.quote,quote);
+   assert.deepEqual(assessment.observations.map(o=>o.kind),['完成活动']);
+ }
+});
+
 test('同一轮回顾昨天、再谈今天的兴趣时，昨日原句不能写入今日判断',async()=>{
  const past='昨天我分不清兴趣回来了多少。',today='今天我觉得兴趣回来一点了。';
  const turn={id:'now',dialogue:[{role:'user',text:'昨天怎么想？今天兴趣回来多少？'},{role:'assistant',text:past+today}]};
@@ -1308,6 +1325,32 @@ test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',
    return JSON.stringify({kind:'自己当下的反应',words:phrase});
   });
   assert.equal(evidence.down?.quote??null,phrase?text:null);
+ }
+});
+
+test('谈兴趣时，平稳另有本人当下的感受作据',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [text,calm] of [['我心里知道它还有吸引力。',null],['知道我还有兴趣，我也踏实了。','我也踏实了']]){
+  const turn={id:'today',dialogue:[{role:'assistant',text}]};
+  const result=await readFeelingEvidence(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼)return JSON.stringify({steady:{ref:'F1',meaning:text}});
+   if(input.指定原句)return JSON.stringify({subject:'她当下的内心',quote:text});
+   if(input.指定句)return JSON.stringify({calm});
+   return JSON.stringify({kind:'自己当下的反应',words:calm});
+  });
+  assert.equal(result.steady?.quote??null,calm?text:null);
+ }
+});
+
+test('无人打开手记时，舍去模型猜的阅读回执，留下当轮手记',async()=>{
+ const {checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
+ const notice={decision:'知道了就好',effect:'平稳',words:null};
+ const draft=JSON.stringify({page:{body:'我还记得昨天那份开心。'},notice});
+ for(const openedPage of [null,{body:'之前的一页'}]){
+  const checked=JSON.parse(await checkMoodChoice(draft,{openedPage},()=>null));
+  assert.equal(checked.page.body,'我还记得昨天那份开心。');
+  assert.deepEqual(checked.notice,openedPage?notice:null);
  }
 });
 

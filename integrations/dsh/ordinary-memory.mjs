@@ -8,7 +8,7 @@ import {interestGuide,mentionsInterest} from '../../claude-code/product/companio
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount,retainShootingFeeling} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {afterInterestComparison,photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainInterestComparison,retainPhotoAccount,retainShootingFeeling} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,datedFeelingSources,feelingRecallDays,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
@@ -249,7 +249,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(selectedCompany&&!await screeningProblem(selectedCompany.now,[...previous,...current],read)){
     return {...answer,text:selectedCompany.text,datedCompany:selectedCompany,corrections};
   }
-  const retained=retainPhotoAccount(answer.text,frame.photoDays);
+  const retained=retainPhotoAccount(answer.text,frame.photoDays)??await retainInterestComparison(answer.text,frame.photoDays,read);
   if(retained){
     corrections.push({draft:answer.text,conflicts:[{核实项:'拍摄和回想的日期',原因:retained.issue}],retained:{text:retained.text}});
     answer={...answer,text:retained.text};
@@ -267,7 +267,8 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   const conflicts=(await reviewMemory(newText)).issues;
   const companyIssue=await companyRecallProblem(newText,frame.companyRecall,(prompt,input)=>askJournal(read,prompt,input),question);
   if(companyIssue)conflicts.push({核实项:'昨晚陪伴的经过',原因:companyIssue});
-  const photoIssue=await photoDayProblem(newText,frame.photoDays,read,true);
+  const present=await afterInterestComparison(newText,frame.photoDays,read);
+  const photoIssue=await photoDayProblem(present??newText,frame.photoDays,read,present===null,present!==null);
   if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
   if(frame.recalledFeelings){
     const reason=await checkDatedFeelings(answer.text,frame.recalledFeelings,read,true);
@@ -290,7 +291,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
     conflicts.push({核实项:'昨晚对事情的感受',依据:frame.lastNight});
   const speechText=frame.listeningFacts?citedListeningWords(newText,frame.listeningFacts):newText;
   const speech=await reviewSpeech(speechText,[...previous,...current],read);
-  const screening=speech.issues[0]??await screeningProblem(newText,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(present??newText,[...previous,...current],read);
   if(screening)conflicts.push(screening);
   if(frame.operator?.主人原话){
    const coverage=await readJournalJson(read,[
