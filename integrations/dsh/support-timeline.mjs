@@ -43,6 +43,16 @@ export function supportTimeline(frame,chat){
   if(!preference.test(before.text)&&(!request.test(fish.text)||resume.test(fish.text)||/[“「"]/u.test(fish.text)))continue;
   starts.push({i,context:[rows[i-2]?.text,before.text,fish.text].filter(Boolean).join('\n')});
  }
+ // “我看到了” can follow an ordinary account of a setback, even when the
+ // whale never used a recognisable request for support. It anchors the
+ // exchange but does not itself supply evidence of agreement to listen.
+ if(permission.length&&!starts.length){
+  for(let i=1;i<rows.length;i++){
+   if(rows[i]?.role==='user'&&/^我看到了[。！!]?$/u.test(rows[i].text)&&rows[i-1]?.role==='assistant'){
+    starts.push({i:i-1,context:rows.slice(Math.max(0,i-4),i).map(r=>r?.text??'').join('\n')});
+   }
+  }
+ }
  if(!starts.length)return null;
  const matches=topic?starts.filter(s=>s.context.includes(topic)):starts;
  if(permission.length)return permissionEvidence(question,slots,rows,matches.length===1?matches[0]:null,topic,new Set(starts.map(s=>s.i)));
@@ -77,7 +87,7 @@ function timeOf(s){
  return firstTime.test(outside)?'first':laterTime.test(outside)?'later':null;
 }
 function oneClaim(s,permission){
- return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&/^(?:但|可|不过|所以)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest));
+ return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&/^(?:但是|可是|不过|所以|但|可)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest));
 }
 function supported(text,key,evidence){
  if(key==='past'||key==='now')return permissionClaim(text,key,evidence);
@@ -112,7 +122,7 @@ function fallback(key,evidence){
  if(key==='later'&&evidence.link==='unspecified')return '你后来提过：“'+src+'”我拿不准你指的是不是刚才那件事。';
  return '你'+label[key]+'说：“'+src+'”';
 }
-export async function writeTimeline(evidence,call,firstAnswer,readAgain){
+export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=false){
  const {slots}=evidence;
  const sources=Object.fromEntries(slots.map(key=>[label[key],evidence[key]?.text??null]));
  const draft=firstAnswer??await call('low',[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,主人原话:sources,后来是否接回原话题:evidence.link}))]);
@@ -136,8 +146,16 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain){
   const text=fallback(key,evidence);
   audit[key]={origin:src?(unlinked?'unlinked-quote':'source-quote'):'uncertain',text};parts.push(text);
  }
- if(JSON.stringify(readAgain())!==JSON.stringify(evidence))return {text:'',withheld:true,corrections:[],supportTimeline:{stale:true}};
  let text=combine(parts);
  if(kept.size===pieces.length&&slots.every(key=>audit[key].origin==='retained'))text=draft.text;
+ const latest=readAgain();
+ if(JSON.stringify(latest)!==JSON.stringify(evidence)){
+  if(!updated&&evidence.state==='open'&&latest?.state==='paused'&&latest.question===evidence.question&&
+     JSON.stringify(latest.past)===JSON.stringify(evidence.past)){
+   const revised=await writeTimeline(latest,call,{text},readAgain,true);
+   return {...revised,supportTimeline:{...revised.supportTimeline,beforePause:{draft:draft.text,discarded:text}}};
+  }
+  return {text:'',withheld:true,corrections:[],supportTimeline:{stale:true}};
+ }
  return {text,corrections:[],supportTimeline:{draft:draft.text,evidence,...audit}};
 }

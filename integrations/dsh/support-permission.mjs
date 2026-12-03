@@ -5,6 +5,7 @@ const pastAct=/答应过|(?:答应|同意).{0,6}听|说过.{0,6}(?:愿意|能|�
 const nowCue=/现在|此刻|这会儿|眼下/u;
 const goOn=/(?:接着|继续|往下|再往下)(?:[讲说聊]|把话)|还可以讲|还能讲/u;
 export function permissionSlots(q){
+ q=q.replace(/^[^，,。？?]{1,32}(?:那会儿|那阵子|那回|那次|那天)[，,]\s*/u,'');
  const past=pastCue.test(q)&&pastAct.test(q)&&/(?:我|主人)/u.test(q);
  const now=nowCue.test(q)&&goOn.test(q)&&/能|可不可以|可以|要不要|适合/u.test(q);
  return [...(past?['past']:[]),...(now?['now']:[])];
@@ -17,17 +18,18 @@ const indirect=/[？?“”「」『』"]|(?:她|他|别人|你)(?:说|问|觉�
 const laterDay=/^(?:隔天了|过了一夜|第二天了|今天是新的一天)[。！]?$/u;
 function act(text,topic){
  if(indirect.test(text))return null;
- const units=text.split(/[，,]/u),last=clean(units.at(-1));
+ const units=clean(text).split(/[，,。；;]/u),last=clean(units.at(-1));
  // A topic-preface may name the same matter. Conditions and unrelated
  // prefaces cannot turn a quoted or limited offer into a general one.
  let part=clean(text);
+ if(stop.test(last)&&units.length===2&&/^(?:我(?:现在|今天)?(?:有点|太)?累了|有点累|好|嗯|那|这件事|刚才那件事)$/u.test(units[0]))return 'paused';
  if(topic&&units.length===2&&units[0].includes(topic)&&
     [/^(?:说回|回到|至于)/u,/^我想再听/u].some(re=>re.test(units[0])))part=last;
  if(stop.test(part))return 'paused';
  return start.test(part)?'open':null;
 }
 function returnsTo(s,topic,context){
- if(!s||!/(?:还想|接着|继续|说回|刚才那件事)/u.test(s))return false;
+ if(!s||indirect.test(s)||!/(?:还想|接着|继续|说回|刚才那件事)/u.test(s))return false;
  if(topic&&s.includes(topic)||/刚才那件事/u.test(s))return true;
  const name=s.match(/^(?:刚才的|说回)?([^，,。]{2,20}?)(?:的事|那件事|[，,])/u)?.[1];
  return !!name&&context.includes(name);
@@ -35,11 +37,14 @@ function returnsTo(s,topic,context){
 export function permissionEvidence(question,slots,rows,selected,topic,starts){
  const out={question,slots,past:null,now:null,state:'unknown'};
  if(!selected)return out;
- const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown';
+ const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown',pastEnded=false;
  for(let j=i+1;j<rows.length;j++){
   const r=rows[j],prev=rows[j-1];
   if(!r||another.test(r.text)||laterDay.test(r.text)||starts.has(j)){
    linked=false;otherSubject=true;state='unknown';latest=null;continue;
+  }
+  if(r.role==='assistant'&&linked&&/^我(?:已经)?(?:说|讲)完了[。！!]?$/u.test(r.text)){
+   linked=false;pastEnded=true;state='unknown';latest=null;continue;
   }
   if(r.role!=='user')continue;
   const named=!!topic&&r.text.includes(topic);
@@ -48,7 +53,8 @@ export function permissionEvidence(question,slots,rows,selected,topic,starts){
   const same=j===i+1||named||linked||!otherSubject&&action==='paused'||prev?.role==='assistant'&&returnsTo(prev.text,topic,context);
   if(!same)continue;
   // An explicit pause can follow a read receipt even without any offer.
-  if(!ever&&action==='open')ever=r;
+  if(!ever&&!pastEnded&&action==='open')ever=r;
+  if(action==='paused')pastEnded=true;
   linked=true;otherSubject=false;latest=r;state=action;
  }
  if(slots.includes('past'))out.past=ever;
