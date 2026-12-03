@@ -33,7 +33,7 @@ export function supportTimeline(frame,chat){
  if(frame.workspace!=='own'||frame.speaker||current?.role!=='user')return null;
  const question=current.text,permission=permissionSlots(question),slots=permission.length?permission:timeSlots(question);
  if(!slots.length||!permission.length&&asksSupportExchange(question))return null;
- const rows=chat.filter(m=>m.source?.kind!=='fish-rings-memory').map(visible);
+ const rows=chat.filter(m=>m.source?.kind!=='fish-rings-memory'&&!(m.role==='system'&&m.source?.kind==='system-prompt')).map(visible);
  if(rows.at(-1)?.role!=='user'||rows.pop().text!==question)return null;
  const topic=quoteTopic(question);
  const starts=[];
