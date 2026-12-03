@@ -52,7 +52,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const visible=agent=>!!agent?.id&&allowed(agent.id);
  const companion=defineTool({
   name:'fish_rings_qq_companion',
-  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。diary-write、plan-suggest 也从 diary 取这两项，具体活动由主人确认。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。只报告工具实际返回的结果。',
+  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。要把自己留的问题提成具体活动，用 plan-suggest 加原 key 和问题出处 id，可另给活动标题和做法。已有私聊原话也可用 diary 的 id 和 quote 提议。主人确认后再排。diary-write 仍用日记依据。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。只报告工具实际返回的结果。',
   parameters:{
    action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
    query:{type:'string',description:'notes 搜自己的随手记。self 比较几天的心情时传主人的原问题，例如“昨天和前天分别是什么心情？”。diary 用关键词找以前的主人私聊原话，可以用返回的依据 id 和逐字原话提兴趣或活动。'},
@@ -65,7 +65,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    feeling:{type:'string',enum:['日常','开心','伤心','生气','紧张','失望','五味杂陈']},
    title:{type:'string',description:'你提出的兴趣或活动的标题。'},
    key:{type:'string',description:'新兴趣自拟稳定的小写英文 key，可含数字、连字符。查询或阅读用已有 key。'},
-   id:{type:'string',description:'凭聊天原话写手记、提正式兴趣候选或排活动时使用 diary 的依据 id。私下记兴趣只需 key 和 note。其他操作使用对应编号。'},
+   id:{type:'string',description:'自己的现有问题提活动时给 interest 返回的问题出处。凭聊天原话提候选、提活动或写手记时给 diary 的依据 id。私下记兴趣只需 key 和 note。'},
    url:{type:'string',description:'plan-suggest 可附拟读的公开网页。主人确认网址后，plans 会显示“已授权试读”。用 read 带安排 id 读取该页，practice-note 用同一 id、网页逐字 quote 和自己的结果 note 完成。常规 read 用已采用兴趣的 key 和网址，trial-read 用试读候选网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
    revision:{type:'integer',description:'practice 用 plans 返回的活动版本。'}
   },

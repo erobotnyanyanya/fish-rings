@@ -111,21 +111,30 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   return privateQuestions.write(channel,input,origin,guard);
  }
  if(action==='interest-suggest'||action==='plan-suggest'){
-  const basis=typeof id==='string'&&id&&await journal.writingBasis(channel,id);
-  if(!basis||typeof input.quote!=='string'||input.quote.trim().length<2||input.quote.length>360||
-     !basis.dialogue.some(line=>line.text.includes(input.quote)))throw Error('journal_source_unavailable');
-  const {title,note,quote}=input;
+  let {title,note,quote}=input;
+  let source,anchor=id,verify=verifyPrivate;
+  if(action==='plan-suggest'&&key&&id&&quote===undefined){
+   const basis=await privateQuestions.planBasis(origin?.scope,key,id);
+   source=basis.出处;anchor=source;quote=basis.想法;
+   title??=basis.名称;note??=basis.想法;
+   verify=async()=>{await privateQuestions.planBasis(origin?.scope,key,id);await verifyPrivate();};
+  }else{
+   const basis=typeof id==='string'&&id&&await journal.writingBasis(channel,id);
+   if(!basis||typeof quote!=='string'||quote.trim().length<2||quote.length>360||
+      !basis.dialogue.some(line=>line.text.includes(quote)))throw Error('journal_source_unavailable');
+   source=basis.source;
+  }
   if(typeof title!=='string'||!title.trim()||title.length>100||typeof note!=='string'||!note.trim()||note.length>400)throw Error('qq_companion_invalid_proposal');
   await guard();
   const bound=await agency.binding(channel);
-  const operationId='qq-proposal-'+createHash('sha256').update(JSON.stringify([channel,id,action,action==='interest-suggest'?key:title])).digest('hex');
-  const proposal={channel,expectedBinding:bound.hash,operationId,sourceIds:[basis.source],quote};
+  const operationId='qq-proposal-'+createHash('sha256').update(JSON.stringify([channel,anchor,action,action==='interest-suggest'?key:title])).digest('hex');
+  const proposal={channel,expectedBinding:bound.hash,operationId,sourceIds:[source],quote};
   if(action==='interest-suggest')proposal.interestUpdates=[{key,title,note,signal:'spark',confidence:'medium'}];
   else {
    proposal.initiative={kind:'explore',title,note,delayMinutes:0};
    if(url)proposal.readingUrl=url;
   }
-  const result=await agency.acceptModel(proposal,{signal,verifyPrivate,deferActivities:true});
+  const result=await agency.acceptModel(proposal,{signal,verifyPrivate:verify,deferActivities:true});
   return action==='interest-suggest'?{key,状态:'兴趣候选，待主人采用'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
  }
  if(action==='interests'){
