@@ -33,9 +33,10 @@ export function roleEvidence(question,slots,rows,topic,isRecall){
   const first=candidates[0],last=candidates.at(-1);
   if(/第一句|最初|一开始|最早/u.test(question))pair=first;
   else if(/最后一次|最后一回|最后一句/u.test(question))pair=last;
-  else pair={...first,listener:candidates.every(c=>c.listener?.text===first.listener?.text)?first.listener:null};
+  else if(candidates.every(c=>c.listener?.text===first.listener?.text))pair=first;
+  else pair={...first,listener:null,differentReplies:true};
  }
- return {question,slots,wish:pair.wish??null,listener:pair.listener??null,subject:pair.subject??null};
+ return {question,slots,wish:pair.wish??null,listener:pair.listener??null,subject:pair.subject??null,...(pair.differentReplies?{differentReplies:true}:{})};
 }
 const trim=s=>s.trim().replace(/[，,。！!；;]+$/u,'');
 export function roleClaim(part,key,e){
@@ -79,6 +80,7 @@ export function roleRepair(key,e){
 }
 export function roleFallback(key,e){
  const row=e[key];
+ if(key==='listener'&&e.differentReplies)return '你问的是哪一回的答话？';
  if(!row)return key==='wish'?'谁当时想讲哪件事，我记不准。':'谁当时答应听，我记不准。';
  return (key==='wish'?'我当时说':'你当时说')+'：“'+row.text+'”';
 }
