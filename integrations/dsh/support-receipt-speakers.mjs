@@ -1,4 +1,4 @@
-import {clauses,combine} from './support-exchange.mjs';
+import {clauses,combine,visible} from './support-exchange.mjs';
 
 const receipt=/^我看到了[。！!]?$/u;
 const literal=/[“「"]我看到了[。！!]?[”」"]/u;
@@ -64,6 +64,11 @@ export function receiptHistory(question,ask,rows){
 }
 
 const line=(role,text)=>({role,content:[{type:'text',text}]});
+export function receiptDialogue(chat,question){
+ const rows=chat.filter(m=>m.role==='user'||m.role==='assistant').map(visible);
+ if(rows.some(r=>!r)||rows.at(-1)?.role!=='user'||rows.at(-1).text!==question)return null;
+ return [line('system','你是小鲸鱼，正在跟主人说话，用第一人称回答。按发言次序回忆。用自己的话简短回答。'),...rows.map(r=>line(r.role,r.text))];
+}
 const name=row=>row.role==='user'?'主人':'小鲸鱼';
 const person=row=>row.role==='user'?'你':'我';
 const who=row=>row.role==='user'?'(?:你|您|主人)':'(?:我|小鲸鱼)';
@@ -144,6 +149,9 @@ export function receiptPrompt(e,key,row,usedFirstExchange=false){
   return [line('system','你是小鲸鱼，正在跟主人说话，用第一人称回答。按发言次序回忆。用自己的话简短回答。'),
    ...e.exchanges.flat().map(r=>line(r.role,r.text)),line('user',e.pendingQuestion??e.question)];
  }
+ return labeledReceiptPrompt(e,key,row);
+}
+export function labeledReceiptPrompt(e,key,row){
  const query=key==='firstSpeaker'?'这句话是谁先说的？回答时带上“先说”的意思。':
   row?'这条记录是谁说的？用“我”或“你”补一句那个人也说过。':key==='speakers'?'咱俩谁说过这句话？把说过的人都答上。':e.pendingQuestion??e.question;
  const selected=row??(key==='firstSpeaker'?e.firstSpeaker:null);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generatePublicReply} from './ordinary-reply.mjs';
 import {supportTimeline} from './support-timeline.mjs';
-import {receiptPrompt} from './support-receipt-speakers.mjs';
+import {receiptDialogue,receiptPrompt} from './support-receipt-speakers.mjs';
 
 const joint='“我看到了”是谁先说的？咱俩谁说过？',who='那句“我看到了”，咱俩谁说过？';
 const msg=(role,text,id)=>({role,id,content:[{type:'text',text}]});
@@ -88,8 +88,14 @@ test('单问先后时原回合保留两条发言的真实角色；两种顺序�
    prompts.push(messages);return {text:(prompts.length===1?(swap?'你':'我'):who)+'先说的。'};
   });
   assert.equal(prompts.length,2);assert.equal(second.text,who+'先说的。');
-  assert.deepEqual(prompts[0].slice(-3),prompts[1].slice(-3));
-  assert.ok(prompts[1][0].content[0].text.includes((swap?'2 小鲸鱼':'1 主人')+'：“我看到了。”'));
+  assert.deepEqual(prompts[0],receiptDialogue(s.chat,query));
+  assert.deepEqual(prompts[1],receiptPrompt(e));
+  const failed=[];
+  const third=await generatePublicReply(s.frame,s.chat,async(kind,messages)=>{
+   failed.push(messages);return {text:(failed.length<3?(swap?'你':'我'):who)+'先说的。'};
+  });
+  assert.equal(failed.length,3);assert.equal(third.text,who+'先说的。');
+  assert.ok(failed[2].at(-1).content[0].text.includes('最早的原话，'+(swap?'小鲸鱼':'主人')+'说'));
  }
 });
 
@@ -108,6 +114,7 @@ test('合问时只重放原回合各一次；转述另一人说过可与首位�
 
 test('原回合的另一条被隐藏或临发变化时，不把旧角色上下文带出去',async()=>{
  const s=scene();s.chat[3].source={kind:'recorder-note'};
+ assert.equal(receiptDialogue(s.chat,joint),null);
  const e=evidence(s);assert.equal(e.firstSpeaker.id,'bu');assert.ok(!e.exchanges);
  assert.ok(!receiptPrompt(e,'firstSpeaker').some(m=>m.role==='assistant'));
  const changed=scene(true);

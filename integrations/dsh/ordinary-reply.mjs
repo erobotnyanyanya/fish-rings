@@ -19,6 +19,7 @@ import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSe
 import {quoteExchange,scopeReply} from './quote-scope.mjs';
 import {supportExchange,writeSupportExchange} from './support-exchange.mjs';
 import {supportTimeline,writeTimeline} from './support-timeline.mjs';
+import {receiptDialogue} from './support-receipt-speakers.mjs';
 import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
@@ -249,7 +250,11 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const readTimeline=()=>supportTimeline(frame,chat);
   const timeline=!pendingPhoto&&!frame.incomingPhoto&&readTimeline();
-  if(timeline)return writeTimeline(timeline,call,firstAnswer,readTimeline);
+  if(timeline){
+   const prompt=!firstAnswer&&timeline.exchanges&&receiptDialogue(chat,timeline.question);
+   const draft=prompt?await call('low',prompt):firstAnswer;
+   return writeTimeline(timeline,call,draft,readTimeline);
+  }
   const readPair=()=>supportExchange(frame,chat);
   const pair=!pendingPhoto&&!frame.incomingPhoto&&readPair();
   if(pair)return writeSupportExchange(pair,call,firstAnswer,readPair);

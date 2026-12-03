@@ -3,7 +3,7 @@ import {permissionClaim,permissionEvidence,permissionFallback,permissionRepair,p
 import {selectedSubject,subjectRecord} from './support-subject.mjs';
 import {jointRolePrompt,roleClaim,roleEvidence,roleFallback,rolePieces,roleRepair,roleSlots,writePairedHistory} from './support-roles.mjs';
 import {asksOwnReply,asksWhichRound,replyRound,roundChoice} from './support-reply-rounds.mjs';
-import {completeMembers,receiptClaim,receiptFallback,receiptHistory,receiptPieces,receiptPrompt,receiptQuestion} from './support-receipt-speakers.mjs';
+import {completeMembers,labeledReceiptPrompt,receiptClaim,receiptFallback,receiptHistory,receiptPieces,receiptPrompt,receiptQuestion} from './support-receipt-speakers.mjs';
 
 const firstTime=/头一句|第一句|起初|当初|最初|最早|一开始|刚开始|最先/u;
 const laterTime=/后来|之后|随后|后面|再提起|隔了.{0,5}(?:阵|轮|会)|过了.{0,5}(?:阵|轮|会)/u;
@@ -210,6 +210,11 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
    const valid=edits.find(p=>supported(p,key,evidence));
    if(valid){
     audit[key]={origin:'rewritten',text:valid};parts.push(valid);continue;
+   }
+   if(key==='firstSpeaker'&&evidence.exchanges&&JSON.stringify(readAgain())===JSON.stringify(evidence)){
+    const labeled=await call('low',labeledReceiptPrompt(evidence,key));
+    const text=answerPieces(labeled.text,evidence).find(p=>supported(p,key,evidence));
+    if(text){audit[key]={origin:'rewritten',text};parts.push(text);continue;}
    }
    if(key==='speakers'){
     const result=await completeMembers(evidence,edits,call,audit.firstSpeaker,'rewritten');
