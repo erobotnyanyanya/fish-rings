@@ -11,7 +11,7 @@ export const companionOperations=Object.freeze({
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
  'diary-write':'根据这段主人私聊的原话亲笔写一篇手记，自选分享范围',
- 'interest-suggest':'提出有私聊原话依据的兴趣候选，留给主人决定',
+ 'interest-suggest':'直接记下自己正在好奇或想放下的事，同一个 key 可以接着写；也可凭聊天原话提正式候选',
  'plan-suggest':'提出本地活动安排，留给主人确认',
  'practice-note':'完成已确认的一次书面练习，记下自己的结果和原话依据',
  plans:'主动安排',
@@ -25,7 +25,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,origin},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -107,6 +107,9 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const page=await journal.writePage(channel,input,guard);
   return {id:page.id,状态:'已写入鱼的日记',来源:'伙伴亲笔',分享意愿:page.wish};
  }
+ if(action==='interest-suggest'&&id===undefined&&input.quote===undefined){
+  return privateQuestions.write(channel,input,origin,guard);
+ }
  if(action==='interest-suggest'||action==='plan-suggest'){
   const basis=typeof id==='string'&&id&&await journal.writingBasis(channel,id);
   if(!basis||typeof input.quote!=='string'||input.quote.trim().length<2||input.quote.length>360||
@@ -127,7 +130,18 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
  }
  if(action==='interests'){
   const page=await agency.interestPage({channel,before:input.before??null});
-  return {兴趣:page.items.filter(i=>!i.contentUnavailable).map(i=>({key:i.key,名称:i.title,阶段:i.stage,状态:i.choice.status,根据:i.note,观察轮数:i.observedTurns,出处:i.sourceIds.slice(0,4)})),下一页:page.next};
+  const existing=new Map(page.items.map(i=>[i.key,i]));
+  const personal=privateQuestions.keys(origin?.scope,input.before);
+  const keys=[...new Set([...existing.keys(),...personal])].sort();
+  const items=[];
+  for(const topic of keys.slice(0,20)){
+   const i=existing.get(topic);
+   const [mine]=personal.includes(topic)?await privateQuestions.view(origin.scope,topic,1):[];
+   if(i&&!i.contentUnavailable){
+    items.push({key:i.key,名称:i.title,阶段:i.stage,状态:i.choice.status,根据:i.note,观察轮数:i.observedTurns,出处:i.sourceIds.slice(0,4),...(mine&&{自己留下的想法:mine})});
+   }else if(mine)items.push({key:topic,名称:mine.名称,状态:'私下记录',自己留下的想法:mine});
+  }
+  return {兴趣:items,下一页:keys.length>20||page.next?keys[19]:null};
  }
  if(action==='plans'){
   const view=await agency.context(channel),page=await agency.activityPage({channel});
@@ -143,9 +157,15 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   return {id,状态:'已完成一次书面练习',结果:result.note,依据:result.quote,...(result.reading&&{网页出处:result.reading})};
  }
  if(action==='interest'){
-  const detail=await agency.interestInspect({channel,key});
-  if(detail.contentUnavailable||!detail.item)return {依据:'已不可用'};
-  return {名称:detail.item.title,目前阶段:detail.item.stage,变化:detail.item.history.map(e=>({时间:e.createdAt,说明:e.note,来源:e.origin,出处:e.sourceIds})),状态:detail.item.choice.status};
+  const own=await privateQuestions.view(origin?.scope,key,12);
+  const personal=own.length?{自己留下的想法:own[0],私下变化:own.filter(Boolean)}:{};
+  let detail;
+  try{detail=await agency.interestInspect({channel,key});}catch(e){
+   if(e.message!=='interest_missing'||!own.length)throw e;
+   return own[0]?{名称:own[0].名称,状态:'私下记录',...personal}:{依据:'已不可用',...personal};
+  }
+  if(detail.contentUnavailable||!detail.item)return {依据:'已不可用',...personal};
+  return {名称:detail.item.title,目前阶段:detail.item.stage,变化:detail.item.history.map(e=>({时间:e.createdAt,说明:e.note,来源:e.origin,出处:e.sourceIds})),状态:detail.item.choice.status,...personal};
  }
  if(action==='explore')return {继续阅读建议:await exploration.suggest(channel),最近已读:await exploration.context(channel)};
  if(action==='reading'){
