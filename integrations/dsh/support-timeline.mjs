@@ -1,4 +1,4 @@
-import {clauses,combine,visible} from './support-exchange.mjs';
+import {asksSupportExchange,clauses,combine,visible} from './support-exchange.mjs';
 
 const firstTime=/头一句|第一句|起初|当初|最初|最早|一开始|刚开始|最先/u;
 const laterTime=/后来|之后|随后|后面|再提起|隔了.{0,5}(?:阵|轮|会)|过了.{0,5}(?:阵|轮|会)/u;
@@ -29,14 +29,14 @@ export function supportTimeline(frame,chat){
  const current=frame.currentDialogue?.length===1&&frame.currentDialogue[0];
  if(frame.workspace!=='own'||frame.speaker||current?.role!=='user')return null;
  const question=current.text,slots=timeSlots(question);
- if(!slots.length)return null;
+ if(!slots.length||asksSupportExchange(question))return null;
  const rows=chat.filter(m=>m.source?.kind!=='fish-rings-memory').map(visible);
  if(rows.at(-1)?.role!=='user'||rows.pop().text!==question)return null;
  const topic=quoteTopic(question);
  const starts=[];
  for(let i=1;i<rows.length;i++){
   const fish=rows[i],before=rows[i-1];
-  if(fish?.role!=='assistant'||before?.role!=='user')continue;
+  if(fish?.role!=='assistant'||before?.role!=='user'||timeSlots(before.text).length||asksSupportExchange(before.text))continue;
   if(!preference.test(before.text)&&(!request.test(fish.text)||resume.test(fish.text)||/[“「"]/u.test(fish.text)))continue;
   starts.push({i,context:[rows[i-2]?.text,before.text,fish.text].filter(Boolean).join('\n')});
  }
@@ -47,13 +47,13 @@ export function supportTimeline(frame,chat){
  const start=matches[0].i,first=rows[start+1];
  if(first?.role==='user')evidence.first=first;
  if(!slots.includes('later'))return evidence;
- const linked=[],unlinked=[];
+ const linked=[],unlinked=[],startIndices=new Set(starts.map(s=>s.i));
  let otherSubject=false;
  for(let i=start+2;i<rows.length;i++){
   const r=rows[i],prev=rows[i-1];
   if(!r){otherSubject=true;continue;}
-  if(change.test(r.text)||starts.some(s=>s.i===i))otherSubject=true;
-  if(r.role!=='user'||!hasDirectAnswer(r.text))continue;
+  if(change.test(r.text)||startIndices.has(i))otherSubject=true;
+  if(r.role!=='user'||change.test(r.text)||!hasDirectAnswer(r.text))continue;
   const named=topic&&r.text.includes(topic);
   const recalled=prev?.role==='assistant'&&resume.test(prev.text)&&
    (topic&&prev.text.includes(topic)||!otherSubject&&/刚[才刚]那件事/u.test(prev.text));
@@ -102,7 +102,7 @@ function supported(text,key,evidence){
 function fallback(key,evidence){
  const src=evidence[key]?.text;
  if(!src)return key==='later'?'后来你有没有答应听这件事，我拿不准。':'你第一句怎么回的，我记不准。';
- if(key==='later'&&evidence.link==='unspecified')return '你后来提过“'+src+'”我拿不准你指的是不是刚才那件事。';
+ if(key==='later'&&evidence.link==='unspecified')return '你后来提过：“'+src+'”我拿不准你指的是不是刚才那件事。';
  return '你'+label[key]+'说：“'+src+'”';
 }
 export async function writeTimeline(evidence,call,firstAnswer,readAgain){
@@ -117,11 +117,12 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain){
    kept.add(keep);audit[key]={origin:'retained',text:pieces[keep]};parts.push(pieces[keep]);continue;
   }
   if(src&&!unlinked){
-   const who='主人是对面的“你”，小鲸鱼是正在回忆的“我”。只补'+label[key]+'这半句。用自己的口吻，从“你'+label[key]+'”说起，可以转述或照引。';
-   const repair=await call('low',[line('system',who),line('user',JSON.stringify({当时主人说:src.text}))]);
+   const who='你是小鲸鱼，正面对主人说话。对面的人称作“你”。他想知道自己'+label[key]+'那句话是什么意思。把他的意思换成你自己的说法，一句就好。比如他讲“我到门口了”，你可以回“你那会儿已经到门口了”。';
+   const repair=await call('low',[line('system',who),line('user','我'+label[key]+'说的是“'+src.text+'”。你记得我那句的意思吗？')]);
    const edits=oneClaim(repair.text);
-   if(edits.length===1&&supported(edits[0],key,evidence)){
-    audit[key]={origin:'rewritten',text:edits[0]};parts.push(edits[0]);continue;
+   const valid=edits.find(p=>supported(p,key,evidence));
+   if(valid){
+    audit[key]={origin:'rewritten',text:valid};parts.push(valid);continue;
    }
   }
   const text=fallback(key,evidence);
