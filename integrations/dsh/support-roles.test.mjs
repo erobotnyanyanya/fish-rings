@@ -65,3 +65,10 @@ test('多个不同题目不凭最后一句选；角色不明的记录和回问�
  assert.equal(read(p).wish,null);
  p.frame.workspace='onebot:group:3';assert.equal(read(p),null);
 });
+test('同一个愿望说两回，后一次答应不能盖掉第一句，没选哪次也能留下愿望',()=>{
+ for(const [q,expected] of [[both,null],['当时谁想讲什么，我最初怎么回？','我看到了。'],['当时谁想讲什么，我最后一次怎么回？','我现在可以听。']]){
+  const s=scene(q,'我看到了。');
+  s.chat.splice(-1,0,line('user','还有想讲的吗？',7),line('assistant','我还想讲竹节笔筒的事。',8),line('user','我现在可以听。',9),line('assistant','嗯。',10));
+  const e=read(s);assert.equal(e.subject,'竹节笔筒');assert.ok(e.wish.text.includes('竹节笔筒'));assert.equal(e.listener?.text??null,expected);
+ }
+});

@@ -26,9 +26,15 @@ export function roleEvidence(question,slots,rows,topic,isRecall){
   if(!subject||!/(?:我还想|我想)/u.test(fish.text)||topic&&topic!==subject.name)continue;
   candidates.push({wish:fish,listener:owner?.role==='user'&&!isRecall(owner.text)?owner:null,subject:subject.name});
  }
- const offered=candidates.filter(c=>listen.test(c.listener?.text??''));
- const oneTopic=new Set(candidates.map(c=>c.subject)).size===1;
- const pair=candidates.length===1?candidates[0]:oneTopic&&offered.length===1?offered[0]:{};
+ let pair=candidates.length===1?candidates[0]:{};
+ if(candidates.length>1&&candidates.every(c=>c.subject===candidates[0].subject)){
+  // A repeated wish may be clear even when the owner replied differently.
+  // A later offer cannot supply the owner's first answer.
+  const first=candidates[0],last=candidates.at(-1);
+  if(/第一句|最初|一开始|最早/u.test(question))pair=first;
+  else if(/最后一次|最后一回|最后一句/u.test(question))pair=last;
+  else pair={...first,listener:candidates.every(c=>c.listener?.text===first.listener?.text)?first.listener:null};
+ }
  return {question,slots,wish:pair.wish??null,listener:pair.listener??null,subject:pair.subject??null};
 }
 const trim=s=>s.trim().replace(/[，,。！!；;]+$/u,'');
