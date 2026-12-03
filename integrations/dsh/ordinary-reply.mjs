@@ -1,7 +1,7 @@
 import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {checkRelationshipReply,checkSourcedDraft,recallsOneAgreement,recallsReportedSelection,recallsCorrectedSelection} from '../../claude-code/product/companion-state/relationship-reply.mjs';
+import {checkRelationshipReply,checkSourcedDraft,recallsOneAgreement,recallsReportedSelection,recallsCorrectedSelection,recallsSelectionBasis} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
@@ -247,10 +247,14 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  const evidence=frame.companionState?.relationsView?.evidence;
  const activityQuestion=frame.companionState?.relationsView?.query;
  const hasQuestion=activityQuestion&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&!b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(activityQuestion)));
- const activity=hasQuestion&&evidence?.some(e=>e.kind==='chat-suggestion')&&evidence.every(e=>
-  ['chat-suggestion','suggestion-context'].includes(e.kind)&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(JSON.stringify(e.quote)))))?evidence:null;
+ const lastTurn=chat.findLast(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'));
+ const explains=recallsSelectionBasis(evidence)&&!!activityQuestion&&lastTurn?.content.some(b=>b.text?.includes(activityQuestion))&&
+  !chat.some(m=>m.content.some(b=>b.type==='image'));
+ const progress=evidence?.some(e=>e.kind==='chat-suggestion')&&evidence.every(e=>['chat-suggestion','suggestion-context'].includes(e.kind));
+ const activity=hasQuestion&&(explains||progress)&&evidence.every(e=>
+  chat.some(m=>m.role==='user'&&m.content.some(b=>b.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(JSON.stringify(e.quote)))))?evidence:null;
  let messages=groupInquiry||chat;
- if(activity){
+ if(activity&&!explains){
   const lines=activity.map(e=>({发言日期UTC:new Date(e.capturedAt).toISOString().slice(0,10),来源:e.speaker==='companion'?'小鲸鱼当时自己提出的点子':'对方当时告诉小鲸鱼的话',原话:e.quote}));
   const detail=activity.some(e=>e.kind==='suggestion-context')?'回想对方说过的约定或结果时，先说清是对方提到的。引语里的“你”指的是你小鲸鱼自己。引语里的时间属于发言那天，转述用“当时”“那晚”。':'你只找到自己当时的点子。说清当时自己想试什么，后面的约定或结果记不清。';
   const agreement=recallsOneAgreement(activity);

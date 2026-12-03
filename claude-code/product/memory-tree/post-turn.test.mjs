@@ -417,7 +417,21 @@ test('省略书签名称的选择结果只接在已核对的上一轮实答后�
  assert.deepEqual(revised.map(n=>n.quote),[promise,report,correction]);
  assert.equal(revised[2].afterReplySourceId,lastReply.sourceId);
  assert.equal(revised[2].correctsSourceId,before[1].sourceId);
+ const askBasis=async(q,channel='A')=>(await relationshipCases(x.db,x.agency,x.sources,channel,undefined,q)).selectionBasis;
+ const why='那你上次怎么说是短线？照片你也看过吗？';
+ const basis=await askBasis(why);
+ assert.deepEqual(basis.map(e=>[e.quote,e.speaker]),[[report,'current'],[recalled,'companion'],[correction,'current']]);
+ assert.equal(basis[2].afterReplySourceId,basis[1].sourceId);assert.equal(basis[2].correctsSourceId,basis[0].sourceId);
+ assert.equal(await askBasis(why.replace('短线','虚线')),undefined);
+ assert.equal(await askBasis('照片你也看过吗？'),undefined);
+ await register(x.agency,'B',{audience:{kind:'private',key:'other'}});
+ assert.equal(await askBasis(why,'B'),undefined);
+ for(const e of [basis[0],basis[2]]){
+  x.records.get(e.sourceId).corrected=true;assert.equal(await askBasis(why),undefined);
+  x.records.get(e.sourceId).corrected=false;
+ }
  x.records.get(lastReply.sourceId).corrected=true;
+ assert.equal(await askBasis(why),undefined);
  assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
  x.records.get(linked.sourceId).corrected=true;
  assert.deepEqual((await notes()).map(n=>n.quote),[promise]);

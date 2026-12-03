@@ -112,6 +112,27 @@ test('只改草稿里确有其文的归属错误，两次重写仍核不过就�
   assert.ok(result.withheld);assert.equal(result.text,'');
  }
 });
+test('追问旧说和查证人时，原本就答清的不必重写，漏答是否看过时才补',async()=>{
+ const evidence=[
+  {sourceId:'r',kind:'selection-report',speaker:'current',quote:'那晚我们最后选的是夜场'},
+  {sourceId:'a',kind:'selection-reply',speaker:'companion',quote:'后来你告诉我选了夜场。'},
+  {kind:'selection-correction',speaker:'current',quote:'我翻了票根，那晚最后选的是午场，我把夜场记错了。',correctsSourceId:'r',afterReplySourceId:'a'}
+ ];
+ const chat=[{role:'user',content:[{type:'text',text:'那你上次怎么说是夜场？票根你也看过吗？'}]}];
+ const earlier='你当时跟我说选了夜场，我就那么答的。',later='后来你翻了票根，说其实是午场。',access='票根我没看过。';
+ const review=span=>JSON.stringify({earlier,later,access:span,issues:[]});
+ for(const [draft,outputs] of [[earlier+later+access,[review(access)]],[earlier+later,[review(null),earlier+later+access,review(access)]]]){
+  const result=await checkRelationshipReply(chat,{text:draft},async()=>({text:outputs.shift()}),false,false,undefined,evidence);
+  assert.equal(result.text,earlier+later+access);assert.equal(outputs.length,0);
+ }
+ const wrongQuote='你先告诉我“那晚最后选的是夜场”，我就这么记了。';
+ const outputs=[JSON.stringify({earlier:wrongQuote,later,access,issues:[]}),earlier+later+access,review(access)];
+ const revised=await checkRelationshipReply(chat,{text:wrongQuote+later+access},async()=>({text:outputs.shift()}),false,false,undefined,evidence);
+ assert.equal(revised.text,earlier+later+access);assert.equal(outputs.length,0);
+ const invalid=await checkRelationshipReply(chat,{text:earlier+later},async()=>({text:review(access)}),false,false,undefined,evidence);
+ assert.equal(invalid.withheld,true);
+});
+
 test('转述、否定和设想不能替本人和好，另一件事的边界单独保留',()=>{
  const quotes=['关于玩笑这件事，我有点介意。','关于玩笑这件事，先别提这个了。','关于玩笑这件事，我没有说我接受道歉。',
   '小汐说她已经和好。','如果我接受道歉，会怎样？','关于玩笑这件事，我接受道歉才怪。','他说，我不愿意这张合照被公开。',

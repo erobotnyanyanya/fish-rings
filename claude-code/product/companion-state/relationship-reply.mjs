@@ -18,6 +18,29 @@ export function recallsCorrectedSelection(evidence){
   !!evidence[3].afterReplySourceId&&!!evidence[2].sourceId&&evidence[3].correctsSourceId===evidence[2].sourceId;
 }
 
+export function recallsSelectionBasis(evidence){
+ if(!Array.isArray(evidence)||evidence.length!==3)return false;
+ const [report,reply,correction]=evidence;
+ return report.kind==='selection-report'&&report.speaker==='current'&&reply.kind==='selection-reply'&&reply.speaker==='companion'&&
+  correction.kind==='selection-correction'&&correction.speaker==='current'&&!!report.sourceId&&!!reply.sourceId&&
+  correction.correctsSourceId===report.sourceId&&correction.afterReplySourceId===reply.sourceId;
+}
+
+// The reviewer points to the words that answer each part. A true omission is
+// actionable; a supported paraphrase needs no rewrite.
+function selectionCoverage(parsed,draft,askedAboutAccess){
+ if(!Array.isArray(parsed?.issues))return null;
+ const fields=[['earlier','说出你当初听谁讲了哪个结果，所以那次才会这样答。'],['later','说清对方后来依据什么更正了哪一个结果。']];
+ if(askedAboutAccess)fields.push(['access','对方还问你自己是否见过核对用的材料。按这次实际听到或看到的情况直接回答。']);
+ const issues=[...parsed.issues];
+ for(const [key,reason] of fields){
+  const span=parsed[key];
+  if(span===null)issues.push({claim:draft,reason});
+  else if(typeof span!=='string'||!span.trim()||!draft.includes(span))return null;
+ }
+ return {issues};
+}
+
 // This reader receives only the visible material for the outgoing reply.
 // A missing next step can never establish whether something happened off-screen.
 export async function checkRelationshipReply(chat,answer,call,photoExchange=false,tasteExchange=false,checkTaste,activityProgress=false){
@@ -27,7 +50,11 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
  const agreement=recallsOneAgreement(activityProgress);
  const reportedSelection=recallsReportedSelection(activityProgress);
  const correctedSelection=recallsCorrectedSelection(activityProgress);
- const review=draft=>correctedSelection?[
+ const explains=recallsSelectionBasis(activityProgress);
+ const review=draft=>explains?[
+  message('system','从草稿摘出已经回答问题的原文。earlier 摘她交代为什么曾说旧结果的字句，later 摘对方后来如何更正结果的字句，access 摘她交代自己是否见过材料的字句。各项可以跨分句或摘同一句，必须是草稿中的连续原文。只要语义对应原话即可；“你告诉我，我就这么答了”已经说明旧说的出处，“我没看过”已经回答她有没有看。把自己的认识改过来和自己检查实物是两件事。缺失或颠倒归属的项填 null。另有确实与来源矛盾或凭空新增的细节才列 issues；语气建议、改写偏好、资料已说明的事不列。只返回 {"earlier":"草稿原文或 null","later":"草稿原文或 null","access":"草稿原文或 null","issues":[]}，有额外错误时列 {"claim":"草稿中的连续原文","reason":"与哪条资料具体冲突"}。'),
+  message('user',JSON.stringify({对方最早说:activityProgress[0].quote,小鲸鱼曾经答:activityProgress[1].quote,对方后来更正:activityProgress[2].quote,实际问题和发言:chat.at(-1).content[0].text,草稿:draft}))
+ ]:correctedSelection?[
   message('system','核对活动回顾。先核对双方约定，主人称呼的“你”是答话的小鲸鱼。再核对主人后来更正的结果。是同一晚的同一个选择，原先记错的是主人，主人提到自己查过的材料也只是主人的叙述。把两种说法讲成实际换选过、认错人、用旧说作结、把主人查过的材料说成小鲸鱼自己看过或把照片说成收到过，都需改正。主人当时的表情、动作和语气须有对应原话。若草稿答全后另加一句重复结论，单列这句让她删去。答清后收住。准确则返回 {"issues":[]}，否则返回 {"issues":[{"claim":"草稿对应的连续原文","reason":"具体需改之处"}]}。'),
   message('user',JSON.stringify({小鲸鱼提议:activityProgress[0].quote,主人说的约定:activityProgress[1].quote,主人起初回忆:activityProgress[2].quote,主人后来更正:activityProgress[3].quote,草稿:draft}))
  ]:reportedSelection?[
@@ -43,7 +70,7 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
    message('system','根据本轮可见资料检查草稿。检查具体往事、人物归属、双方约定与公开意愿。只有重谈意愿时不能断言此后谈过、没谈过或和好了。过去一个人的表态不能算在另一个人身上。不替没提供性别的人定性别。'+photoCheck+'个人眼光、感受、一般拍照建议和有条件的打算都允许。把“我记得的只有……”与“后来没有发生……”分开。若答复添加了这样的事实或额外的自我辩解，原样摘出草稿里的短句，给出理由。没有问题返回 {"issues":[]}，否则返回 {"issues":[{"claim":"草稿里的原文","reason":"理由"}]}。只输出 JSON。'),
    message('user',JSON.stringify({本轮资料:chat.filter(m=>m.role!=='system').map(m=>m.content.filter(x=>x.type==='text').map(x=>x.text)),...(tasteCheck?{核对范围:tasteCheck}:{}),草稿:draft}))
   ];
- const correct=(issues,draft,earlier)=>[...chat,message('user',(correctedSelection?'用一两句讲原约定和主人最新告诉你的结果。你可以直接讲主人怎么更正的，无须把旧说再完整复述一遍。结果只说一遍，删去额外的小结和猜测的神情。':reportedSelection?'若只多了尾句，原样保留前面已核对的完整答复，删去尾句即可。':'')+'修订下面这份草稿，保留已经说对的部分，逐处改好后只输出给对方的简短答复。称呼在场的人优先用原昵称或“本人”。需要补问时直接问，需要留待本人决定时就停在那里。把自己这次听到的事说清就够了。\n'+JSON.stringify({待修草稿:draft,本次需改:issues,前面已提醒:earlier.flatMap(edit=>edit.issues.map(i=>i.reason))}))];
+ const correct=(issues,draft,earlier)=>[...chat,message('user',(explains?'用自己的话和对方接着聊。先前听来的结果、对方后来的更正和你是否看过，交代一次即可。直接引语有出入时就用间接转述。删去重复总结谁核对了材料的尾句。':correctedSelection?'用一两句讲原约定和主人最新告诉你的结果。你可以直接讲主人怎么更正的，无须把旧说再完整复述一遍。结果只说一遍，删去额外的小结和猜测的神情。':reportedSelection?'若只多了尾句，原样保留前面已核对的完整答复，删去尾句即可。':'')+'修订下面这份草稿，保留已经说对的部分，逐处改好后只输出给对方的简短答复。称呼在场的人优先用原昵称或“本人”。需要补问时直接问，需要留待本人决定时就停在那里。把自己这次听到的事说清就够了。\n'+JSON.stringify({待修草稿:draft,本次需改:issues,前面已提醒:earlier.flatMap(edit=>edit.issues.map(i=>i.reason))}))];
  const firstHand=tasteExchange==='group-text-only'?draft=>{
   // A member's text alone cannot put the speaker physically at the scene.
   // Keep conditional wishes and things she explicitly sees in the message.
@@ -56,6 +83,16 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
  }:undefined;
  const activityIssues=async(draft,reported)=>{
   const issues=checkTaste?await checkTaste(draft,reported):[];
+  if(explains){
+   // A quotation attributed to the other person must be a contiguous part
+   // of that person's original, even if the attribution itself is sound.
+   const originals=activityProgress.filter(e=>e.speaker==='current');
+   const attributed=/你(?:先|最先|当时|那时|后来|刚才|原先|之前|最早)?(?:告诉我|跟我说|和我说|说过|提过|说)(?:的(?:原话)?|过)?(?:就是|是)?[：:，,\s]*[“「"]([^”」"\n]+)[”」"]/gu;
+   for(const [claim,quote] of draft.matchAll(attributed)){
+    if(!originals.some(e=>e.quote.includes(quote)))issues.push({claim,reason:'引号里标成了对方原话，但没有一条对方发言含有这段连续文字。按意思转述即可。'});
+   }
+   return issues;
+  }
   if(!activityProgress.some(e=>e.kind==='suggestion-context')){
    const agreed=draft.match(/(?:说好|约好|定好)了(?:要|一起)|我们(?:已经|当时)?(?:约好|说好)了/u)?.[0];
    if(agreed)issues.push({claim:agreed,reason:'只有自己的提议，这里把它说成两个人的约定了。用第一人称说当时想试什么。'});
@@ -101,16 +138,18 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
   if(newDate)issues.push({claim:newDate,reason:'眼前是在回顾进展，这句把以前的时间当作了眼前的约定。保留当时说过的事即可。'});
   return issues;
  };
- return checkSourcedDraft(chat,answer,call,review,correct,activityProgress?activityIssues:firstHand??checkTaste);
+ const coverage=explains?(parsed,draft)=>selectionCoverage(parsed,draft,/(?:看|见|查|翻|核对|收到).{0,6}(?:过|吗|么|[？?])/u.test(chat.at(-1).content[0].text)):undefined;
+ return checkSourcedDraft(chat,answer,call,review,correct,activityProgress?activityIssues:firstHand??checkTaste,coverage);
 }
 
-export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInput,extraIssues){
+export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInput,extraIssues,coverage){
  const edits=[];
  let current=answer;
  for(let n=0;n<3;n++){
   const review=await call('dialogue',reviewInput(current.text));
   let parsed;
   try{parsed=JSON.parse(review.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,''));}catch{}
+  if(coverage)parsed=coverage(parsed,current.text);
   if(!Array.isArray(parsed?.issues)||parsed.issues.some(i=>typeof i?.claim!=='string'||!i.claim.trim()||!current.text.includes(i.claim)||typeof i.reason!=='string'||!i.reason.trim()))break;
   const material=chat.filter(m=>m.role!=='system').flatMap(m=>m.content.filter(b=>b.type==='text').map(b=>b.text));
   const attributed=/(?:原话(?:是|说的是)?|你(?:最后|当时)?说的是)[：:\s]*[“「"]([^”」"\n]+)[”」"]/gu;
