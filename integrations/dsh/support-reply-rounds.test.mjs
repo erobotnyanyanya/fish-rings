@@ -61,3 +61,11 @@ test('写完前源答复变了，即便仍有两种答话也不发旧问句',asy
  const answer=await send(s,keep,async()=>{s.chat[8]=msg('user','晚点也许有空。','u4');return {text:'你指的是哪一次？'};});
  assert.equal(answer.withheld,true);assert.equal(answer.text,'');
 });
+test('缺一条公开答话，保住已有收悉，不说两回答话不同',async()=>{
+ const s=scene();s.chat[8].source={kind:'recorder-note'};
+ const a=await send(s,'你第一次说你看到了。你后来答应听。',no);
+ assert.equal(a.supportTimeline.first.origin,'retained');assert.equal(a.supportTimeline.later.origin,'uncertain');
+ assert.equal(a.text,'你第一次说你看到了。后来那回你怎么答的，我记不准。');
+ const v=scene(vague);v.chat[8].source={kind:'recorder-note'};
+ assert.equal(read(v).differentReplies,undefined);
+});

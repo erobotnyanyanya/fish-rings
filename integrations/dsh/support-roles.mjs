@@ -46,6 +46,7 @@ export function roleEvidence(question,slots,rows,topic,isRecall,scope=replyRound
    pair=scope==='second'?candidates[1]:last;period=candidates.length===2?'later':scope;
   }
   else if(candidates.every(c=>c.listener?.text===first.listener?.text))pair=first;
+  else if(candidates.some(c=>!c.listener))pair={...first,listener:null};
   else pair={...first,listener:null,differentReplies:true};
  }
  return {question,slots,wish:pair.wish??null,listener:pair.listener??null,subject:pair.subject??null,...(rounds?{rounds}:{}),...(period?{period}:{}),...(pair.differentReplies?{differentReplies:true}:{})};
@@ -118,6 +119,9 @@ export function roleRepair(key,e){
 export function roleFallback(key,e){
  const row=e[key];
  if(key==='listener'&&e.differentReplies)return '你问的是哪一回的答话？';
+ if(!row&&key==='first')return '你头一回怎么回的，我记不准。';
+ if(!row&&key==='later')return '后来那回你怎么答的，我记不准。';
+ if(!row&&key==='listener'&&e.rounds)return '那回你怎么答的，我记不准。';
  if(!row)return key==='wish'?'谁当时想讲哪件事，我记不准。':'谁当时答应听，我记不准。';
  if(key==='first'||key==='later')return (key==='first'?'你第一次说':'你后来说')+'：“'+row.text+'”';
  return (key==='wish'?'我当时说':'你当时说')+'：“'+row.text+'”';
