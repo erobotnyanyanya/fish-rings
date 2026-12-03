@@ -24,13 +24,32 @@ function replyMessages(action,entry){
  }
 }
 function incoming(rows){return Array.isArray(rows)?rows.filter(r=>r&&r.isSelf!==true&&messageId.test(String(r.messageId??''))).at(-1):null;}
+function claimInQuestion(text){
+ if(!/(?:怎么知道|怎么确定|从哪(?:里|儿)?知道|凭什么说)/u.test(text))return;
+ const quoted=text.match(/[“「]([^”」]{3,60})[”」]/u);
+ if(quoted)return quoted[1];
+ return text.match(/是([^是，。？！；?]{3,60}?)的?[？?]?\s*$/u)?.[1];
+}
+function provenanceQuotes(claim,result){
+ if(!claim||result.next)return;
+ if(!result.items.length)return ['我现在能查到的原话还不足以核对「'+claim+'」这个说法的来由。'];
+ if(result.items.length!==1)return;
+ const {selectedSource,matchedReplies}=result.items[0];
+ const replies=matchedReplies?.filter(reply=>reply.quote.includes(claim));
+ if(!selectedSource||replies?.length!==1)return;
+ const [reply]=replies;
+ return [
+  selectedSource.date+'，'+selectedSource.sender+'的 QQ 原话（消息 '+selectedSource.messageId+'）是：「'+selectedSource.quote+'」',
+  reply.date+'，我说过：「'+reply.quote+'」'
+ ];
+}
 function message(row){
  if(!row||row.isSelf!==false||!messageId.test(String(row.messageId))||!/^\d{1,16}$/.test(String(row.userId))||
     typeof row.plain!=='string'||!row.plain.trim()||row.plain!==row.tail||row.plain.length>=200||row.hasForward||row.hasMedia||
     row.kind==='poke'||!Number.isSafeInteger(row.time)||row.time<=0)throw Error('这条 QQ 原消息暂时无法完整核对。');
  return {messageId:String(row.messageId),userId:String(row.userId),sender:String(row.sender??row.userId),text:row.plain,at:row.time};
 }
-const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。主人问你某个说法从哪来、怎么知道时，先用该说法中有辨识度的短词查 find。matchedReplies 是你当时说的话，selectedSource 是选中的 QQ 原话。按各自的 date 核对先后。引述从 quote 照摘，转述用自己的话。只有 find 成功返回 queried 时，returnedCount 才是本页匹配条数。其他状态照回执说明数量未知，在发起查询的地方答复。查到出处后，用当前 QQ 会话的发送工具把结论告诉主人。自己的联想照原意说，拿不准可以直说。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
+const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。主人问你某个说法从哪来、怎么知道时，先用该说法中有辨识度的短词查 find。matchedReplies 是你当时说的话，selectedSource 是选中的 QQ 原话。按各自的 date 核对先后。引述从 quote 照摘，转述用自己的话。只有 find 成功返回 queried 时，returnedCount 才是本页匹配条数。其他状态照回执说明数量未知，在发起查询的地方答复。问出处时，先回答此刻能否凭原话核对来由；依据不够就直说暂时核对不了。群聊里你在回答主人。提到另一位发言人的话时用那位群友的署名，称呼亲属时也带上发言人。只有说的是同一件事才能作证。无论是否查到，都调用当前 QQ 的发送工具把答复送给主人。自己的联想照原意说。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
 export function attachQqKeepsakes(ctx,config,getApp){
  if(!config)return ()=>{};
  const {ownerQQ,bridgeHome}=config;
@@ -126,11 +145,25 @@ export function attachQqKeepsakes(ctx,config,getApp){
     if(evidence.length&&evidence[0].userId!==ownerQQ&&['question','moment','tradition'].includes(args.action))throw Error('共同记载选用主人自己的原话。');
     const context={scope:JSON.stringify([ownerQQ,request.room]),room:request.room,message:message(actual),evidence,qqRoute:turn.route};
     verified=true;
-    const result=await app.qqKeepsakes.act(context,args,guard);
+    let result=await app.qqKeepsakes.act(context,args,guard);
+    const claim=args.action==='find'&&!args.id&&!args.before?claimInQuestion(context.message.text):undefined;
+    // The model may have picked a bystander's keyword instead of the owner's claim.
+    if(args.action==='find'&&args.query&&!args.id&&!args.before&&!result.items.length){
+     if(claim&&claim!==args.query){
+      const related=await app.qqKeepsakes.act(context,{action:'find',query:claim},guard);
+      if(related.items.length)result={...related,matchedQuery:claim,message:'最初的关键词没找到记录，这一页匹配的是主人追问中的原词。翻页时用 matchedQuery 作关键词。'};
+     }
+    }
     await guard();
     if(args.action==='find'){
      const returnedCount=result.items.length;
-     return JSON.stringify({ok:true,status:'queried',returnedCount,...result,...(!returnedCount?{message:'这次在当前聊天可读的记录中找到 0 条匹配。更早是否曾保存过，单凭这次查询无法确定。'}:{})});
+     const groupQuestion=request.room.startsWith('group:')&&claim;
+     const provenanceReply=provenanceQuotes(claim,result);
+     const attribution=groupQuestion?{
+      questionBy:{role:'主人',sender:context.message.sender,quote:context.message.text},
+      reading:'回答提问人时，对照 selectedSource 和 matchedReplies 说明哪句有依据、哪句是联想。涉及群友时，写群友的署名并直接引用其原话，保留引文里的人称。'
+     }:{};
+     return JSON.stringify({ok:true,status:'queried',returnedCount,...result,...attribution,...(provenanceReply?{replyMessages:provenanceReply}:{}),...(!returnedCount?{message:'这次在当前聊天可读的记录中找到 0 条匹配。单凭这次结果不足以核对出处，也无法判断更早是否保存过。'}:{})});
     }
     const replies=result.saved&&replyMessages(args.action,result.entry);
     return JSON.stringify(replies?{replyMessages:replies,...result}:result);
