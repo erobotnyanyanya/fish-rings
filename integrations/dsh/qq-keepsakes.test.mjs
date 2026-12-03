@@ -48,11 +48,11 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
   const line={isSelf:false,isOwner:user===owner,userId:user,sender:user===owner?'合成主人':'合成群友',messageId:String(++seq),plain:text,tail:text,time:Date.UTC(2026,9,10+day,4)+seq};
   rows.get(room).push(line);return line;
  };
- async function run(room,text,args,{user=owner,error=false,repeat=false,consoleOnly=false}={}){
+ async function run(room,text,args,{user=owner,error=false,repeat=false,consoleOnly=false,preceding=[]}={}){
   const line=consoleOnly?null:repeat?rows.get(room).at(-1):append(room,text,user),agent=agents.get(room);
   const header='【会话令牌】'+tokens[rooms.indexOf(room)]+'（当前会话）\n\n【唤醒】'+room+'\n原因：有新消息\n\n【本次消息快照】\n';
   planned=args;const n=receipts.length;
-  const input=consoleOnly?text:header+JSON.stringify({messages:[{messageId:line.messageId,plain:text}]});
+  const input=consoleOnly?text:header+JSON.stringify({messages:[...preceding,{messageId:line.messageId,plain:text}]});
   agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:input}]}),'next-turn',true);
   await agent.whenIdle();assert.equal(receipts.length,n+1,text);
   const result=receipts.at(-1),body=result.content.map(c=>c.text).join('');
@@ -86,7 +86,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.deepEqual(failed,{ok:false,status:'not_queried',returnedCount:null,message:'本轮没有可核对的主人 QQ 来信，未执行查询，匹配数量未知。'});
    await run(room,'控制台代存纪念。',{action:'moment'},{consoleOnly:true,error:true});
    const empty=await run(room,'帮我查查紫色风筝。',{action:'find',query:'紫色风筝'});
-   assert.deepEqual(empty,{ok:true,status:'queried',returnedCount:0,items:[],message:'这次在当前聊天可读的记录中找到 0 条匹配。单凭这次结果不足以核对出处，也无法判断更早是否保存过。'});
+   assert.deepEqual(empty,{ok:true,status:'queried',returnedCount:0,items:[]});
    const found=await run(room,'找找刚才的灯。',{action:'find',id:moment.id});
    assert.equal(found.status,'queried');assert.equal(found.returnedCount,1);
    assert.equal(moment.events[0].sources[1].userId,owner);
@@ -137,8 +137,17 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
     assert.deepEqual(receipt.questionBy,{role:'主人',sender:rows.get(room).at(-1).sender,quote:ask});
     assert.equal(receipt.matchedQuery,'想起了开关');
     assert.deepEqual(receipt.items,hits);
-    assert.ok(receipt.replyMessages[0].includes(yesterday.messageId)&&receipt.replyMessages[0].includes(yesterday.plain));
-    assert.ok(receipt.replyMessages[1].includes(share.quote));
+    assert.equal(receipt.replyMessages,undefined);
+    assert.equal(receipt.reading,undefined);
+    const why='你当时为什么觉得那个开关是新装的？',search={action:'find',query:'新装'};
+    const peer=append(room,'我家的开关还没换。','665544');
+    const paraphrase=await run(room,why,search,{preceding:[peer]});
+    assert.equal(paraphrase.matchedQuery,'开关');
+    assert.deepEqual(paraphrase.currentGroupQuote,{role:'群友',sender:peer.sender,messageId:peer.messageId,date:'2026-10-11',quote:peer.plain});
+    const mismatch=await run(room,why,search,{preceding:[{...peer,plain:'另一句'}]});
+    assert.equal(mismatch.currentGroupQuote,undefined);
+    assert.ok(paraphrase.items.some(item=>item.matchedReplies?.some(reply=>reply.quote===share.quote)));
+    assert.equal(paraphrase.replyMessages,undefined);
    }
    const earlier=(await run(room,'上次的原答能找回来吗？',{action:'find',query:'封存的旧答'})).items;
    assert.deepEqual(earlier.map(h=>h.matchedReplies[0].quote),['封存的旧答'+lamp]);
@@ -178,8 +187,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
   const ask='你怎么知道她指的是那一点蓝光？',findReply={action:'find',query:'红灯罩'};
   const paused=await run(rooms[0],ask,findReply);
   assert.equal(paused.status,'queried');assert.deepEqual(paused.items,[]);
-  assert.match(paused.message,/不足以核对/u);
-  assert.deepEqual(paused.replyMessages,['我现在能查到的原话还不足以核对「那一点蓝光」这个说法的来由。']);
+  assert.deepEqual(paused,{ok:true,status:'queried',returnedCount:0,items:[]});
   assert.ok(!JSON.stringify(paused).includes(original.text));
   await plugin.close();tree=await MemoryTree.open(root,{dataHome});
   try{
