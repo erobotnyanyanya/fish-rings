@@ -194,7 +194,10 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
   }
   if(key==='speakers'){
    const result=await completeMembers(evidence,pieces.filter((p,i)=>!kept.has(i)),call,audit.firstSpeaker);
-   if(result){audit[key]=result;parts.push(result.text);continue;}
+   if(result){
+    if(result.origin==='retained')kept.add(pieces.findIndex((p,i)=>!kept.has(i)&&p===result.text));
+    audit[key]=result;parts.push(result.text);continue;
+   }
   }
   if(canWrite&&!unlinked){
    const who='你是小鲸鱼，正在回复发送原话的人。照下面的口吻，用第二人称转述他当时说的意思。只写一句中文私信。';

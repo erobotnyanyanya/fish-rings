@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generatePublicReply} from './ordinary-reply.mjs';
 import {supportTimeline} from './support-timeline.mjs';
+import {receiptPrompt} from './support-receipt-speakers.mjs';
 
 const joint='“我看到了”是谁先说的？咱俩谁说过？',who='那句“我看到了”，咱俩谁说过？';
 const msg=(role,text,id)=>({role,id,content:[{type:'text',text}]});
@@ -63,4 +64,47 @@ test('近邻已指明原句就直接回；过了别的问答则问哪句；点�
  }
  const other=scene(false,'谁先说的？');other.chat.splice(-1,0,...pair(who,'我们都说过。','z'),...pair('我指的是“下雨了”这句话。','好。','y'));
  assert.equal(evidence(other),null);
+});
+
+test('单问先后时原回合保留两条发言的真实角色；两种顺序看到相同的教学示例',async()=>{
+ const query='那句“我看到了”，谁先说的？';
+ let example;
+ for(const swap of [false,true]){
+  const s=scene(swap,query),e=evidence(s),who=swap?'我':'你';
+  let called=0;
+  const r=await send(s,(swap?'你':'我')+'先说的。',async(kind,messages)=>{
+   called++;
+   const turns=messages.map(m=>({role:m.role,text:m.content[0].text}));
+   assert.deepEqual(turns.slice(-3,-1),s.chat.slice(2,4).map(m=>({role:m.role,text:m.content[0].text})));
+   assert.equal(turns.at(-1).role,'user');
+   const initial=receiptPrompt(e);
+   if(example)assert.deepEqual(initial.slice(0,-3),example);else example=initial.slice(0,-3);
+   assert.deepEqual(initial.slice(-3),messages.slice(-3));
+   assert.ok(turns[0].text.includes((swap?'2 小鲸鱼':'1 主人')+'：“我看到了。”'));
+   return {text:who+'先说的。'};
+  });
+  assert.equal(called,1);assert.equal(r.text,who+'先说的。');assert.equal(r.supportTimeline.firstSpeaker.origin,'rewritten');
+ }
+});
+
+test('合问时只重放原回合各一次；转述另一人说过可与首位合答并保留原逗号',async()=>{
+ const s=scene();
+ const p=receiptPrompt(evidence(s)).slice(1,-1).map(m=>[m.role,m.content[0].text]);
+ assert.deepEqual(p,[['user','我看到了。'],['assistant','嗯。'],['user','嗯。'],['assistant','我看到了。']]);
+ for(const text of ['主人最早说过“我看到了”，小鲸鱼也说过。','你先说了“我看到了”，我说过这句话。'])assert.equal((await send(s,text)).text,text);
+ for(const swap of [false,true]){
+  const simple=scene(swap,'之前那句“我看到了”，谁先说的？'),right=swap?'我':'主人';
+  const draft='“我看到了”这句话，是'+right+'先说的。';assert.equal((await send(simple,draft)).text,draft);
+ }
+ s.chat[3]=msg('assistant','我看到了。','ba');
+ assert.equal(receiptPrompt(evidence(s)).slice(1,-1).length,2);
+});
+
+test('原回合的另一条被隐藏或临发变化时，不把旧角色上下文带出去',async()=>{
+ const s=scene();s.chat[3].source={kind:'recorder-note'};
+ const e=evidence(s);assert.equal(e.firstSpeaker.id,'bu');assert.ok(!e.exchanges);
+ assert.ok(!receiptPrompt(e,'firstSpeaker').some(m=>m.role==='assistant'));
+ const changed=scene(true);
+ const r=await send(changed,'你先说的。我们都说过。',async()=>{changed.chat[2]=msg('user','另外再说。','bu');return {text:'我先说的。'};});
+ assert.equal(r.withheld,true);assert.equal(r.text,'');
 });
