@@ -137,6 +137,22 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.equal(question.events[0].selected.messageId,yesterday.messageId);
    assert.equal(question.events[0].relatedId,moment.id);
    assert.ok(!JSON.stringify(question).includes(share.quote));
+   if(privateRoom){
+    const line=rows.get(room).at(-1),send=(text)=>({name:sendName,args:{key:room,messages:text}});
+    const header='【会话令牌】'+tokens[0]+'（当前会话）\n【唤醒】'+room+'\n原因：有新消息\n【本次消息快照】\n';
+    const n=receipts.length,oldWire=wire.length;
+    probe=[{name:'fish_rings_qq_keepsake',args:{action:'question',id:moment.id}},send(share.quote),send(left.replyMessages[0])];
+    const agent=agents.get(room);
+    agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:header+JSON.stringify({messages:[line]})}]}),'next-turn',true);
+    await agent.whenIdle();
+    const batch=receipts.slice(n);
+    assert.equal(batch.length,3);
+    assert.equal(JSON.parse(batch[0].content[0].text).id,left.id);
+    assert.equal(JSON.parse(batch[0].content[0].text).repeated,true);
+    assert.ok(batch[1].isError);assert.ok(!batch[2].isError);
+    assert.deepEqual(sent,[failure,failure,left.replyMessages[0]]);
+    assert.equal(wire.length,oldWire);
+   }
    const comparison='你刚才提的，那天到底怎么说的？';
    assert.ok(!JSON.stringify(await run(room,comparison,{action:'find',query:lamp})).includes(share.quote));
    assert.deepEqual((await run(room,'能按字句找那次回答吗？',{action:'find',query:share.quote})).items,[]);

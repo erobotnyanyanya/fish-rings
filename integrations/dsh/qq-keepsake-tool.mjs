@@ -97,7 +97,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
    for(const part of data.content??[]){
     if(part.type!=='text')continue;
     const [header,packet]=part.text.split('\n【本次消息快照】\n');
-    const room=header.match(/(?:^|\n)【(?:唤醒|回复检查|主动机会)】((?:group|private):\d+)\r?\n/u)?.[1];
+    const room=header.match(/(?:^|\n)【(?:唤醒|回复检查|主动机会)】((?:group|private):\d+)(?:\r?\n|$)/u)?.[1];
     const token=header.match(/【会话令牌】([A-Za-z0-9_-]+)(?:（|\s|$)/u)?.[1];
     if(room&&tokenPattern.test(token??'')&&packet)update(turn,room,token,parse(packet.split('\n',1)[0])?.messages);
    }
