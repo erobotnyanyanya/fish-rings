@@ -132,8 +132,11 @@ export function memoryContext(frame){
  if(compact?.detailsOmitted&&JSON.stringify(compact).length>2000)delete compact.activities;
  if(compact?.detailsOmitted&&JSON.stringify(compact).length>2000)delete compact.goals;
  const renderedState=JSON.stringify(compact);
+ const canAnswerNow=timing?.fresh&&['respond','consider'].includes(timing.action);
  const timingText=timing?'\n本轮开口时机：'+JSON.stringify({reason:timing.reason,
-  guidance:timing.offer?'当前可以分享这一个话题。':'先回应当前发言，暂不主动带出新话题。',
+  guidance:timing.offer?'当前可以分享这一个话题。':canAnswerNow
+   ?'接着眼前的话聊。你此刻想讲、想先让人听、想商量，或想自己待会儿，都可以直接说。'
+   :'先回应当前发言，暂不主动带出新话题。',
   ...(timing.offer?{share:timing.offer.story??{title:timing.offer.title,note:timing.offer.note}}:{})}):'';
  frame.topicChoices=(compact?.goals??[]).map(g=>({id:g.id,revision:g.topicRevision??0}));
  if(timing?.offer&&!timing.offer.story)frame.topicChoices.push({id:timing.offer.id,revision:timing.offer.revision});
