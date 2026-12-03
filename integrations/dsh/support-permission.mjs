@@ -112,15 +112,20 @@ export function permissionRepair(key,e){
  const line=(role,text)=>({role,content:[{type:'text',text}]});
  const past=key==='past';
  if(e.subjectSlots?.includes(key)&&(past||e.state!=='paused')){
-  const task=past?'听的人是主人，讲的人是你。用“你当时”开头，告诉主人他答应听你讲哪件事。':
-   e.subjects.now?'你自己是讲的人。用“我现在”开头，告诉主人你可以继续讲哪一件。':
-   '你听到主人让你继续讲了，具体指哪件还没听明白。向主人表达这两层意思。';
-  const example=past?['我之前说愿意听你聊邮筒。那会儿我答应听什么？','你那时答应听我讲邮筒的事。']:
-   e.subjects.now?['刚说回邮筒，我说你可以往下说。你能继续讲什么？','我现在能继续说邮筒的事。']:
-   ['先前提过几篇文章，我只说你接着读。你听清是哪一篇了吗？','你让我接着读了，我没听准你指的是哪一篇。'];
+  if(past){
+   const anchor=e.subjects.past?.source;
+   const prior=anchor&&anchor!==e.past?(anchor.role==='assistant'?'你先说':'我先说')+'：“'+anchor.text+'”\n':'';
+   return [line('system','你是小鲸鱼，正跟主人说话。你讲，他听。用“你当时”开头，回忆他答应了什么，只写一句。'),
+    line('user','我当时说：“我愿意听你讲衣柜的事。”把我的意思转述给我听。'),line('assistant','你那时说，你愿意听我讲衣柜的事。'),
+    line('user',prior+'我当时说：“'+e.past.text+'”把我的意思转述给我听，提到我想听的事情。')];
+  }
+  const task=e.subjects.now?'你自己是讲的人。用“我现在”开头，告诉主人你可以继续讲哪一件。':
+   '你听到主人让你继续讲了，具体指哪件还没听明白。用自己的话告诉他哪里没听准，或者问他指哪件。';
+  const example=e.subjects.now?['刚说回邮筒，我说你可以往下说。你能继续讲什么？','我现在能继续说邮筒的事。']:
+   ['刚才我说你接着读，但没有说是哪篇。听出来我指哪篇了吗？','我没听清你指哪一篇。'];
   return [line('system','你是小鲸鱼，正在回主人私信。'+task+'用自己的一句话直接回答。'),
    line('user',example[0]),line('assistant',example[1]),
-   line('user',subjectRecord(key,e)+'\n'+(past?'那时我答应听你讲什么？':'眼下你能继续讲什么？'))];
+   line('user',subjectRecord(key,e)+'\n'+(e.subjects.now?'眼下你能继续讲什么？':'听出来我指哪件了吗？'))];
  }
  return [line('system',past?'你是小鲸鱼，正面对说原话的人。照例子把主人的意思换成第二人称，用你当时开头，只写一句。':'你是小鲸鱼。只回答自己眼下能不能继续说，不展开故事。用自然的第一人称回答。'),
   line('user',past?'我当时说“我可以等。”你记得我怎么说吗？':'我刚说“先别翻书了”。你现在还能继续翻吗？'),
