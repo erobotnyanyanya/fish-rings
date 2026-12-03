@@ -27,9 +27,9 @@ export function asksWhichRound(s){
   /^(?:请问[，,]?)?哪一?[次回](?:的)?(?:回复|回应|答话|回答)(?:呢|呀)?$/u.test(q)||
   /^(?:你)?(?:是)?(?:想问|问|指|说)(?:的)?(?:是)?(?:头一[次回]|第一[次回]|最初那次)(?:的答话)?[，,]?还是(?:后(?:来那|一)[次回]|第二[次回])(?:的答话)?(?:呢|呀|吗)?$/u.test(q);
 }
-const tag=new RegExp('^(你|主人)?('+[first,second,last,later].join('|')+')(?:的(?:时候|答话))?[，,]?','u');
+const tag=new RegExp('^(你|主人|我)?('+[first,second,last,later].join('|')+')(?:的(?:时候|答话))?[，,]?','u');
 export const startsRound=s=>tag.test(s);
-export function scopedWords(text,period,requireTime){
+export function scopedWords(text,period,requireTime,implyOwner=true){
  const m=tag.exec(text);
  if(!m)return requireTime?null:text;
  const early=initial.test(m[2]);
@@ -38,6 +38,6 @@ export function scopedWords(text,period,requireTime){
  let rest=text.slice(m[0].length).replace(/^才(?=说|答应|可以)/u,'');
  // Without an explicit speaker the historical question supplies “you”.
  if(m[1])rest=m[1]+rest;
- else if(!/的(?:人)?是(?:你|主人)$/u.test(rest)&&/^(?:只|才|就|说|回我|愿意|答应|可以|能)/u.test(rest))rest='你'+rest;
+ else if(implyOwner&&!/的(?:人)?是(?:你|我|您|主人)$/u.test(rest)&&/^(?:只|才|就|说|回我|愿意|答应|可以|能)/u.test(rest))rest='你'+rest;
  return rest;
 }
