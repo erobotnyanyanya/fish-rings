@@ -181,7 +181,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const interest=await checked();
   return accounts.action({op:b.op,site:b.site,confirm:b.confirm,owner:JSON.stringify([resolve(dataHome),binding.hash]),interest,guard:checked});
  }
- const relations=async(channel,participant,query,imageTurn,reader)=>{
+ const relations=async(channel,participant,query,imageTurn,reader,listSuggestions=false)=>{
   const empty={items:[],unassigned:[],waiting:false,invited:false};
   if(!diaryEnabled(channel,'own'))return empty;
   const head=await tree.head(),bound=await agency.binding(channel);
@@ -192,9 +192,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    AND json_extract(data,'$.partnerId') IS ? ORDER BY id`).all(bound.audience?.kind??null,bound.audience?.key??null,bound.identityKey,bound.partnerId??null)
    .map(row=>row.id).filter(id=>diaryEnabled(id,'own'));
   const channels=query&&bound.audience?peers():[channel];
-  const result=await relationshipCases(db,agency,tree,channel,participant,query,imageTurn,{channels,reader});
-  return diaryEnabled(channel,'own')&&head===await tree.head()&&(!query||!bound.audience||JSON.stringify(channels)===JSON.stringify(peers()))?result:empty;
+  const result=await relationshipCases(db,agency,tree,channel,participant,query,imageTurn,{channels,reader,listSuggestions});
+  return diaryEnabled(channel,'own')&&head===await tree.head()&&bound.hash===(await agency.binding(channel)).hash&&(!query||!bound.audience||JSON.stringify(channels)===JSON.stringify(peers()))?result:empty;
  };
+ async function chatCards(channel){
+  return (await relations(channel,undefined,'',null,undefined,true)).suggestions?.cards??[];
+ }
  async function relationView(channel,participant,query='',imageReceipt){
   const bound=await agency.binding(channel);
   if(!participant&&(bound.audience?.kind!=='private'||bound.audience.key!=='local-owner'))return null;
@@ -211,8 +214,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
   for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
+  if(result.suggestions){
+   for(const c of result.suggestions.cards)evidence.push({sourceId:c.sourceId,quote:c.proposal,capturedAt:c.at,kind:'chat-suggestion',speaker:'companion'});
+   for(const n of result.suggestions.notes)evidence.push({sourceId:n.sourceId,quote:n.quote,capturedAt:n.at,kind:'suggestion-context',speaker:'current'});
+  }
   const relevant=evidence.length?incidents.filter(c=>matches(c.topic)):incidents;
-  return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
+  return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(query||evidence.length?{query}:{}),...(evidence.length?{evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
   async function invite(moment,task){
@@ -598,7 +605,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(route.endsWith('/shown'))return journal.shown(c,b.id,b.ticket);
     await journal.assess(c,true);return journal.list(c);
    }
-   case '/api/agency/state':return (await agencyFor(b)).state(b.channel);
+   case '/api/agency/state':{
+    const s=await (await agencyFor(b)).state(b.channel);
+    return b.workspace==='example'||s.settings.paused?s:{...s,chatSuggestions:await chatCards(b.channel??'local')};
+   }
    case '/api/agency/page':return (await agencyFor(b)).page(b);
    case '/api/agency/inspect':return (await agencyFor(b)).inspect(b);
    case '/api/agency/repair-history':{

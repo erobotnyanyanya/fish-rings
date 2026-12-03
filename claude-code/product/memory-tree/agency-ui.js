@@ -190,6 +190,10 @@ const activityErrors={activity_rehearsal_failure:'按你选择的故障演练，
 function activityBody(j){return {id:j.id,expectedRevision:j.revision,operationId:crypto.randomUUID()};}
 function renderActivities(){
  $('activities').replaceChildren();
+ for(const c of state.chatSuggestions??[]){
+  const row=el('article');row.className='agency-entry';row.append(el('h3','聊天里的活动建议'),el('p',c.proposal));
+  const source=el('details');source.append(el('summary','看当时的原话'),el('p',c.question),el('blockquote',c.quote));row.append(source);$('activities').append(row);
+ }
  for(const j of state.activities.items){
   const row=el('article');row.className='agency-entry';
   row.append(el('h3',j.contentUnavailable?'依据或兴趣已变化的小行动':j.plan.title));
@@ -214,7 +218,7 @@ function renderActivities(){
   }
   $('activities').append(row);
  }
- if(!state.activities.items.length)$('activities').append(el('p','采用一个兴趣后，这里会出现可做的小事。先到下方“慢慢形成的兴趣”看看。'));
+ if(!state.activities.items.length&&!state.chatSuggestions?.length)$('activities').append(el('p','聊到具体想试的事时，这里会留下小鲸鱼自己的建议。'));
  $('moreActivities').hidden=!state.activities.next;
 }
 function showComparison(parent, choice){

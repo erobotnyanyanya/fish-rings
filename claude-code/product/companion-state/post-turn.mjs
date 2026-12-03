@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {indexChatSuggestions,suggestionExcerpt} from './chat-suggestions.mjs';
 import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from './post-turn-model.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -12,6 +13,7 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  CREATE INDEX IF NOT EXISTS companion_evaluation_channel ON companion_evaluations(json_extract(data,'$.channel'));
  CREATE INDEX IF NOT EXISTS companion_evaluation_source ON companion_evaluations(json_extract(data,'$.sourceId'));
  CREATE INDEX IF NOT EXISTS companion_evaluation_job ON companion_evaluation_attempts(job_id);`);
+ indexChatSuggestions(db);
  const get=id=>{const r=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);if(!r)throw Error('evaluation_missing');return JSON.parse(r.data);};
  const save=j=>db.prepare('INSERT INTO companion_evaluations VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,JSON.stringify(j));
  const put=a=>db.prepare('INSERT INTO companion_evaluation_attempts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id,a.jobId,JSON.stringify(a));
@@ -145,7 +147,9 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
-  const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};save(j);launch(j);return {id,status:'queued'};
+  const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};
+  const suggestion=suggestionExcerpt(j.input);if(suggestion)j.chatSuggestion=suggestion;
+  save(j);launch(j);return {id,status:'queued'};
  }
  async function inspect(id){const j=get(id),ledger=attempts(id);try{await guard(j);}catch{return {id,channel:j.channel,status:j.status,error:j.error,contentUnavailable:true,attempts:ledger.map(a=>({id:a.id,status:a.status,inputSha256:a.inputSha256})),notice:'绑定或依据已变化，旧内容不展示；原始证据保留。'};}return {...j,attempts:ledger,automaticPublish:false,automaticSend:false};}
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}

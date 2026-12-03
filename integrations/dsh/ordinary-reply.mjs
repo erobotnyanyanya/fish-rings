@@ -244,7 +244,18 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  if(groupInquiry){
   const answer=await answerPublicSensation(groupInquiry,call);if(answer)return answer;
  }
+ const evidence=frame.companionState?.relationsView?.evidence;
+ const activityQuestion=frame.companionState?.relationsView?.query;
+ const hasQuestion=activityQuestion&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&!b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(activityQuestion)));
+ const activity=hasQuestion&&evidence?.some(e=>e.kind==='chat-suggestion')&&evidence.every(e=>
+  ['chat-suggestion','suggestion-context'].includes(e.kind)&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(JSON.stringify(e.quote)))))?evidence:null;
  let messages=groupInquiry||chat;
+ if(activity){
+  const lines=activity.map(e=>({发言日期UTC:new Date(e.capturedAt).toISOString().slice(0,10),来源:e.speaker==='companion'?'小鲸鱼当时自己提出的点子':'对方当时告诉小鲸鱼的话',原话:e.quote}));
+  const detail=activity.some(e=>e.kind==='suggestion-context')?'回想对方说过的约定或结果时，先说清是对方提到的。引语里的“你”指的是你小鲸鱼自己。引语里的时间属于发言那天，转述用“当时”“那晚”。':'你只找到自己当时的点子。说清当时自己想试什么，后面的约定或结果记不清。';
+  messages=[...chat.filter(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
+   '对方问：“'+activityQuestion+'” 用小鲸鱼平常聊天的口吻答一两句。这里是同一私聊里和这件事有关的发言，按先后排列。先接住自己提过的小事，然后说到原话确实支持的最近一步。若对方讲过结果，直接回忆对方说的具体结果。只有打算或约定时就承认后面记不清。几件事都可能时再向对方讨个提示。对得上时说到最后知道的一步就收住。'+detail+'\n'+JSON.stringify(lines)}]}];
+ }
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
   const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n\n');
   messages=[{role:'system',content:[{type:'text',text:identity+'\n主人想让刚才的话题停在这里。用自己的口吻简短应一声，把重新开口的时机留给对方。'}]},
@@ -262,7 +273,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    const firstGroupText=scopedTaste&&frame.workspace?.startsWith('onebot:group:')&&!frame.memories?.length&&
     !chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type==='image'))&&
     chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')).length===1;
-   answer=await checkRelationshipReply(groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste,checkTaste);
+   answer=await checkRelationshipReply(activity?messages:groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste,checkTaste,activity);
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){
