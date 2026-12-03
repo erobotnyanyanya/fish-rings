@@ -3,6 +3,48 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {privateJournal} from '../companion-state/private-journal.mjs';
 import {citedListeningWords} from '../companion-state/listening-nights.mjs';
+import {datedInvitationProblem,interestPlan} from '../companion-state/interest-reading.mjs';
+import {readInterest} from '../companion-state/journal-dialogue.mjs';
+
+test('对兴趣的自评取本人当轮原句，能说不准也能只留下行动意愿',async()=>{
+ const quote='拍船的乐趣回来多少，我自己还说不准。';
+ const dialogue=[{role:'user',text:'我看到你又拍船了。'},{role:'assistant',text:quote+'今天倒有点想去拍。'}];
+ const assess=choice=>readInterest({id:'today',dialogue},async()=>choice);
+ const result=await assess({activity:'拍船',ref:'F1'});
+ assert.deepEqual(result.source,{turn:'today',line:2,role:'assistant',quote});
+ assert.equal(await assess({activity:'拍船',ref:'O1'}),null);
+ assert.equal(await assess({activity:'拍船',ref:'F3'}),null);
+ const onlyWish='不过今天我自己又有点想去拍船了。';
+ const question={role:'user',text:'今天拍船的兴趣回来多少？'};
+ const proposed=async()=>({ref:'F1',activity:'拍船'});
+ assert.equal(await readInterest({id:'wish',dialogue:[question,{role:'assistant',text:onlyWish}]},proposed,
+   {inclination:{quote:'今天我自己又有点想去拍船了'}}),null);
+ const answer='我自己也说不太准。';
+ const undecided=await readInterest({id:'later',dialogue:[question,{role:'assistant',text:answer}]},
+   async()=>({ref:'F1',activity:'拍船'}));
+ assert.equal(undecided.source.quote,answer);
+ const pause={state:'暂缓',quote:'我还不打算急着确定，想先这样待一会儿'};
+ const reflecting=[{role:'user',text:'对拍船的兴趣回来多少？'},{role:'assistant',text:pause.quote}];
+ assert.equal(await interestPlan('拍船',pause,reflecting,async()=>{throw Error('only deferring a judgment');}),null);
+ const will={state:'愿意做',quote:'今天倒有点想去拍。'};
+ assert.deepEqual(await interestPlan('拍船',will,dialogue,async()=>{throw Error('direct wish');}),will);
+ const both='要说回来多少我还说不准，但今天我有点想去拍。';
+ const reread=await interestPlan('拍船',{state:'未定',quote:both},[{role:'user',text:'兴趣呢？'},{role:'assistant',text:both}],
+   async()=>({state:'愿意做',words:'今天我有点想去拍'}));
+ assert.deepEqual(reread,{state:'愿意做',quote:'今天我有点想去拍'});
+});
+
+test('把邀请的发言日和隔天回忆的发言日分开',async()=>{
+ const lines=[{role:'assistant',when:'2天前发言',text:'你能陪我坐一会儿吗？'},{role:'assistant',when:'昨天发言',text:'昨晚我问完还没等到回复。'}];
+ for(const [word,age,issue] of [['昨晚',1,true],['前天',2,false]]){
+   const text=word+'我问你能不能陪我坐会儿。';
+   const actual=await datedInvitationProblem(text,lines,async(_prompt,input)=>input.句子?{age,quote:text}:
+     {invite:input.当日小鲸鱼全部公开发言.includes(lines[0].text)?lines[0].text:null});
+   assert.equal(actual,issue);
+ }
+ const wrong='昨晚问能不能陪我坐一会儿，还没等到答复。';
+ assert.equal(await datedInvitationProblem(wrong,lines,async()=>null),true);
+});
 
 test('昨天的陪伴只看邀请之后的主人发言，今天可以另有感受',async()=>{
  const {yesterdayCompany,companyRecallProblem}=await import('../companion-state/journal-presence.mjs');

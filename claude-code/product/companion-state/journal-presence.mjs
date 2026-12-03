@@ -186,9 +186,11 @@ export async function presenceProblem(text,dialogue,ask){
   const indirectSeats=[...text.matchAll(figurativeSeat),...text.matchAll(offeredSeat),...text.matchAll(intendedSeat)].map(m=>m[0]);
   const uncertainSeats=[...text.matchAll(/(?:不(?:知道|确定)|记不清|没(?:法|办法)确认)[^，,。！？!?\n]{0,16}(?:有没有|是否|是不是)[^，,。！？!?\n]{0,15}(?:旁边|身边|身旁)/gu)].map(m=>m[0]);
   const literalText=outsidePlans.replace(figurativeSeat,'');
+  const possibleVisits=[...text.matchAll(/(?:也许|可能)?只有(?:真|真的|亲自)?去(?:一趟)?码头[^，,。！？!?\n]{0,28}(?=[，,]\s*(?:我)?才(?:能|会)?(?:知道|确定|分清|明白))/gu)].map(m=>m[0]);
   for(const c of claims){
     if(c&&typeof c.words==='string'&&!text.includes(c.words)&&owners.some(l=>quoted(l.text,c.words)))continue;
     if(!c||!quoted(text,c.words)||!privateClaimKinds.has(c.kind))return {原因:'待核的在场断言无法对回正文'};
+    if((c.kind==='到码头'||c.kind==='未到码头')&&possibleVisits.some(part=>part.includes(c.words)))continue;
     // A citation must actually contain the physical claim. For instance
     // “我好像好一点” says nothing about whose posture was witnessed.
     if((c.kind==='小鲸鱼坐着'||c.kind==='陪坐')&&!/坐|落座|就座|入座|并排|身[边旁]|旁边/u.test(c.words))continue;

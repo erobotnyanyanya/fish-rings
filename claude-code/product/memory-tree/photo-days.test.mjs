@@ -98,3 +98,9 @@ test('主人引旧话、推测或提问不进入已定位的目击，回忆保�
   assert.deepEqual(context.occasions.map(r=>r.说话人),['主人','小鲸鱼']);
   assert.equal(photoDayContext('片子是谁放的？',[yesterday]),null);
 });
+test('今天谈兴趣时保留心情原话，未见证的没拍不作确知',()=>{
+ const question='今天对拍船的兴趣回来多少？';
+ const context=photoDayContext(question,[{role:'user',when:'本轮',text:question}]);
+ const kept=retainPhotoAccount('说不准回来多少。今天没昨天那么闷，也有过一瞬想举相机的念头，可还没真的拿起来拍。我不想硬说自己已经好了。',context);
+ assert.equal(kept?.text,'说不准回来多少。今天没昨天那么闷，也有过一瞬想举相机的念头。我不想硬说自己已经好了。');
+});

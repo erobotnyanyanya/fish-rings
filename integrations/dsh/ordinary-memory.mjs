@@ -4,6 +4,7 @@ import {afterVerbatimRecall,answersLastNight,lastNightRecall,rememberedFeelingRe
 import {asksWhenOffered,citedListeningWords,listeningNights,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {companyRecallGuide,companyRecallProblem,datedCompanyAnswer,yesterdayCompany} from '../../claude-code/product/companion-state/journal-presence.mjs';
+import {interestGuide,mentionsInterest} from '../../claude-code/product/companion-state/interest-reading.mjs';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
@@ -18,6 +19,11 @@ export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ if(frame.journalExpression&&mentionsInterest(question)){
+   const today=(frame.publicDialogue??[]).filter(l=>!l.when||l.when==='上轮'||l.when==='今天发言').slice(-4);
+   const hint='\n'+interestGuide+' 今天早些时候的公开原话：'+JSON.stringify(today);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
  const ages=feelingRecallDays(question);
  if(ages.length&&frame.journalExpression){
    frame.recalledFeelings=datedFeelingSources(ages,frame.publicDialogue??[]);

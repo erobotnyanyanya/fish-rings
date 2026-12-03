@@ -1,8 +1,9 @@
 import {askJournal,asksForReflection} from './journal-dialogue.mjs';
+import {mentionsInterest} from './interest-reading.mjs';
 
 const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|照片|相片)|摄影/u;
 const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚|前天/u;
-const dayNames=['今天','昨天','前天'];
+const dayNames=['今天','昨天','前天','大前天'];
 const recalledPicture=/(?:想起|回想起|记起)(?:昨天|前天)的?那张([^，,。！？?\n]{1,30})/u;
 
 export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。今天问起旧照片，她可以直接答此刻的滋味而省略照片名称。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。';
@@ -10,7 +11,7 @@ export const photoDayGuide='公开原话按发言日排列。先找主人实际�
 export function asksAboutPhotoDays(question=''){
   return asksForReflection(question)||/(?:这两天|这几天|最近|近来)[^。！？]{0,14}(?:怎么样|过得如何|还好吗|想[跟和对]我[讲说聊]|有什么想)/u.test(question)||
     recalledPicture.test(question)||
-    photo.test(question)&&(/哪天|哪一天|什么时候|哪几天|分别是|是哪次/u.test(question)||period.test(question));
+    photo.test(question)&&(/哪天|哪一天|什么时候|哪几天|分别是|是哪次/u.test(question)||period.test(question)||mentionsInterest(question));
 }
 
 export function photoDayContext(question,lines){
@@ -19,7 +20,7 @@ export function photoDayContext(question,lines){
   const words=[],occasions=[],earlierSelf=[];
   const asksEarlierBalance=/(?:早些时候|早上|先前|之前|刚才)[^。！？]{0,28}(?:轻重|哪[边份一种样][^。！？]{0,8}更|更[重多])/u.test(question);
   for(const line of lines){
-    const day=line.when==='2天前发言'?'前天':line.when==='昨天发言'?'昨天':
+    const day=line.when==='3天前发言'?'大前天':line.when==='2天前发言'?'前天':line.when==='昨天发言'?'昨天':
       [undefined,null,'上轮','先前','随后','本轮','今天发言'].includes(line.when)?'今天':null;
     if(!day||!['user','assistant'].includes(line.role))continue;
     if(asksEarlierBalance&&day==='今天'&&line.role==='assistant'&&!['本轮','随后'].includes(line.when))earlierSelf.push(line.text.slice(0,900));
@@ -34,7 +35,7 @@ export function photoDayContext(question,lines){
     for(const sentence of outside.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]){
       const quote=sentence.trim();
       if(/[？?“”「」]|做梦|梦里|假如|假设|要是|好像|似乎|听说|看错|认错/u.test(quote))continue;
-      const witness=role==='主人'&&/^(?:我)?(今天|昨天|前天)(?:我)?(?:亲眼)?(?:看见|看到)你拍(?:完|了|下)/u.exec(quote);
+      const witness=role==='主人'&&/^(?:我)?(今天|昨天|前天)(?:我)?(?:亲眼)?(?:看见|看到)你(?:又)?拍(?:完|了|下)/u.exec(quote);
       const during=role==='小鲸鱼'&&/^(?:我)?(今天|昨天|前天)(?:我)?拍[^，。！？]{1,26}(?:的时候|时)[，,]/u.exec(quote);
       const recall=role==='小鲸鱼'&&/^(?:我)?(今天|昨天|前天)(?:我)?(?:想起|回想起|记起)/u.exec(quote);
       const date=(witness||during||recall)?.[1];
@@ -110,11 +111,13 @@ function unsupportedDenial(text,context){
   const clauses=text.replace(/[“「][\s\S]*?(?:[”」]|$)/gu,' ').split(/[，,。！？!?；;\n]/u).map(q=>q.trim());
   const negative=clauses.find(q=>/^(?:(?:但|可|不过|可是|只是|而|那|至于|我|今天|今晚|其实|确实|肯定|并|又|也|就|还))*没(?:有)?(?:再|去|继续|重新)?拍/u.test(q)&&
     /今天|今晚/u.test(q)&&!/[吗呢]|不确定|说不准|记不清|也许/u.test(q));
+  const unstarted=mentionsInterest(context.question)&&clauses.find(q=>
+    /^(?:不过|但|可|我|今天|其实|也|还)*没(?:有)?(?:真(?:的)?|实际)?(?:拿|举)(?:起|起来)(?:相机)?(?:去)?拍(?:船|照)?(?:呢|过)?$/u.test(q));
   const exclusive=clauses.find(q=>/^(?:而|并|可)?不是(?:这|那)?两天(?:都(?:有)?拍(?:了|过)?(?:船|照|照片)?)?$/u.test(q)||
     /^(?:我)?(?:这两天|这几天)(?:我)?(?:就|总共|一共)?只拍(?:了|过)?(?:一回|一次|一天)(?:船|照)?$/u.test(q));
-  if(negative||exclusive){
-    const candidates=context.words.filter(l=>l.发言日==='今天'&&/没(?:有)?(?:再|去|继续|重新)?拍/u.test(l.原话)&&!/[？?]/u.test(l.原话));
-    if(!candidates.length)return negative??exclusive;
+  if(negative||exclusive||unstarted){
+    const candidates=context.words.filter(l=>l.发言日==='今天'&&/没(?:有)?(?:再|去|继续|重新|真的拿起来)?拍/u.test(l.原话)&&!/[？?]/u.test(l.原话));
+    if(!candidates.length)return negative||unstarted||exclusive;
   }
   return null;
 }
@@ -122,7 +125,7 @@ function unsupportedDenial(text,context){
 // Keep the model's dated recollection and present feeling when a separate
 // clause in the same draft wrongly rules out an unobserved day's action.
 export function retainPhotoAccount(text,context){
-  if(!context?.direct)return null;
+  if(!context||!context.direct&&!mentionsInterest(context.question))return null;
   const issue=unsupportedDenial(text,context);
   if(!issue)return null;
   const parts=text.split(/([，,；;。！？!?\n])/u);

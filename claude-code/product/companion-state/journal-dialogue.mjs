@@ -1,5 +1,6 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
 import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
+import {interestPlan,mentionsInterest} from './interest-reading.mjs';
 
 // Resolve only an explicitly named calendar day. Keep the offsets as well as
 // their spans so a later reference to yesterday cannot qualify an earlier day.
@@ -126,6 +127,28 @@ export async function readJournalJson(model,messages){
 }
 
 const menu=refs=>refs.map(({id,quote})=>[id,quote]);
+
+export async function readInterest(turn,ask,activityReading=null){
+  if(!turn.dialogue.some(l=>mentionsInterest(l.text)))return null;
+  const own=passages(turn,'assistant','F');
+  if(!own.length)return null;
+  const reading=await ask('只提取小鲸鱼对自己眼下某项具体活动的兴趣判断。可以说没回来、回来一点，也可以明确说拿不准。只说心情改善、想去试、平时喜欢、昨天觉得有趣或有人见她做了，不单独代作兴趣程度。结合问题和她整段答复，选最能保留程度、否定、犹豫的一整句本人原话。请返回 {"activity":"具体活动","ref":"F编号"}。没有明确自述返回 null。',{本轮发言:turn.dialogue,可选的本人原句:menu(own)});
+  const source=own.find(r=>r.id===reading?.ref);
+  if(!source||typeof reading.activity!=='string'||!reading.activity.trim()||reading.activity.length>100)return null;
+  const line=turn.dialogue[source.line-1],quote=source.quote;
+  const compact=s=>s.replace(/^(?:不过|但是|可是|只是)/u,'').replace(/[\s，,。！？!?]/gu,'');
+  const intention=activityReading?.inclination?.quote;
+  if(intention&&!mentionsInterest(quote)&&compact(intention)===compact(quote))return null;
+  const degreeQuestion=turn.dialogue.some(l=>l.role==='user'&&mentionsInterest(l.text)&&/多少|几成|多大/u.test(l.text));
+  const directDoubt=/^(?:说实话[，,]?|我|自己|也|还|还是|现在|其实)*(?:说不太准|说不准|说不上来|拿不准|说不清)[。！]/u;
+  const answersDegree=degreeQuestion&&(/回来(?:了)?(?:多少|几成)|几成.{0,8}(?:说不准|没法说)/u.test(quote)||
+    line.text.startsWith(quote)&&directDoubt.test(quote)&&!/说的是|指的是/u.test(line.text));
+  if(!mentionsInterest(quote)&&!answersDegree){
+    const proof=await ask('这句直接回答了她此刻有多喜欢这项活动、兴致有没有回来，或明确说对此拿不准吗？仅比较难受、愿意去做或做成要分开保存。返回 {"appraisal":"指定原句中表达兴趣判断的连续原词或null"}。',{指定原句:quote,本轮:turn.dialogue});
+    if(typeof proof?.appraisal!=='string'||!proof.appraisal.trim()||!quote.includes(proof.appraisal))return null;
+  }
+  return {activity:reading.activity.trim(),source:{turn:turn.id,line:source.line,role:'assistant',quote}};
+}
 
 // In a two-part answer, “现在” inside last night's quotation belongs to
 // its speaker then. Keep the indices so the saved quote remains verbatim.
@@ -969,6 +992,7 @@ export async function readJournalDialogue(turn,model){
   if(inclination&&!outside.some(q=>q.includes(inclination.quote)))inclination=null;
   if(outlook&&!outside.some(q=>q.includes(outlook.quote)))outlook=null;
   if(experience&&!outside.some(q=>q.includes(experience.quote)))experience=null;
+  inclination=await interestPlan(activity,inclination,turn.dialogue,(prompt,input)=>ask(model,prompt,input));
   let stoppedBecause=null;
   if(action?.state==='中止或减少'&&fish.length){
     const cause=await ask(model,'她怎样解释这一次停手？仍想做某件事，也可能心里沉得做不动。只有她自己把停手与心境或少了乐趣连起来，才选 1，并引用交代这一层关系的本人原句。只为保护东西、赶时间或其他外在原因，选 2。她说分不清、只并排提到几件事，或者只表达难过而没解释停手，选 0。返回 {"choice":0,"ref":null}，有直接依据时 ref 给 F 编号。',{主人见证:action.quote,本人原话:menu(fish)});

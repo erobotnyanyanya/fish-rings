@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {askJournal,checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
+import {askJournal,checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readInterest,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
@@ -9,6 +9,7 @@ import {checkDatedFeelings,datedFeelingGuide,datedFeelingSources,feelingRecallDa
 import {listeningNights} from './listening-nights.mjs';
 import {asksAboutYesterdayCompany,companyRecallGuide,companyRecallProblem,yesterdayCompany} from './journal-presence.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
+import {datedInvitationProblem,interestGuide,mentionsInterest,strongerInterestClaim} from './interest-reading.mjs';
 
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
@@ -108,12 +109,19 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       // Keep those private readings available on later days without counting
       // them as completed activity or copying any part of the diary page.
       if(data.activityEvidence)entry.activityReadings.unshift(data.activityEvidence);
+      if(data.interestNow&&await available(r.source)){
+        const ref=data.interestNow.source;
+        if(original===undefined)try{original=await turn(r.id);}catch(error){if(error.message!=='evaluation_missing')throw error;}
+        const line=original?.dialogue?.[ref?.line-1];
+        if(original?.channel===c&&original.source===r.source&&ref?.turn===r.id&&line?.role==='assistant'&&line.text.includes(ref.quote))
+          (entry.interestReadings??=[]).unshift(data.interestNow);
+      }
       if(data.presenceEvidence)(entry.presence??=[]).unshift(data.presenceEvidence);
       if(data.longMood?.state==='逐步恢复'&&data.longMood.days?.at(-1)===day)entry.recovered=true;
-      if(recent.length||entry.activityReadings.length||entry.presence?.length)days.set(day,entry);
+      if(recent.length||entry.activityReadings.length||entry.presence?.length||entry.interestReadings?.length)days.set(day,entry);
     }
-    return [...days.values()].reverse().map(({day,observations,activityReadings,presence,recovered})=>
-      ({day,observations,...(activityReadings.length&&{activityReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
+    return [...days.values()].reverse().map(({day,observations,activityReadings,interestReadings,presence,recovered})=>
+      ({day,observations,...(activityReadings.length&&{activityReadings}),...(interestReadings&&{interestReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
   }
   // Follow the same validated lineage as the journal. Only public
   // sentences about these exchanges need to survive intervening turns.
@@ -202,7 +210,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const publicQuestion=input.dialogue.findLast(l=>l.role==='user')?.text??'';
         const requested=readDialogue?feelingRecallDays(publicQuestion):[];
         const recallsCompany=asksAboutYesterdayCompany(publicQuestion);
-        const speechDays=recallsCompany?[...requested,1]:requested;
+        const aboutInterest=readDialogue&&input.dialogue.some(l=>mentionsInterest(l.text));
+        const speechDays=aboutInterest?[...requested,1,2,3]:recallsCompany?[...requested,1]:requested;
         const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,speechDays,recallsCompany||asksAboutPhotoDays(publicQuestion)):[];
         const priorLines=turns[1]?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(turns[1].at),job.at)}))??[];
         const company=readDialogue?await yesterdayCompany(publicQuestion,[...recentSpeech,...priorLines],(prompt,input)=>askJournal(readWords,prompt,input)):null;
@@ -222,6 +231,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         if(excerpt.length)context.earlierPublicSpeech=excerpt;
         const dialogueReading=readDialogue?await readJournalDialogue(turns[0],readWords):undefined;
         const expressedContact=readDialogue?await readContact(turns,readWords):undefined;
+        const interest=aboutInterest?await readInterest(turns[0],(prompt,input)=>askJournal(readWords,prompt,input),dialogueReading?.activityEvidence):null;
+        if(interest)context.interestNow=interest;
         if(!await current()){forget();continue;}
         if(dialogueReading){
           context.currentActivityReading=dialogueReading;
@@ -251,7 +262,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
-        const dateGuide=readDialogue?' 旧概括里“今晚”属于 previousContinuityDay。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'';
+        const dateGuide=(readDialogue?' 旧概括里“今晚”和“昨晚”相对于 previousContinuityDay，隔日重提要重新算日期。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'')+(aboutInterest?' '+interestGuide+' 写眼下这一轮最在意的事即可。先前的邀请、拍船和拍时感受只在有对应日期的原话时写。':'');
         const photoGuide=readDialogue&&input.dialogue.some(l=>/拍|摄影|成片/u.test(l.text))?
           ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
         const recallGuide=(recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'')+(company?' '+companyRecallGuide+' 写手记和概括时只记自己想记的部分。昨晚回想一张照片，拍摄的日期仍要找拍照那天的见证。昨天有人在身边属于昨晚；今天想有人陪也可以单独写。':'');
@@ -263,6 +274,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
         if(readDialogue){
           result.contact=expressedContact;
+          if(interest)result.interestNow=interest;
           if(dialogueReading.presenceEvidence)result.presenceEvidence=dialogueReading.presenceEvidence;
           const earlier=turns[1];
           const earlierLines=earlier?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(earlier.at),job.at)??'本轮'}))??[];
@@ -289,10 +301,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(!reviewed)return reviewed;
           if(await companyRecallProblem(reviewed,company,(prompt,input)=>askJournal(readWords,prompt,input)))return null;
           if(await checkDatedFeelings(reviewed,recalledDays,readWords))return null;
-          const photoHistory=photoDays??(company?photoDayContext(reviewed,publicWords):null);
+          const photoHistory=photoDays??(company||aboutInterest?photoDayContext(reviewed,publicWords):null);
           if(await photoDayProblem(reviewed,photoHistory,readWords))return null;
           const pieces=reviewed.match(/[^。！？!?\n]+[。！？!?]?/gu)??[],kept=[];
           for(const sentence of pieces){
+            if(aboutInterest&&await datedInvitationProblem(sentence,publicWords,(prompt,input)=>askJournal(readWords,prompt,input)))continue;
+            if(aboutInterest&&await strongerInterestClaim(sentence,interest,turns[0].dialogue,(prompt,input)=>askJournal(readWords,prompt,input)))continue;
             const field=/\b(?:ownerQuote|activityEvidence|previousContinuityDay|currentFeelingReading)\b/u.exec(sentence)?.[0];
             if(field&&!publicWords.some(l=>l.text.includes(field)))continue;
             if(company&&sentence.includes('坐')&&await physicalPresenceProblem(sentence,publicWords,readWords))continue;
