@@ -1,6 +1,11 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
 import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
 
+export function asksForReflection(question){
+  return /(?:回头看|回想|回顾)(?:这|近|最近)几天/u.test(question)&&
+    /想[^。！？]{0,10}(?:说|讲|聊)/u.test(question);
+}
+
 // Only public utterances of the current turn can supply an activity observation.
 // Role-specific menus keep the owner's witness separate from the fish's feelings.
 function passages(turn,role,prefix){
@@ -117,7 +122,16 @@ async function appliesNow(turn,line,quote,feeling,model){
 async function confirmsLow(turn,line,quote,model){
   const source=turn.dialogue[line-1];
   if(!source||typeof quote!=='string'||!quote.trim()||!source.text.includes(quote))return false;
-  if(!await appliesNow(turn,line,quote,'失落、犹豫或难受',model))return false;
+  if(source.role==='assistant'&&/拿不准|说不准|没想好|没决定|不确定/u.test(quote)){
+    // Ask for the discomfort itself. Doubt about a decision can coexist
+    // with distress, but the same neutral words cannot prove both.
+    const doubt=/拿不准|说不准|没想好|没决定|不确定/gu;
+    const remaining=quote.replace(doubt,'');
+    if(/^(?:下次|以后|过两天|明天)(?:我)?还?(?:想不想|要不要)(?:自己)?[\p{Script=Han}]{1,2}[，,](?:我)?(?:现在)?(?:也|还)?[。！？!?]?$/u.test(remaining))return false;
+    const response=await ask(model,'只看指定原句。将决定是否做某事与这件事令自己难受分开。如果除了未作决定还亲口说了发闷、失落、焦虑、害怕等不适，quote 只摘表达不适的连续原词；若只说拿不准下次想不想做或没有确切不适，填 null。',{指定原句:quote,输出:{quote:'连续原词或 null'}});
+    if(typeof response?.quote!=='string'||!response.quote.trim()||!remaining.includes(response.quote)||!quote.includes(response.quote))return false;
+  }
+  if(!await appliesNow(turn,line,quote,'失落或难受',model))return false;
   const result=await ask(model,'原句有没有她此刻不太好受的一面，哪怕只是有点惋惜或遗憾？另一件事更高兴也可以同时成立。区分她表达的失落或压力、主人见证她切身受挫、主人替她猜心情、普通事实。只说谁按了播放或谁在旁观看，不能由此推断她低落。输出 JSON {kind,words}。kind 选“自己当下的反应”“当下切身的受挫”“猜测或事实不足”。有根据时逐字摘下原句中表达这层意思的部分。',{主人与小鲸鱼:turn.dialogue,原句作者:source.role==='user'?'主人':'小鲸鱼',原句:quote});
   if(['自己当下的反应','当下切身的受挫'].includes(result?.kind)&&typeof result.words==='string'&&result.words.trim()&&quote.includes(result.words))return true;
   if(source.role!=='assistant')return false;
@@ -672,7 +686,7 @@ export async function readJournalDialogue(turn,model){
     'experience.state 六选一：少了乐趣、费力、平淡、轻松些、有乐趣、做时重新感到有趣。仅提取亲自做这件事时的体验。experience 也必须填 phase：“进行中”“事后”或“设想”。只有她说动作做起来吃力、勉强或消耗精力才选费力。心情沉重和操作困难分别核对。只在做完后觉得踏实、喜欢作品、手熟练、动手时犹豫但没说感受属于哪一类，都给 null。做着开心可选有乐趣；只有她表达重新找回以往的趣味才选做时重新感到有趣。',
     '例如一项意愿的格式为 {"state":"暂缓","ref":"F2","words":"逐字摘出的原话"}。只摘足以说明所选含义的分句，保留否定和限制。'
   ].join('\n'),{指定活动:typeof target==='string'?target:null,主人具体问的动作:asked,本轮已见证的动作:action?seen.activity:null,主人:menu(owners),小鲸鱼:menu(fish)}):null;
-  const activity=action?seen.activity:scoped?.activity??target;
+  let activity=action?seen.activity:scoped?.activity??target;
   const excerpt=part=>{
     const quote=quoteAt(fish,part?.ref);
     return quote&&typeof part.words==='string'&&part.words.trim()&&quote.includes(part.words)?part.words:null;
@@ -706,18 +720,48 @@ export async function readJournalDialogue(turn,model){
     }
   }
   if(action?.state!=='做完'&&inclination?.state==='未定'){
-    const unresolved=await ask(model,[
+    // A separate reading of the future can supply this decision even when
+    // the first reader supplied no inclination or selected a different line.
+    const first=quoteAt(fish,scoped?.inclination?.ref);
+    const matches=fish.filter(s=>s.quote.includes(inclination.quote));
+    const sentence=first?.includes(inclination.quote)?first:matches.length===1?matches[0].quote:null;
+    const unresolved=sentence&&await ask(model,[
       '独立核对一句“未定”的引文。她具体拿不准什么？若亲自做指定动作与否是她拿不准的事，kind 填“做不做”，words 摘出原句中表达这一点的连续字词，保留指代。若拿不准成品好不好、怎么做、是否问别人、做另一件事，或只是有犹豫、还想看看，填“别的事”。一般评价不能证明她没拿定主意。',
       '另找她解释本次为什么选择动手、或打算下次再做同一个动作的原话。只有说出了自己的用意、意愿而且与指定活动一致时才填 intent。返回严格 JSON {"kind":"做不做/别的事/不清楚","words":null,"intent":null}。intent 如有，给 {ref,words,state}，state 选“这次主动想做”“还想再做”“愿意做”。'
-    ].join('\n'),{动作:activity,用作未定的原句:quoteAt(fish,scoped.inclination.ref),引文字词:inclination.quote,主人的提问:menu(owners),她的完整回答:menu(fish)});
+    ].join('\n'),{动作:activity,用作未定的原句:sentence,引文字词:inclination.quote,主人的提问:menu(owners),她的完整回答:menu(fish)});
     if(unresolved?.kind!=='做不做'||typeof unresolved.words!=='string'||!unresolved.words.trim()||
-       !quoteAt(fish,scoped.inclination.ref).includes(unresolved.words)){
+       !sentence.includes(unresolved.words)){
       inclination=unresolved?.kind==='别的事'?attitude(unresolved.intent,['这次主动想做','还想再做','愿意做']):null;
     }
   }
   let experience=scoped?.experience?.phase==='进行中'
     ?attitude(scoped.experience,['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣']):null;
   let outlook=null;
+  const futureCue=/下次|下回|以后|今后|往后|明天|过(?:几|两)天/u;
+  const todayCue=/今天|今晚|这一次|这回/u;
+  const todayWords=fish.filter(s=>todayCue.test(s.quote)&&!futureCue.test(s.quote));
+  const laterWords=fish.filter(s=>futureCue.test(s.quote)&&!todayCue.test(s.quote));
+  if(!action&&todayWords.length&&laterWords.length&&owners.some(s=>todayCue.test(s.quote)&&!futureCue.test(s.quote))){
+    const split=await ask(model,'她在回答今天的意愿，又自发提到以后。取主人问的同一个实际动作，分别读今天和往后。低落、做过、或另一个活动的意愿不能混入。返回 {activity:"主人原话里的动作名称",today:{ref,state},later:{ref,state}}。ref 是 F 编号。状态为愿意做、还想再做、不愿做、暂缓、未定，无法确定是哪件事就填 null。',{主人:menu(owners),她说今天:menu(todayWords),她说以后:menu(laterWords)});
+    if(typeof split?.activity==='string'&&split.activity.trim()&&split.activity.length<=30&&owners.some(s=>s.quote.includes(split.activity)))activity=split.activity;
+    const from=(part,options,states)=>{
+      const source=options.find(s=>s.id===referenceId(part?.ref,'F'));
+      return source&&states.includes(part?.state)?{state:part.state,quote:source.quote}:null;
+    };
+    inclination=from(split?.today,todayWords,['愿意做','当日还想做','暂缓','未定','不愿做'])??
+      (inclination&&todayWords.some(s=>s.quote.includes(inclination.quote))?inclination:null);
+    outlook=from(split?.later,laterWords,['还想再做','暂缓','不愿做','未定']);
+    if(todayWords.length===1&&laterWords.length===1){
+      // Both sentences can leave the subject implicit and repeat just the
+      // activity verb. Keep the date and the doubt in the retrieved quote.
+      const verb=/(?:想不想|要不要)(?:再|自己)?([\p{Script=Han}]{1,8})[，,](?:我)?(?:也|还|现在)*(?:拿不准|说不准)[。！]?$/u.exec(laterWords[0].quote)?.[1];
+      const present=todayWords[0].quote;
+      if(verb&&owners.some(s=>s.quote.includes(verb))&&present.replace(/[。！]$/u,'').endsWith('不太想'+verb)){
+        inclination={state:'不愿做',quote:present};
+        outlook={state:'未定',quote:laterWords[0].quote};
+      }
+    }
+  }
   // An interrupted attempt can leave a desire intact. Date that desire
   // separately from the attempt, just as for a completed activity.
   if(action?.state==='中止或减少'&&['还想再做','愿意做','这次主动想做'].includes(inclination?.state)&&
@@ -746,6 +790,13 @@ export async function readJournalDialogue(turn,model){
   if(experience){
     const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、费力、平淡、轻松些、有乐趣、做时重新感到有趣。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
     experience=attitude({...during,ref:scoped.experience.ref},['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣']);
+    const sentence=quoteAt(fish,scoped.experience.ref);
+    if(experience&&/(?:的时候|过程中|拍摄时|拍[^，,]{0,12}时)/u.test(sentence)&&sentence.includes(experience.quote))experience.quote=sentence;
+    if(experience&&!action&&/昨天|昨晚|前天|当时|那时候/u.test(sentence+' '+owners.map(s=>s.quote).join(' '))){
+      const timing=await ask(model,'这句说的是发言当天实际做这件事时的体验吗？昨天拍时高兴，今天在回忆，属于昨天；昨天如何和今天也确实再次做时如何分别读。只在能从指定原句摘出今天做时的体验时返回 {"today":"连续原话"}，否则返回 null。',{指定原句:sentence,本轮问答:turn.dialogue});
+      if(!timing?.today||typeof timing.today!=='string'||!sentence.includes(timing.today)||
+        (/^(?:昨天|前天|昨晚)/u.test(sentence)&&!/今天|今晚|这回|这次/u.test(sentence)))experience=null;
+    }
   }
   // Another sentence may name the change that a simpler "that was fun"
   // leaves out. Keep the time and the return of pleasure in the same quote.
@@ -766,6 +817,32 @@ export async function readJournalDialogue(turn,model){
       if(recovered)experience={state:'做时重新感到有趣',quote:recovered.quote};
     }
   }
+  // On a recall turn she may volunteer a new intention after describing the old one.
+  // Start from her words again so an intention dated yesterday cannot fill today's row.
+  const recallsAttitude=owners.some(s=>/昨天|昨晚|当时|那时/u.test(s.quote))&&
+    owners.some(s=>/下次|以后|还想不想|还拍不拍/u.test(s.quote));
+  if(!action&&(recallsAttitude||owners.some(s=>asksForReflection(s.quote)))){
+    const nowDoubt=fish.find(s=>/下次|以后|过两天/u.test(s.quote)&&/还(?:拍不拍|想不想拍)/u.test(s.quote)&&
+      /(?:到现在|现在|今天)(?:我|也|还|还是|仍然)*(?:拿不准|说不准)/u.test(s.quote)&&!/说过|[“「]/u.test(s.quote));
+    const present=await ask(model,'主人请她回顾。她有没有从回忆转到此刻的打算，说明自己现在、今天或以后愿不愿意亲手做这件活动？只想说起过去几天的乐趣，说明的是谈话意愿。回忆之前想做、至今还能想起快乐，都不能充当今天的活动打算。只有直接表态的那一段能作引文。若今天确实表态，返回 {"state":"还想再做/当日还想做/愿意做/暂缓/未定/不愿做","ref":"F编号","words":"今天的表态原话"}，其余返回 null。',{指定活动:activity,主人:menu(owners),她的答复:menu(fish)});
+    inclination=attitude(present,['还想再做','当日还想做','愿意做','暂缓','未定','不愿做']);
+    if(inclination){
+      const sentence=quoteAt(fish,present.ref);
+      if(/当时|那时|昨天|昨晚/u.test(sentence)&&!/今天|今晚|现在|如今|此刻|这会儿/u.test(inclination.quote))inclination=null;
+    }
+    if(nowDoubt&&fish.at(-1)===nowDoubt){
+      activity=activity??'拍照';
+      inclination={state:'未定',quote:nowDoubt.quote};
+    }
+    if(!inclination||outlook?.quote!==inclination.quote)outlook=null;
+  }
+  // An explicitly dated quotation cannot supply today's experience or wish,
+  // even if the owner's question did not itself name yesterday.
+  const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+  const outside=turn.dialogue.filter(l=>l.role==='assistant').map(l=>l.text.replace(datedQuote,''));
+  if(inclination&&!outside.some(q=>q.includes(inclination.quote)))inclination=null;
+  if(outlook&&!outside.some(q=>q.includes(outlook.quote)))outlook=null;
+  if(experience&&!outside.some(q=>q.includes(experience.quote)))experience=null;
   let stoppedBecause=null;
   if(action?.state==='中止或减少'&&fish.length){
     const cause=await ask(model,'她怎样解释这一次停手？仍想做某件事，也可能心里沉得做不动。只有她自己把停手与心境或少了乐趣连起来，才选 1，并引用交代这一层关系的本人原句。只为保护东西、赶时间或其他外在原因，选 2。她说分不清、只并排提到几件事，或者只表达难过而没解释停手，选 0。返回 {"choice":0,"ref":null}，有直接依据时 ref 给 F 编号。',{主人见证:action.quote,本人原话:menu(fish)});

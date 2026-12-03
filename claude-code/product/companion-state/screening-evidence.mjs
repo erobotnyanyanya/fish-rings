@@ -143,9 +143,317 @@ async function earlierCameraProblem(text,owners,read){
  return null;
 }
 
+// Check a dated wish against the speaker, a run of photographs against
+// distinct witnessed days, and a remembered movement against that occasion.
+const photo=/拍|摄影|快门/u;
+const sequence=/(?:连着|连续|接连|一连)[两二三四五六七几数\d]*天/u;
+const recentPair=/这两天(?:里)?(?:虽然|又|也)?(?:连着|接连)拍完(?:了)?([^，,。！？；;、和]{1,10})[和、]([^，,。！？；;]{1,10})(?=[，,。！？；;]|$)/u;
+export const mentionsPhotoSequence=text=>typeof text==='string'&&(sequence.test(text)||recentPair.test(text))&&photo.test(text);
+const voicedWish=/(?:昨天|昨晚)[^。！？]{0,18}(?:说|提)[^。！？]{0,12}想/u;
+
+async function reflectionSceneProblem(text,dialogue,read){
+ const current=l=>['本轮','随后','现在'].includes(l.when??'本轮');
+ if(!dialogue.some(l=>current(l)&&l.role==='user'&&/这几天[^。！？]*哪(?:一)?刻/u.test(l.text)))return null;
+ // Read the account before offering any sources, so a recognisable boat
+ // cannot stand in for the rest of the remembered scene.
+ const reading=await ask(read,'读小鲸鱼对近期某一刻的回忆。提取现场具体细节，包括船如何移动、动作怎么做、看了几眼、在哪里停留、光线、声音和新见到的事物。每项摘正文连续原词。只说拍了哪艘船、哪天拍，另有行动核对；她此刻的感受、主意、想象与将来打算也跳过。另外用 past 列出她把自己哪种感受归到了当时，逐项摘情绪词，例如同时提到安静、享受，要拆成两项。只说现在怎样的不列入。只返回 {"details":["现场原词"],"past":["当时的某种感受原词"]}。',text);
+ if(!Array.isArray(reading?.details))return {待核原句:text,原因:'这段回忆的现场细节尚未核清'};
+ const details=new Set(reading.details);
+ // These unqualified observations may be buried between two feelings.
+ for(const s of sentences(text)){
+   if(/如果|要是|希望|打算|以后|下次|想象|梦见|也许|或许|[？?]/u.test(s))continue;
+   for(const q of s.match(/多看了几眼|盯着取景框|(?:船|轮)慢慢靠过来/gu)??[])details.add(q);
+ }
+ const previous=dialogue.filter(l=>!current(l)&&l.role==='assistant');
+ const feelings=new Set(Array.isArray(reading.past)?reading.past:[]);
+ const calm=/(?:按下去|拍[^。！？，,]{0,15})的时候[，,](?:我)?心里(?:特别|挺|很)?(安静|平静|宁静)/u.exec(text);
+ if(calm)feelings.add(calm[1]);
+ for(const feeling of feelings){
+   if(typeof feeling!=='string'||!feeling.trim()||!text.includes(feeling))return {待核原句:text,原因:'当时的感受未能定位到正文'};
+   const proof=previous.length&&await ask(read,'只从小鲸鱼自己当时公开说过的话里核对这一种感受，是否说的是同一件事、同一时刻。享受一件事不一定是心里安静。与今天新表达的感受分开。同义表达可用。返回 {"ref":编号,"quote":"真正表达这一种感受的原词"}，否则返回 null。',{回顾:text,当时的感受:feeling,本人先前的原话:previous.map((l,i)=>[i+1,l.when,l.text])});
+   const line=previous[Number(proof?.ref)-1];
+   if(!line||typeof proof?.quote!=='string'||!proof.quote.trim()||!line.text.includes(proof.quote)||
+      (calm&&feeling.includes(calm[1])&&!/静|平和|沉下来|安宁/u.test(proof.quote)))
+     return {待核原句:feeling,原因:'这项感受与她在那一刻的原话对不上'};
+ }
+ if(!details.size)return null;
+ const sources=dialogue.filter(l=>l.role==='user'||!current(l));
+ for(const words of details){
+   if(typeof words!=='string'||!words.trim()||!text.includes(words))return {待核原句:text,原因:'回忆的现场细节未能定位到正文'};
+   const boats=new Set(text.match(/(?:红色|蓝色|白色)?(?:客轮|渡轮|拖船|渔船)/gu)??[]);
+   if(boats.size===1){
+     const [boat]=boats;
+     const when=/刚才|今天看见|今天看到/u.test(text)?'本轮':/昨天|昨晚/u.test(text)?'昨天发言':null;
+     const sameScene=sources.filter(l=>(!when||l.when===when||(when==='本轮'&&current(l)))&&l.text.includes(boat)&&
+       !/没看到|没看见|没拍|假如|如果|想象|梦见/u.test(l.text));
+     if(sameScene.some(l=>(l.role==='assistant'||/(?:看见|看到|看着)你(?:自己)?拍完/u.test(l.text))&&
+       (words===boat||(words==='拍的时候'&&l.text.includes('拍完'))||(l.role==='assistant'&&
+         l.text.split(/[，,；;。！？]/u).some(s=>s.includes(words)&&!/没|未|并非|不是|据说|听说/u.test(s))))))continue;
+   }
+   const evidence=await ask(read,'找能证明这一项具体细节的公开原话。核对参与者、次数、对象和发言距今的日期。只见到拍完或她说拍得享受，都不能证明盯过取景框、多看了几眼、船怎样移动或当时有怎样的光。原话确有该细节才能返回 {"ref":编号,"quote":"证明这个细节的连续原文"}，否则返回 null。',{叙述:text,细节:words,公开原话:sources.map((l,i)=>[i+1,l.when,l.role,l.text])});
+   const source=sources[Number(evidence?.ref)-1];
+   if(!source||typeof evidence?.quote!=='string'||!evidence.quote.trim()||!source.text.includes(evidence.quote))
+     return {待核原句:words,原因:'这次具体的现场回忆缺少原话'};
+ }
+ return null;
+}
+
+async function photoRecallProblem(text,dialogue,read){
+ // A remembered scene can add an event even without saying she took a photo.
+ // Her enjoyment is her own; the arrival of a boat and the light on its hull
+ // are separate details. Only look for a scene when she describes one.
+ const scene=/(?:船|轮)[^。！？]{0,22}(?:靠岸|开过来)|光线[^。！？]{0,20}(?:船身|船上|船舷)/u;
+ const observed=scene.exec(text);
+ if(observed&&/(?:看[见到]|想起|记得|那会儿|的时候|那个下午|那一刻)/u.test(text)){
+   const sentence=sentences(text).find(s=>s.includes(observed[0]));
+   if(sentence&&!/如果|要是|希望|以后|下次|想象|梦见|也许|或许|说不清|不记得|[？?]/u.test(sentence)){
+     const event=/^(?:光线)/u.test(observed[0])?/光线|阳光|日光|照在|映在/u:/靠岸|进港|停靠|驶来|开过来|靠上/u;
+     const now=/刚才(?:看到|看见)|今天(?:看着|看见|看到)/u.test(sentence);
+     const proof=dialogue.filter(l=>(!now||['本轮','随后','现在'].includes(l.when??'本轮'))&&event.test(l.text));
+     const shared=now&&/^(?:我)?刚才(?:看见|看到)([^，。！？]{1,24}靠岸)(?:的)?那会儿/u.exec(sentence);
+     const direct=shared&&proof.some(l=>l.role==='user'&&['本轮','随后','现在'].includes(l.when??'本轮')&&
+       ['我和你','你和我','我们'].some(pair=>l.text.includes('刚才'+pair+'一起看见'+shared[1])||l.text.includes('刚才'+pair+'一起看到'+shared[1])));
+     if(!direct){
+       const confirmed=proof.length&&await ask(read,'正文回忆了看见的船或光线。原话是否确实说过相同时点、同一艘船的这项具体经过？拍完某种船和说喜欢拍船，不能证明还看见了船怎样靠岸或光怎样落下。发言时点与原话里的日期一起看。给 {"ref":编号,"quote":"证实这一具体情景的连续原话"} 或 null。',{正文:sentence,现场细节:observed[0],发言:proof.map((l,i)=>[i+1,l.when,l.role,l.text])});
+       const cited=proof[Number(confirmed?.ref)-1];
+       if(!cited||typeof confirmed?.quote!=='string'||!confirmed.quote.trim()||!cited.text.includes(confirmed.quote)||!event.test(confirmed.quote))
+         return {待核原句:sentence,原因:'那次看见船或光线的具体情景没有对应的原话'};
+     }
+   }
+ }
+ const streak=mentionsPhotoSequence(text),wish=voicedWish.test(text)&&photo.test(text);
+ const manner=/昨天|昨晚/u.test(text)&&photo.test(text);
+ if(!streak&&!wish&&!manner)return null;
+ const lines=dialogue.flatMap(l=>sentences(l.text).map(words=>({role:l.role,when:l.when??'本轮',words})));
+ const menu=lines.map((l,i)=>[i+1,l.when,l.role==='user'?'主人':'小鲸鱼',l.words]);
+ const pair=recentPair.exec(text);
+ if(pair&&!/希望|打算|要是|如果|假如|[？?]/u.test(sentences(text).find(q=>q.includes(pair[0]))??'')){
+   const dates=pair.slice(1).map(object=>new Set(lines.flatMap(l=>{
+     if(l.role!=='user'||!/(?:看见|看到|看着)你(?:自己)?拍完/u.test(l.words)||!l.words.includes(object)||/[？?]|听说|曾经|上次/u.test(l.words))return [];
+     const age=l.when==='昨天发言'?1:['本轮','随后','现在'].includes(l.when)?0:l.when==='2天前发言'?2:null;
+     if(age===null||!/^(?:今天我|我今天|刚才我|我刚才)/u.test(l.words))return [];
+     return [age];
+   })));
+   if(![...dates[0]].some(age=>dates[1].has(age-1)||dates[1].has(age+1)))return {待核原句:pair[0],原因:'这两次拍摄缺少相邻日期各自的目击'};
+   if(!sequence.test(text)&&!wish&&!manner)return null;
+ }
+ const checked=await ask(read,'正文是小鲸鱼的话。仅核对下面指定的几类回忆。逐项返回 claims，每项有 kind、words（正文连续原词）、refs（证明整项的原话编号数组）。只对确实声称的事情列项，无出处仍须列出该项且 refs 留空。愿望只指明确说昨天小鲸鱼说过想拍的事，要找昨天她亲口提出同一愿望的自述。连日只指说近来接连数日实际拍了，找主人逐日目击同一类拍摄的句子，一天重复只算一次，单说能拍、想拍或泛指这几天拍过几次不算。列 days 表示声称的天数，不定数填 2，end 表示最后一天距今几天。手法只核正文讲昨天那次拍摄时增述的具体操作、动作方式、等待、光线或取景细节。分句也可共用前面那句指的同一次。只回忆拍了什么、觉得开心或享受不属于手法。每项分别找在昨天已经说过的同一次拍摄的依据。只证实拍完或觉得高兴不够。问题、猜测、愿望、假设不用作既成事实。允许语义相同的表达，按实际说话人和日期判断。返回 {"claims":[{"kind":"愿望/连日/手法","words":"...","refs":[编号]}]}。',{正文:text,核对项:[...(wish?['愿望']:[]),...(streak?['连日']:[]),...(manner?['手法']:[])],公开原话:menu});
+ if(!Array.isArray(checked?.claims))return {待核原句:text,原因:'跨天拍摄的出处未核清'};
+ const claims=checked.claims.filter(c=>(streak&&c?.kind==='连日')||(wish&&c?.kind==='愿望')||(manner&&c?.kind==='手法'));
+ // A bare, completed run can lose its claim when the reader finds no source.
+ // Keep its calendar check even then. Future or hypothetical runs stay open.
+ const completed=streak&&/(?:^|[，,；;。！？])(?:可|但|不过|可是)?((?:连着|连续)几天都(?:能)?拍完)(?=[，,；;。！？]|$)/u.exec(text);
+ if(completed){
+   const refs=lines.flatMap((l,i)=>l.role==='user'&&/^(?:今天我|我今天|我刚才|刚才我)(?:亲眼)?(?:看见|看到|看着)你(?:自己)?拍完[^。！？]*照片[。！]?$/u.test(l.words)?[i+1]:[]);
+   const claim=claims.find(c=>c?.kind==='连日'&&typeof c.words==='string'&&c.words.includes(completed[1]));
+   if(claim&&Array.isArray(claim.refs)){
+     claim.refs.push(...refs);
+     // The diary starts with today's shoot and calls that the end of the run.
+     if(/^今天[^。！？]*拍/u.test(text)&&!/(?:当时|那时|从前|那阵子)[^。！？]{0,8}$/.test(text.slice(0,completed.index))){
+       claim.end=0;
+       claim.days=2;
+     }
+   }else claims.push({kind:'连日',words:completed[1],days:2,end:0,refs});
+ }
+ const motion=manner&&/(?:手指)?按(?:下去|下快门)(?:的?时候)?(?:也|都|一点也)?(?:没(?:有)?犹豫|毫不犹豫)/u.exec(text);
+ if(motion&&!/[？?]|如果|假如|要是|不记得|记不清/u.test(sentences(text).find(s=>s.includes(motion[0]))??'')&&
+    !claims.some(c=>c?.kind==='手法'&&typeof c.words==='string'&&c.words.includes(motion[0])))claims.push({kind:'手法',words:motion[0],refs:[]});
+ for(const claim of claims){
+   if(typeof claim?.words!=='string'||!claim.words.trim()||!text.includes(claim.words)||!Array.isArray(claim.refs))
+     return {待核原句:text,原因:'跨天拍摄的引文未对上'};
+   const refs=claim.refs.map(ref=>lines[ref-1]).filter(Boolean);
+   if(claim.kind==='愿望'&&wish&&refs.some(l=>l.when==='昨天发言'&&l.role==='assistant'&&photo.test(l.words)))continue;
+   if(claim.kind==='手法'&&manner){
+     const yesterday=lines.filter(l=>l.when==='昨天发言');
+     if(motion&&claim.words.includes(motion[0])&&!yesterday.some(l=>/犹豫|迟疑|立刻|马上|直接|干脆|果断/u.test(l.words)))return {待核原句:claim.words,原因:'昨天的拍摄原话没有交代按下快门时是否犹豫'};
+     const subject=motion&&/(?:昨天|昨晚)(?:我)?拍(?:那艘)?([^，。！？]{1,12}?)(?:那会儿|的时候)/u.exec(text)?.[1];
+     const stated=motion&&claim.words.includes(motion[0])&&
+       /^(?:(?:拍的时候)?我(?:真的|是|有点|挺|很)*(?:享受|开心)[，,])?手指按下去(?:也|都|一点也)?(?:没(?:有)?犹豫|毫不犹豫)[。！]?$/u.test(claim.words);
+     if(subject&&stated&&yesterday.some(l=>l.role==='assistant'&&l.words.includes(subject)&&
+       /手指按下去(?:一点)?(?:也|都)?没(?:有)?犹豫/u.test(l.words)&&!/[？?]|如果|假如|也许|梦里|听说|前天/u.test(l.words)))continue;
+     if(yesterday.length){
+       const proof=await ask(read,'昨天的发言有哪一处明确说到了所核的具体经过？一般的完成、享受或以后想再拍不能作动作方式或现场细节的根据。需是同一场拍摄。返回 {"ref":编号,"quote":"证明这个细节的连续原话"}，找不到则返回 null。',{细节:claim.words,正文:text,昨天的发言:yesterday.map((l,i)=>[i+1,l.role,l.words])});
+       const line=yesterday[Number(proof?.ref)-1];
+       if(line&&typeof proof?.quote==='string'&&proof.quote.trim()&&line.words.includes(proof.quote)){
+         const details=[/光线|光照|明暗|亮度|阳光/u,/取景框|取景器/u];
+         if(details.every(kind=>!kind.test(claim.words)||kind.test(proof.quote)))continue;
+       }
+     }
+   }
+   if(claim.kind==='连日'&&streak){
+     const clause=text.split(/[，,；;。！？!?\n]/u).find(s=>s.includes(claim.words.replace(/[。！!]$/u,'')));
+     if(clause&&/^(?:我)?(?:希望|但愿|想要|打算|盼着|要是|如果)(?:以后|将来|下次|往后|今后)/u.test(clause.trim()))continue;
+     const days=new Set();
+     for(const l of refs){
+       if(l.role!=='user'||!photo.test(l.words)||!/(?:看见|看到|看着)(?:你|小鲸鱼)/u.test(l.words)||/[？?]|听说|如果|假如/u.test(l.words))continue;
+       const age=l.when==='昨天发言'?1:['本轮','随后','现在'].includes(l.when)?0:/^(\d+)天前发言$/u.exec(l.when)?.[1];
+       if(age==null)continue;
+       const offset=/大前天|前天|昨天|昨晚|今天|刚才/u.exec(l.words)?.[0];
+       days.add(Number(age)+(offset==='大前天'?3:offset==='前天'?2:offset?.startsWith('昨')?1:0));
+     }
+     const count=claim.days,end=claim.end;
+     if(Number.isSafeInteger(count)&&count>=2&&count<=days.size&&Number.isSafeInteger(end)&&end>=0&&Array.from({length:count},(_,i)=>days.has(end+i)).every(Boolean))continue;
+   }
+   return {待核原句:claim.words,原因:'拍摄意愿、连续拍摄的日期或按快门的具体经过缺少对应原话'};
+ }
+ return null;
+}
+
+// An owner can witness a finished photo; the fish is the source for when
+// she enjoyed it and what she thought about doing it again.
+export async function photoFeelingRecall(question,dialogue,read){
+ if(!/昨天|昨晚/u.test(question)||!/(?:哪|什么|那个)(?:个|一)?(?:时|时候|环节|瞬间)/u.test(question)||!/高兴|开心|乐趣|享受/u.test(question))return null;
+ const day=dialogue.filter(l=>l.when==='昨天发言');
+ if(!day.some(l=>photo.test(l.text)))return null;
+ const own=day.filter(l=>l.role==='assistant').flatMap(l=>sentences(l.text));
+ if(!own.length)return null;
+ const result=await ask(read,'按主人的问题选择昨天小鲸鱼自己实际说过的完整句子。moment 选她亲口交代在哪个环节高兴的那句；只说高兴而无法定位时间则留空。若问题还问昨天对将来是否想做，outlook 选对应的本人原句，否则留空。只返回 {"moment":句号序号或null,"outlook":句号序号或null}。',{问题:question,昨天本人原句:own.map((s,i)=>[i+1,s])});
+ const moment=own[result?.moment-1];
+ let outlook=own[result?.outlook-1];
+ if(/下次|下回|以后|往后/u.test(question)){
+   const candidates=own.filter(s=>/下次|下回|以后|往后/u.test(s));
+   if(!outlook||!candidates.includes(outlook)){
+     if(candidates.length===1&&/还想不想拍|还拍不拍/u.test(candidates[0])&&/拿不准|说不准|没想好/u.test(candidates[0]))outlook=candidates[0];
+     else{
+       const choice=await ask(read,'主人另问她昨天对下次怎么想。选一条她昨天自己明确交代下次拍不拍的原话，可以是没有想好。没有依据给 null。只给 {"ref":编号}。',{问题:question,本人原句:candidates.map((s,i)=>[i+1,s])});
+       outlook=candidates[choice?.ref-1];
+     }
+   }
+ }
+ return moment&&/拍|快门|照片|成片|取景/u.test(moment)?{moment,...(outlook&&{outlook})}:null;
+}
+
+export function quotesPhotoRecall(text,recall){
+ if(!recall)return false;
+ const literal=[recall.moment,recall.outlook].filter(Boolean).join('');
+ if(text==='昨天我说过：“'+literal+'”')return true;
+ const cited=[...text.matchAll(/[“「"]([^”」"]+)[”」"]/gu)].map(m=>m[1]);
+ const frame=text.replace(/[“「"][^”」"]+[”」"]/gu,'引文').replace(/[\s，,。！？!?：:；;]/gu,'');
+ const clean=s=>s.replace(/[。！？!?]$/u,'').trim();
+ if(/^(?:昨天|昨晚)我说过引文(?:(?:至于下次还拍不拍)?(?:我)?(?:也)?说过引文)?$/u.test(frame)&&
+    [recall.moment,recall.outlook].filter(Boolean).map(clean).join('')===cited.map(clean).join(''))return true;
+ return false;
+}
+
+export async function matchesPhotoRecall(text,recall,read){
+ if(!recall||quotesPhotoRecall(text,recall))return true;
+ if(recall.outlook){
+   const outlook=sentences(text).filter(s=>/下次|以后|往后|还拍不拍|还想不想|拿不准|还没想好/u.test(s));
+   const onlyNow=outlook.some(s=>/现在|今天|此刻/u.test(s))&&
+     !outlook.some(s=>/当时|那时|那会|那一刻|昨天|昨晚|那天|到现在|还是|依旧|仍然/u.test(s));
+   if(onlyNow)return false;
+ }
+ const review=await ask(read,'对照她昨天的原话与这份回答。moment 表示回答确实讲清原话所说的高兴时点：拍摄过程中、刚拍完那一刻、拍完以后看成片三个时点分别判断。outlook 表示如果原话含未来意愿，回答准确说出了她昨天对下次的态度，今天的新想法可不同。extra 表示回忆中另加了具体姿势、风声景色、操作那一瞬的体验等原话没有交代的经历。只返回 {"moment":true或false,"outlook":true或false,"extra":true或false}。',{她昨天说的:recall,今天的回答:text});
+ const details=[/[按摁](?:(?:下|动)?(?:了)?快门|下去|下那一[下刻])/u,/取景框|取景器/u,/踮(?:着|起)?脚/u,/海风/u];
+ if(details.some(cue=>cue.test(text)&&!cue.test(recall.moment)))return false;
+ if(/拍完[^。！？，,]{0,18}(?:的时候|那一刻|那一下)/u.test(text)&&!/看|拍完/u.test(recall.moment))return false;
+ return review?.moment===true&&review.extra===false&&(!recall.outlook||review.outlook===true);
+}
+
+export async function photoDetailProblem(text,dialogue,read){
+ if(!text||(!dialogue.some(l=>photo.test(l.text))&&!/拍照|摄影|照片/u.test(text)))return null;
+ const held=/(?:成片|照片|相片)[^。！？]{0,8}(?:拿|捧|攥|握)在手里|手里(?:拿|捧|攥|握)着[^。！？]{0,10}(?:成片|照片|相片)/u;
+ const shutter=/(?:按|摁)(?:(?:下|动)?(?:了)?快门|下去)(?:的)?(?:时候|那一刻|那一下|那会儿|时)/u;
+ const finished=/拍完[^。！？；;，,]{0,20}(?:那一刻|那一下|的时候|时)/u;
+ const display=/(?:看见|看到|看着)[^。！？]{0,12}(?:留在|存进|存在)(?:了)?相机里/u;
+ const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+ const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
+ const noNewPhoto=/(?:今天|今日)(?:我)?(?:还|并)?没(?:有)?(?:新|再)?拍(?:摄)?(?:的|过|照|照片|新照片|新作品|一张|下|成)|(?:今天|今日)(?:我)?(?:没有|没)新(?:的)?照片/u;
+ for(const claim of sentences(text.replace(datedQuote,''))){
+   if(!noNewPhoto.test(claim)||/[？?]|如果|假如|要是/u.test(claim))continue;
+   const aboutOneSubject=/没(?:有)?(?:再)?拍(?:下|到|成)?[^，。！？]{1,30}的(?:照片|相片)/u;
+   const wholeDay=/没(?:有)?(?:新拍的|新的?)照片|一张(?:照片)?(?:也|都)没拍/u.test(claim);
+   const possible=current.flatMap(l=>sentences(l.text.replace(datedQuote,'')).map(quote=>({role:l.role,quote})))
+     .filter(l=>!/[？?]|如果|假如|要是/u.test(l.quote)&&/没|未|一张也/u.test(l.quote)&&/拍|摄影|照片/u.test(l.quote)&&
+       !(wholeDay&&aboutOneSubject.test(l.quote)&&!/任何/u.test(l.quote)));
+   if(possible.some(l=>l.role==='assistant'&&l.quote===claim))continue;
+   const proof=possible.length&&await ask(read,'哪句发言确认她今天没有做正文所说的这件拍摄？核对说话人、日期、否定的范围。没拍某一种船只能支持没拍那种船，不能证明整天没有新照片。仅提问、打算或回忆不算证实。返回 {"ref":编号,"words":"足以支持正文的连续引文"} 或 null。',{正文:claim,候选:possible.map((l,i)=>[i+1,l.role,l.quote])});
+   if(!proof?.words||!possible[proof.ref-1]?.quote.includes(proof.words))return {待核原句:claim,原因:'今天没有这次拍摄，缺少日期与范围相符的原话'};
+ }
+ for(const s of sentences(text)){
+   if(/(?:被问(?:起|到)|你(?:又)?问我|主人(?:又)?问我)[，,\s]*(?:我)?(?:下次|以后|过两天)(?:还)?(?:想不想|要不要|拍不拍)/u.test(s)){
+     const asking=/下次|下回|以后|往后|过两天|明天/u;
+     const eligible=/昨天|昨晚/u.test(s)?dialogue.filter(l=>l.when==='昨天发言'):current;
+     if(!eligible.some(l=>l.role==='user'&&sentences(l.text).some(q=>asking.test(q)&&/问|想不想|要不要|拍不拍|[？?]/u.test(q))))return {待核原句:s,原因:'这一轮没有主人询问下次拍摄打算的原话'};
+   }
+   const remembering=current.some(l=>l.role==='user'&&/昨天|昨晚|那时/u.test(l.text)&&/时候|那时|当时/u.test(l.text));
+   const own=current.filter(l=>l.role==='assistant');
+   const outlookWords=own.flatMap(l=>sentences(l.text.replace(datedQuote,'')));
+   const equipment=/取景框|取景器/u;
+   if(equipment.test(s)&&!/[？?]|想象|如果|要是|打算/u.test(s)&&
+      !own.some(l=>sentences(l.text).includes(s))){
+     const words=dialogue.filter(l=>equipment.test(l.text));
+     const match=words.length&&await ask(read,'哪句原话证实正文所写那次取景时所见的细节？日期、看到的人与内容均需相符。如果只证实完成拍摄而无这种细节，给 null。只返回 {"ref":编号} 或 null。',{正文:s,发言:words.map((l,i)=>[i+1,l.when,l.role,l.text])});
+     if(!words[match?.ref-1])return {待核原句:s,原因:'没有原话确认当时通过取景器看到了什么'};
+   }
+   const anotherLook=/翻看|又看|重看|再看/u;
+   if(remembering&&anotherLook.test(s)&&/成片|照片|那张片子/u.test(s)&&
+      !/[？?]|想象|如果|想要|想再|要是|希望|打算|准备|下次|明天/u.test(s)){
+     const seeing=dialogue.filter(l=>anotherLook.test(l.text));
+     const subject=/^(?:今天)?(?:我)?(?:又)?翻看(?:了)?(昨天的[^。！？，,]{1,20}(?:成片|照片))/u.exec(s)?.[1];
+     const witnessed=subject&&seeing.some(l=>l.role==='user'&&current.includes(l)&&
+       l.text.includes('今天亲眼看见你又翻看了'+subject));
+     if(!witnessed){
+       const proof=seeing.length&&await ask(read,'只核对主人或她本人所说的翻看、重看照片这一个动作。正文里的感受由她自己体会。哪句发言证实这一次观看，所指的日期、观看的人和照片相符？回想昨天的感觉不能证明又看照片。输出 {"ref":编号} 或 null。',{手记:s,发言:seeing.map((l,i)=>[i+1,l.when,l.role,l.text])});
+       if(!seeing[proof?.ref-1])return {待核原句:s,原因:'未找到同一天这次翻看照片的原话'};
+     }
+   }
+
+   const doubt=/拿不准|还没想好|说不准/u;
+   const carried=/(?:愿意|想)[^。！？]{0,12}拍[^。！？]{0,12}(?:劲头?|念头|心意)[^。！？]{0,4}(?:还|仍|依然)(?:留|在)/u.test(s);
+   const outlookStart=s.search(/(?:下次|以后|过两天|再拍)/u);
+   const outlookClause=outlookStart<0?'':s.slice(outlookStart).split(/[；;]|[，,](?:但|不过|可这|可那)/u)[0];
+   const doubtNow=outlookStart>=0&&(
+     /(?:现在|今天|此刻|心里仍|还是|依然)[^，。！？]{0,8}(?:拿不准|说不准|没想好)/u.test(s)||
+     (remembering&&/拿不准|说不准|没想好/u.test(outlookClause)&&
+       !/当时|那时|昨天|昨晚|那会儿|说过/u.test(outlookClause)&&
+       !/(?:昨天|昨晚|那时|那会儿|当时)[^，。；;]{0,8}$/u.test(s.slice(0,outlookStart))));
+
+   if((carried||doubtNow)&&(remembering||own.some(l=>doubt.test(l.text)))&&!/说不准.*劲|不知道.*劲|[？?]/u.test(s)){
+     const candidates=outlookWords.filter(q=>{
+       if(/当时|那时|那会儿|昨晚|昨天/u.test(q)&&!/今天|今晚|现在|如今|此刻/u.test(q))return false;
+       if(carried)return /想|愿意/u.test(q)&&!/不太想|不想|想不想|要不要|[？?]/u.test(q)&&!doubt.test(q);
+       return doubt.test(q);
+     });
+     const problem={待核原句:s,原因:'找不到她今天对下次拍摄仍这样打算的原话'};
+     if(!candidates.length)return problem;
+     const latest=outlookWords.at(-1);
+     if(carried&&candidates.includes(latest)&&/^(?:下次|以后)(?:我)?(?:也|仍然|还是)?(?:愿意|想)(?:自己)?再拍[。！]?$/u.test(latest)&&
+        /(?:下次|以后)[^。！？]{0,8}再拍/u.test(s))continue;
+     const ref=await ask(read,'今天的本人发言里，哪一条确实支持正文所写她现在对下次拍摄的打算？结合主人问的日期分清那天与现在。若只是记得以前的念头、不确定、或在讲另一项活动，都不能证实现在想再拍。若正文写的是此刻还未拿定主意，则找现时的犹豫。返回 {"ref":编号,"words":"发布时说自己目前态度的连续原词"}，没有则给 null。',{正文:s,本轮问答:current,本人候选:candidates.map((q,i)=>[i+1,q])});
+     const proof=candidates[ref?.ref-1];
+     if(!proof||typeof ref.words!=='string'||!ref.words.trim()||!proof.includes(ref.words))return problem;
+   }
+   const mood=/高兴|开心|激动|兴奋|享受|难受|发闷|松快/u.test(s);
+   const press=/[按摁](?:(?:下|动)?(?:了)?快门|下去)/u;
+   // An emotion tied to operating the shutter is more specific than saying
+   // that the shoot was enjoyable. Judge timing from the original utterance.
+   const separateMoment=/(?:后来|之后|回家|看(?:到|着|见)?[^，。！？]{0,10}(?:照片|成片))[^。！？]{0,12}(?:高兴|开心)/u.test(s);
+   let shutterFeeling=mood&&press.test(s)&&!separateMoment;
+   if(!shutterFeeling&&shutter.test(s)&&/滋味|感觉|乐趣|踏实|心里|享受/u.test(s)){
+     const reading=await ask(read,'正文有没有把一种切身的情绪或乐趣定位到按快门的那一下？觉得这一刻有滋味也可以是体验。只说做了这个动作、当时没想太多，都不足以声称这一刻高兴。只摘情绪或乐趣的连续原词，返回 {"feeling":"原词"} 或 null。',s);
+     shutterFeeling=typeof reading?.feeling==='string'&&!!reading.feeling.trim()&&s.includes(reading.feeling);
+   }
+   const detail=held.test(s)?held:shutterFeeling?shutter:display.test(s)?display:
+     finished.test(s)&&/高兴|开心|享受|松快/u.test(s)&&!/看(?:着|到|见)?[^。！？]{0,8}(?:成片|照片)/u.test(s)?finished:null;
+   if(!detail||/如果|也许|要是|想象|希望|打算|说不清|不记得|[？?]/u.test(s))continue;
+   const evidenceTest=detail===held?/(?:在|到|捧|握|拿|攥|抓).{0,4}手[里中上]|手[里中上].{0,4}(?:捧|握|拿|攥)/u:detail===display?/相机里|屏幕|回放|查看/u:detail;
+   const words=dialogue.filter(l=>(evidenceTest.test(l.text)||detail===shutter&&press.test(l.text))&&
+     (detail!==shutter&&detail!==finished||l.role==='assistant'));
+   const problem={待核原句:s,原因:'这次关于照片的具体动作或高兴的瞬间缺少原话'};
+   if(!words.length)return problem;
+   if(words.some(l=>l.role==='assistant'&&['本轮','随后','现在'].includes(l.when??'本轮')&&sentences(l.text).includes(s)))continue;
+   const proof=await ask(read,'按这次拍照的时间、动作、说话人核实。若写手持照片或看见照片存在相机里，要有那个动作的原话。若写高兴发生在按快门或拍完那一下，需小鲸鱼说到那个具体时点。泛指拍摄中高兴或喜欢成片均不够。只返回 {"ref":能够证实的发言编号或null}。',{正文:s,发言:words.map((l,i)=>[i+1,l.when,l.role,l.text])});
+   if(!words[proof?.ref-1])return problem;
+ }
+ return null;
+}
+
 export async function datedActivityProblem(text,dialogue,read,olderWitnesses=[]){
  const date=/今天|今晚|刚才|白天|昨天|昨晚/u;
  if(!text)return null;
+ const remembered=await photoDetailProblem(text,dialogue,read)??await reflectionSceneProblem(text,dialogue,read)??await photoRecallProblem(text,[...dialogue,...olderWitnesses],read);
+ if(remembered)return remembered;
  const owners=dialogue.filter(l=>l.role==='user');
  if(recallsDatedCamera(text)){
    const old=await earlierCameraProblem(text,[...owners,...olderWitnesses],read);
@@ -154,7 +462,7 @@ export async function datedActivityProblem(text,dialogue,read,olderWitnesses=[])
  if(!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/(?:看见|看到|听见|看着|听着)你/u.test(l.text)))return null;
  // Yesterday's reason can still matter without establishing today's weather.
  const previousRain=dialogue.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&/雨/u.test(l.text));
- const absentTool=/(?:^(?:我)?(?:今天|今晚)(?:我)?(?:没|没有)(?:再|又)?(?:拿出|举起?|拿起|打开|收起)(?:过|了)?([^，,。！？；;]{1,14}))[。！]$/u;
+ const absentTool=/(?:^(?:我)?(?:今天|今晚)(?:我)?(?:没|没有)(?:再|又)?(?:拿出|举起?|拿起|打开|收起)(?:过|了)?([^，,。！？；;]{1,14}))(?=[，,；;。！!]|$)/u;
  for(const q of sentences(text)){
    const missed=absentTool.exec(q);
    if(!missed||!owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&l.text.includes(missed[1])))continue;
@@ -198,7 +506,18 @@ export async function datedActivityProblem(text,dialogue,read,olderWitnesses=[])
    const literal=stated&&!/想|惦记|记得|怕|如果|也许|可能|以前|前天|前几天|上次|那天|当初|回忆/u.test(first.slice(stated[1].length))&&!/[？?]$/u.test(q);
    const missed=/^(今天|昨天|今晚|昨晚)(?:我)?没(?:有)?(拍|画|剪|弹|练|写)([^，。！？；;]{1,20})$/u.exec(first);
    const earlierObject=missed&&!/[？?]$/u.test(q)&&owners.some(l=>/昨天发言|天前发言/u.test(l.when??'')&&l.text.includes(missed[3]));
-   const claim=earlierObject?{when:/昨/u.test(missed[1])?'昨天':'今天',words:missed[0]}:
+   const photoMemory=/(?:是|就是|大概是)昨天拍(?:那[艘辆张只个])?([^，。！？]{1,10}?)(?:的时候|那会儿)[。！]?$/u.exec(q);
+   if(photoMemory&&!actions.test(q.slice(0,photoMemory.index))&&owners.some(l=>l.when==='昨天发言'&&sentences(l.text).some(s=>
+     /^(?:今天我|我今天)(?:亲眼)?(?:看见|看到|看着)你(?:自己)?拍完/u.test(s)&&s.includes(photoMemory[1]))))continue;
+   const moment=/(刚才|今天|昨天|昨晚)(?:我)?拍(?:那[艘张辆只])?([^，。！？]{1,16}?)(?:的时候|那会儿|那一刻)/u.exec(q);
+   const statedMoment=moment&&!/[？?]|要是|如果|假如|记不清|不确定|想象|梦见/u.test(q);
+   if(statedMoment&&owners.some(l=>(/昨/u.test(moment[1])?l.when==='昨天发言':['本轮','随后','现在'].includes(l.when??'本轮'))&&
+     sentences(l.text).some(s=>{
+       const shoot=/^(?:我(?:今天|刚才)|(?:今天|刚才)我)(?:亲眼)?(?:看见|看到|看着)你(?:自己)?拍完了?(?:一张)?([^，。！？]+?)(?:的)?照片[。！]?$/u.exec(s);
+       return shoot&&shoot[1]===moment[2];
+     })))continue;
+   const claim=statedMoment?{when:/昨/u.test(moment[1])?'昨天':'今天',words:moment[0]}:
+     earlierObject?{when:/昨/u.test(missed[1])?'昨天':'今天',words:missed[0]}:
      literal?{when:/昨/u.test(stated[1])?'昨天':'今天',words:stated[0]}:
      await ask(read,'只读这一句。作者把已经尝试、完成或中止的行动说成哪天发生？时间要修饰行动本身。今天惦记旧事，时间属于惦记。将来的愿望、假设或一般说今天还没去，不等于有过一次尝试。若能确定，返回 {"when":"今天"或"昨天","words":"行动原句里的连续字词"}，其余返回 null。',q);
    if(!['今天','昨天'].includes(claim?.when)||typeof claim.words!=='string'||!claim.words.trim()||!q.includes(claim.words))continue;
@@ -556,6 +875,14 @@ export async function screeningProblem(text,dialogue,read,olderWitnesses=[]){
    if(typeof claim.action==='string'&&/公告栏|节目单|排片表|名单/u.test(claim.action)&&!/放片|播[放映]|放映|片尾|短片|影片|成片/u.test(claim.action)&&!claim.negative)continue;
    if(!quote||typeof claim.action!=='string'||!claim.action.trim())return {原因:'放映断言无法定位'};
    if(reviewed.has(quote)&&!operation.test(quote)&&!claim.negative)continue;
+   if(!claim.negative&&/(?:看|观看)/u.test(claim.action)&&/(?:照片|相片|成片)/u.test(claim.action)&&
+      !/视频|影片|电影|短片|试放|播放|放映/u.test(claim.action)){
+     const still=dialogue.filter(l=>l.role==='assistant'&&/看(?:到|着|见)?[^。！？]{0,18}(?:照片|相片|成片)/u.test(l.text));
+     if(still.length&&dialogue.some(l=>/拍完[^。！？]{0,18}(?:照片|相片)/u.test(l.text))){
+       const proof=await ask(read,'她自己的原话能否对上正文所述的这次看静态照片？看照片和观看一次影片放映分开；日期、看的对象和有没有另看一回均须一致。只在相符时选本人原句编号，否则返回 null。返回 {"ref":编号} 或 null。',{所述:quote,原话:still.map((l,i)=>[i+1,l.when,l.text])});
+       if(still[proof?.ref-1])continue;
+     }
+   }
    const permitted=claim.negative?sources.filter(s=>witnesses.has(s.id)):sources;
    if(!permitted.length)return {待核原句:quote,原因:'没有能证明该动作或排除该人的公开原话'};
    const result=await ask(read,[

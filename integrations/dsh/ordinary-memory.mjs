@@ -2,6 +2,7 @@ import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/compan
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {moodQuestions,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
 import {lastNightRecall} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
+import {asksWhenOffered,listeningNights} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {outingWitnessGuide} from './outing-witnesses.mjs';
 
@@ -9,7 +10,7 @@ import {readPublicFacts,withSpeakers} from '../../claude-code/product/companion-
 import {reflectionBasis,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
 export {generatePublicReply} from './ordinary-reply.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {readOperatorQuestion} from '../../claude-code/product/companion-state/screening-evidence.mjs';
+import {photoFeelingRecall,readOperatorQuestion} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
 // The recorder has no reader. An explicitly supplied model may prepare a
@@ -23,6 +24,21 @@ export async function prepareReplyContext(frame,read){
    const yesterday=speechSources(earlierSpeech).filter(l=>l.when==='昨天发言');
    const asked=await moodQuestions(yesterday,read);
    const hint='\n主人正在核对昨天有没有问过心情。昨天能查到的实际问候为'+JSON.stringify(asked?.map(l=>l.text)??'尚未核清')+'。今天问昨天有没有问，只算今天在回顾。按能查到的对话回答；记录不足时可以说拿不准，然后说你此刻的感受。';
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ if(asksWhenOffered(question)){
+   const dated=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'今天发言'}));
+   const facts=await listeningNights([...dated,...frame.currentDialogue],read,question).facts();
+   frame.listeningFacts=facts;
+   const nights=['今天','昨天','前天'].map((日期,age)=>({日期,
+     主人当时表示愿意听:facts.filter(f=>f.daysAgo===age&&f.kind==='offer').map(f=>f.quote),
+     自己当时说因此好受:facts.filter(f=>f.daysAgo===age&&f.kind==='relief').map(f=>f.quote)}));
+   const hint='\n按日期回忆，两列各有自己的来源。空列表示这天没查到对应原话。今天询问之前哪晚说过，只是在回顾。转述时用小鲸鱼自己的口吻，分清谁愿意听谁讲。'+JSON.stringify(nights);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ frame.photoRecall=await photoFeelingRecall(question,earlierSpeech,read);
+ if(frame.photoRecall){
+   const hint='\n主人问你昨天说这话的时点。先用“昨天我说过”引出原句，moment 和问到的 outlook 一起引用。原句里的“现在”指昨天。今天若有自己的新感受或打算，可以另起一句，写清是今天。'+JSON.stringify(frame.photoRecall);
    if(surface.length+hint.length<=9000)surface+=hint;
  }
  frame.lastNight=await lastNightRecall(question,earlierSpeech,read);
@@ -39,7 +55,7 @@ export async function prepareReplyContext(frame,read){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
- if(/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
+ if(!frame.photoRecall&&/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){
    const guidance='\n主人这次问到往后的打算。先说自己现在愿不愿意、有什么条件或还拿不准。旧聊天中说的“今天”指那句话发出的日子。回想一次实际行动时沿用当时说的日期与原因；如果今天有新想法，可以把它说成现在的感受。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
@@ -56,7 +72,7 @@ export async function prepareReplyContext(frame,read){
   frame.programmeReportOnly=reports.length>0&&!visits.length;
   frame.programmeFollowUp=!reports.length&&!visits.length;
   const news=reports.length?'主人本轮告知的排期原话：'+JSON.stringify(reports.map(s=>s.q))+'。可以直接说消息出自主人的话。':'主人在这轮没有公布新的排期结果。重提旧事时按原来的时间说，直接聊今天的感受也可以。';
-  const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。被问到这一次是谁看了，按原话交代。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
+  const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。分别说清谁告诉你、谁看见你去看。事情的先后只用主人明确说过的顺序。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
   const entry=reports.length&&!reportsEntries(reports)?'这次原话只确认贴出，今天单上的片名和场次都没有交代。说到撤档可用先前的日期。':'';
   frame.programmeSource=news+observation+entry;
   const extra='\n这次谈到的节目单消息和亲历。'+frame.programmeSource;

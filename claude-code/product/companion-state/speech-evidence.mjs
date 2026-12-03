@@ -73,6 +73,9 @@ function reportedActor(words,part){
 // Review one private sentence or public draft sentence at a time. Evidence is
 // always drawn from attributed public turns, never from a previous diary.
 async function checkSentence(sentence,rows,read){
+  // “我是听你说的” identifies the source of news. A separate offer to
+  // listen or to give advice in the same sentence still needs a speaker.
+  sentence=sentence.replace(/(?:^|(?<=[，,；;]))(?:我是|我是刚才|(?:这件事|这个消息|消息)是)听(?:你|主人)(?:刚才)?说的(?=[，,；;。！!]|$)/gu,'');
   // Repeating her own dated words (“你肯听我说”) is evidence that
   // she said them, without making her the person who offered to listen.
   const pastQuote=/^(?:昨天|昨晚)我(?:说的是|说过|说)[：:,，\s]*[“「"]([^”」"]+)[”」"]?[。！!]?$/u.exec(sentence.trim());

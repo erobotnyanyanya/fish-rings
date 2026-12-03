@@ -2,6 +2,49 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {privateJournal} from '../companion-state/private-journal.mjs';
+import {citedListeningWords} from '../companion-state/listening-nights.mjs';
+
+test('引语里的今晚沿用原发言日期，并且核对实际说话的人',()=>{
+ const facts=[{daysAgo:2,kind:'offer',quote:'我愿意听你慢慢讲。'},
+   {daysAgo:2,kind:'relief',quote:'今晚我心里舒服了一点。'}];
+ assert.equal(citedListeningWords('前晚你说过“我愿意听你慢慢讲”。',facts),'前晚你说过那句话。');
+ assert.equal(citedListeningWords('也是前晚，我说了“今晚我心里舒服了一点”。',facts),'也是前晚，我说了那句话。');
+ for(const unsupported of ['今晚你说过“我愿意听你慢慢讲”。','前晚我说过“我愿意听你慢慢讲”。','前晚你说过“我愿意听你慢慢讲，不着急”。'])
+   assert.equal(citedListeningWords(unsupported,facts),unsupported);
+});
+
+test('以后意愿由第二次阅读找到时，核对它自己引用的那句话',async()=>{
+ const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
+ const later='下次还想不想拍，我拿不准。';
+ const turn={id:'second-reading',dialogue:[{role:'user',text:'下次还想去拍船吗？'},
+   {role:'assistant',text:'今天不太想拍。'+later}]};
+ let verified=false;
+ const result=await readJournalDialogue(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼自己的话)return JSON.stringify({activity:'拍船'});
+   if(input.她的答复&&input.主人的提问)return JSON.stringify({ref:'F2',state:'未定',words:'我拿不准'});
+   if(input.用作未定的原句){
+     assert.equal(input.用作未定的原句,later);
+     verified=true;return JSON.stringify({kind:'做不做',words:'下次还想不想拍'});
+   }
+   return 'null';
+ });
+ assert.ok(verified);
+ assert.equal(result.activityEvidence.inclination.state,'未定');
+});
+
+test('私下概括里只保留她写给自己的话',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const page='这份高兴我想记下来。';
+ const input={channel:'owner',source:'source',dialogue:[{role:'user',text:'今天过得怎样？'},{role:'assistant',text:'我挺高兴。'}]};
+ const book=privateJournal(db,{clock:()=>Date.UTC(2026,9,5),binding:()=>({hash:'plain',audience:{kind:'private',key:'local-owner'}}),
+  available:()=>true,turn:()=>input,mood:()=>null,routeReady:()=>true,readDialogue:true,
+  model:async(_wire,_id,purpose)=>purpose==='dialogue'?'null':JSON.stringify({phase:'平常',feelingNow:'平稳',page:null,notice:null,
+   continuity:{helps:page+'ownerQuote 里写了主人的问话。',weighingOnMe:null}})});
+ await book.configure('owner',true);await book.enqueue('owner','today');await book.assess('owner');
+ const saved=JSON.parse(db.prepare('SELECT data FROM journal_turns WHERE id=?').get('today').data);
+ assert.equal(saved.continuity.helps,page);
+});
 
 function fixture(db=new Database(':memory:')){
  const replies=[],inputs=[],stopped=new Set();
@@ -1396,15 +1439,16 @@ test('三天说同样的乐趣，分别核对当日见证与原话',async()=>{
  const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
  const phrase='又尝到了调色的乐趣。';
  const dates=['2026-11-05','2026-11-06','2026-11-07'];
- function assess(subjects){
+ function assess(subjects,observedDates=dates,intervening=[],choice='逐步恢复'){
   const timeline=[{day:'2026-10-21',recovered:true,observations:[]}];
   for(const [index,subject] of subjects.entries()){
-   const day=dates[index],owner='今天我看见你画完了'+subject+'。';
+   const day=observedDates[index],owner='今天我看见你画完了'+subject+'。';
    const turn={id:day,dialogue:[{role:'user',text:owner},{role:'assistant',text:phrase}]};
    const reading={activityEvidence:{activity:'画画',action:{state:'做完',quote:owner},
     experience:{state:'做时重新感到有趣',quote:phrase},returnRelation:'做时重新感到有趣'},observations:[]};
-   const proposal={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:{state:'逐步恢复',days:dates}};
-   const result=parseAppraisal(JSON.stringify(proposal),false,[owner],[turn],day,timeline,null,reading);
+   const proposal={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:choice&&{state:choice,days:observedDates}};
+   const history=[...timeline,...intervening.filter(d=>d.day<day)].sort((a,b)=>a.day.localeCompare(b.day));
+   const result=parseAppraisal(JSON.stringify(proposal),false,[owner],[turn],day,history,null,reading);
    if(index===2)return result.longMood;
    assert.equal(result.longMood,null);
    // Older records may hold the link on just one end of a same-day pair.
@@ -1414,6 +1458,19 @@ test('三天说同样的乐趣，分别核对当日见证与原话',async()=>{
  }
  assert.deepEqual(assess(['石桥','渡口','河弯']),{state:'逐步恢复',days:dates});
  assert.equal(assess(['石桥','石桥','石桥']),null);
+ const scenes=['石桥','渡口','河弯'],spaced=['2026-11-05','2026-11-07','2026-11-09'];
+ const expected={state:'逐步恢复',days:spaced};
+ assert.deepEqual(assess(scenes,spaced),expected);
+ assert.equal(assess(scenes,spaced,[],null),null);
+ assert.equal(assess(scenes,['2026-11-04',...spaced.slice(1)]),null);
+ assert.equal(assess(['石桥','石桥','石桥'],spaced),null);
+ const report={day:'2026-11-06',observations:[]};
+ assert.deepEqual(assess(scenes,spaced,[report]),expected);
+ const source={turn:'nov6',line:2,role:'assistant',quote:'心里发沉，今天又画不动了。'};
+ // The writer only nominated the three positive dates.
+ for(const kind of ['低落','兴趣降低','活动受阻']){
+   assert.equal(assess(scenes,spaced,[{...report,observations:[{...source,kind,reaction:source}]}]),null);
+ }
 });
 
 test('逐步恢复后，新的持续困扰有自己的日期和活动依据',async()=>{
