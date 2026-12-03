@@ -847,11 +847,30 @@ export async function readJournalDialogue(turn,model){
       if(recovered)experience={state:'做时重新感到有趣',quote:recovered.quote};
     }
   }
+  // Keep whole original clauses, but separate named occasions before
+  // interpreting the experience. Today's witness cannot date yesterday's joy.
+  if((action||experience)&&/拍|摄影/u.test(action?.quote??activity??'')&&fish.some(s=>/昨天|昨晚|前天/u.test(s.quote))&&
+    fish.some(s=>/想起|回想|回忆|记得/u.test(s.quote))){
+    const choices=[];
+    for(const sentence of fish){
+      const parts=sentence.quote.split(/[；;]|[，,](?=(?:而|但|可)?(?:我)?(?:今天|今晚|昨天|昨晚))/u);
+      for(const part of parts){
+        const quote=part.trim();
+        const currentWork=/(?:今天|今晚|这次)(?:我)?拍[^，,。！？]{0,28}(?:时|过程|那会)/u.test(quote);
+        if(!quote||(!currentWork&&/昨天|昨晚|前天|想起|回想|回忆|记得/u.test(quote)))continue;
+        choices.push({id:'C'+(choices.length+1),quote});
+      }
+    }
+    const matched=choices.length?await ask(model,'只挑一句本人讲到今天实际操作时感受的原话。今天想到往事轻快，仍属于回想时的感受。“做时重新感到有趣”要在这次操作中明确体会到乐趣回来了；只说做着开心可选有乐趣。用 JSON {"ref":"C编号","state":"少了乐趣/费力/平淡/轻松些/有乐趣/做时重新感到有趣"}。不确定时间、对象或感受则返回 null。',{本轮目击:action?.quote,本人原话:menu(choices)}):null;
+    const source=choices.find(s=>s.id===matched?.ref);
+    const states=['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣'];
+    experience=source&&states.includes(matched?.state)?{state:matched.state,quote:source.quote}:null;
+  }
   // On a recall turn she may volunteer a new intention after describing the old one.
   // Start from her words again so an intention dated yesterday cannot fill today's row.
   const recallsAttitude=owners.some(s=>/昨天|昨晚|当时|那时/u.test(s.quote))&&
     owners.some(s=>/下次|以后|还想不想|还拍不拍/u.test(s.quote));
-  const datedQuestion=owners.some(s=>feelingRecallDays(s.quote).length);
+  const datedQuestion=owners.some(s=>feelingRecallDays(s.quote).length||/哪(?:一)?天拍|什么时候拍/u.test(s.quote));
   if(!action&&(recallsAttitude||datedQuestion||owners.some(s=>asksForReflection(s.quote)))){
     const nowDoubt=fish.find(s=>/下次|以后|过两天/u.test(s.quote)&&/还(?:拍不拍|想不想拍)/u.test(s.quote)&&
       /(?:到现在|现在|今天)(?:我|也|还|还是|仍然)*(?:拿不准|说不准)/u.test(s.quote)&&!/说过|[“「]/u.test(s.quote));
@@ -864,6 +883,10 @@ export async function readJournalDialogue(turn,model){
     if(nowDoubt&&fish.at(-1)===nowDoubt){
       activity=activity??'拍照';
       inclination={state:'未定',quote:nowDoubt.quote};
+    }
+    if(inclination&&inclination.state!=='未定'&&/想.{0,6}[讲聊说]|高兴|开心|发沉|乐趣/u.test(inclination.quote)){
+      const desire=await ask(model,'只读指定引文。她表达了现在愿意、不愿意或打算实际去做这件活动吗？想聊这件事、回想它的感受、做过时觉得开心，都可以单独存在。若同时表明自己接下来想怎样做，逐字摘下行动意愿，返回 {"words":"原话"}，否则返回 null。',{活动:activity,指定引文:inclination.quote});
+      if(typeof desire?.words!=='string'||!desire.words.trim()||!inclination.quote.includes(desire.words))inclination=null;
     }
     if(!inclination||outlook?.quote!==inclination.quote)outlook=null;
   }

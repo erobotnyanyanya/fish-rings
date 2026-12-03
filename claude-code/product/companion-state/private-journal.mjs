@@ -4,6 +4,7 @@ import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
+import {asksAboutPhotoDays,photoDayContext,photoDayGuide,photoDayProblem} from './photo-days.mjs';
 import {checkDatedFeelings,datedFeelingGuide,datedFeelingSources,feelingRecallDays} from './dated-feelings.mjs';
 import {listeningNights} from './listening-nights.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
@@ -102,7 +103,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   }
   // Follow the same validated lineage as the journal. Only public
   // sentences about these exchanges need to survive intervening turns.
-  async function olderSpeech(start,now,c,s,requested=[]){
+  async function olderSpeech(start,now,c,s,requested=[],photoDays=false){
     const groups=[],limit=Math.max(2,...requested);
     for(let r=start;r&&r.scope===s;r=r.prior?row(r.prior):null){
       const age=calendarDay(now)-calendarDay(r.at);
@@ -114,7 +115,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       if(input?.channel!==c||input.source!==r.source||!Array.isArray(input.dialogue))continue;
       const when=earlierDay(r.at,now)??'上轮';
       groups.push(input.dialogue.filter(l=>['assistant','user'].includes(l.role)&&typeof l.text==='string'&&
-        (requested.includes(age)||relevantSpeech(l.role,l.text)||(l.role==='assistant'&&mentionsRelief(l.text))))
+        (requested.includes(age)||relevantSpeech(l.role,l.text)||(l.role==='assistant'&&mentionsRelief(l.text))||
+          (photoDays&&age<=1&&/拍|摄影|相片|照片/u.test(l.text))))
         .map(l=>({role:l.role,text:l.text,when})));
     }
     return groups.reverse().flat();
@@ -183,9 +185,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(!await current())throw Error('journal_stale');
           return model(messages,job.id,'dialogue');
         };
-        const requested=readDialogue?feelingRecallDays(input.dialogue.findLast(l=>l.role==='user')?.text):[];
-        const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,requested):[];
+        const publicQuestion=input.dialogue.findLast(l=>l.role==='user')?.text??'';
+        const requested=readDialogue?feelingRecallDays(publicQuestion):[];
+        const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,requested,asksAboutPhotoDays(publicQuestion)):[];
         const priorLines=turns[1]?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(turns[1].at),job.at)}))??[];
+        const photoDays=readDialogue?photoDayContext(publicQuestion,[...recentSpeech,...priorLines,...input.dialogue]):null;
+        if(photoDays)context.photoDaySpeech={按发生日:photoDays.occasions,按发言日:photoDays.words};
         const recalledDays=datedFeelingSources(requested,[...recentSpeech,...priorLines]);
         if(recalledDays.length)context.requestedPublicDays=recalledDays;
         // The private writer sees a bounded excerpt. The verifier still
@@ -231,7 +236,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const photoGuide=readDialogue&&input.dialogue.some(l=>/拍|摄影|成片/u.test(l.text))?
           ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
         const recallGuide=recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
@@ -263,6 +268,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           const reviewed=(await reviewMemory((await reviewSpeech(await nights.review(text,{gapYesterday}))).text)).text;
           if(!reviewed)return reviewed;
           if(await checkDatedFeelings(reviewed,recalledDays,readWords))return null;
+          if(await photoDayProblem(reviewed,photoDays,readWords))return null;
           const pieces=reviewed.match(/[^。！？!?\n]+[。！？!?]?/gu)??[],kept=[];
           for(const sentence of pieces){
             const field=/\b(?:ownerQuote|activityEvidence|previousContinuityDay|currentFeelingReading)\b/u.exec(sentence)?.[0];
@@ -391,7 +397,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     if(!view?.evidence?.length)return [];
     await verify(c,view);
     const latest=row(view.evidence[0]),previous=latest.prior?row(latest.prior):null;
-    const lines=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),clock(),c,latest.scope,feelingRecallDays(question)):[];
+    const lines=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),clock(),c,latest.scope,feelingRecallDays(question),asksAboutPhotoDays(question)):[];
     for(const r of [previous,latest].filter(Boolean)){
       let input;
       try{input=await turn(r.id);}catch(error){if(error.message!=='evaluation_missing')throw error;}
