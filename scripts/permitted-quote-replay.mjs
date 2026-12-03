@@ -77,7 +77,7 @@ export async function withRoom(root,id,visit){
    const lib=home(root,role);channels.set(channel,await startWorkbench({dataHome:lib,root:join(lib,'owner'),listen:false}));
   }
   lab=await startOneBotLab(ctx,{dataHome:join(root,'bridge-'+id),channels,ownerUserIds:[8101]});
-  return await visit(lab,ctx);
+  return await visit(lab,ctx,channels);
  }finally{await lab?.close();for(const app of channels.values())await app.close();await ctx.fiber.dispose();}
 }
 
