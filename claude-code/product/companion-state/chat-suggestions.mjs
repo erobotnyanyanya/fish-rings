@@ -36,6 +36,12 @@ export function indexChatSuggestions(db){
 }
 export const asksSuggestionProgress=q=>/^(?:还记得[，, ]*)?(?:上次|上回|之前|昨天|前天)?(?:说的|提的|聊的)?(?:那件事|那回事|那个(?:打算|想法|建议)|想试的那件事)(?:后来|现在)?(?:怎么样了|怎样了|有进展吗|进展如何|做了吗)[？?。！!\s]*$/u.test(q.trim());
 
+// A question about an earlier claim must identify what the speaker said.
+export function selectionBasisTarget(query){
+ const m=/^(?:那|可是|不过|所以)?你(?:上次|上回|之前|先前|当时|原来)(?:怎么|为什么|为啥)(?:会)?说(?:的)?(?:是|选的是|挑的是)[“「]?([^，,。？?！!“”「」\n]{2,32})[”」]?(?:[？?。]|$)/u.exec(query.trim());
+ return m?.[1].trim()??null;
+}
+
 // An explicit first-person correction names both the replacement and the
 // previously misremembered object. The reported inspection is speaker testimony.
 export function selectionCorrection(words){

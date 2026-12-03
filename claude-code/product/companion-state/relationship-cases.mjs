@@ -1,4 +1,4 @@
-import {asksSuggestionProgress,selectionCorrection,selectionResult,suggestionExcerpt} from './chat-suggestions.mjs';
+import {asksSuggestionProgress,selectionBasisTarget,selectionCorrection,selectionResult,suggestionExcerpt} from './chat-suggestions.mjs';
 import {observedOriginal} from '../memory-tree/observed-original.mjs';
 
 const markers={resolved:['没有误会了','误会解开了','已经和好','我接受道歉','已经说清楚'],paused:['先别提','晚点再谈','先不聊','先放一放','先缓缓'],invited:['现在可以聊','我想接着谈','咱们再说说','我愿意继续谈'],open:['我有意见','我有点介意','我很介意','我觉得被误解','我们有误会','有点误会','我很生气']};
@@ -184,13 +184,14 @@ async function photoEvidence(db,agency,sources,channel,bound,imageTurn){
  }
  return {multiple:exchange.length>0,photos:exchange};
 }
-async function chatSuggestionView(db,agency,sources,channels,reader,progress){
+async function chatSuggestionView(db,agency,sources,channels,reader,progress,basisTarget){
  const where="json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))";
  const speaker="(? IS NULL OR COALESCE(json_extract(data,'$.input.participant'),'local-owner')=?)";
  const args=[JSON.stringify(channels),reader??null,reader??null];
  const rows=db.prepare("SELECT data FROM companion_evaluations WHERE "+where+" AND "+speaker+" AND json_extract(data,'$.chatSuggestion') IS NOT NULL ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 32").all(...args);
  const candidates=rows.map(row=>JSON.parse(row.data));
  const cards=[],notes=[];
+ let basis;
  const verified=job=>observedOriginal(sources,c=>agency.binding(c),job.channel,job.id,job,archiveOptions(job));
  for(const j of candidates){
   const original=await verified(j);if(!original)continue;
@@ -208,7 +209,7 @@ async function chatSuggestionView(db,agency,sources,channels,reader,progress){
   for(const row of recent.reverse()){
    const j=JSON.parse(row.data),words=userWords(j,!!j.input.participant);
    if(j.id===card.id||j.createdAt<card.at||!words||j.input.synthetic||!suggestionReport(words))continue;
-   let afterReplySourceId,correctsSourceId;
+   let afterReplySourceId,correctsSourceId,earlierReply;
    const correction=selectionCorrection(words);
    if(correction||terms.filter(t=>words.includes(t)).length<2){
     const verb=correction?.verb??selectionResult(words);
@@ -229,19 +230,29 @@ async function chatSuggestionView(db,agency,sources,channels,reader,progress){
     if(!reply||!reply.includes(verb)||!/(?:约好|说好)/u.test(reply)||terms.filter(t=>reply.includes(t)).length<2)continue;
     if(correction&&!reply.includes(correction.previous))continue;
     afterReplySourceId=parent.sourceId;
+    if(correction&&basisTarget?.endsWith(correction.previous)&&notes[1].quote.includes(basisTarget)&&reply.includes(basisTarget)){
+     earlierReply={sourceId:parent.sourceId,quote:reply,capturedAt:parent.createdAt,kind:'selection-reply',speaker:'companion'};
+    }
    }
-   if(await verified(j))notes.push({sourceId:j.sourceId,quote:words,at:j.createdAt,...(afterReplySourceId?{afterReplySourceId}:{}),...(correctsSourceId?{correctsSourceId}:{})});
+   if(!await verified(j))continue;
+   if(earlierReply){
+    const initial=notes[1];
+    basis=[{sourceId:initial.sourceId,quote:initial.quote,capturedAt:initial.at,kind:'selection-report',speaker:'current'},earlierReply,
+     {sourceId:j.sourceId,quote:words,capturedAt:j.createdAt,kind:'selection-correction',speaker:'current',correctsSourceId,afterReplySourceId}];
+   }
+   notes.push({sourceId:j.sourceId,quote:words,at:j.createdAt,...(afterReplySourceId?{afterReplySourceId}:{}),...(correctsSourceId?{correctsSourceId}:{})});
   }
  }
- return {cards,notes:notes.slice(-6)};
+ return {cards,notes:notes.slice(-6),...(basis&&notes.at(-1)?.sourceId===basis.at(-1).sourceId?{basis}:{})};
 }
 export async function relationshipCases(db,agency,sources,channel,participant,query='',imageTurn=null,{channels=[channel],reader=participant,listSuggestions=false}={}){
  const bound=await agency.binding(channel),group=bound.audience?.kind==='group';
  if(!indexed.has(db)){
   db.exec("CREATE INDEX IF NOT EXISTS relation_source_channel ON companion_evaluations(json_extract(data,'$.channel'),json_extract(data,'$.bindingHash')) WHERE json_extract(data,'$.sourceId') IS NOT NULL");indexed.add(db);
  }
- const progress=asksSuggestionProgress(query);
- const suggestions=(listSuggestions||progress)&&bound.audience?.kind==='private'?await chatSuggestionView(db,agency,sources,channels,reader,progress):null;
+ const basisTarget=selectionBasisTarget(query);
+ const progress=asksSuggestionProgress(query)||!!basisTarget;
+ const suggestions=(listSuggestions||progress)&&bound.audience?.kind==='private'?await chatSuggestionView(db,agency,sources,channels,reader,progress,basisTarget):null;
  if(listSuggestions)return {suggestions};
  const terms=tasteTerms(query),preferences=[];
  const onlyIdea=asksOwnIdea(query)&&!preferenceQuestion.test(query);
@@ -275,5 +286,5 @@ export async function relationshipCases(db,agency,sources,channel,participant,qu
  // An old “this picture” cannot identify one frame in a new pair.
  const multiple=group&&(recent?.multiple||/(?:连拍|两张)/u.test(query));
  const statements=grouped.statements.filter(s=>visible.has(s.id)&&!(multiple&&s.kind==='boundary'&&singlePhotoBoundary(s.quote)));
- return {items,photos,statements,...(suggestions?.cards.length?{suggestions}:{}),...(preferences.length?{preferences:preferences.slice(-3)}:{}),unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
+ return {items,photos,statements,...(basisTarget?(suggestions?.basis?{selectionBasis:suggestions.basis}:{}):suggestions?.cards.length?{suggestions}:{}),...(preferences.length?{preferences:preferences.slice(-3)}:{}),unassigned:grouped.unassigned.filter(s=>visible.has(s.id)),waiting:items.some(c=>c.phase==='paused'),invited:items.some(c=>c.phase==='invited')};
 }
