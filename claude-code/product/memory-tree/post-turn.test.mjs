@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {relationshipCases,hasPersonalObservation} from '../companion-state/relationship-cases.mjs';
 import {readDiary,turnDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {parseEvaluation,evaluationRequest} from '../companion-state/post-turn-model.mjs';
 
@@ -47,6 +48,53 @@ test('evaluation rejects observed string strength and mismatched mixed feelings 
  assert.match(prompt,/JSON 整数/);assert.match(prompt,/"strength":2/);assert.doesNotMatch(prompt,/"strength":"1\|2\|3"/);
 });
 
+test('聊天里自己说过的兴趣可以影响回复，正式活动仍按原安排',async t=>{
+ const x=fixture(t,async()=>result(answer({interests:[{...turnInterest('tide','spark'),subject:'companion',sourceRefs:['A0']}]})));
+ await register(x.agency,'A');
+ const turn=await x.input('A','real-words','none','model_reply');
+ turn.input.dialogue[1].text='我喜欢潮线书签，还想看看线条。';
+ const job=await x.flow.submit(turn),end=await x.flow.wait(job.id);
+ assert.equal(end.status,'completed',end.error);
+ const view=await x.agency.context('A');
+ assert.equal(view.interests[0].当时自己的原话,turn.input.dialogue[1].text);
+ assert.equal((await x.agency.interestInspect({channel:'A',key:'tide'})).item.choice.status,'candidate');
+ assert.equal((await x.agency.activityPage({channel:'A'})).items.length,0);
+ await x.agency.interestChoice({channel:'A',key:'tide',action:'pause',expectedRevision:0});
+ assert.equal((await x.agency.context('A')).interests.length,0);
+});
+
+test('分歧原话归档即能查到，评估还在排队；已停用或换人都取不到',async t=>{
+ let entered,release;
+ const started=new Promise(r=>{entered=r;}),held=new Promise(r=>{release=r;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer());});
+ await register(x.agency,'A');
+ await x.flow.submit(await x.input('A','first'));
+ try{
+  await started;
+  const turn=await x.input('A','second','none','recorder_ack');
+  const who='qq:91:private:12:user:12',line='关于交换书签，我有点介意。';
+  turn.input.participant=who;
+  turn.input.dialogue[0].text='<user_message qq="12">\n'+line+'\n</user_message>';
+  assert.ok(hasPersonalObservation(turn.input));
+  const job=await x.flow.submit(turn),source=await x.flow.ordinarySource(job.id,{fromChat:true});
+  assert.equal((await x.flow.inspect(job.id)).attempts.length,0);
+  const lookup=p=>relationshipCases(x.db,x.agency,{original:async id=>x.records.get(id)},'A',p,'交换书签');
+  assert.equal((await lookup(who)).items[0].steps[0].quote,line);
+  assert.deepEqual((await lookup('qq:91:private:13:user:13')).items,[]);
+  const interest=await x.input('A','curious','none','model_reply');
+  interest.input.participant=who;
+  interest.input.dialogue=[{role:'user',text:'<user_message qq="12">随便聊聊吧。</user_message>'},{role:'assistant',text:'我好奇星图上的星等是怎么画的。'}];
+  assert.ok(hasPersonalObservation(interest.input));
+  const curious=await x.flow.submit(interest);
+  await x.flow.ordinarySource(curious.id,{fromChat:true});
+  assert.equal((await x.flow.inspect(curious.id)).attempts.length,0);
+  const recalled=await relationshipCases(x.db,x.agency,x.sources,'A',who,'你对星图有什么好奇的？');
+  assert.equal(recalled.preferences[0].quote,interest.input.dialogue[1].text);
+  x.records.get(source).corrected=true;
+  assert.deepEqual((await lookup(who)).items,[]);
+ }finally{release();}
+});
+
 test('post-turn evaluation receives the actual pair once and the evaluator chooses affect rather than keyword logic',async t=>{
  let calls=0,request;const x=fixture(t,async(a)=>{calls++;request=a.request;return result(answer());});
  const b=await x.input(),job=await x.flow.submit(b),done=await x.flow.wait(job.id);
@@ -68,7 +116,7 @@ test('主人交代的原话可在另一轮评估尚未结束时落盘，重取�
   const turn=await x.input('A','permission','none','recorder_ack');
   turn.input.dialogue[0].text='阿远私信问起，就把这句告诉他。';
   const second=await x.flow.submit(turn);
-  const [a,b]=await Promise.all([x.flow.ordinarySource(second.id,{ownerQuote:true}),x.flow.ordinarySource(second.id,{ownerQuote:true})]);
+  const [a,b]=await Promise.all([x.flow.ordinarySource(second.id,{fromChat:true}),x.flow.ordinarySource(second.id,{fromChat:true})]);
   assert.equal(a,b);
   const original=JSON.parse(x.records.get(a).text);
   assert.equal(original.dialogue[0].text,turn.input.dialogue[0].text);
