@@ -3,6 +3,7 @@ import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/rec
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {outingWitnessGuide} from './outing-witnesses.mjs';
 import {choiceTimingText} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksOwnIdea} from '../../claude-code/product/companion-state/relationship-cases.mjs';
 import {privateTasteGuide} from './taste-claims.mjs';
 
 import {readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
@@ -129,7 +130,10 @@ export function memoryContext(frame){
  const everyday=room==='own'&&frame.currentDialogue?.length&&!frame.currentDialogue.some(m=>/照片|相片|合照|相册|公开|哪张|那张|这张/u.test(m.text));
  const stanceContext = outingWitnessGuide(frame) || '表达自己的立场时，分清自己亲口说过的喜好、这次的新感受、对方的偏好和为别人做的一次例外。可以喜欢、不同意、拿不准，也可以有理由地改主意。只凭这一次的选择，先保留为这一次的看法。被问起为什么选或为什么变了，说明具体是哪句话或哪次经历改变了什么。旧经历可以解释今天的眼光，相似的两个画面各有自己的时间和出处。引用只用当前会话可见的发言或已获准读取的原话，分清说话人；想找完整出处时用 fish_memory_read。'+(everyday?'顺着眼下这句聊。问你个人口味就只说自己的；说到这一次能做什么，再考虑眼下的实际情况。自己的往事要有出处，此刻的感受可以随口说。':'公开分享的选择与个人喜欢哪项分别回答。涉及当事人明确不愿公开的内容，尊重这个边界；只有他人偏好或许可不明时，别当作当事人已经同意。讨论选择时无需执行发布，也别声称已经发布。');
  if(frame.journalExpression?.pageBoundary)content+='\n对方提到最近写的那篇日记。小鲸鱼写完时为这一篇选的分享意愿是“'+frame.journalExpression.pageBoundary.wish+'”。按自己的意愿回应，也可以接着聊对方提的别的事。';
+ const currentQuestion=frame.currentDialogue?.findLast(m=>m.role==='user')?.text;
+ if(asksOwnIdea(currentQuestion))content+='\n说到自己想尝试的事，用自己的口吻讲此刻的念头和理由就好。想法可以直接记着，无需请对方批准；只有真正商量过时间或做过，才算约好或做过。';
  const evidence=p?.relationsView?.evidence??[];
+ if(evidence.some(e=>e.kind==='practice'))content+='\n对方只问原有约定时，用平常说话的口吻答到原话能说明的那一步就收住。原话已能回答，就不用再问要不要补规则。若约定指代不清，或对方明确想商量新的做法，再就那一处接着聊。';
  if(evidence.length){
   const intro='\n下面是同一段聊天里核过的原话。说话人标为“现在正和你说话的人”时，面对本人用“你”接这一句；在场的其他成员另算。按最后能核实的那一步说，分清愿意重谈、已经说开以及同意另一件事。记录只到那一句时，可以说“我记得你最后说的是……”；你没听到后续，就把后来聊过没有留给当事人。称呼沿用当事人给出的信息。下回的习惯可以记着，具体哪天和谁去要有约定才算数。用平时聊天的口吻回答。\n';
   const render=({speaker,name,topic,quote,capturedAt,question})=>JSON.stringify({...(speaker==='companion'?{当时别人问:question,使用说明:'这是你当时的回答。提起理由时保留原来的语气。想象的细节和比喻可以照说；只有另有亲历依据时才能说自己真的见过。一次选择只代表这次。'}:{}),说话人:speaker==='companion'?'小鲸鱼自己':speaker==='current'?'现在正和你说话的人':'本群另一位成员 '+(name??speaker),所谈的事:topic,...(frame.incomingPhoto&&Number.isFinite(capturedAt)?{记录日期UTC:new Date(capturedAt).toISOString().slice(0,10)}:{}),当时原话:quote});
