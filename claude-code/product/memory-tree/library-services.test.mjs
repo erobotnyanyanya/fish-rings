@@ -13,7 +13,7 @@ test('公开网页先解压再读取正文，保留媒体原始字节并限制�
  await assert.rejects(decodePublicBody(source,'unsupported',source.length),/explore_unsupported_encoding/);
  await assert.rejects(decodePublicBody(source,'gzip',source.length),/explore_invalid_encoding/);
 });
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+import {copyFileSync,existsSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
@@ -43,6 +43,26 @@ test('a differential backup reads unchanged bytes from a verified full base and 
  const root=fileURLToPath(new URL('../../../',import.meta.url));
  const check=await verifyBackupDifferences(root,mkdtempSync(join(RUNS,'difference-')),{testDamage:true});
  assert.ok(check.reusedFiles>0);assert.ok(check.restored);
+});
+test('a deep backup destination preserves committed WAL rows in a standalone SQLite snapshot',async t=>{
+ const f=await fixture(t),backup=createBackup(f.tree,f.db,{dataHome:f.dataHome});
+ const name='p'.repeat(Math.max(1,220-f.dataHome.length-8))+'.sqlite';
+ const live=new Database(join(f.dataHome,name));
+ try{
+  live.pragma('journal_mode=WAL');live.pragma('wal_autocheckpoint=0');
+  live.exec("CREATE TABLE receipt(value TEXT); INSERT INTO receipt VALUES('已提交的合成留言')");
+  assert.ok(existsSync(join(f.dataHome,name+'-wal')));
+  const saved=await backup.create();
+  const stored=join(backup.state().location,saved.id,'data',name);
+  assert.ok(stored.length>=260);
+  assert.ok(!existsSync(stored+'-wal'));
+  const inspection=join(f.dataHome,'check-snapshot.db');
+  copyFileSync(stored,inspection);
+  const reader=new Database(inspection,{readonly:true,fileMustExist:true});
+  try{assert.equal(reader.prepare('SELECT value FROM receipt').pluck().get(),'已提交的合成留言');}
+  finally{reader.close();}
+  assert.equal(backup.preview(saved.id).manifestSha256,saved.manifestSha256);
+ }finally{live.close();}
 });
 test('background work yields to chat, resumes the next worker and survives a failed sibling',async()=>{
  let idle=true,release,started;
