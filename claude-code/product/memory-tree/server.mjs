@@ -212,7 +212,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   for(const s of (result.statements??[]).filter(s=>matches(s.topic)&&(s.participant===speaker||shared&&s.kind==='boundary')).slice(-5))add(s,s.topic,s.kind);
   for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
   const relevant=evidence.length?incidents.filter(c=>matches(c.topic)):incidents;
-  return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
+  return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(query||evidence.length?{query}:{}),...(evidence.length?{evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
   async function invite(moment,task){
