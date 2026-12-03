@@ -33,7 +33,7 @@ export function subjectClaim(part,key,e){
   if(key!=='now'||!e.now||e.state!=='open')return false;
   const parts=clean.split(/[，,。；;]/u).map(s=>s.trim()).filter(Boolean);
   const unclear=/^(?:可(?:是)?|但(?:是)?|不过)?(?:我)?(?:没听准|不确定|拿不准|不知道|没听清|不太确定|没听明白)(?:你(?:具体)?(?:说的|指的|想听的|指|想听)?(?:是)?)?(?:具体)?(?:是哪|哪)(?:一)?(?:件事?|段)(?:的事)?$/u;
-  if(parts.length===1)return unclear.test(clean)||/^(?:你|主人)(?:说的|指的|想听的|指|想听)(?:是)?哪(?:一)?件(?:事)?[？?]$/u.test(clean);
+  if(parts.length===1)return unclear.test(clean)||/^(?:你|主人)(?:刚才|刚刚|具体)?(?:说的|指的|想听的|指|想听)(?:是)?哪(?:一)?件(?:事)?(?:呢)?[？?]$/u.test(clean);
   return parts.length===2&&/^(?:你(?:刚才|刚刚|现在)?(?:是)?(?:让|叫)我(?:可以)?|你说(?:我)?(?:可以|能)|我(?:现在)?(?:可以|能))(?:接着|继续|往下)[讲说](?:了)?$/u.test(parts[0])&&unclear.test(parts[1]);
  }
  if(!clean.includes(subject.name))return false;
