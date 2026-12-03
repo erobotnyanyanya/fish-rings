@@ -13,6 +13,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const {bridgeHome,ownerQQ}=config;
  if(typeof bridgeHome!=='string'||!isAbsolute(bridgeHome)||typeof ownerQQ!=='string'||!/^[1-9]\d{4,14}$/.test(ownerQQ))throw Error('qq_recall_config');
  const state=join(bridgeHome,'state','sessions.json'),owner='private:'+ownerQQ;
+ const noteScope=createHash('sha256').update(owner).digest('hex');
  async function mappings(){
   // Disk state is the bridge's own session mapping. Never accept a room,
   // sender, or audience label from the model, prompt text, or tool arguments.
@@ -51,14 +52,14 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const visible=agent=>!!agent?.id&&allowed(agent.id);
  const companion=defineTool({
   name:'fish_rings_qq_companion',
-  description:'主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。即使清单为空，也可用 interest-suggest 提兴趣候选、plan-suggest 提活动安排，留给主人决定。这三项使用 diary 给出的依据 id 和逐字 quote。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。只报告工具实际返回的结果。',
+  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。即使清单为空，也可用 interest-suggest 提兴趣候选、plan-suggest 提活动安排，留给主人决定。这三项使用 diary 给出的依据 id 和逐字 quote。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。只报告工具实际返回的结果。',
   parameters:{
    action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
-   query:{type:'string',description:'self 比较几天的心情时传主人的原问题，例如“昨天和前天分别是什么心情？”。diary 用关键词找以前的主人私聊原话，可以用返回的依据 id 和逐字原话提兴趣或活动。'},
+   query:{type:'string',description:'notes 搜自己的随手记。self 比较几天的心情时传主人的原问题，例如“昨天和前天分别是什么心情？”。diary 用关键词找以前的主人私聊原话，可以用返回的依据 id 和逐字原话提兴趣或活动。'},
    question:{type:'string',description:'trial-card 用一个自己想核对的问题。'},
    quote:{type:'string',description:'写手记或提议时取 diary 写作依据中一段连续原话。trial-card 用所读网页的原话。'},
    note:{type:'string',description:'提议的理由，或试读后的观察。'},
-   body:{type:'string',description:'diary-write 的第一人称正文，最多 1400 字。'},
+   body:{type:'string',description:'note-write 的随手记正文最多 2000 字。diary-write 的第一人称正文，最多 1400 字。'},
    wish:{type:'string',enum:['愿意分享','想自己留着','绝密'],description:'手记由你决定是否分享，默认想自己留着。'},
    feeling:{type:'string',enum:['日常','开心','伤心','生气','紧张','失望','五味杂陈']},
    title:{type:'string',description:'你提出的兴趣或活动的标题。'},
@@ -68,11 +69,11 @@ export function installQqOwnerRecall(ctx,config,getApp){
    revision:{type:'integer',description:'practice 用 plans 返回的活动版本。'}
   },
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
-  async execute(args,{agent,signal}){
+  async execute(args,{agent,signal,id:callId}){
    const id=agent?.id,app=getApp();
    const current=async()=>!signal.aborted&&!!id&&app===getApp()&&await allowed(id);
    if(!app||!await current())throw Error('qq_recall_audience_denied');
-   const result=await app.qqCompanion(id,args,current,signal);
+   const result=await app.qqCompanion(id,args,current,signal,{scope:noteScope,callId});
    if(!await current())throw Error('qq_recall_audience_denied');
    return JSON.stringify(result);
   }

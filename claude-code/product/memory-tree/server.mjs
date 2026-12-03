@@ -52,6 +52,7 @@ import {createPrivateTrial} from './qq-private-trial.mjs';
 import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
+import {createQqNotes} from './qq-notes.mjs';
 import {createOriginalTopics} from './original-topics.mjs';
 import {createDocumentGraph} from './document-graph.mjs';
 import {createDraftTaxonomy} from './draft-taxonomy.mjs';
@@ -318,6 +319,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const topicDocuments=createTopicDocuments(tree,db,topicSummaries,dataHome);
  const documentRefinement=createDocumentRefinement(tree,db,topicDocuments,{learning,link:configuredLink,workspace:()=>managedDocuments});
  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
+ const qqNotes=createQqNotes(tree,db,originalTopics);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
  const documentGraph=createDocumentGraph(managedDocuments,originalTopics,documentRefinement,wholeReview);
@@ -1005,8 +1007,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    qqOwnerSession=session;
   },
   qqJournalEpoch(channel){return qqOwnerSession===channel?journal.enabledEpoch(channel):null;},
-  async qqCompanion(channel,input,current,signal){
+  async qqCompanion(channel,input,current,signal,origin){
    const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
+   if(input.action==='notes'||input.action==='note-write'){
+    await guard();return qqNotes.act(channel,input,origin,guard);
+   }
    if(['trial','trial-read','trial-card'].includes(input.action)){
     const binding=await agency.binding(channel);
     const trialGuard=async()=>{

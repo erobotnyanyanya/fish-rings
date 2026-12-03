@@ -39,6 +39,15 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  const listed=status.可用操作.map(label=>label.split(' ')[0]);
  assert.deepEqual(['status',...listed],entry.tool.parameters.properties.action.enum);
  for(const action of ['trial','trial-read','trial-card'])assert.ok(listed.includes(action));
+ const body='我猜那张明信片是手绘的，还想再看一眼。';
+ const note=await call('note-write',{body});
+ assert.equal((await call('note-write',{body})).id,note.id);
+ const latest=await call('notes',{query:'明信片'});
+ assert.deepEqual(latest.条目.map(x=>x.正文),[body]);
+ assert.equal((await app.invoke('/api/original-topics/read',{scope:'owner',sourceId:note.id})).topic,'伙伴随手记');
+ assert.equal((await app.recallImportedOwner('明信片')).matches,0);
+ await assert.rejects(call('notes',{id:note.id},'group'),/denied/);
+ await assert.rejects(call('note-write',{body},'group'),/denied/);
  assert.deepEqual(await call('trial'),{available:false});
  const grant={id:'860997a3-e448-427a-a633-c9a8baae317b',choices:['https://example.org/'],confirm:true};
  await assert.rejects(app.invoke('/api/library/qq-owner-trial-grant',{...grant,channel:'group'}),/scope/);
@@ -130,6 +139,7 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.deepEqual(await call('practice-note',resultNote),saved);
  await app.close();app=await open();await adapter.sync();
  assert.equal((await call('plans')).已完成练习.find(w=>w.id===visit.id).网页出处.quote,resultNote.quote);
+ assert.deepEqual((await call('notes',{id:note.id})).条目.map(x=>x.正文),[body]);
  await writeFile(path,JSON.stringify({sessions:{...rooms,'group:67890':'owner'}}));
  assert.equal(await entry.when({agent:{id:'owner'}}),false);
  await assert.rejects(call('status'),/denied/);

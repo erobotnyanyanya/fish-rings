@@ -4,6 +4,8 @@ import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
 
 export const companionOperations=Object.freeze({
+ 'note-write':'随时记下自己的想法，立即保存到主人私聊草稿',
+ notes:'按关键词或编号回读自己的私聊随手记',
  self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
  interests:'兴趣目录',
  interest:'查一项兴趣的发展经历',

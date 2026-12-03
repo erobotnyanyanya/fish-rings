@@ -77,8 +77,8 @@ export function createOriginalTopics(tree,db,topicDocuments){
   if(!changed)fail('topic_documents_changed');
   return {sourceId,scope,topic:next};
  }
- function record(sourceId,topic){
-  add.run(sourceId,'local',null,topic,null,null);
+ function record(sourceId,topic,scope='local'){
+  add.run(sourceId,scope,null,topic,null,null);
  }
  return {page,read,assign,record,projection};
 }
