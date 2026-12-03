@@ -141,7 +141,8 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
     const page=item?await book.page(channel,id,true):null;
     // Read for evaluation without acknowledging a rendered owner page.
     assert.equal(page?.body??null,result.page?.body??null);
-    if(page)assert.ok(user.includes(page.quote));
+    if(page?.quote!=null)assert.ok(user.includes(page.quote));
+    else if(page)assert.equal(page.quote,null);
     assert.ok(list.items.every(x=>!x.read));
     const currentView=await book.expression(channel);
     assert.equal(list.balance,currentView?.balance);

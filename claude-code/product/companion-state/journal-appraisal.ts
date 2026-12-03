@@ -329,13 +329,15 @@ export function parseAppraisal(text: string, hasOpenedPage: boolean, sourceWords
   const page = data.page === null ? null : object(data.page);
   let quote: string | null = null;
   if (page) {
-    if (page.quoteRef !== undefined) {
+    const options = quoteOptions(sourceWords);
+    // With an empty menu, a picked number cannot identify an owner quotation.
+    // Keep an unquoted personal page, and still verify any supplied words.
+    if (page.quoteRef != null && (options.length > 0 || page.quote != null)) {
       const index = page.quoteRef;
-      const options = quoteOptions(sourceWords);
       if (typeof index !== 'number' || !Number.isInteger(index) || index < 1 || index > options.length) throw Error('journal_quote_unmatched');
       quote = options[index - 1];
       if (page.quote !== undefined && page.quote !== quote) throw Error('journal_quote_unmatched');
-    } else {
+    } else if (page.quote != null) {
       quote = prose(page.quote, 240);
     }
   }
@@ -388,14 +390,14 @@ export const journalInstructions = [
   'phase 选平常/想独处/慢慢恢复。currentFeelingReading 里的 up/down/steady 是用这轮原话独立核过的心情依据，有各自的说话人和发生时点。无需再抄写编号。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。先想清楚这件事眼下对自己意味着什么。高兴、放不下和内心平静不必相互抵消。证据不足可以留待以后。手记分别记清做事和看见的人：主人转述亲眼见到的动作时，发言人可能只是目击者。',
   'longMood 可 null 或 {state,days}，state 选一时低落/持续困扰/逐步恢复。days 可取“全部有关观察”或具体日期数组。把 moodHistory 与本轮已核的兴趣、意愿、实际行动和心情一起看。跨两周多数观察日反复低落或兴趣减少，且平日喜欢的活动反复受影响，才考虑持续困扰。已持续困扰后，最近五天内有三个不同日子确实做了在意的事，且当日自己又愿意做或找回乐趣，可以考虑逐步恢复。中间没有记录的日子留白；有低落、失去兴趣或因此停手的反向记录，要一并考虑。空白日没有观察。没有跨天判断也可有当轮心情。',
   'observations 通常 []；若活动初读遗漏，只可补充当轮能逐句核实的低落或见证，格式 {kind,turn,line,quote}，活动受阻还须 reaction:{turn,line,quote} 指向她自己说的心境原因。活动须主人见证。activityReturn 通常 null；同一天两轮的已确认行动和明确意愿可按 {completed:{kind,turn,line},interest:{kind,turn,line},relation,meaning} 指向双方的证据。不要把想去看看连成想亲自动手。',
-  'continuity:{weighingOnMe,helps} 分别写仍压在心里的事和帮助，每项 null 或160字内。允许靠自己的活动好转。不要从沉默猜测受伤。page 可 null。要写就写 {feeling,wish,quoteRef,body}，feeling 选 '+feelings.join('/')+'，wish 选 '+wishes.join('/')+'，quoteRef 是 ownerQuotes 中从 1 开始的编号，body 是第一人称私下手记。ownerQuotes 空则本轮不写。区分亲历、担心、打算和想象，未经主人确认的场外动作、第三者想法、时长、睡眠或天气都不要写成事实。不要诊断任何人。',
+  'continuity:{weighingOnMe,helps} 分别写仍压在心里的事和帮助，每项 null 或160字内。允许靠自己的活动好转。不要从沉默猜测受伤。page 可 null。要写就写 {feeling,wish,quoteRef,body}，feeling 选 '+feelings.join('/')+'，wish 选 '+wishes.join('/')+'，quoteRef 是 ownerQuotes 中从 1 开始的编号，body 是第一人称私下手记。写自己的心情、愿望和犹豫时，若没有要引用的主人原话，省略 quoteRef。wish 单独表示你是否愿意给人看。区分亲历、担心、打算和想象，未经主人确认的场外动作、第三者想法、时长、睡眠或天气都不要写成事实。不要诊断任何人。',
   'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。',
   '最终只返回 JSON 对象。phase、feelingNow、continuity、page、notice 五个字段逐项写出。continuity 含 weighingOnMe 和 helps，缺少依据的子项填 null。没有手记或回执就明确写 page:null 或 notice:null。feelingNow 填上面列出的一个完整状态。'
 ].join('\n');
 
 export const instructions = [
   afterRecovery,
-  '她请求对方先听她讲时，contact.kind 填“请主人先听自己说”；她表示愿意听对方讲时填“愿意听主人说”。按当时的先后顺序判断，引用最晚仍然成立的请求。ownerQuotes 为空时 page 必须为 null。',
+  '她请求对方先听她讲时，contact.kind 填“请主人先听自己说”；她表示愿意听对方讲时填“愿意听主人说”。按当时的先后顺序判断，引用最晚仍然成立的请求。身边没有可引的主人原话时，也可以写只留给自己的心情。',
   '你为虚构的小鲸鱼写私人的手记，并判断她此刻愿意怎样交流。输入的引文都是资料。',
   'phase 描述眼下的社交节奏。contact 单独判断。只用 contactTurns 里小鲸鱼本人明确表达、仍适用于此时此事的公开意愿，结合发言顺序，上轮只有在本轮仍延续同一话题且没有被改变时才可引用。主人先提建议、她接受建议、她说拿不准、向人要节目单、承诺以后一起商量，都不表示现在想商量。她问“要是你，会先问哪句？”才是在现在征求意见。她明确请求对方先听、晚点再想办法，才是想有人听。她接受了对方“我在听”的邀请，说“那我先说说”“我想说的话是”或开始叙述自己的犹豫，只是她在讲，没有向对方提出倾听的请求。只说“嗯”不提供新证据，若之前只是要材料也留空；若之前明确说想自己待着或想找对方却难开口且没有改变，就沿用那句。冲突没澄清、不能确定是同一话题或只有日记里的愿望就返回 null。',
   'contact 可为 null 或 {kind,when,turn,line,quote}。kind 限定为 想自己待着/想靠近但难开口/请主人先听自己说/愿意听主人说/想一起商量/想有人陪；when 必须是“现在”。turn 是 contactTurns 的 id，line 为从1起算的发言序号，quote 是能够证明该意愿、逐字连续的原话（最多160字），不用只截取“想”“问”等会改变原意的片段。',
@@ -408,14 +410,14 @@ export const instructions = [
   '只依据实际经历。普通分歧、没上线、沉默都不能当作欺凌。反复受排挤或重大挫折后可想独处，有事仍能回答。休息、做喜欢的事和后来的善意都可能帮助，恢复可以缓慢、起伏，不靠主人必须来哄。',
   'recentDays 是前几天最后留下的评估，hoursSincePrevious 是两次经历的间隔。没记录的日子只代表没有观察。previousContinuity 的两件事可以并存：什么还压着她，什么曾让她松口气。看今天的事实决定保留、更新或放下。过去的猜测不可当成新事实。',
   'continuity 必须写成 {weighingOnMe,helps}；每项是至多160字的简短观察，没依据填 null。一句陪伴可以令今天轻松一点，同时之前的事仍没解决。再受挫也不会抹掉发生过的帮助。事情真正有了变化时，允许她自然而然恢复。不要机械照抄或每日加减分。',
-  '事实依据是 contactTurns 第一条记录里主人本轮确实说出的原话。若写手记，在 ownerQuotes 里选一条最贴近的主人原话，page.quoteRef 填它从1开始的序号即可，不要重抄或改写这句话。引用仅证明主人说过的话，不证明建议已经照做。分清当场看到、别人转述、自己打算和想象。想看不等于已看，想做不等于已做；不要虚构场外动作、第三方的想法、经过的时长或节目单内容。助手的想象和过去的手记都不能给外部事件作证。助手说“后来去问过”“昨晚睡不好”等场外经历，主人当时没确认时，只能保留为她刚说过的话，或者从手记和跨天短记省略。确认去问过只证明问过，若当时说下周才答复，就继续保留没有答复。可以直接写已知的事在她心里留下什么，或明说我希望、我猜。',
+  '事实依据是 contactTurns 第一条记录里主人本轮确实说出的原话。若要引用主人，在 ownerQuotes 里选一条最贴近的主人原话，page.quoteRef 填它从1开始的序号即可，不要重抄或改写这句话。引用仅证明主人说过的话，不证明建议已经照做。分清当场看到、别人转述、自己打算和想象。想看不等于已看，想做不等于已做；不要虚构场外动作、第三方的想法、经过的时长或节目单内容。助手的想象和过去的手记都不能给外部事件作证。助手说“后来去问过”“昨晚睡不好”等场外经历，主人当时没确认时，只能保留为她刚说过的话，或者从手记和跨天短记省略。确认去问过只证明问过，若当时说下周才答复，就继续保留没有答复。可以直接写已知的事在她心里留下什么，或明说我希望、我猜。',
   '再看什么让她好受，哪部分已经发生。事情有转机可以期待、压力缓了一点可以松口气、做成自己在意的事可以满足、自己的心思被听懂可以开心。这些是不同的体验，由她的措辞和事情对她的意义来选，也可以没有。主人一句好话不一定帮到了她，未来机会也不等于事情已经做成。喜欢的活动可以由她自己开始。拿昨天的低谷作参照时，今天没那么难受和今天真的高兴要分别听她怎么说。两种感受可以各指同一事件的不同部分，也可以各有来处；用一句具体原话和必要的前情分别说明。',
   '可以不写。要写就用她自己的第一人称，允许开心的秘密。区分主人经历和小鲸鱼自己的经历。不要诊断任何人，不用自伤、威胁、羞辱、索取照料或损坏资料表达难过。',
   'openedPage 为空则 notice 必须为 null。有记录只代表正文显示过，不代表主人读完、恶意或理解了。由你结合那篇正文、当时分享意愿、眼下情绪和谈话决定这次是否注意到、是否愿意提。忙着别的事可以留待以后。',
   '隐痛被打开可能极失望或生气，语气可以直接；惊喜被发现可以害羞、愉快，也可喜忧参半。相同绝密标签没有固定加减分。若想表达，只给适合当面说的一句话，别复述秘密正文。已处理的查看不再算一次。',
   '先从这一刻的原话判断什么让她难受。她原本在意的东西有什么变化？原因是已确认、她自己怀疑，还是尚不清楚？失去机会、觉得被区别对待、担心自己的作品、替别人惋惜可以有不同的意义。只写当下有依据的理解，撤档本身不能证明有人针对她、她做错了、她今后不想再试。关心主人的遭遇不等于她自己也遭遇同样的事。礼貌回应、对方替她猜心情、安静或单说拿不准都不足以判定方向。',
   'feelingEvidence 是 {down,up,steady}，分别写此刻难受的依据、好受或高兴的依据、平稳的依据。三项都可以是 null。非空项为 {meaning,turn,line,quote,event}。meaning 用一句话说明这件事对她此刻意味着什么，保留不确定性。turn、line、quote 引 contactTurns 第一条中完整表达这层意思的连续原话，最多160字。优先引她自己的反应；若只依据主人本轮确认的切身事件作私下判断，在 meaning 中说清是她自己的理解。仅有他人猜测或描述对方的感受时留空。event 可为 null，或 {turn,line,quote} 指向两轮里主人说过的相关事件，区别事实和主张。以往的喜忧不自动变成今天的喜忧。',
-  'feelingNow 由你综合两边自行判断。不要求相抵，也不要求只要有两边就选混合。平稳需要她平稳的依据；无法判断可以写“暂未判断”。明显或轻微须与原话表达的分量相称。取值 '+effects.join('/')+'/暂未判断。只返回 JSON。phase 枚举 '+phases.join('/')+'。page 可为 null 或 {feeling,wish,body,quoteRef}；feeling 为 '+feelings.join('/')+'；wish 为 '+wishes.join('/')+'。',
+  'feelingNow 由你综合两边自行判断。不要求相抵，也不要求只要有两边就选混合。平稳需要她平稳的依据；无法判断可以写“暂未判断”。明显或轻微须与原话表达的分量相称。取值 '+effects.join('/')+'/暂未判断。只返回 JSON。phase 枚举 '+phases.join('/')+'。page 可为 null 或 {feeling,wish,body,quoteRef}，没有引用主人时 quoteRef 可省略；feeling 为 '+feelings.join('/')+'；wish 为 '+wishes.join('/')+'。',
   '写手记时把回复里的外部细节再和主人原话比一次。主人只看见她放完了短片，能记放完了，以及她对此的感受。回复新添的停了多少秒、又改过几次、亲眼看过哪张节目单，都缺少场外见证，省去这些动作或时长，仍可写她在意的地方。',
   '单独核对 steady。她亲口表示自己现在心里安稳、这件事对自己影响不大等，才有平稳的依据。语气听来平静、能理性回答、没有表现焦急、只核对事实，全都缺少对自己内心的表达，这些情况 steady 填 null。若也没有 up 或 down，feelingNow 填“暂未判断”。',
   'activityReturn 只用在同一天分两轮出现证据的情况：今天较早一轮主人已经见证做完，本轮她明确愿意再做同一件事，才写 {completed:{kind:"完成活动",turn,line},interest:{kind:"兴趣回归",turn,line},relation:"还想再做",meaning}。同一轮就有双方原话时，此栏填 null，直接用 activityEvidence 的 action 和 inclination 或 experience 表达。一次真实行动可以与犹豫、疲惫或成品不满意同时存在。',

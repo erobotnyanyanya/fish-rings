@@ -236,7 +236,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const photoGuide=readDialogue&&input.dialogue.some(l=>/拍|摄影|成片/u.test(l.text))?
           ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
         const recallGuide=recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const quoteGuide=context.ownerQuotes.length?'':' 本轮没有主人引文可选。若想写手记，直接写自己的感受，省略 quoteRef 和 quote。';
+        const messages=[{role:'system',content:[{type:'text',text:guide+quoteGuide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,

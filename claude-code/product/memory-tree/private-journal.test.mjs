@@ -165,6 +165,37 @@ test('连续多天的手记沿同一条来源读取，空白天与陪伴后的�
  assert.deepEqual(inputs.at(-1).recentDays.map(x=>x.continuity),[{weighingOnMe:null,helps:null}]);
 });
 
+test('自动日记可以直接写自己的心事，愿不愿意给人看和是否引用主人各自判断',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const own='我还是有点难受，也想给那点开心留个地方。';
+ const {readContact}=await import('../companion-state/journal-dialogue.mjs');
+ const wish=async text=>readContact([{id:'wish',dialogue:[{role:'assistant',text}]}],
+   async wire=>JSON.stringify(JSON.parse(wire[1].content[0].text).待核句?
+     {choice:1,quote:text}:{act:'自己待一会',ref:'S1'}));
+ assert.equal(await wish('我想把这点开心悄悄写给自己留着。'),null);
+ assert.equal((await wish('我想自己待一会儿。')).kind,'想自己待着');
+ const input={channel:'owner',source:'s',dialogue:[{role:'assistant',text:own}]};
+ let page={body:own,feeling:'五味杂陈',wish:'想自己留着'};
+ const book=privateJournal(db,{binding:()=>({hash:'test',audience:{kind:'private',key:'local-owner'}}),
+  routeReady:()=>true,available:()=>true,turn:()=>input,mood:()=>null,
+  model:async()=>JSON.stringify(result('平常','暂未判断',page))});
+ await book.configure('owner',true);
+ await book.enqueue('owner','a');await book.assess('owner');
+ const saved=await book.page('owner','a',true);
+ assert.equal(saved.body,own);assert.equal(saved.quote,null);
+ assert.deepEqual(await book.page('owner','a',false),{warning:true,wish:'想自己留着'});
+ const view=await book.expression('owner','hello');assert.equal(view.words,null);assert.equal(view.longMood,null);
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const parse=(changes,quotes=[])=>parseAppraisal(JSON.stringify(result('平常','暂未判断',{...page,...changes})),false,quotes);
+ assert.equal(parse({wish:'绝密',quoteRef:null}).page.quote,null);
+ assert.throws(()=>parse({quote:'主人没说过。'}),/quote_unmatched/);
+ assert.equal(parse({quoteRef:1}).page.quote,null);
+ assert.throws(()=>parse({quoteRef:9},['愿听你说。']),/quote_unmatched/);
+ assert.throws(()=>parse({quoteRef:1,quote:'主人没说过。'}),/quote_unmatched/);
+ assert.equal(parse({wish:'愿意分享'}).page.quote,null);
+ assert.equal(parse({wish:'愿意分享',quoteRef:1},['愿听你说。']).page.quote,'愿听你说。');
+});
+
 test('手记的引文必须出自本轮原话，失配时保留重试且不新增手记',async t=>{
  const f=fixture();t.after(()=>f.db.close());const j=f.j;await j.configure('owner',true);
  f.replies.push(result('平常','平稳',{...day('我还想再试一次。','日常'),quote:'并没有说过'}));

@@ -176,6 +176,10 @@ async function confirmsLow(turn,line,quote,model){
 
 // A witnessed scene and a real feeling can have different causes.
 const sceneReference=quote=>typeof quote==='string'&&/陪坐|坐|码头/u.test(quote);
+function privateWritingOnly(quote){
+  return /^(?:我)?(?:只|就|还)?想[^，,；;。！？]{0,30}(?:写|记|留|藏)[^，,；;。！？]{0,12}(?:给自己|自己留着)(?:留着|看)?[。！]?$/u.test(quote)&&
+    !/独处|自己待|一个人|不用陪|别陪/u.test(quote);
+}
 async function refersToEvent(turn,quote,event,model,currentScene=false){
   // Both clauses literally name the same visit and she supplies the
   // causal verb herself. A statement about feeling heard cannot match.
@@ -232,6 +236,10 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         }
       }
       if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+      // Keeping a feeling to herself describes how she wants to write about it.
+      // She can also say she feels calm, in which case the normal reading applies.
+      if(accepted==='steady'&&privateWritingOnly(source.quote)&&
+         !/安心|安稳|平静|安定|踏实|心定|心里静/u.test(source.quote))continue;
       if(!await appliesNow(turn,source.line,source.quote,accepted==='steady'?'平静或踏实':'喜悦或宽慰',model))continue;
     }
     if(accepted===kind||!evidence[accepted]){
@@ -990,6 +998,7 @@ export async function readContact(turns,model){
     if(answer?.choice!==1||(!direct&&!excerpt))return null;
     if(/我(?:会|来|愿意|可以|先)?听(?:着|你说)/u.test(source.text)&&!direct&&!/听|说|讲|倾诉|告诉|陪我|等我/u.test(answer.words??''))return null;
   }else if(kind==='想自己待着'){
+    if(privateWritingOnly(quote))return null;
     const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。若还没有表示希望独处或暂时不需要人陪，选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
       {发言:source.text,待核句:quote});
     if(answer?.choice!==1||typeof answer.quote!=='string'||!answer.quote.trim()||!quote.includes(answer.quote))return null;
