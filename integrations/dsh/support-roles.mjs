@@ -122,7 +122,7 @@ export function roleClaim(part,key,e){
   const when='(?:当时|那时候|那时|那会儿|先前|之前)?';
   const say='(?:只|只是|就)?(?:说(?:过)?|回我|表示)';
   if(key==='seen'&&e.slots.length===1&&new RegExp('^(?:记得)?(?:是)?'+actor+'(?:说的)?(?:呀|啊)?$','u').test(s))return true;
-  if(new RegExp('^'+when+'(?:先)?'+say+'(?:自己)?(?:已经)?'+read+'了的(?:人)?(?:就)?是'+actor+'$','u').test(s))return true;
+  if(new RegExp('^'+when+'(?:先)?'+say+'(?:自己)?(?:已经)?'+read+'了?的(?:人)?(?:就)?是'+actor+'$','u').test(s))return true;
   const body='(?:自己|'+actor+')?(?:已(?:经)?)?'+read+'(?:了)?(?:(?:我(?:发)?的)?(?:那条|这条)?(?:消息|话|信息))?(?:了)?';
   // Explicit attribution questions require a speech verb; seeing the object
   // and reporting receipt are different claims.
