@@ -86,7 +86,7 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.deepEqual(failed,{ok:false,status:'not_queried',returnedCount:null,message:'本轮没有可核对的主人 QQ 来信，未执行查询，匹配数量未知。'});
    await run(room,'控制台代存纪念。',{action:'moment'},{consoleOnly:true,error:true});
    const empty=await run(room,'帮我查查紫色风筝。',{action:'find',query:'紫色风筝'});
-   assert.deepEqual(empty,{ok:true,status:'queried',returnedCount:0,items:[],message:'这次在当前聊天可读的记录中找到 0 条匹配。更早是否曾保存过，单凭这次查询无法确定。'});
+   assert.deepEqual(empty,{ok:true,status:'queried',returnedCount:0,items:[],message:'这次在当前聊天可读的记录中找到 0 条匹配。单凭这次结果不足以核对出处，也无法判断更早是否保存过。'});
    const found=await run(room,'找找刚才的灯。',{action:'find',id:moment.id});
    assert.equal(found.status,'queried');assert.equal(found.returnedCount,1);
    assert.equal(moment.events[0].sources[1].userId,owner);
@@ -131,6 +131,15 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.deepEqual(hits.map(h=>h.id),[question.id]);
    assert.deepEqual(hits[0].selectedSource,{sender:yesterday.sender,messageId:yesterday.messageId,date:'2026-10-09',quote:yesterday.plain});
    assert.deepEqual(hits[0].matchedReplies,[{speaker:'小鲸鱼',action:'revisit',date:'2026-10-11',at:revisit.events[1].at,quote:share.quote}]);
+   if(!privateRoom){
+    const ask='你怎么知道我说的是「想起了开关」？';
+    const receipt=await run(room,ask,{action:'find',query:'红灯罩'});
+    assert.deepEqual(receipt.questionBy,{role:'主人',sender:rows.get(room).at(-1).sender,quote:ask});
+    assert.equal(receipt.matchedQuery,'想起了开关');
+    assert.deepEqual(receipt.items,hits);
+    assert.ok(receipt.replyMessages[0].includes(yesterday.messageId)&&receipt.replyMessages[0].includes(yesterday.plain));
+    assert.ok(receipt.replyMessages[1].includes(share.quote));
+   }
    const earlier=(await run(room,'上次的原答能找回来吗？',{action:'find',query:'封存的旧答'})).items;
    assert.deepEqual(earlier.map(h=>h.matchedReplies[0].quote),['封存的旧答'+lamp]);
   }
@@ -156,14 +165,34 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
   const declined=(await run(rooms[1],'把烦恼排行当个小传统，你愿意吗？',{action:'tradition',activity:'烦恼排行'})).entry;
   assert.equal(declined.state,'declined');assert.equal(declined.events[0].reply.quote,share.quote);
   await run(rooms[1],'继续那个排行榜吧。',{action:'resume',id:declined.id},{error:true});
-  const target=evidence.find(e=>e.room===rooms[0]&&e.args.action==='moment').value.entry;
+  const targetId=evidence.find(e=>e.room===rooms[0]&&e.args.action==='moment').value.entry.id;
+  const [target]=(await lookup({id:targetId})).items;
+  const original=target.events[0].sources.find(s=>s.messageId===target.events[0].selected.messageId);
   const root=plugin.app.root;await plugin.close();
-  const tree=await MemoryTree.open(root,{dataHome});
-  try{await tree.restrict(target.events[0].sources[1].sourceId);}finally{await tree.close();}
+  let tree=await MemoryTree.open(root,{dataHome}),restriction;
+  try{restriction=await tree.restrict(original.sourceId);}finally{await tree.close();}
   plugin=await configure();
   assert.deepEqual((await lookup({id:target.id})).items,[]);
   assert.deepEqual((await lookup({query:'封存的旧答蓝台灯'})).items,[]);
   assert.equal((await lookup({query:'绿壁灯纪念'})).items.length,1);
+  const ask='你怎么知道她指的是那一点蓝光？',findReply={action:'find',query:'红灯罩'};
+  const paused=await run(rooms[0],ask,findReply);
+  assert.equal(paused.status,'queried');assert.deepEqual(paused.items,[]);
+  assert.match(paused.message,/不足以核对/u);
+  assert.deepEqual(paused.replyMessages,['我现在能查到的原话还不足以核对「那一点蓝光」这个说法的来由。']);
+  assert.ok(!JSON.stringify(paused).includes(original.text));
+  await plugin.close();tree=await MemoryTree.open(root,{dataHome});
+  try{
+   const ownerControl={principalRef:'actor-owner',scopeId:'owner-test',purpose:'control',capabilityRefs:['owner-control'],logicalSessionId:'prototype-session',decisionTick:10,recoveryEvidenceRefs:[]};
+   const release=await tree.archive.call('acceptControl',ownerControl,{operationId:randomUUID(),kind:'release_restriction',targets:[],purposes:[],basisRefs:['合成主人恢复本次临时停用'],referencedControlIds:[restriction.controlId]});
+   assert.equal(release.status,'accepted');
+  }finally{await tree.close();}
+  plugin=await configure();
+  const restored=await run(rooms[0],ask,findReply);
+  assert.deepEqual(restored.items.map(i=>i.id),[target.id]);
+  assert.equal(restored.matchedQuery,'那一点蓝光');
+  assert.equal(restored.items[0].selectedSource.messageId,original.messageId);
+  assert.deepEqual((await lookup({id:target.id})).items[0],target);
   writeFileSync(join(home,'synthetic-receipts.json'),JSON.stringify({evidence,partnerRequests:wire},null,2));
   console.log('合成 QQ 回执及作答输入',join(home,'synthetic-receipts.json'));
  }finally{await browser?.close();await plugin?.close();await ctx.fiber.dispose();await new Promise(r=>http.close(r));}
