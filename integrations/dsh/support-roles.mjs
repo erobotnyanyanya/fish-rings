@@ -131,7 +131,7 @@ export function jointRolePrompt(e){
   line('user',[...e.slots.map(k=>e[k]?({wish:'小鲸鱼当时',listener:'主人当时',first:'主人第一回',later:'主人后来那回'}[k])+'说：“'+e[k].text+'”':k==='listener'&&e.differentReplies?'主人前后回得不同，这次没有指明哪回。':''),e.question].filter(Boolean).join('\n'))];
 }
 export function rolePieces(text){
- return clauses(text,rest=>startsRound(rest)||/^(?:而|后来|然后)?(?:是)?(?:我|你|主人)(?:也|愿意|答应|同意|可以|还想|想|那时|先前|说|回|指|问)/u.test(rest));
+ return clauses(text,rest=>startsRound(rest)||/^(?:现在|此刻|这会儿)(?:我|你|主人)/u.test(rest)||/^(?:而|后来|然后)?(?:是)?(?:我|你|主人)(?:也|愿意|答应|同意|可以|还想|想|那时|先前|说|回|指|问)/u.test(rest));
 }
 // A bare “I can listen” needs the adjacent speaker's topic. If the draft
 // cannot name the historic offer in one claim, each speaker can answer their

@@ -45,6 +45,8 @@ test('有不同答话时可保留模型原问句或只补问句；相同答话�
  assert.equal(good.text,keep+question);assert.equal(good.supportTimeline.listener.origin,'retained');
  const fixed=await send(s,keep+'你那时听完了。',async()=>({text:question}));
  assert.equal(fixed.text,keep+question);assert.equal(fixed.supportTimeline.wish.origin,'retained');assert.equal(fixed.supportTimeline.listener.origin,'rewritten');
+ const mixed=await send(s,'当时我想讲铜管风铃的事，现在我回答你的是窗台上的夹子。',async()=>({text:question}));
+ assert.equal(mixed.supportTimeline.wish.origin,'retained');assert.equal(mixed.text,'当时我想讲铜管风铃的事。'+question);
  const identical=read(scene(vague,undefined,'我看到了。'));
  assert.ok(!identical.differentReplies);assert.equal(roleClaim(question,'listener',identical),false);
  assert.equal(roleClaim('你是愿意再听一回吗？','listener',read(s)),false);
