@@ -1,3 +1,4 @@
+import {createQqKeepsakes} from './qq-keepsakes.mjs';
 import {readDiary,findDiaryWeek,turnDiary,activityDiary,diaryEvidence} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {appliedMeaning} from '../../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
@@ -204,6 +205,32 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   return incidents.length||evidence.length?{participant:participant??null,incidents,...(evidence.length?{query,evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;
  }
  const configuredLink=linkFactory(db,root);
+  async function invite(moment,task){
+    const selected=moment.qqRoute??configuredLink.state().route;
+    const call=moment.qqRoute?configuredLink.callForSession:configuredLink.call;
+    if(!selected||typeof call!=='function')throw Error('link_route_missing');
+    const attempt=randomUUID();
+    const messages=task?.kind==='question'?[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。用当前日期和自己的口吻回答。主人选中的原话是这件事的依据。可以说今天读到它有什么感受。回忆当时，只讲原话能确认的事，其他人在想什么、双方做了什么、在什么地方都需要各自的依据。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({日期:dayLabel(calendarDay(task.at)),题目:moment.title,原话日期:dayLabel(calendarDay(moment.owner.observedAt)),主人原话:moment.owner.quote,问题:task.prompt})}]}
+    ]:task?.kind==='tradition'?[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人提议把这件事当成一个偶尔可以一起做的小传统。想想你自己是否愿意延续。一次参与或一次缺席只属于那一次。只返回 JSON 对象。willing 是你是否愿意延续的布尔值。quote 是你愿意分享的一句话，最多 150 字。无论答应或婉拒，想留空都可以用 null。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
+    ]:[
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人从你们的普通聊天里选了一句话。读清邀请：对方是想听你此刻的感受，还是只想收一段过去已经写下或说过的原句？你能核对的材料只有下面署名为主人的原话，题目仅用来辨认纪念。要过去的原句，必须有你本人的原文和分享意愿；这里没有提供你的旧留言或手记正文。无法按原样引用时请留空，新写的感想不能冒充旧原句。当对方愿意听此刻的感受，你可以自由决定留一句自己的新感受，或安静留空。只写你现在愿意给对方看的话，当时的动作和场景须有原话依据。只返回 JSON 对象，quote 是一句最多 150 字的中文，留空时是 null。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
+    ];
+    if(moment.group)messages[0].content[0].text+=' 这句话将用于当前 QQ 群聊，只用此处提供的群消息，选择你愿意在群里说的话。';
+    if(moment.invitation&&!task)messages[1].content[0].text=JSON.stringify({题目:moment.title,主人选中的原话:moment.owner.quote,主人的邀请:moment.invitation});
+    const result=await call.call(configuredLink,{id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));
+    if(!result.ok)throw Error('ordinary_moment_reply');
+    let quote,willing;
+    try{({quote,willing}=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')));}catch{throw Error('ordinary_moment_reply');}
+    if(quote!==null&&(typeof quote!=='string'||!quote.trim()||quote.trim().length>150))throw Error('ordinary_moment_reply');
+    if(task?.kind==='tradition'&&typeof willing!=='boolean')throw Error('ordinary_moment_reply');
+    return {attempt,quote:quote?.trim()??null,provider:selected.provider,model:selected.model,...(task?.kind==='tradition'?{willing}:{})};
+   }
+ const qqKeepsakes=createQqKeepsakes(db,tree,invite);
  const journal=privateJournal(db,{
   readDialogue:true,
   photoRevision:request=>journalPhotoRevision(request,query=>
@@ -377,6 +404,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   return job;
  }
  async function action(route,b){
+  if(route==='/api/visual/qq-keepsakes')return b.workspace==='own'?qqKeepsakes.history(b):{items:[]};
   if(route.startsWith('/api/ordinary/')){
    if(!ordinary){if(route==='/api/ordinary/state')return {available:false,sessions:[],recent:[]};throw Error('ordinary_unavailable');}
    if(route==='/api/ordinary/tradition-source'){
@@ -807,8 +835,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
- return {origin,root,close,stopBackground,server,panelToken:token,
-  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
+ return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
+  preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>qqKeepsakes.busy()||momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
   setOrdinary(service){ordinary=service;},
@@ -833,28 +861,6 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   validateReadings,
   publicError(code){return messages[code]??'操作没有完成。原话和旧记录保留，请刷新后重试。';},
   async conversationChange(workspace,method,request){
-   const invite=async (moment,task)=>{
-    const selected=configuredLink.state().route;
-    if(!selected||typeof configuredLink.call!=='function')throw Error('link_route_missing');
-    const attempt=randomUUID();
-    const messages=task?.kind==='question'?[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。用当前日期和自己的口吻回答。主人选中的原话是这件事的依据。可以说今天读到它有什么感受。回忆当时，只讲原话能确认的事，其他人在想什么、双方做了什么、在什么地方都需要各自的依据。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
-     {role:'user',content:[{type:'text',text:JSON.stringify({日期:dayLabel(calendarDay(task.at)),题目:moment.title,原话日期:dayLabel(calendarDay(moment.owner.observedAt)),主人原话:moment.owner.quote,问题:task.prompt})}]}
-    ]:task?.kind==='tradition'?[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人提议把这件事当成一个偶尔可以一起做的小传统。想想你自己是否愿意延续。一次参与或一次缺席只属于那一次。只返回 JSON 对象。willing 是你是否愿意延续的布尔值。quote 是你愿意分享的一句话，最多 150 字。无论答应或婉拒，想留空都可以用 null。'}]},
-     {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
-    ]:[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人从你们的普通聊天里选了一句话。读清邀请：对方是想听你此刻的感受，还是只想收一段过去已经写下或说过的原句？你能核对的材料只有下面署名为主人的原话，题目仅用来辨认纪念。要过去的原句，必须有你本人的原文和分享意愿；这里没有提供你的旧留言或手记正文。无法按原样引用时请留空，新写的感想不能冒充旧原句。当对方愿意听此刻的感受，你可以自由决定留一句自己的新感受，或安静留空。只写你现在愿意给对方看的话，当时的动作和场景须有原话依据。只返回 JSON 对象，quote 是一句最多 150 字的中文，留空时是 null。'}]},
-     {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
-    ];
-    const result=await configuredLink.call({id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));
-    if(!result.ok)throw Error('ordinary_moment_reply');
-    let quote,willing;
-    try{({quote,willing}=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')));}catch{throw Error('ordinary_moment_reply');}
-    if(quote!==null&&(typeof quote!=='string'||!quote.trim()||quote.trim().length>150))throw Error('ordinary_moment_reply');
-    if(task?.kind==='tradition'&&typeof willing!=='boolean')throw Error('ordinary_moment_reply');
-    return {attempt,quote:quote?.trim()??null,provider:selected.provider,model:selected.model,...(task?.kind==='tradition'?{willing}:{})};
-   };
    const t=await selectedTree({workspace}),a=await agencyFor({workspace});
    const service=createConversationChanges(t,workspace==='example'?example.db:db,channel=>a.binding(channel),workspace==='own'?ordinary?.ownerPlans:null,workspace==='own'?invite:undefined);
    if(method==='momentInvite'||method==='momentQuestion'||method==='traditionAction'){
