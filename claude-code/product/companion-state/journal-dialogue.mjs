@@ -146,6 +146,11 @@ async function appliesNow(turn,line,quote,feeling,model){
     const frame=await ask(model,'小鲸鱼刚说了一种感受，随后这样解释那句话。根据她的解释，上句是否包含此刻的亲身感受？限定在过去、将来想说的话和现在还分不清均不能作当下依据。明确延续到现在也算。若其实另起话题就返回 null。否则返回 {"present":true或false,"cue":"解释中说明时点或语气的连续原词"}。',{她接着解释:after});
     if(typeof frame?.present==='boolean')return frame.present&&typeof frame.cue==='string'&&Boolean(frame.cue.trim())&&after.includes(frame.cue);
   }
+  // A present first-person feeling can have an older cause. Resolve the
+  // time of the feeling without transferring the date of the memory to it.
+  const rememberedCause=/^((?:今天|现在|此刻)(?:我)?心里[^，,。！？]{1,16})[，,](?:因为|是因为|一)?(?:想起|回想起|记起)/u.exec(quote);
+  if(rememberedCause&&!/[“”「」"？?]|假如|要是|希望|说的是|说过|转述|那是/u.test(source.text)&&
+    /^(?:今天|现在|此刻)(?:我)?心里(?:也|还|是|挺|真|很|稍微|有点|有些|更|比较|觉得|感到)*(?:开心|高兴|轻快|轻松|安心|踏实|难受|发沉|失落|难过)$/u.test(rememberedCause[1]))return true;
   const timing=await ask(model,'读主人问的是哪一天，再结合她的完整答复核对时间和语气。指定句里的“'+feeling+'”是她此刻确有的感受吗？判断这段时间是否包含现在。回答从昨天到今天的感受时，“这两天”通常覆盖今天；她若随后限定“说的是昨天”，就按她的限定。“现在也还是这样”能承接前句的感受。愿望、引述和设想均需与实感分开。仅在此刻成立时，从指定句原样摘出感受短语。短语可以只有感受词，表明时间的词可以在提问或相邻句里。只返回 {"now":"原文短语"} 或 {"now":null}。',{她的原句:quote,她的完整发言:source.text,主人问的话:question});
   return typeof timing?.now==='string'&&Boolean(timing.now.trim())&&quote.includes(timing.now);
 }
@@ -269,9 +274,19 @@ export async function readFeelingBalance(turn,evidence,model){
   if(!choices.includes(reading?.focus)||(!mixed&&reading.focus!==choices[3]))return null;
   const ground=fish.find(r=>r.id===referenceId(reading.ref,'F'));
   if(!ground)return null;
+  const retrospective=/早些时候|早上|先前|当时|刚才|之前|说过|那时候/u.test(ground.quote);
+  const explicit=/更|比起|占上风|占得多|压过|盖过|孰轻孰重|分不[出清].{0,12}轻重/u.test(ground.quote);
+  if(retrospective||(!explicit&&mixed)){
+    // Mentioning either feeling, however vivid, does not rank it. Check
+    // the cited sentence independently before turning it into a preference.
+    const verified=await ask(model,'只核对她在指定原句里做的比较。单说一种感觉还在、解释它的缘由，只能选“此句没有比较”。她可以明确偏向一边，也可以明说两边分不出轻重。复述早先怎样比较，只能选“只说早先”；若她清楚表示现在仍这样或另有变化，再按现在判断。主人明确问哪边更重时，简短答出一边也可以。返回 JSON {"choice":"选项原文"}。',{主人问:menu(passages(turn,'user','O')),完整答复:menu(fish),指定原句:ground.quote,选项:[...choices,'此句没有比较','只说早先']});
+    if(verified?.choice!==reading.focus)return null;
+  }
   if(reading.focus===choices[3]){
-    const target=await ask(model,'她说不准的对象究竟是什么？返回严格 JSON {target,object}。target 选“自己此刻的心情”“作品效果或质量”“事实、行动或打算”“别人的感受”“对象不明”。object 逐字摘出原句中她辨不清的对象，例如“自己心里是什么滋味”或“是放心还是空”。单摘“我说不上”没有给出对象。“剪完说不上好不好，想再看一遍”是在评作品，除非她另外指出自己的心情。只有原句直接谈到她分辨不清的内心感受才选第一项。',{原句:ground.quote,本轮自己的全文:menu(fish)});
-    if(target?.target!=='自己此刻的心情'||typeof target.object!=='string'||!target.object.trim()||!ground.quote.includes(target.object))return null;
+    const target=await ask(model,'她说不准的对象究竟是什么？返回严格 JSON {target,object}。target 选“自己此刻的心情”“两种已知感受的轻重”“作品效果或质量”“事实、行动或打算”“别人的感受”“对象不明”。object 逐字摘出原句中她辨不清的对象，例如“自己心里是什么滋味”或“是放心还是空”。单摘“我说不上”没有给出对象。“剪完说不上好不好，想再看一遍”是在评作品，除非她另外指出自己的心情。只有原句直接谈到她分辨不清的内心感受才选第一项。她已说清两种感受、只是分不清各占多重，选第二项。',{原句:ground.quote,本轮自己的全文:menu(fish)});
+    if(typeof target?.object!=='string'||!target.object.trim()||!ground.quote.includes(target.object))return null;
+    if(target.target==='两种已知感受的轻重')return mixed?{focus:choices[2],source:{role:'assistant',turn:ground.turn,line:ground.line,quote:ground.quote}}:null;
+    if(target.target!=='自己此刻的心情')return null;
   }
   if(typeof reading.words!=='string'||!reading.words.trim()||!ground.quote.includes(reading.words)){
     // A paraphrase is not a quotation. Ask a new reader about the actual
@@ -284,7 +299,14 @@ export async function readFeelingBalance(turn,evidence,model){
 
 export async function pageKeepsBalance(body,balance,model){
   if(!balance)return true;
-  const read=await ask(model,'只根据这篇小鲸鱼的手记，读她在文章结尾给两边心情的轻重。若明确高兴更重、难受更重、两边分不出或自己不知道心情，分别选“高兴这边更重”“难受这边更重”“两边都很真，分不出轻重”“此刻还说不上来”。只提到两种感受或只写一件事，没有比较可选“未作比较”。返回 JSON {focus}。',{手记:body});
+  // Only a direct, same-moment assertion of parity conflicts with a tilt.
+  // "Both are still there" is compatible with one weighing more.
+  const equalThenTilt=/(?:^|[。！？!?\n])(?:两样都在[，,])?(?:谁也盖不过谁|两边一样重|两边同样重)[，,](?:(?:但|可是|不过)[，,]?)?(?:眼下|此刻|现在)?(?:我心里)?(?:还是)?(?:那份)?(?:高兴|难受|开心|失落)(?:占得多些|占得更多|更重)[。！!，,]/u;
+  if(equalThenTilt.test(body))return false;
+  const read=await ask(model,'读整篇小鲸鱼的手记，按时间区分她的比较。只提到两种感受并存或只写一面，可选“未作比较”。若给出轻重，按当时自己的原话核对。说一种感觉仍然存在可以和另一种更重并存。若把同一时刻写成双方一样重或谁也盖不过谁，又写一边占得更多，逐字摘出互不相容的两处；若写清了前后变化，则按各自的时刻理解。返回 JSON {focus,conflict:[]}。focus 从“高兴这边更重”“难受这边更重”“两边都很真，分不出轻重”“此刻还说不上来”“未作比较”里选。',{手记:body,当轮自己说过:balance.source?.quote});
+  const conflict=read?.conflict;
+  if(Array.isArray(conflict)&&conflict.length===2&&conflict[0]!==conflict[1]&&
+     conflict.every(q=>typeof q==='string'&&q.trim()&&body.includes(q)))return false;
   return read?.focus==='未作比较'||read?.focus===balance.focus;
 }
 

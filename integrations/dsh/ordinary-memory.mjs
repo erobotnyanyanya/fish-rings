@@ -1,4 +1,4 @@
-import {photoDayContext,photoDayGuide} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {photoDayContext,photoDayFacts,photoDayGuide} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
@@ -30,9 +30,9 @@ export async function prepareReplyContext(frame,read){
    if(surface.length+hint.length<=9000)surface+=hint;
  }
  if(frame.journalExpression){
-   frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue]);
+   frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue.map(l=>({...l,when:'本轮'}))]);
    if(frame.photoDays){
-     const hint='\n'+photoDayGuide+JSON.stringify({按发生日:frame.photoDays.occasions,按发言日:frame.photoDays.words});
+     const hint='\n'+photoDayGuide+JSON.stringify(photoDayFacts(frame.photoDays));
      if(surface.length+hint.length<=9000)surface+=hint;
    }
  }

@@ -1,4 +1,4 @@
-import {photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {citedListeningWords,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
@@ -486,7 +486,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
      photoDayGuide+' 你是小鲸鱼，用一两句自己的话回答主人最后的问题。谈到做过的事时标明哪天，只写自己有把握的部分。'+
-       JSON.stringify({主人问:question,按发生日:frame.photoDays.occasions,公开发言:frame.photoDays.words,需改正:conflicts})}]}].filter(Boolean);
+       JSON.stringify({主人问:question,...photoDayFacts(frame.photoDays),需改正:conflicts})}]}].filter(Boolean);
    continue;
   }
   if(frame.recalledFeelings&&attempt<2){

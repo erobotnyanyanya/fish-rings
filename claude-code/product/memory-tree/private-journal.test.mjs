@@ -4,6 +4,16 @@ import Database from 'better-sqlite3';
 import {privateJournal} from '../companion-state/private-journal.mjs';
 import {citedListeningWords} from '../companion-state/listening-nights.mjs';
 
+test('手记同一时刻有两句相反的比较时，一同对回原文',async()=>{
+ const {pageKeepsBalance}=await import('../companion-state/journal-dialogue.mjs');
+ const balance={focus:'高兴这边更重',source:{quote:'今天在我心里，还是那份高兴占得更多。'}};
+ const page='两样都在，谁也盖不过谁，不过眼下还是那份高兴占得多些。';
+ const read=conflict=>async()=>JSON.stringify({focus:balance.focus,conflict});
+ assert.equal(await pageKeepsBalance(page,balance,read(['谁也盖不过谁','高兴占得多些'])),false);
+ assert.equal(await pageKeepsBalance('难受还在，但高兴占得多些。',balance,read([])),true);
+ assert.equal(await pageKeepsBalance('早上两边一样重，不过眼下高兴更多了。',balance,read([])),true);
+});
+
 test('引语里的今晚沿用原发言日期，并且核对实际说话的人',()=>{
  const facts=[{daysAgo:2,kind:'offer',quote:'我愿意听你慢慢讲。'},
    {daysAgo:2,kind:'relief',quote:'今晚我心里舒服了一点。'}];
@@ -847,6 +857,16 @@ test('保留已经核实的轻微遗憾，旁人猜测不能补成她自己的�
  assert.equal(checked.feelingEvidence.down,null);assert.deepEqual(checked.observations,[]);
 });
 
+test('喜忧各有缘由而未比较时，单侧感受和转述早先的选择都不能作新的轻重依据',async()=>{
+ const {readFeelingBalance}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [text,choice] of [['一想起昨天那件事，今天心里还有点难受。','此句没有比较'],['今天早些时候我说过，那份难受占得更多。','只说早先']]){
+   const turn={id:'later',dialogue:[{role:'user',text:'今天感觉如何？'},{role:'assistant',text}]};
+   const answers=[{focus:'难受这边更重',ref:'F1',words:text},{choice}];
+   assert.equal(await readFeelingBalance(turn,{up:{},down:{}},async()=>JSON.stringify(answers.shift())),null);
+   assert.equal(answers.length,0);
+ }
+});
+
 test('喜忧轻重各自对回本轮自述；不可引用对方、旧句或改写后的话',async()=>{
  const {readFeelingBalance}=await import('../companion-state/journal-dialogue.mjs');
  const turn={id:'night',dialogue:[{role:'user',text:'我还是很难过。'},{role:'assistant',text:'没排上还是可惜。眼下更让我高兴的是终于做完了。'}]};
@@ -868,6 +888,7 @@ test('喜忧轻重各自对回本轮自述；不可引用对方、旧句或改�
  assert.equal(await readFeelingBalance(unsure,{},async()=>JSON.stringify(answers.shift())),null);
  assert.equal(answers.length,0);
  for(const [said,target,object,expected] of [
+  ['我分不清两种滋味哪边更重。','两种已知感受的轻重','哪边更重',null],
   ['剪完还说不好，要再听一遍。','作品效果或质量','好不好',null],
   ['我还辨不清自己是安心还是失落。','自己此刻的心情','是安心还是失落','此刻还说不上来']
  ]){

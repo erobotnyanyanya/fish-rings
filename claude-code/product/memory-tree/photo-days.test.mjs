@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {photoDayContext,photoDayProblem,retainPhotoAccount} from '../companion-state/photo-days.mjs';
+import {photoDayContext,photoDayFacts,photoDayProblem,retainPhotoAccount} from '../companion-state/photo-days.mjs';
+import {datedActivityProblem} from '../companion-state/screening-evidence.mjs';
 
 const yesterday={when:'昨天发言',role:'user',text:'今天我亲眼看见你拍完了一张渔船的照片。'};
 const repeat={role:'user',text:'昨天我亲眼看见你拍完了一张渔船的照片。今天我亲眼看见你拍完了一张帆船的照片。'};
@@ -11,6 +12,57 @@ test('泛问近况按事件日期对齐目击和回想，重述保留在昨天',
   const one=photoDayContext('最近怎么样？',[yesterday,{...repeat,text:repeat.text.split('。')[0]+'。'},memory]);
   assert.deepEqual(one.occasions.map(r=>[r.发生日,r.内容]),[
     ['昨天','主人目击实际拍摄'],['昨天','主人目击实际拍摄'],['今天','本人谈回想时']]);
+});
+
+test('隔天再问时两次拍摄仍在前天和昨天，今天比较轻重只取早先本人原话',async()=>{
+  const question='昨天拍船时和回想时，各是哪条船、哪天拍的？今天早些时候你说哪边更重？';
+  const preference='今天想起它们，我觉得还是难受的那头多些。';
+  const ctx=photoDayContext(question,[
+    {...yesterday,when:'2天前发言'},{...repeat,when:'昨天发言'},
+    {role:'user',text:'我猜是高兴更多。'}, {role:'assistant',text:preference},
+    {role:'user',when:'本轮',text:question},{role:'assistant',when:'本轮',text:'现在我又高兴起来了。'}]);
+  assert.deepEqual(ctx.occasions.map(r=>r.发生日),['前天','前天','昨天']);
+  assert.deepEqual(photoDayFacts(ctx).今天早先本人原话,[preference]);
+  let reviewed=false;
+  await photoDayProblem('我这两天每天都拍了船。',ctx,async()=>{
+    reviewed=true;return JSON.stringify({kind:'拍摄日期有误',quote:'这两天每天都拍了船'});
+  });
+  assert.ok(reviewed,'前天和昨天各拍一次，不能直接放行昨天和今天的计数');
+});
+
+test('同一份今天感受可以两样都有而没有比较，旧日比较不进入今日早先原话',async()=>{
+  const prior='昨天我高兴多一些。';
+  const both='现在两样感受都还有。';
+  const ctx=photoDayContext('昨天拍船那会儿有什么感觉？你早上说过哪边更重吗？',[
+    yesterday,{role:'assistant',when:'昨天发言',text:prior},{role:'assistant',text:both}]);
+  assert.deepEqual(photoDayFacts(ctx).今天早先本人原话,[both]);
+  const page='早上我就说过高兴更多。';
+  const issue=await photoDayProblem(page,ctx,async wire=>{
+    assert.deepEqual(JSON.parse(wire[1].content[0].text).今天早先本人原话,[both]);
+    return JSON.stringify({kind:'早先轻重有误',quote:page});
+  });
+  assert.equal(issue,page);
+});
+
+test('两次有据的拍摄能并排回忆，对调日期仍需按对应船的目击复核',async()=>{
+  const witnesses=[{...yesterday,when:'2天前发言'},{...repeat,when:'昨天发言'}];
+  const read=async wire=>{
+    const input=JSON.parse(wire[1].content[0].text);
+    if(input?.核对项)return JSON.stringify({claims:[]});
+    const date=typeof input==='string'&&/(昨天|前天)拍的(?:帆船|渔船)/u.exec(input);
+    if(date)return JSON.stringify({when:date[1],words:date[0]});
+    return 'null';
+  };
+  assert.equal(await datedActivityProblem('难受的是昨天拍的帆船；高兴是想起前天拍的渔船。',witnesses,read),null);
+  assert.ok(await datedActivityProblem('难受的是昨天拍的渔船。',witnesses,read));
+});
+
+test('明确说分不清时，不能回记为自己没比较过或由主人说出口',async()=>{
+  const question='昨天拍船什么感觉？早上说过哪边更重吗？';
+  const ctx=photoDayContext(question,[yesterday,{role:'assistant',text:'早上我分不清哪边更重。'},{role:'user',when:'本轮',text:question}]);
+  for(const draft of ['早上我没比较过轻重。','今天早些时候你说过：“分不清哪边更重。”']){
+    assert.ok(await photoDayProblem(draft,ctx,noReader));
+  }
 });
 
 test('两日各自有目击时允许简单计数，缺一天不能直接确认为两天',async()=>{

@@ -4,7 +4,7 @@ import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
-import {asksAboutPhotoDays,photoDayContext,photoDayGuide,photoDayProblem} from './photo-days.mjs';
+import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem} from './photo-days.mjs';
 import {checkDatedFeelings,datedFeelingGuide,datedFeelingSources,feelingRecallDays} from './dated-feelings.mjs';
 import {listeningNights} from './listening-nights.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
@@ -122,7 +122,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       const when=earlierDay(r.at,now)??'上轮';
       groups.push(input.dialogue.filter(l=>['assistant','user'].includes(l.role)&&typeof l.text==='string'&&
         (requested.includes(age)||relevantSpeech(l.role,l.text)||(l.role==='assistant'&&mentionsRelief(l.text))||
-          (photoDays&&age<=1&&/拍|摄影|相片|照片/u.test(l.text))))
+          (photoDays&&age<=2&&/拍|摄影|相片|照片/u.test(l.text))))
         .map(l=>({role:l.role,text:l.text,when})));
     }
     return groups.reverse().flat();
@@ -195,8 +195,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const requested=readDialogue?feelingRecallDays(publicQuestion):[];
         const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,requested,asksAboutPhotoDays(publicQuestion)):[];
         const priorLines=turns[1]?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(turns[1].at),job.at)}))??[];
-        const photoDays=readDialogue?photoDayContext(publicQuestion,[...recentSpeech,...priorLines,...input.dialogue]):null;
-        if(photoDays)context.photoDaySpeech={按发生日:photoDays.occasions,按发言日:photoDays.words};
+        const photoDays=readDialogue?photoDayContext(publicQuestion,[...recentSpeech,...priorLines,...input.dialogue.map(l=>({...l,when:'本轮'}))]):null;
+        if(photoDays)context.photoDaySpeech=photoDayFacts(photoDays);
         const recalledDays=datedFeelingSources(requested,[...recentSpeech,...priorLines]);
         if(recalledDays.length)context.requestedPublicDays=recalledDays;
         // The private writer sees a bounded excerpt. The verifier still
@@ -283,7 +283,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           }
           return kept.length===pieces.length?reviewed:kept.join('').trim()||null;
         }
-        const olderWitnesses=[];
+        const olderWitnesses=(photoDays?recentSpeech.filter(l=>l.role==='user'):[]);
         const accounts=[result.page?.body,...Object.values(result.continuity??{})];
         const sequence=accounts.some(mentionsPhotoSequence);
         if(readDialogue&&(sequence||accounts.some(recallsDatedCamera))){

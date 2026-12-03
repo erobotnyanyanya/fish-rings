@@ -1,4 +1,4 @@
-import {asksAboutPhotoDays,photoDayContext,photoDayGuide} from '../companion-state/photo-days.mjs';
+import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
@@ -48,7 +48,7 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
     const words=await journal.publicDialogue(channel,mood,input.query);
     const photos=photoDayContext(input.query,words);
     if(photos)return {可核对:true,...(ages.length?{指定日期:datedFeelingSources(ages,words)}:{}),
-     按发生日:photos.occasions,按发言日:photos.words,使用说明:photoDayGuide+(ages.length?' '+datedFeelingGuide:'')};
+     ...photoDayFacts(photos),使用说明:photoDayGuide+(ages.length?' '+datedFeelingGuide:'')};
     if(ages.length)return {可核对:true,指定日期:datedFeelingSources(ages,words),使用说明:datedFeelingGuide};
     if(/拍|摄影|相片|照片/u.test(input.query))return {可核对:false,说明:'没有找到这几天能够核对的拍摄原话。'};
    }

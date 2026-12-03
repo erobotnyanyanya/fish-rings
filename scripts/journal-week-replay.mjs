@@ -30,7 +30,7 @@ function proposedEvidence(text){
   .filter(key=>Object.hasOwn(data??{},key)).map(key=>[key,data[key]]))};
 }
 
-export async function replayJournalWeek({packageRoot,output,call,readDialogue=false,scenarios=[['week',scenario],['control',control]],provenance=null,reviewPublic=provenance==='real-model',resumeReplyOrigin=provenance,resumeFrom=null,resumeBefore=null}){
+export async function replayJournalWeek({packageRoot,output,call,readDialogue=false,scenarios=[['week',scenario],['control',control]],provenance=null,reviewPublic=provenance==='real-model',resumeReplyOrigin=provenance,resumeAppraisalOrigin=provenance,resumeFrom=null,resumeBefore=null}){
  const fromPackage=createRequire(join(resolve(packageRoot),'package.json'));
  const Database=fromPackage('better-sqlite3');
  const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
@@ -85,7 +85,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
      assert.equal(entry.user,user);
      const expectedOrigin=typeof resumeReplyOrigin==='function'?resumeReplyOrigin(day,slot):resumeReplyOrigin;
      assert.equal(entry.replyOrigin,expectedOrigin);
-     assert.equal(entry.appraisalOrigin,provenance);
+     assert.equal(entry.appraisalOrigin,resumeAppraisalOrigin);
      assert.deepEqual(JSON.parse(stored.data).page,entry.diary);
      chat.push(msg('user',user),msg('assistant',entry.reply));
      turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:entry.reply}]});
