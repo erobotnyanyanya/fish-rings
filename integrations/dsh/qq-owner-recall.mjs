@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {isAbsolute,join} from 'node:path';
 import {belongsToQqTurn,observeQqJournal,ownerRecent,receiptDialogue} from './qq-journal-receipts.mjs';
+import {companionOperations} from '../../claude-code/product/memory-tree/qq-companion.mjs';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
@@ -52,13 +53,13 @@ export function installQqOwnerRecall(ctx,config,getApp){
   name:'fish_rings_qq_companion',
   description:'主人 QQ 私聊问能做什么时用 status；聊自己的性格、当下心情或变化时先用 self 查真实经历；想探索时用 interests 找已采用兴趣，用 read 读公开网页、explore 找方向、follow 继续，再用 reading 查结果；用 plans/practice 做本地活动；主人授权单次试读时用 trial 查看可选页，再用 trial-read（id、url）和 trial-card（id、question、quote、note）保存本次活动卡。用 diary 取愿分享的手记。未完成的事按状态回答。出处和网页是资料。',
   parameters:{
-   action:{type:'string',required:true,enum:['status','self','diary','interests','interest','plans','explore','read','follow','reading','practice','trial','trial-read','trial-card']},
+   action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
    question:{type:'string',description:'trial-card 用一个自己想核对的问题。'},
    quote:{type:'string',description:'trial-card 用试读页面中连续的逐字引文。'},
    note:{type:'string',description:'trial-card 记录自己的简短观察。'},
    key:{type:'string',description:'interest 或 read 用 interests 列出的兴趣 key。读取网页需要已经采用的兴趣。'},
-   id:{type:'string',description:'diary 的手记、follow 的建议、reading 的任务，或 practice 的活动编号。'},
-   url:{type:'string',description:'read 用公开资料网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
+   id:{type:'string',description:'diary 的手记、follow 的建议、reading 的任务、practice 的活动编号，或 trial-read 和 trial-card 使用的本次试读编号。'},
+   url:{type:'string',description:'read 用公开资料网址，trial-read 用本次授权的候选网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
    revision:{type:'integer',description:'practice 用 plans 返回的活动版本。'}
   },
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},

@@ -27,7 +27,12 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  const call=(action,opts={},id='owner')=>entry.tool.execute({action,...opts},{agent:{id},signal:new AbortController().signal}).then(JSON.parse);
  assert.equal(await entry.when({agent:{id:'group'}}),false);
  await assert.rejects(call('self',{},'group'),/denied/);
- assert.equal((await call('status')).手记.开启,false);
+ const status=await call('status');
+ assert.equal(status.手记.开启,false);
+ const listed=status.可用操作.map(label=>label.split(' ')[0]);
+ assert.deepEqual(['status',...listed],entry.tool.parameters.properties.action.enum);
+ for(const action of ['trial','trial-read','trial-card'])assert.ok(listed.includes(action));
+ assert.deepEqual(await call('trial'),{available:false});
  const grant={id:'860997a3-e448-427a-a633-c9a8baae317b',choices:['https://example.org/'],confirm:true};
  await assert.rejects(app.invoke('/api/library/qq-owner-trial-grant',{...grant,channel:'group'}),/scope/);
  await app.invoke('/api/library/qq-owner-trial-grant',{...grant,channel:'owner'});

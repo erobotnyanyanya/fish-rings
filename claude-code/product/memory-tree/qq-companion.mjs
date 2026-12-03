@@ -1,6 +1,22 @@
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 
+export const companionOperations=Object.freeze({
+ self:'回看自己的起点和变化',
+ interests:'兴趣目录',
+ interest:'查一项兴趣的发展经历',
+ diary:'愿分享的手记',
+ plans:'主动安排',
+ explore:'探索建议',
+ read:'开始公开阅读',
+ follow:'继续建议的阅读',
+ reading:'查看阅读结果',
+ practice:'开始本地活动',
+ trial:'查看主人为本次试读授权的候选页和进度',
+ 'trial-read':'从本次授权的候选页中自选一页并读取',
+ 'trial-card':'用试读页的原话保存一张带出处的探索卡',
+});
+
 export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard){
  const {action,key,id,url}=input;
  await guard();
@@ -11,7 +27,7 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   return {手记:{开启:diary.enabled===true,模型就绪:diary.routeReady===true,排队:diary.pending??0},
    轮后评估:postTurn.list(channel).slice(0,3).map(j=>({状态:j.status,模式:j.mode})),
    本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
-   可用操作:['self 回看自己的起点和变化','interests 兴趣目录','interest 查一项兴趣的发展经历','diary 愿分享的手记','plans 主动安排','explore 探索建议','read 开始公开阅读','follow 继续建议的阅读','reading 查看阅读结果','practice 开始本地活动'],
+   可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
    长期记忆发布:'在待确认区由主人确认'};
  }
  if(action==='self'){
