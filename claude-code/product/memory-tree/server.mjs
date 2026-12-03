@@ -354,7 +354,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const t=await selectedTree({workspace}),a=await agencyFor({workspace}),storage=workspace==='example'?example.db:db;
   const row=storage.prepare("SELECT id,data FROM companion_evaluations WHERE json_extract(data,'$.sourceId')=? LIMIT 1");
   const history=workspace==='own'?ordinary?.ownerPlans:null;
-  return async (id,allowModel=false,{checkAudience=false}={})=>{
+  return async (id,allowModel=false,{checkAudience=false,captured=false}={})=>{
    const record=row.get(id);
    if(record){
     const job=JSON.parse(record.data);
@@ -366,7 +366,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(workspace==='own'){
      if(!history?.active(channel)||!history.attests(job.channel,job.turnKey,record.id,allowModel))return null;
     }else if(channel!==job.channel)return null;
-    const checked=await observedOriginal(t,c=>a.binding(c),job.channel,record.id,job);
+    const checked=await observedOriginal(t,c=>a.binding(c),job.channel,record.id,job,{captured});
     const turn=checked?.turn;
     if(!turn||turn.participant||turn.synthetic||!(turn.assistantKind==='recorder_ack'||allowModel&&turn.assistantKind==='model_reply')||turn.dialogue.length!==2||turn.dialogue[0].role!=='user')return null;
     return {speaker:'owner',text:turn.dialogue[0].text};
@@ -397,7 +397,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const read=await readingSources(f.workspace,f.sessionId);
   for(const id of sources){
    const quoted=relevant?.filter(m=>m.quoteSpeaker==='owner'&&m.sourceIds.includes(id))??[];
-   const original=await read(id,quoted.length>0||!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id));
+   const dated=!!f.ownerTimeline?.dated&&f.ownerTimeline.items.some(item=>item.sourceId===id);
+   const original=await read(id,quoted.length>0||dated,{captured:dated});
    if(!original||quoted.some(m=>original.speaker!=='owner'||!original.text.includes(m.text)))throw Error('source_unavailable');
   }
  }
@@ -485,7 +486,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     const r=await action('/api/ordinary/inspect',{id:b.id});
     const item=r.ownerTimeline?.dated&&r.ownerTimeline.items.find(i=>i.sourceId===b.sourceId);
     if(!item||r.workspace!=='own'||r.status!=='recorded'||!r.enabled)throw Error('source_unavailable');
-    const read=await readingSources('own',r.sessionId),source=await read(item.sourceId,true);
+    const read=await readingSources('own',r.sessionId),source=await read(item.sourceId,true,{captured:true});
     if(source?.speaker!=='owner'||source.text!==item.quote)throw Error('source_unavailable');
     return {sourceId:item.sourceId,ref:item.ref,channel:item.channel,observedAt:item.observedAt,quote:source.text};
    }
@@ -1081,7 +1082,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      {role:'system',content:[{type:'text',text:'你是小鲸鱼。用当前日期和自己的口吻回答。主人选中的原话是这件事的依据。可以说今天读到它有什么感受。回忆当时，只讲原话能确认的事，其他人在想什么、双方做了什么、在什么地方都需要各自的依据。只返回 JSON 对象，quote 是最多 150 字的中文回答。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({日期:dayLabel(calendarDay(task.at)),题目:moment.title,原话日期:dayLabel(calendarDay(moment.owner.observedAt)),主人原话:moment.owner.quote,问题:task.prompt})}]}
     ]:task?.kind==='tradition'?[
-     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人提议把这件事当成一个偶尔可以一起做的小传统。想想你自己是否愿意延续，可以答应，也可以婉拒或留空。一次参与或一次缺席只属于那一次。只返回 JSON 对象：willing 是你是否愿意延续的布尔值，quote 是你愿意让对方看见的一句最多 150 字的话；婉拒也可以让 quote 为 null。'}]},
+     {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人提议把这件事当成一个偶尔可以一起做的小传统。想想你自己是否愿意延续。一次参与或一次缺席只属于那一次。只返回 JSON 对象。willing 是你是否愿意延续的布尔值。quote 是你愿意分享的一句话，最多 150 字。无论答应或婉拒，想留空都可以用 null。'}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({共同活动:task.prompt,主人原话:moment.owner.quote})}]}
     ]:[
      {role:'system',content:[{type:'text',text:'你是小鲸鱼。主人从你们的普通聊天里选了一句话。读清邀请：对方是想听你此刻的感受，还是只想收一段过去已经写下或说过的原句？你能核对的材料只有下面署名为主人的原话，题目仅用来辨认纪念。要过去的原句，必须有你本人的原文和分享意愿；这里没有提供你的旧留言或手记正文。无法按原样引用时请留空，新写的感想不能冒充旧原句。当对方愿意听此刻的感受，你可以自由决定留一句自己的新感受，或安静留空。只写你现在愿意给对方看的话，当时的动作和场景须有原话依据。只返回 JSON 对象，quote 是一句最多 150 字的中文，留空时是 null。'}]},
@@ -1092,7 +1093,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     let quote,willing;
     try{({quote,willing}=JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/gu,'')));}catch{throw Error('ordinary_moment_reply');}
     if(quote!==null&&(typeof quote!=='string'||!quote.trim()||quote.trim().length>150))throw Error('ordinary_moment_reply');
-    if(task?.kind==='tradition'&&(typeof willing!=='boolean'||willing&&!quote))throw Error('ordinary_moment_reply');
+    if(task?.kind==='tradition'&&typeof willing!=='boolean')throw Error('ordinary_moment_reply');
     return {attempt,quote:quote?.trim()??null,provider:selected.provider,model:selected.model,...(task?.kind==='tradition'?{willing}:{})};
    };
    const t=await selectedTree({workspace}),a=await agencyFor({workspace});
@@ -1115,6 +1116,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    return job;
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
+  ordinarySource(id){return postTurn.ordinarySource(id);},
   async memoryMaterial(workspace,query,channel,reading,choice,checkWeekday=false){const t=await selectedTree({workspace}),head=await t.head(),options=recallSettings();
    const revision=workspace==='own'&&channel?knowledge.languageRevision(channel):null;
    const lookup=choice?.revision===revision?choice.term+' '+query:query;

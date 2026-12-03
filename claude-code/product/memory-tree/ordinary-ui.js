@@ -79,11 +79,18 @@ function momentsPanel(receipt){
  const full=original?.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')??'';
  if(full){
   title.maxLength=80;quote.maxLength=500;quote.value=full.length<=500?full:'';
-  const titleLabel=node('label','给这一刻取个名字'),quoteLabel=node('label','选一句自己的原话');
+  const titleLabel=node('label','给这一刻取个名字（可留空）'),quoteLabel=node('label','选一句自己的原话');
   titleLabel.append(title);quoteLabel.append(quote);
   const save=node('button','保存我选的这一句');
-  save.onclick=()=>action(save,async()=>{await api('moment-save',{id:receipt.id,title:title.value,quote:quote.value});await refreshMoments();});
-  panel.append(titleLabel,quoteLabel,save);
+  const saveQuote=()=>api('moment-save',{id:receipt.id,title:title.value,quote:quote.value});
+  save.onclick=()=>action(save,async()=>{await saveQuote();await refreshMoments();});
+  const both=node('button','保存并邀请小鲸鱼留一句');
+  both.onclick=()=>action(both,async()=>{
+   const moment=await saveQuote();
+   try{await api('moment-invite',{sessionId:receipt.sessionId,id:moment.id});}
+   finally{await refreshMoments();}
+  });
+  panel.append(titleLabel,quoteLabel,save,both);
  }
  panel.append(list);
  function momentSource(id,speaker,label){

@@ -73,11 +73,20 @@ try{
   const panel=await openReceipt();
   await panel.getByLabel('给这一刻取个名字').fill(scene.title);
   await panel.getByLabel('选一句自己的原话').fill(scene.quote);
-  const saved=await clicked(panel.getByRole('button',{name:'保存我选的这一句'}),'moment-save',{id:receipt.id,title:scene.title,quote:scene.quote});
+  const together=i===0;
+  const invited=together?tab.waitForResponse(r=>r.url().endsWith('/api/ordinary/moment-invite')):null;
+  const saved=await clicked(panel.getByRole('button',{name:together?'保存并邀请小鲸鱼留一句':'保存我选的这一句'}),'moment-save',{id:receipt.id,title:scene.title,quote:scene.quote});
   assert.equal(saved.owner.sourceId,job.sourceId);assert.equal(saved.owner.start,scene.line.indexOf(scene.quote));
   assert.equal(saved.owner.quote,scene.quote);assert.equal(saved.invited,false);assert.equal(saved.partner,null);
-  const entry=await openEntry(panel,scene.title),params={sessionId:original,id:saved.id};
-  const response=await clicked(entry.getByRole('button',{name:'邀请小鲸鱼留一句（使用已选模型）'}),'moment-invite',params);
+  const params={sessionId:original,id:saved.id};
+  let response;
+  if(together){
+   const result=await invited;assert.ok(result.ok());assert.deepEqual(result.request().postDataJSON(),params);
+   response=await result.json();
+  }else{
+   const entry=await openEntry(panel,scene.title);
+   response=await clicked(entry.getByRole('button',{name:'邀请小鲸鱼留一句（使用已选模型）'}),'moment-invite',params);
+  }
   const {request,result}=calls[i];
   if(live){assert.equal(result.dispatched,true);assert.equal(result.route.provider,provider);}
   assert.equal(request.messages.length,2);
