@@ -30,7 +30,7 @@ function message(row){
     row.kind==='poke'||!Number.isSafeInteger(row.time)||row.time<=0)throw Error('这条 QQ 原消息暂时无法完整核对。');
  return {messageId:String(row.messageId),userId:String(row.userId),sender:String(row.sender??row.userId),text:row.plain,at:row.time};
 }
-const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。主人问你某个说法从哪来、怎么知道时，先用该说法中有辨识度的短词查 find。matchedReplies 是你当时说的话，selectedSource 是选中的 QQ 原话。按各自的 date 核对先后。引述从 quote 照摘，转述用自己的话。查完出处，用当前 QQ 会话的发送工具把结论告诉主人。自己的联想照原意说，拿不准可以直说。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
+const instructions='主人要求纠正、保存共同纪念、以后再答或商量、跳过、暂停、继续小传统时，直接调用 fish_rings_qq_keepsake。只处理当前主人消息。需要旧的 QQ 原话时从本聊天读取真实 messageId。重访、改状态或追问时先 find，按返回的 id 读详情，核对后来的纠正。主人问你某个说法从哪来、怎么知道时，先用该说法中有辨识度的短词查 find。matchedReplies 是你当时说的话，selectedSource 是选中的 QQ 原话。按各自的 date 核对先后。引述从 quote 照摘，转述用自己的话。只有 find 成功返回 queried 时，returnedCount 才是本页匹配条数。其他状态照回执说明数量未知，在发起查询的地方答复。查到出处后，用当前 QQ 会话的发送工具把结论告诉主人。自己的联想照原意说，拿不准可以直说。相似条目有多个就问是哪一个。保存后按返回结果回答，署名为小鲸鱼的留言和回答按原句转达，未取得回应要如实说明。';
 export function attachQqKeepsakes(ctx,config,getApp){
  if(!config)return ()=>{};
  const {ownerQQ,bridgeHome}=config;
@@ -97,35 +97,49 @@ export function attachQqKeepsakes(ctx,config,getApp){
     signal.throwIfAborted();
     if(!request||!app||app!==getApp()||turns.get(id)!==turn||turn.request!==request||await roomFor(id)!==request.room)throw Error('此处没有可以核对的 QQ 主人消息。');
    };
-   await guard();
-   const cfg=parse(await readFile(join(bridgeHome,'config.json'),'utf8')),port=cfg?.consolePort??3100;
-   if(String(cfg?.ownerQQ)!==ownerQQ||!Number.isInteger(port)||port<1||port>65535)throw Error('qq_keepsake_config');
-   const url=new URL('/api/socialV2/recent','http://127.0.0.1:'+port);
-   url.searchParams.set('key',request.room);url.searchParams.set('limit','100');
-   const res=await fetch(url,{headers:{'x-agent-token':request.token},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
-   if(!res.ok)throw Error('当前 QQ 聊天的消息暂时无法核对。');
-   const packet=await res.json(),rows=packet.messages;
-   if(packet.ok!==true||packet.key!==request.room||!Array.isArray(rows)||String(incoming(rows)?.messageId)!==request.id)throw Error('QQ 已有新消息，请按当前发言重新判断。');
-   const resolve=id=>{
-    const matches=rows.filter(r=>String(r.messageId)===id);
-    if(matches.length!==1)throw Error('找不到这条 QQ 原话。');
-    return matches[0];
-   };
-   const actual=resolve(request.id);
-   if(actual.isOwner!==true||String(actual.userId)!==ownerQQ)throw Error('只能由主人在本聊天发起。');
-   const ids=args.sourceIds===undefined?[]:String(args.sourceIds).split(/[,，]/u).map(s=>s.trim());
-   if(ids.length>4||ids.some(id=>!messageId.test(id)))throw Error('QQ 消息编号不正确。');
-   if(!ids.length&&args.quote&&!actual.plain?.includes(args.quote)){
-    const matched=rows.filter(row=>row.isOwner===true&&String(row.userId)===ownerQQ&&row.plain?.includes(args.quote));
-    if(matched.length!==1)throw Error('这句原话没有唯一出处，请指明是哪一条。');
-    ids.push(String(matched[0].messageId));
+   let verified=false;
+   try{
+    await guard();
+    const cfg=parse(await readFile(join(bridgeHome,'config.json'),'utf8')),port=cfg?.consolePort??3100;
+    if(String(cfg?.ownerQQ)!==ownerQQ||!Number.isInteger(port)||port<1||port>65535)throw Error('qq_keepsake_config');
+    const url=new URL('/api/socialV2/recent','http://127.0.0.1:'+port);
+    url.searchParams.set('key',request.room);url.searchParams.set('limit','100');
+    const res=await fetch(url,{headers:{'x-agent-token':request.token},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
+    if(!res.ok)throw Error('当前 QQ 聊天的消息暂时无法核对。');
+    const packet=await res.json(),rows=packet.messages;
+    if(packet.ok!==true||packet.key!==request.room||!Array.isArray(rows)||String(incoming(rows)?.messageId)!==request.id)throw Error('QQ 已有新消息，请按当前发言重新判断。');
+    const resolve=id=>{
+     const matches=rows.filter(r=>String(r.messageId)===id);
+     if(matches.length!==1)throw Error('找不到这条 QQ 原话。');
+     return matches[0];
+    };
+    const actual=resolve(request.id);
+    if(actual.isOwner!==true||String(actual.userId)!==ownerQQ)throw Error('只能由主人在本聊天发起。');
+    const ids=args.sourceIds===undefined?[]:String(args.sourceIds).split(/[,，]/u).map(s=>s.trim());
+    if(ids.length>4||ids.some(id=>!messageId.test(id)))throw Error('QQ 消息编号不正确。');
+    if(!ids.length&&args.quote&&!actual.plain?.includes(args.quote)){
+     const matched=rows.filter(row=>row.isOwner===true&&String(row.userId)===ownerQQ&&row.plain?.includes(args.quote));
+     if(matched.length!==1)throw Error('这句原话没有唯一出处，请指明是哪一条。');
+     ids.push(String(matched[0].messageId));
+    }
+    const evidence=[...new Set(ids)].map(id=>message(resolve(id)));
+    if(evidence.length&&evidence[0].userId!==ownerQQ&&['question','moment','tradition'].includes(args.action))throw Error('共同记载选用主人自己的原话。');
+    const context={scope:JSON.stringify([ownerQQ,request.room]),room:request.room,message:message(actual),evidence,qqRoute:turn.route};
+    verified=true;
+    const result=await app.qqKeepsakes.act(context,args,guard);
+    await guard();
+    if(args.action==='find'){
+     const returnedCount=result.items.length;
+     return JSON.stringify({ok:true,status:'queried',returnedCount,...result,...(!returnedCount?{message:'这次在当前聊天可读的记录中找到 0 条匹配。更早是否曾保存过，单凭这次查询无法确定。'}:{})});
+    }
+    const replies=result.saved&&replyMessages(args.action,result.entry);
+    return JSON.stringify(replies?{replyMessages:replies,...result}:result);
+   }catch(error){
+    if(args.action!=='find'||signal.aborted)throw error;
+    const status=verified?'unavailable':'not_queried';
+    const message=verified?'未取得可核对的查询结果，本次匹配数量未知。':request?'本轮 QQ 来源未能通过核对，未执行查询，匹配数量未知。':'本轮没有可核对的主人 QQ 来信，未执行查询，匹配数量未知。';
+    throw Error(JSON.stringify({ok:false,status,returnedCount:null,message}));
    }
-   const evidence=[...new Set(ids)].map(id=>message(resolve(id)));
-   if(evidence.length&&evidence[0].userId!==ownerQQ&&['question','moment','tradition'].includes(args.action))throw Error('共同记载选用主人自己的原话。');
-   const result=await app.qqKeepsakes.act({scope:JSON.stringify([ownerQQ,request.room]),room:request.room,message:message(actual),evidence,qqRoute:turn.route},args,guard);
-   await guard();
-   const replies=result.saved&&replyMessages(args.action,result.entry);
-   return JSON.stringify(replies?{replyMessages:replies,...result}:result);
   }
  });
  const offTool=ctx.tools.register(tool,{when:async({agent})=>!!await roomFor(agent?.id)});
