@@ -64,10 +64,30 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(j.repairBaseId&&!await repairFor(j.channel,j.repairBaseId))throw Error('source_unavailable');
  }
  async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
+ // A cited turn can be needed while another job is still being evaluated.
+ // Both paths use the same archive operation and re-read the durable job.
+ const capturing=new Map();
+ async function captureSource(id){
+  if(capturing.has(id))return capturing.get(id);
+  const capture=(async()=>{
+   const job=get(id);
+   await guardSource(job);
+   if(job.sourceId)return job.sourceId;
+   const text=JSON.stringify({format:'dsh-observed-turn-v1',channel:job.channel,turnKey:job.turnKey,dialogue:job.input.dialogue,...(job.input.participant?{participant:job.input.participant}:{}),assistantKind:job.input.assistantKind,synthetic:job.input.synthetic,capturedAt:job.createdAt});
+   const original=await sources.appendOriginal(text,'post-turn-'+id,true);
+   const live=get(id);
+   live.sourceId=original.eventId;
+   save(live);
+   await guardSource(live);
+   return live.sourceId;
+  })().finally(()=>capturing.delete(id));
+  capturing.set(id,capture);
+  return capture;
+ }
  async function execute(id,controller){let j=get(id),ticket;const signal=controller.signal;
   try{
    signal.throwIfAborted();await guard(j);
-   if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,...(j.input.participant?{participant:j.input.participant}:{}),assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
+   if(!j.sourceId)j.sourceId=await captureSource(id);
    await guard(j);signal.throwIfAborted();
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
@@ -138,5 +158,5 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,tick,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ return {submit,tick,inspect,captureSource,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

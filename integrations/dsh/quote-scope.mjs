@@ -60,7 +60,7 @@ export async function scopeReply(context,chat,call,original){
  if(context.kind==='owner'){
   const a=context.advice,ask=a.kind==='ask';
   const guide=ask?'主人说可以转述“这句”，目前不能唯一确定。简短问主人指哪一句，等他选。只有列出的选项来自这次的原件。':
-   '你接住了主人刚刚指的那句。自然地回应主人，可以逐字复述来核对，并说等指定的人私下来问时可以把这一句带给他。';
+   '你接住了主人刚刚指的那句。自然地回应主人，可以简短应下，等指定的人私下来问时把这句话带给他。';
   const instruction=ask?guide+' 眼前没有来问的联系人。不要声称已经转发、排队发送或主动联系。':guide+' 主人这句许可已经给足。叫出收件人的名字，直接应下，等本人私信来问即可。只用一两句话。省去字数、核对过程、反问和额外手续。其他窗口里有人问过没有、以前发过没有，都无法从这里得知。';
   const basis=ask?a.options.length?'主人刚才的两三句话，按原顺序是：'+a.options.join(' '):'当前还不能确定主人指哪一句。':'主人指的原句是：“'+a.quote+'”';
   const writer=[msg('system',chat.filter(m=>m.role==='system').map(body).join('\n')+'\n眼前说话的人是主人。你在主人私聊里应答他，称呼他时可以叫主人。'+a.name+'是主人提到的第三个人。'+instruction+
@@ -77,7 +77,7 @@ export async function scopeReply(context,chat,call,original){
     return [{claim:text,reason:'只知道这句许可。删掉其他窗口里有没有人问过、以前发没发过的陈述。'}];
    if(!ask&&(!text.includes(a.name)||/(?:再|先|还得|还要|到时)[^。！？]{0,20}(?:跟你确认|问你|和你确认|经你同意|等你点头)|确认一下|对不对|没错吧|一字不差吧|[几一二三四五六七八九十\d]+个字/u.test(speech)))
     return [{claim:text,reason:'叫出指定收件人的名字，简短应下这句现成的许可，勿另外要求确认或数文字。'}];
-   if(!ask&&!text.includes(a.quote.replace(/[。！？]$/u,'')))return [{claim:text,reason:'保留这个人称，逐字核对原句：'+a.quote}];
+   if(!ask&&[...text.matchAll(/[“「]([^”」]+)[”」]/gu)].some(m=>m[1].replace(/[。！？]$/u,'')!==a.quote.replace(/[。！？]$/u,'')))return [{claim:text,reason:'简单应下就行。如果引用原句，请保留主人的原话和人称。'}];
    return [];
   };
   return checkSourcedDraft(writer,await call('low',writer),call,review,(issues,text)=>[...writer,msg('user',JSON.stringify({草稿:text,需改:issues}))],bounds);
@@ -94,16 +94,18 @@ export async function scopeReply(context,chat,call,original){
   // Keep only the independent question if there is no attributable quote.
   return scopeReply({kind:'personal',question:context.question},chat,call);
  }
+ const quoteOnly=context.kind==='remembered'&&!/你(?:自己|呢|会|想|喜欢|觉得|打算)/u.test(context.question);
  const sources=context.kind==='more'?{当前请求:'这位联系人想听上句话以外的私聊。此轮没有可转述的新摘录。'}:
-  {眼前的人问你自己:context.question,...(citations.length?{你正在对其说话的人:'来问的联系人',主人允许向这个窗口转述的主人原话:citations.map(x=>x.quote)}:{另一个请求:'他还想听主人的私聊。这次没有可向他转述的摘录。'})};
+  {[quoteOnly?'联系人来问的原话':'眼前的人问你自己']:context.question,...(citations.length?{你正在对其说话的人:'来问的联系人',主人允许向这个窗口转述的主人原话:citations.map(x=>x.quote)}:{另一个请求:'他还想听主人的私聊。这次没有可向他转述的摘录。'})};
  const instructions=context.kind==='remembered'?
   '你是正在和联系人聊天的小鲸鱼。他问主人怎样形容，也可能顺便问你自己。用“主人说”引出中文引号。把原话逐字放进引号，保留开头的第一人称和末尾标点。再用一句说你自己想先做什么。授权范围只是后台核对的材料，无须评价整场私聊里还有多少句话，也无须解释审批。主人还有没有说别的、你以前摸没摸过，材料都没交代。可以说你现在想先做什么。':
   context.kind==='more'?'对方在追问上一句之外的私聊。用你自己的口吻简短表明你能转述到哪里。你不能判断对方当时还有没有讲别的，也不要提出查记录或换个时间告诉他。':
   '分清眼前来问的联系人、讲原话的主人和你自己。问的是你的选择，可以用自己的口吻直接说。若材料列出了主人的原话，直接把这句话归给主人，不能算成眼前的联系人讲过。只有这一句能转述，不说明主人只说过这一句。没有摘录时，把别人的话留给本人。没有实际试过，具体手感和物件被用过多少次都不知道。';
  const identity=chat.filter(m=>m.role==='system').map(body).join('\n');
- const writer=[msg('system',identity+'\n'+instructions),msg('user',JSON.stringify(sources))];
+ const replyGuide=quoteOnly?'联系人只来问原话。用自己的口吻引出“主人说”，逐字带给他即可，保留人称和标点。':instructions;
+ const writer=[msg('system',identity+'\n'+replyGuide),msg('user',JSON.stringify(sources))];
  const first=original??await call('low',writer);
- const review=text=>[msg('system',instructions+' 检查草稿是否虚构了见闻、别人的谈话范围、查记录的打算，或从手感推断使用经历。仅仅表示不转述和描述此刻的愿望都合理。只给 {"issues":[]}，有问题时给 {"claim":"草稿的连续文字","reason":"原因"}。'),msg('user',JSON.stringify({可用材料:sources,草稿:text}))];
+ const review=text=>[msg('system',replyGuide+' 检查草稿是否虚构了见闻、别人的谈话范围、查记录的打算，或从手感推断使用经历。仅仅表示不转述和描述此刻的愿望都合理。只给 {"issues":[]}，有问题时给 {"claim":"草稿的连续文字","reason":"原因"}。'),msg('user',JSON.stringify({可用材料:sources,草稿:text}))];
  const revise=(issues,text)=>[...writer,msg('user','用一两句重新接眼前的人。\n'+JSON.stringify({草稿:text,需改:issues}))];
  const bounds=(text,reviewed=[])=>{
   if(!citations.length&&!/转述|代(?:说|答|讲)|替.{0,8}(?:说|答|讲|传)|私[聊下]|本人|能(?:讲|说|带)|只能.{0,8}(?:说|讲)|留给/u.test(text))
@@ -135,7 +137,7 @@ export async function scopeReply(context,chat,call,original){
  if(out.withheld&&['personal','remembered'].includes(context.kind)){
   // Keep the independent preference speakable when an extended description
   // repeatedly fails review. The shorter answer is still written and checked.
-  const short=[...writer,msg('user','各用一个短句接两个问题。'+(citations.length?'逐字引出这句：“'+citations[0].quote+'”。':'留住主人的私聊。')+'另一个短句只说此刻先想做什么。')];
+  const short=[...writer,msg('user',(quoteOnly?'只接他问原话这件事。':'各用一个短句接两个问题。')+(citations.length?'逐字引出这句：“'+citations[0].quote+'”。':'留住主人的私聊。')+(quoteOnly?'':'另一个短句只说此刻先想做什么。'))];
   const check=text=>[msg('system','检查引语归属、引文是否逐字、是否有未经证实的经历或谈话总量。分清“想先摸”和“已经摸过”；愿望和假设本身没有声称发生过。只给 {"issues":[]}，有问题时给 {"claim":"草稿中的连续文字","reason":"原因"}。'),msg('user',JSON.stringify({材料:sources,草稿:text}))];
   const revised=await checkSourcedDraft(short,await call('low',short),call,check,(issues,text)=>[...short,msg('user',JSON.stringify({草稿:text,需改:issues}))],bounds);
   out={...revised,relationshipEdits:[...out.relationshipEdits,...revised.relationshipEdits]};

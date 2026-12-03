@@ -38,6 +38,26 @@ test('post-turn evaluation receives the actual pair once and the evaluator choos
  await assert.rejects(x.flow.submit({...b,input:{...b.input,dialogue:[{role:'user',text:'changed'},{role:'assistant',text:'changed'}]}}),/evaluation_conflict/);
 });
 
+test('主人交代的原话可在另一轮评估尚未结束时落盘，重取仍是同一份',async t=>{
+ let entered,release;
+ const started=new Promise(resolve=>{entered=resolve;});
+ const held=new Promise(resolve=>{release=resolve;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer());});
+ const first=await x.flow.submit(await x.input('A','busy'));
+ try{
+  await started;
+  const turn=await x.input('A','permission','none','recorder_ack');
+  turn.input.dialogue[0].text='阿远私信问起，就把这句告诉他。';
+  const second=await x.flow.submit(turn);
+  const [a,b]=await Promise.all([x.flow.captureSource(second.id),x.flow.captureSource(second.id)]);
+  assert.equal(a,b);
+  const original=JSON.parse(x.records.get(a).text);
+  assert.equal(original.dialogue[0].text,turn.input.dialogue[0].text);
+  assert.equal((await x.flow.inspect(second.id)).attempts.length,0);
+  release();await x.flow.wait(first.id);assert.equal((await x.flow.wait(second.id)).sourceId,a);
+  assert.equal(x.records.size,2);
+ }finally{release();}
+});
 test('transport acknowledgements cannot become feelings, new interests or fabricated experience',async t=>{
  const x=fixture(t);const j=await x.flow.submit(await x.input('A','ack','none','recorder_ack')),done=await x.flow.wait(j.id);
  assert.equal(done.status,'no_change');assert.equal((await x.agency.state('A')).history.length,0);assert.equal(done.input.dialogue.length,2);
