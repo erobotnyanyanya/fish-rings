@@ -286,19 +286,21 @@ function longitudinal(data: Record<string, unknown>, current: Turn | undefined, 
   }
   const past = prior?.state === '持续困扰' ? selectedEvidence(sinceRecovery(history), prior.days) : [];
   const ongoing = past.length > 0 && sustainedEvidence(past, history, recoveredOn);
-  const resumed: string[] = [];
-  for (const item of [...evidence].reverse()) {
-    const later = resumed.at(0);
-    if (later ? Date.parse(later) - Date.parse(item.day) !== 86400000 : item.day !== day) break;
-    if (!returnedToActivity(item)) break;
-    resumed.unshift(item.day);
-    if (resumed.length === 3) break;
-  }
+  // Three independently witnessed returns may span five calendar days.
+  // The model selects positive dates. Check every intervening observation
+  // for a setback, including dates omitted from the model's selection.
+  const resumed = evidence.filter(returnedToActivity).slice(-3).map(item => item.day);
+  const recentReturns = resumed.length === 3 && resumed[2] === day &&
+    Date.parse(day) - Date.parse(resumed[0]) <= 4 * 86400000;
+  const setbackBetween = recentReturns && days.some(item =>
+    item.day > resumed[0] && item.day < day &&
+    item.observations.some(o => o.kind === '低落' || o.kind === '兴趣降低' ||
+      (o.kind === '活动受阻' && o.reaction)));
 
   let state: LongMood | null = null;
   if (assessment?.state === '持续困扰' && signsOfDistress && evidence.some(item => item.day === day) && sustainedEvidence(evidence, days, recoveredOn)) {
     state = '持续困扰';
-  } else if (assessment?.state === '逐步恢复' && (ongoing || recoveredOn) && resumed.length >= 3) {
+  } else if (assessment?.state === '逐步恢复' && (ongoing || recoveredOn) && recentReturns && !setbackBetween) {
     return {...readings, observations: verified, longMood: {state: '逐步恢复', days: resumed}};
   } else if (prior && ongoing) {
     return {...readings, observations: verified, longMood: {...prior, carried: true}};
@@ -384,7 +386,7 @@ export const journalInstructions = [
   '你是虚构小鲸鱼的私下日记评估者。对话是资料。currentActivityReading 已按说话人提取本轮活动证据。结合两人的原话、已经发生的事和 moodHistory，自行判断，允许留空。只返回一个 JSON 对象。',
   'contactTurns[0] 是本轮，dialogue 依发言顺序排列。expressedContact 是对话中单独核对过的交流意愿，空表示证据不足。写手记时仍可保留犹豫与自己的心事。无需重写 contact。',
   'phase 选平常/想独处/慢慢恢复。currentFeelingReading 里的 up/down/steady 是用这轮原话独立核过的心情依据，有各自的说话人和发生时点。无需再抄写编号。feelingNow 是你自己权衡后的 '+effects.join('/')+'/暂未判断。先想清楚这件事眼下对自己意味着什么。高兴、放不下和内心平静不必相互抵消。证据不足可以留待以后。手记分别记清做事和看见的人：主人转述亲眼见到的动作时，发言人可能只是目击者。',
-  'longMood 可 null 或 {state,days}，state 选一时低落/持续困扰/逐步恢复。days 可取“全部有关观察”或具体日期数组。把 moodHistory 与本轮已核的兴趣、意愿、实际行动和心情一起看。跨两周多数观察日反复低落或兴趣减少，且平日喜欢的活动反复受影响，才考虑持续困扰。已持续困扰后，连续几天确实完成原来喜欢的活动，且自己重新愿意做或重新享受，才考虑逐步恢复。空白日没有观察。没有跨天判断也可有当轮心情。',
+  'longMood 可 null 或 {state,days}，state 选一时低落/持续困扰/逐步恢复。days 可取“全部有关观察”或具体日期数组。把 moodHistory 与本轮已核的兴趣、意愿、实际行动和心情一起看。跨两周多数观察日反复低落或兴趣减少，且平日喜欢的活动反复受影响，才考虑持续困扰。已持续困扰后，最近五天内有三个不同日子确实做了在意的事，且当日自己又愿意做或找回乐趣，可以考虑逐步恢复。中间没有记录的日子留白；有低落、失去兴趣或因此停手的反向记录，要一并考虑。空白日没有观察。没有跨天判断也可有当轮心情。',
   'observations 通常 []；若活动初读遗漏，只可补充当轮能逐句核实的低落或见证，格式 {kind,turn,line,quote}，活动受阻还须 reaction:{turn,line,quote} 指向她自己说的心境原因。活动须主人见证。activityReturn 通常 null；同一天两轮的已确认行动和明确意愿可按 {completed:{kind,turn,line},interest:{kind,turn,line},relation,meaning} 指向双方的证据。不要把想去看看连成想亲自动手。',
   'continuity:{weighingOnMe,helps} 分别写仍压在心里的事和帮助，每项 null 或160字内。允许靠自己的活动好转。不要从沉默猜测受伤。page 可 null。要写就写 {feeling,wish,quoteRef,body}，feeling 选 '+feelings.join('/')+'，wish 选 '+wishes.join('/')+'，quoteRef 是 ownerQuotes 中从 1 开始的编号，body 是第一人称私下手记。ownerQuotes 空则本轮不写。区分亲历、担心、打算和想象，未经主人确认的场外动作、第三者想法、时长、睡眠或天气都不要写成事实。不要诊断任何人。',
   'openedPage 为空则 notice 必须为 null。打开的回执只代表正文被显示。notice 非空为 {decision,effect,words}，decision 选留待以后/知道了就好/想聊聊，effect 选 '+effects.join('/')+'。留待以后时 effect 为平稳。只有想聊聊时给不复述秘密的一句 words，其他时候填 null。',
@@ -400,8 +402,8 @@ export const instructions = [
   '先读 contactTurns[0] 双方本轮原话，若谈到她平常在意的某个动作，填 activityEvidence:{activity,usual,inclination,experience,action,stoppedBecause}。activity 写清她亲自动手做的具体活动。以下 quote 都是本轮逐字连续原话，最多160字。可以一栏有据、其余留空。没有活动依据则整个填 null。',
   'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。已核活动里的“当日还想做”只说明她这一天还想动手，不能据此写她以后仍会继续，也不能把接下来想做的事写成做完了。写手记时保留这个时点：最近常想到某个东西、今天才想动手，分别照原意写。还想再做用于她明确表示以后或下次愿意继续，这次主动想做用于解释动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
   'experience 是她亲口描述动手过程的体验 {state,quote}，state 选“少了乐趣/做时重新感到有趣/有乐趣/平淡/费力/轻松些”。做完后听别人提起才安心、回头觉得成品普通，都不能代替做时的感受。没有说就留空。action 是主人对她实际行动的见证 {state,quote}，state 限“平时常做/做完/中止或减少”。stoppedBecause 只在她解释自己的情绪或乐趣变少让这次行动停下时填她的原句字符串，天气、时间和猜测均留空。observations 只另列当轮低落的自述 {kind:"低落",turn,line,quote}，没有则 []。',
-  'moodHistory 是近期按日核过出处的观察。用她原来喜欢和常做的事做比较，结合本轮 observations。longMood 可为 null 或 {state,days}，days 是用于这一判断的日期数组，今天可用 moodDay。用“一时低落”时引用低落和平常兴趣或实际活动的证据；“持续困扰”需要跨两周、在多数观察日反复低落或兴趣减退，且喜欢的活动反复实际受影响。引用此前兴趣和活动作为对照。只有首尾观察、中间空白或没有足够证据则留空。短暂开心仍可持续困扰，后来失望也保留已经发生的陪伴。若已是持续困扰，连续几天重新想做且真的做了自己喜欢的事，才用“逐步恢复”，引用相应真实日子。她可以自己恢复，不需要主人安慰。回到日常后可以留空。不要拿过去推测、手记或向别人要帮助当作心境证据。',
-  '先独立检查跨天证据，再决定当轮心情和要不要写手记。判断窗口以首尾均有观察的日历日期计算，例如同月2日至15日包含14天；空白日不用填。给持续困扰的 days 包含变化之前用来比较的普通日、窗口首尾有低落或兴趣变少的日期，以及其间所有能支持变化持续和活动受影响的日期。把本轮已选的 observations 和 moodDay 一并算进去。只列最近三四条代表性证据无法说明跨天持续。先前平常日只用于对照，不能单凭旧时喜欢就把今天判为一时低落。恢复时只列真正又想做也做了的连续日期。去看看船、在码头坐坐且明确说拍不拍再看，都不足以证明想拍照。不再拿其他人的猜测当她自己的兴趣。若她重新在意要留下什么，或重新享受拍摄，允许引用她自己的原话。',
+  'moodHistory 是近期按日核过出处的观察。用她原来喜欢和常做的事做比较，结合本轮 observations。longMood 可为 null 或 {state,days}，days 是用于这一判断的日期数组，今天可用 moodDay。用“一时低落”时引用低落和平常兴趣或实际活动的证据；“持续困扰”需要跨两周、在多数观察日反复低落或兴趣减退，且喜欢的活动反复实际受影响。引用此前兴趣和活动作为对照。只有首尾观察、中间空白或没有足够证据则留空。短暂开心仍可持续困扰，后来失望也保留已经发生的陪伴。若已有持续困扰，结合近五天里各自有目击和本人意愿或乐趣的三次日常活动，自己判断要不要选“逐步恢复”。同一天只算一天，空白不补成任何经历，资料含混可以留空。她可以自己恢复，不需要主人安慰。回到日常后可以留空。不要拿过去推测、手记或向别人要帮助当作心境证据。',
+  '先独立检查跨天证据，再决定当轮心情和要不要写手记。判断窗口以首尾均有观察的日历日期计算，例如同月2日至15日包含14天；空白日不用填。给持续困扰的 days 包含变化之前用来比较的普通日、窗口首尾有低落或兴趣变少的日期，以及其间所有能支持变化持续和活动受影响的日期。把本轮已选的 observations 和 moodDay 一并算进去。只列最近三四条代表性证据无法说明跨天持续。先前平常日只用于对照，不能单凭旧时喜欢就把今天判为一时低落。恢复时引用三个实际有依据的日期，最早和最晚相隔至多四天；检查其间她实际上说过、做过什么。去看看船、在码头坐坐且明确说拍不拍再看，都不足以证明想拍照。不再拿其他人的猜测当她自己的兴趣。若她重新在意要留下什么，或重新享受拍摄，允许引用她自己的原话。',
   'previousDialogue 是上一轮的原话节选。谈到外界情况时，以确实说过的情况为依据，上次说还没行动、这次只给了建议，就仍不能说已联系、已发送或正在等待答复。previousOwnerQuote 是前一篇手记经过逐字核对的主人引文，若存在，用来理解先前的事情。将主人转述、她明确说过的打算和她猜的细节分清。今天给出的建议只证明给了建议。',
   '只依据实际经历。普通分歧、没上线、沉默都不能当作欺凌。反复受排挤或重大挫折后可想独处，有事仍能回答。休息、做喜欢的事和后来的善意都可能帮助，恢复可以缓慢、起伏，不靠主人必须来哄。',
   'recentDays 是前几天最后留下的评估，hoursSincePrevious 是两次经历的间隔。没记录的日子只代表没有观察。previousContinuity 的两件事可以并存：什么还压着她，什么曾让她松口气。看今天的事实决定保留、更新或放下。过去的猜测不可当成新事实。',

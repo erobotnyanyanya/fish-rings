@@ -1,6 +1,11 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
 import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
 
+export function asksForReflection(question){
+  return /(?:回头看|回想|回顾)(?:这|近|最近)几天/u.test(question)&&
+    /想[^。！？]{0,10}(?:说|讲|聊)/u.test(question);
+}
+
 // Only public utterances of the current turn can supply an activity observation.
 // Role-specific menus keep the owner's witness separate from the fish's feelings.
 function passages(turn,role,prefix){
@@ -816,11 +821,11 @@ export async function readJournalDialogue(turn,model){
   // Start from her words again so an intention dated yesterday cannot fill today's row.
   const recallsAttitude=owners.some(s=>/昨天|昨晚|当时|那时/u.test(s.quote))&&
     owners.some(s=>/下次|以后|还想不想|还拍不拍/u.test(s.quote));
-  if(!action&&recallsAttitude){
+  if(!action&&(recallsAttitude||owners.some(s=>asksForReflection(s.quote)))){
     const nowDoubt=fish.find(s=>/下次|以后|过两天/u.test(s.quote)&&/还(?:拍不拍|想不想拍)/u.test(s.quote)&&
       /(?:到现在|现在|今天)(?:我|也|还|还是|仍然)*(?:拿不准|说不准)/u.test(s.quote)&&!/说过|[“「]/u.test(s.quote));
-    const present=await ask(model,'主人在问过去的意愿。她的回答有没有另说自己现在对指定活动的打算？昨天拿不准或愿意再拍都属于昨天。此刻只说回想仍觉得开心，也没有给出新的打算。若今天确实表态，返回 {"state":"还想再做/愿意做/暂缓/未定/不愿做","ref":"F编号","words":"今天的表态原话"}，其余返回 null。',{指定活动:activity,主人:menu(owners),她的答复:menu(fish)});
-    inclination=attitude(present,['还想再做','愿意做','暂缓','未定','不愿做']);
+    const present=await ask(model,'主人请她回顾。她有没有从回忆转到此刻的打算，说明自己现在、今天或以后愿不愿意亲手做这件活动？只想说起过去几天的乐趣，说明的是谈话意愿。回忆之前想做、至今还能想起快乐，都不能充当今天的活动打算。只有直接表态的那一段能作引文。若今天确实表态，返回 {"state":"还想再做/当日还想做/愿意做/暂缓/未定/不愿做","ref":"F编号","words":"今天的表态原话"}，其余返回 null。',{指定活动:activity,主人:menu(owners),她的答复:menu(fish)});
+    inclination=attitude(present,['还想再做','当日还想做','愿意做','暂缓','未定','不愿做']);
     if(inclination){
       const sentence=quoteAt(fish,present.ref);
       if(/当时|那时|昨天|昨晚/u.test(sentence)&&!/今天|今晚|现在|如今|此刻|这会儿/u.test(inclination.quote))inclination=null;
@@ -829,13 +834,15 @@ export async function readJournalDialogue(turn,model){
       activity=activity??'拍照';
       inclination={state:'未定',quote:nowDoubt.quote};
     }
-    if(inclination){
-      const datedQuote=/(?:昨天|昨晚)我说过[：:,，]?\s*[“「"]([^”」"]+)[”」"]/gu;
-      const outside=turn.dialogue.filter(l=>l.role==='assistant').map(l=>l.text.replace(datedQuote,''));
-      if(!outside.some(q=>q.includes(inclination.quote)))inclination=null;
-    }
     if(!inclination||outlook?.quote!==inclination.quote)outlook=null;
   }
+  // An explicitly dated quotation cannot supply today's experience or wish,
+  // even if the owner's question did not itself name yesterday.
+  const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+  const outside=turn.dialogue.filter(l=>l.role==='assistant').map(l=>l.text.replace(datedQuote,''));
+  if(inclination&&!outside.some(q=>q.includes(inclination.quote)))inclination=null;
+  if(outlook&&!outside.some(q=>q.includes(outlook.quote)))outlook=null;
+  if(experience&&!outside.some(q=>q.includes(experience.quote)))experience=null;
   let stoppedBecause=null;
   if(action?.state==='中止或减少'&&fish.length){
     const cause=await ask(model,'她怎样解释这一次停手？仍想做某件事，也可能心里沉得做不动。只有她自己把停手与心境或少了乐趣连起来，才选 1，并引用交代这一层关系的本人原句。只为保护东西、赶时间或其他外在原因，选 2。她说分不清、只并排提到几件事，或者只表达难过而没解释停手，选 0。返回 {"choice":0,"ref":null}，有直接依据时 ref 给 F 编号。',{主人见证:action.quote,本人原话:menu(fish)});

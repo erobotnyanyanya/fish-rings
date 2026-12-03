@@ -5,7 +5,7 @@ import {asksWhenOffered,citedListeningWords,listeningNights,recallProblem} from 
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
-import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
@@ -180,8 +180,12 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
- const recallingMoment=/这几天[^。！？]*哪(?:一)?刻/u.test(current.at(-1)?.text??'');
- const options=recallingMoment?previous.flatMap(l=>{
+ const question=current.at(-1)?.text??'';
+ const recallingMoment=/这几天[^。！？]*哪(?:一)?刻/u.test(question);
+ const invitesReflection=asksForReflection(question);
+ // An open reflection can be answered freely. If both drafts confuse
+ // the dates, fall back to a dated line that she actually said.
+ const options=recallingMoment||invitesReflection?previous.flatMap(l=>{
    if(l.role!=='assistant')return [];
    const age=l.when==='昨天发言'?'昨天':/^(\d+天前)发言$/u.exec(l.when)?.[1];
    if(!age)return [];
@@ -264,7 +268,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }else conflicts.push({复核:'本次读数不完整'});
 
   if(!conflicts.length){
-    if(options.length){
+    if(recallingMoment&&options.length){
       // For a request to recall a specific moment, keep a fresh, standalone
       // feeling or intention. A retelling that cannot be aligned to the old
       // words goes back to the model for a dated quotation below.

@@ -1403,15 +1403,16 @@ test('三天说同样的乐趣，分别核对当日见证与原话',async()=>{
  const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
  const phrase='又尝到了调色的乐趣。';
  const dates=['2026-11-05','2026-11-06','2026-11-07'];
- function assess(subjects){
+ function assess(subjects,observedDates=dates,intervening=[],choice='逐步恢复'){
   const timeline=[{day:'2026-10-21',recovered:true,observations:[]}];
   for(const [index,subject] of subjects.entries()){
-   const day=dates[index],owner='今天我看见你画完了'+subject+'。';
+   const day=observedDates[index],owner='今天我看见你画完了'+subject+'。';
    const turn={id:day,dialogue:[{role:'user',text:owner},{role:'assistant',text:phrase}]};
    const reading={activityEvidence:{activity:'画画',action:{state:'做完',quote:owner},
     experience:{state:'做时重新感到有趣',quote:phrase},returnRelation:'做时重新感到有趣'},observations:[]};
-   const proposal={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:{state:'逐步恢复',days:dates}};
-   const result=parseAppraisal(JSON.stringify(proposal),false,[owner],[turn],day,timeline,null,reading);
+   const proposal={phase:'平常',feelingNow:'暂未判断',page:null,notice:null,longMood:choice&&{state:choice,days:observedDates}};
+   const history=[...timeline,...intervening.filter(d=>d.day<day)].sort((a,b)=>a.day.localeCompare(b.day));
+   const result=parseAppraisal(JSON.stringify(proposal),false,[owner],[turn],day,history,null,reading);
    if(index===2)return result.longMood;
    assert.equal(result.longMood,null);
    // Older records may hold the link on just one end of a same-day pair.
@@ -1421,6 +1422,19 @@ test('三天说同样的乐趣，分别核对当日见证与原话',async()=>{
  }
  assert.deepEqual(assess(['石桥','渡口','河弯']),{state:'逐步恢复',days:dates});
  assert.equal(assess(['石桥','石桥','石桥']),null);
+ const scenes=['石桥','渡口','河弯'],spaced=['2026-11-05','2026-11-07','2026-11-09'];
+ const expected={state:'逐步恢复',days:spaced};
+ assert.deepEqual(assess(scenes,spaced),expected);
+ assert.equal(assess(scenes,spaced,[],null),null);
+ assert.equal(assess(scenes,['2026-11-04',...spaced.slice(1)]),null);
+ assert.equal(assess(['石桥','石桥','石桥'],spaced),null);
+ const report={day:'2026-11-06',observations:[]};
+ assert.deepEqual(assess(scenes,spaced,[report]),expected);
+ const source={turn:'nov6',line:2,role:'assistant',quote:'心里发沉，今天又画不动了。'};
+ // The writer only nominated the three positive dates.
+ for(const kind of ['低落','兴趣降低','活动受阻']){
+   assert.equal(assess(scenes,spaced,[{...report,observations:[{...source,kind,reaction:source}]}]),null);
+ }
 });
 
 test('逐步恢复后，新的持续困扰有自己的日期和活动依据',async()=>{

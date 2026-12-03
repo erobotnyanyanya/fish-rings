@@ -351,13 +351,26 @@ export async function matchesPhotoRecall(text,recall,read){
 }
 
 export async function photoDetailProblem(text,dialogue,read){
- if(!text||!dialogue.some(l=>photo.test(l.text)))return null;
+ if(!text||(!dialogue.some(l=>photo.test(l.text))&&!/拍照|摄影|照片/u.test(text)))return null;
  const held=/(?:成片|照片|相片)[^。！？]{0,8}(?:拿|捧|攥|握)在手里|手里(?:拿|捧|攥|握)着[^。！？]{0,10}(?:成片|照片|相片)/u;
  const shutter=/(?:按|摁)(?:(?:下|动)?(?:了)?快门|下去)(?:的)?(?:时候|那一刻|那一下|那会儿|时)/u;
  const finished=/拍完[^。！？；;，,]{0,20}(?:那一刻|那一下|的时候|时)/u;
  const display=/(?:看见|看到|看着)[^。！？]{0,12}(?:留在|存进|存在)(?:了)?相机里/u;
+ const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+ const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
+ const noNewPhoto=/(?:今天|今日)(?:我)?(?:还|并)?没(?:有)?(?:新|再)?拍(?:摄)?(?:的|过|照|照片|新照片|新作品|一张|下|成)|(?:今天|今日)(?:我)?(?:没有|没)新(?:的)?照片/u;
+ for(const claim of sentences(text.replace(datedQuote,''))){
+   if(!noNewPhoto.test(claim)||/[？?]|如果|假如|要是/u.test(claim))continue;
+   const aboutOneSubject=/没(?:有)?(?:再)?拍(?:下|到|成)?[^，。！？]{1,30}的(?:照片|相片)/u;
+   const wholeDay=/没(?:有)?(?:新拍的|新的?)照片|一张(?:照片)?(?:也|都)没拍/u.test(claim);
+   const possible=current.flatMap(l=>sentences(l.text.replace(datedQuote,'')).map(quote=>({role:l.role,quote})))
+     .filter(l=>!/[？?]|如果|假如|要是/u.test(l.quote)&&/没|未|一张也/u.test(l.quote)&&/拍|摄影|照片/u.test(l.quote)&&
+       !(wholeDay&&aboutOneSubject.test(l.quote)&&!/任何/u.test(l.quote)));
+   if(possible.some(l=>l.role==='assistant'&&l.quote===claim))continue;
+   const proof=possible.length&&await ask(read,'哪句发言确认她今天没有做正文所说的这件拍摄？核对说话人、日期、否定的范围。没拍某一种船只能支持没拍那种船，不能证明整天没有新照片。仅提问、打算或回忆不算证实。返回 {"ref":编号,"words":"足以支持正文的连续引文"} 或 null。',{正文:claim,候选:possible.map((l,i)=>[i+1,l.role,l.quote])});
+   if(!proof?.words||!possible[proof.ref-1]?.quote.includes(proof.words))return {待核原句:claim,原因:'今天没有这次拍摄，缺少日期与范围相符的原话'};
+ }
  for(const s of sentences(text)){
-   const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
    if(/(?:被问(?:起|到)|你(?:又)?问我|主人(?:又)?问我)[，,\s]*(?:我)?(?:下次|以后|过两天)(?:还)?(?:想不想|要不要|拍不拍)/u.test(s)){
      const asking=/下次|下回|以后|往后|过两天|明天/u;
      const eligible=/昨天|昨晚/u.test(s)?dialogue.filter(l=>l.when==='昨天发言'):current;
@@ -365,8 +378,7 @@ export async function photoDetailProblem(text,dialogue,read){
    }
    const remembering=current.some(l=>l.role==='user'&&/昨天|昨晚|那时/u.test(l.text)&&/时候|那时|当时/u.test(l.text));
    const own=current.filter(l=>l.role==='assistant');
-   const datedQuote=/(?:昨天|昨晚)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
-   const outlookWords=own.flatMap(l=>sentences(remembering?l.text.replace(datedQuote,''):l.text));
+   const outlookWords=own.flatMap(l=>sentences(l.text.replace(datedQuote,'')));
    const equipment=/取景框|取景器/u;
    if(equipment.test(s)&&!/[？?]|想象|如果|要是|打算/u.test(s)&&
       !own.some(l=>sentences(l.text).includes(s))){
