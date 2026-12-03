@@ -83,7 +83,7 @@ function supported(text,key,evidence){
  const raw=actor.replace(/^(?:(?:可|而|但)(?=后来|起初)|当时|最初|起初|刚开始|一开始|第一句|头一句|后来|随后|之后|最先|最早|那会儿)|^(?=你|主人)/u,'').replace(/^[，,\s]+/u,'');
  if(/^(?:我|她|他|小鲸鱼)/u.test(raw)||/^你(?:让我|想让我)(?:听|先听)/u.test(raw))return false;
  const norm=raw.replace(/^(?:你|主人)(?:当时|最初|起初|一开始|第一句|头一句|后来|随后|之后|最先|最早)?/u,'').replace(/^[，,\s]+/u,'');
- const quoted=/^(?:只(?:是)?|就|是)?(?:说(?:了句|过|的是|了)?|回(?:答说|的是|了句|了)?|答的是|表示)[：:,，\s]*[“「"](.+)[”」"]$/u.exec(norm);
+ const quoted=/^(?:那句(?:话)?的意思是(?:你说)?|(?:当时)?的意思是(?:你说)?|(?:只(?:是)?|就|是)?(?:说(?:了句|过|的是|了)?|回(?:答说|的是|了句|了)?|答的是|表示))[：:,，\s]*[“「"](.+)[”」"]$/u.exec(norm);
  if(quoted)return bare(quoted[1])===bare(source);
  if(/[“”「」"？?]|听完|听过|已经听|一直|一定听|答应过以后|因为|所以/u.test(norm))return false;
  const body=norm.replace(/^(?:只(?:是)?|就|是)?(?:跟我说|告诉我|回复说|回答说|回应说|回了句|表示|说的是|说过|说了句|说|回我)?[：:,，\s]*/u,'');
@@ -117,8 +117,8 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain){
    kept.add(keep);audit[key]={origin:'retained',text:pieces[keep]};parts.push(pieces[keep]);continue;
   }
   if(src&&!unlinked){
-   const who='你是小鲸鱼，正面对主人说话。对面的人称作“你”。他想知道自己'+label[key]+'那句话是什么意思。把他的意思换成你自己的说法，一句就好。比如他讲“我到门口了”，你可以回“你那会儿已经到门口了”。';
-   const repair=await call('low',[line('system',who),line('user','我'+label[key]+'说的是“'+src.text+'”。你记得我那句的意思吗？')]);
+   const who='你是小鲸鱼，正在回复发送原话的人。照下面的口吻，用第二人称转述他当时说的意思。只写一句中文私信。';
+   const repair=await call('low',[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')]);
    const edits=oneClaim(repair.text);
    const valid=edits.find(p=>supported(p,key,evidence));
    if(valid){
