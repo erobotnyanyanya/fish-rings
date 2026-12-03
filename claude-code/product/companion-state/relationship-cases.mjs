@@ -1,4 +1,4 @@
-import {asksSuggestionProgress,selectionResult,suggestionExcerpt} from './chat-suggestions.mjs';
+import {asksSuggestionProgress,selectionCorrection,selectionResult,suggestionExcerpt} from './chat-suggestions.mjs';
 import {observedOriginal} from '../memory-tree/observed-original.mjs';
 
 const markers={resolved:['没有误会了','误会解开了','已经和好','我接受道歉','已经说清楚'],paused:['先别提','晚点再谈','先不聊','先放一放','先缓缓'],invited:['现在可以聊','我想接着谈','咱们再说说','我愿意继续谈'],open:['我有意见','我有点介意','我很介意','我觉得被误解','我们有误会','有点误会','我很生气']};
@@ -32,7 +32,7 @@ const suggestionReport=words=>!/[？?]/u.test(words)&&/(?:我们|咱俩|咱们)(
 export function hasPersonalObservation(input){
  if(input?.rehearsal!=='none'||input.synthetic)return false;
  const words=userWords({input},!!input.participant);
- return !!words&&(!!relationStep(words)||!!detail(words)||!!spokenPreference(input)||!!suggestionExcerpt(input)||!!selectionResult(words)||photoPair(words)||photoWish.test(words)||
+ return !!words&&(!!relationStep(words)||!!detail(words)||!!spokenPreference(input)||!!suggestionExcerpt(input)||!!selectionResult(words)||!!selectionCorrection(words)||photoPair(words)||photoWish.test(words)||
   /^我(?:刚才|刚刚)?(?:说|指)的是/u.test(words)&&photoMention.test(words));
 }
 
@@ -208,19 +208,29 @@ async function chatSuggestionView(db,agency,sources,channels,reader,progress){
   for(const row of recent.reverse()){
    const j=JSON.parse(row.data),words=userWords(j,!!j.input.participant);
    if(j.id===card.id||j.createdAt<card.at||!words||j.input.synthetic||!suggestionReport(words))continue;
-   let afterReplySourceId;
-   if(terms.filter(t=>words.includes(t)).length<2){
-    const verb=selectionResult(words);
-    if(!verb||!j.activityParentId||notes.length!==1||!card.proposal.includes(verb)||!notes[0].quote.includes(verb)||!/(?:我们|咱俩|咱们)(?:约好|说好)/u.test(notes[0].quote))continue;
+   let afterReplySourceId,correctsSourceId;
+   const correction=selectionCorrection(words);
+   if(correction||terms.filter(t=>words.includes(t)).length<2){
+    const verb=correction?.verb??selectionResult(words);
+    if(!verb||!j.activityParentId||!card.proposal.includes(verb))continue;
+    if(correction){
+     // Bind the retraction to the visible result and the exact reply being
+     // corrected. Shared subject words alone cannot replace a reported choice.
+     if(notes.length!==2||selectionResult(notes[1].quote)!==verb||
+        !notes[1].quote.split(/的(?:就是|是)/u).at(-1).includes(correction.previous))continue;
+     correctsSourceId=notes[1].sourceId;
+    }else if(notes.length!==1)continue;
+    if(!notes[0].quote.includes(verb)||!/(?:我们|咱俩|咱们)(?:约好|说好)/u.test(notes[0].quote))continue;
     const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(j.activityParentId);
     const parent=row&&JSON.parse(row.data);
     if(!parent||parent.channel!==j.channel||parent.input.participant!==j.input.participant||parent.input.assistantKind!=='model_reply'||
-       parent.createdAt<notes[0].at||parent.createdAt>j.createdAt||!asksSuggestionProgress(userWords(parent,!!parent.input.participant)??''))continue;
+       parent.createdAt<notes.at(-1).at||parent.createdAt>j.createdAt||!asksSuggestionProgress(userWords(parent,!!parent.input.participant)??''))continue;
     const archived=await verified(parent),reply=archived?.turn.dialogue.find(m=>m.role==='assistant')?.text;
     if(!reply||!reply.includes(verb)||!/(?:约好|说好)/u.test(reply)||terms.filter(t=>reply.includes(t)).length<2)continue;
+    if(correction&&!reply.includes(correction.previous))continue;
     afterReplySourceId=parent.sourceId;
    }
-   if(await verified(j))notes.push({sourceId:j.sourceId,quote:words,at:j.createdAt,...(afterReplySourceId?{afterReplySourceId}:{})});
+   if(await verified(j))notes.push({sourceId:j.sourceId,quote:words,at:j.createdAt,...(afterReplySourceId?{afterReplySourceId}:{}),...(correctsSourceId?{correctsSourceId}:{})});
   }
  }
  return {cards,notes:notes.slice(-6)};

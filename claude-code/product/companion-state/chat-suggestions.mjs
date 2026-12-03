@@ -36,6 +36,15 @@ export function indexChatSuggestions(db){
 }
 export const asksSuggestionProgress=q=>/^(?:还记得[，, ]*)?(?:上次|上回|之前|昨天|前天)?(?:说的|提的|聊的)?(?:那件事|那回事|那个(?:打算|想法|建议)|想试的那件事)(?:后来|现在)?(?:怎么样了|怎样了|有进展吗|进展如何|做了吗)[？?。！!\s]*$/u.test(q.trim());
 
+// An explicit first-person correction names both the replacement and the
+// previously misremembered object. The reported inspection is speaker testimony.
+export function selectionCorrection(words){
+ if(typeof words!=='string'||/[？?“”「」<>]|如果|可能|好像|应该|不确定|记不清|也许/u.test(words))return null;
+ const match=/^(?:我(?:刚刚?|后来|又|重新)?(?:翻|看|查|核对)(?:了|过)?(?:一下|下)?(?:照片|相片|记录|笔记|票根)[，,。]\s*)?(?:那晚|那天|那回|那次|昨晚|当时)(?:我们|咱们|咱俩)?最(?:后|终)(挑|选)(?:中|出)?的(?:就是|是)([^，,。！？\n]{2,64})[，,。]\s*我把([^，,。！？\n]{2,32})记错了[。！!]?$/.exec(words.trim());
+ if(!match||match[2].includes(match[3]))return null;
+ return {verb:match[1],previous:match[3]};
+}
+
 export function selectionResult(words){
  if(typeof words!=='string'||/[？?“”「」<>]|如果|可能|不确定|记不清/u.test(words))return null;
  return /^(?:那晚|那天|那回|那次|昨晚|后来)?(?:我们|咱们|咱俩)最(?:后|终)(挑|选)(?:中|出)?的(?:就是|是).+/u.exec(words)?.[1]??null;

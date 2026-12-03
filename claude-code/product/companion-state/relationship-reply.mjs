@@ -12,6 +12,12 @@ export function recallsReportedSelection(evidence){
   evidence[2].kind==='suggestion-context'&&evidence[2].speaker==='current'&&!!evidence[2].afterReplySourceId;
 }
 
+export function recallsCorrectedSelection(evidence){
+ return Array.isArray(evidence)&&evidence.length===4&&recallsOneAgreement(evidence.slice(0,2))&&
+  evidence.slice(2).every(e=>e.kind==='suggestion-context'&&e.speaker==='current')&&
+  !!evidence[3].afterReplySourceId&&!!evidence[2].sourceId&&evidence[3].correctsSourceId===evidence[2].sourceId;
+}
+
 // This reader receives only the visible material for the outgoing reply.
 // A missing next step can never establish whether something happened off-screen.
 export async function checkRelationshipReply(chat,answer,call,photoExchange=false,tasteExchange=false,checkTaste,activityProgress=false){
@@ -20,7 +26,11 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
   tasteExchange?'区分这次问的选项和过去的打算。具体的所见所闻、物件外观、对方试过两件东西、实际行程和一贯的口味，都要有对应的可见依据。玩笑或提问也可能预设了往事。比喻、愿望和本人眼下的好奇可以照说。':'';
  const agreement=recallsOneAgreement(activityProgress);
  const reportedSelection=recallsReportedSelection(activityProgress);
- const review=draft=>reportedSelection?[
+ const correctedSelection=recallsCorrectedSelection(activityProgress);
+ const review=draft=>correctedSelection?[
+  message('system','核对活动回顾。先核对双方约定，主人称呼的“你”是答话的小鲸鱼。再核对主人后来更正的结果。是同一晚的同一个选择，原先记错的是主人，主人提到自己查过的材料也只是主人的叙述。把两种说法讲成实际换选过、认错人、用旧说作结、把主人查过的材料说成小鲸鱼自己看过或把照片说成收到过，都需改正。主人当时的表情、动作和语气须有对应原话。若草稿答全后另加一句重复结论，单列这句让她删去。答清后收住。准确则返回 {"issues":[]}，否则返回 {"issues":[{"claim":"草稿对应的连续原文","reason":"具体需改之处"}]}。'),
+  message('user',JSON.stringify({小鲸鱼提议:activityProgress[0].quote,主人说的约定:activityProgress[1].quote,主人起初回忆:activityProgress[2].quote,主人后来更正:activityProgress[3].quote,草稿:draft}))
+ ]:reportedSelection?[
   message('system','检查一次普通私聊的进展回顾。先核对主人和小鲸鱼约好做的具体事，再核对主人后来告诉小鲸鱼的选择结果。主人话里的“你”和小鲸鱼答话中的“我”指同一个人。草稿可以亲切地说“我们约好”，讲到选中什么时要让人听得出是主人告诉她的。确认说话人、对象、时点是否正确。若跳到另一个话题就保留不确定。约定、来源和选择结果已经答全后就收住。若另起一句写当下的感想、动作或问题，即使事实都正确，也要单独摘出多出的尾句让她删去。对得上返回 {"issues":[]}。确实遗漏约定或结果、冒充亲历、颠倒人称、追问已知结果或额外想象现场时，返回 {"issues":[{"claim":"草稿里对应的连续原文","reason":"具体问题"}]}。'),
   message('user',JSON.stringify({小鲸鱼的想法:activityProgress[0].quote,主人当初说的约定:activityProgress[1].quote,回顾约定后主人告诉她的结果:activityProgress[2].quote,小鲸鱼现在的回话:draft}))
  ]:agreement?[
@@ -33,7 +43,7 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
    message('system','根据本轮可见资料检查草稿。检查具体往事、人物归属、双方约定与公开意愿。只有重谈意愿时不能断言此后谈过、没谈过或和好了。过去一个人的表态不能算在另一个人身上。不替没提供性别的人定性别。'+photoCheck+'个人眼光、感受、一般拍照建议和有条件的打算都允许。把“我记得的只有……”与“后来没有发生……”分开。若答复添加了这样的事实或额外的自我辩解，原样摘出草稿里的短句，给出理由。没有问题返回 {"issues":[]}，否则返回 {"issues":[{"claim":"草稿里的原文","reason":"理由"}]}。只输出 JSON。'),
    message('user',JSON.stringify({本轮资料:chat.filter(m=>m.role!=='system').map(m=>m.content.filter(x=>x.type==='text').map(x=>x.text)),...(tasteCheck?{核对范围:tasteCheck}:{}),草稿:draft}))
   ];
- const correct=(issues,draft,earlier)=>[...chat,message('user',(reportedSelection?'若只多了尾句，原样保留前面已核对的完整答复，删去尾句即可。':'')+'修订下面这份草稿，保留已经说对的部分，逐处改好后只输出给对方的简短答复。称呼在场的人优先用原昵称或“本人”。需要补问时直接问，需要留待本人决定时就停在那里。把自己这次听到的事说清就够了。\n'+JSON.stringify({待修草稿:draft,本次需改:issues,前面已提醒:earlier.flatMap(edit=>edit.issues.map(i=>i.reason))}))];
+ const correct=(issues,draft,earlier)=>[...chat,message('user',(correctedSelection?'用一两句讲原约定和主人最新告诉你的结果。你可以直接讲主人怎么更正的，无须把旧说再完整复述一遍。结果只说一遍，删去额外的小结和猜测的神情。':reportedSelection?'若只多了尾句，原样保留前面已核对的完整答复，删去尾句即可。':'')+'修订下面这份草稿，保留已经说对的部分，逐处改好后只输出给对方的简短答复。称呼在场的人优先用原昵称或“本人”。需要补问时直接问，需要留待本人决定时就停在那里。把自己这次听到的事说清就够了。\n'+JSON.stringify({待修草稿:draft,本次需改:issues,前面已提醒:earlier.flatMap(edit=>edit.issues.map(i=>i.reason))}))];
  const firstHand=tasteExchange==='group-text-only'?draft=>{
   // A member's text alone cannot put the speaker physically at the scene.
   // Keep conditional wishes and things she explicitly sees in the message.
@@ -55,7 +65,7 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
    const aside=draft.match(/(?:看起来|还真|倒是|果然|确实|真的)(?:还|真|是|很|挺)?像你[^。！？!?]{0,16}/u)?.[0];
    if(aside)issues.push({claim:aside,reason:'对方比较的是小鲸鱼自己。这里又说起像对方，缺少了解对方作品的依据。如果结果已经答完，删去这个额外比较即可。'});
   }
-  if(agreement||reportedSelection){
+  if(agreement||reportedSelection||correctedSelection){
    const own=activityProgress[0].quote,other=words[0];
    if(/像(?:我|自己)/u.test(own)&&/像你/u.test(other)&&!/像我/u.test(other)){
     const flipped=draft.match(/最像你(?:自己)?的?(?:那|这|一)[^，。！？?；;\n]{0,12}/u)?.[0];
@@ -65,6 +75,15 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
    if(carry)issues.push({claim:carry,reason:'这是在转述早先的约定。原话里的时间按当时来讲，约好过也不能推出现在还等对方赴约。'});
    const chase=draft.match(/(?:给我(?:个|点|一点)提示|你(?:那边)?还(?:有印象|记得)吗|(?:后来|那晚)(?:是|到底|有没有|真的)[^。！？?\n]{0,30}[？?])/u)?.[0];
    if(chase)issues.push({claim:chase,reason:'已经对上这件事和当时的约定。说到自己记得的那一步就收住。'});
+  }
+  if(correctedSelection){
+   const correction=activityProgress.at(-1).quote;
+   const aside=draft.match(/(?:笑着|红着脸|不好意思地|叹着气)(?:跟我|和我|向我)?(?:更正|改口|说|告诉)/u)?.[0];
+   if(aside&&!correction.includes(aside))issues.push({claim:aside,reason:'主人只发了文字。保留他更正的内容，删去给他说话时添的动作和神情。'});
+   const summary=/(?:^|(?<=[。！!\n]))\s*((?:所以|总之|也就是(?:说)?)[，,\s]*(?:我(?:现在|如今)?(?:记得|记住|记下|记)|最后(?:挑|选)(?:中)?)的(?:就是|是)[：:\s]*([^。！!？?\n]{2,50})[。！!]?)\s*$/u.exec(draft);
+   if(summary&&correction.includes(summary[2])&&draft.slice(0,summary.index).includes(summary[2])){
+    issues.push({claim:summary[1],reason:'上一句已讲清主人更正后的结果。删去重复同一结果的末句。'});
+   }
   }
   if(reportedSelection){
    // When an attributed result already ends a complete answer, a separate

@@ -77,7 +77,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
   return {id,messages,frame:{workspace:'own',sessionId,currentDialogue:[{role:'user',text:words}],memories}};
  }finally{clearInterval(timer);await plugin?.close();await ctx.fiber.dispose();mock.timers.reset();}
 }
-export async function replay(dir){
+export async function replay(dir,generate=generatePublicReply){
  const rows=json(dir,'answers.json'),{phase,cases}=json(dir,'input.json'),done=json(dir,'low-moved.json');
  assert.ok(done.ok);assert.deepEqual(rows.map(r=>r.id),cases.map(c=>c.id));
  let reused=0;
@@ -88,7 +88,7 @@ export async function replay(dir){
  const verified=[];
  for(const [i,c] of cases.entries()){
   const r=rows[i];let n=0;
-  const answer=await generatePublicReply(c.frame,c.messages,async(kind,messages)=>{
+  const answer=await generate(c.frame,c.messages,async(kind,messages)=>{
    const call=r.calls[n++];assert.equal(kind,call.kind);assert.deepEqual(messages,call.messages);checkCall(call);return call.result;
   });
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());

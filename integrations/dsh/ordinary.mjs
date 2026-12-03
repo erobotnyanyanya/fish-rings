@@ -1,6 +1,6 @@
 import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {quoteInstruction} from '../../claude-code/product/memory-tree/quote-memory.mjs';
-import {selectionResult} from '../../claude-code/product/companion-state/chat-suggestions.mjs';
+import {selectionCorrection,selectionResult} from '../../claude-code/product/companion-state/chat-suggestions.mjs';
 import {hasPersonalObservation} from '../../claude-code/product/companion-state/relationship-cases.mjs';
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
 import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionRecountPhrase,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
@@ -263,7 +263,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
     const input=human.length?(channel?.query??text(human.at(-1))):'';
-    if((frame.speaker?.relation==='owner-private'||localReading&&binding.workspace==='own')&&selectionResult(input))activityReports.add(frame);
+    if((frame.speaker?.relation==='owner-private'||localReading&&binding.workspace==='own')&&(selectionResult(input)||selectionCorrection(input)))activityReports.add(frame);
     if(human.length===1&&!channel?.image&&groupOutingReport(frame,input))frame.groupOutingReport=input;
     // An uncaptioned image can answer the immediately preceding photo question
     // in this room. Keep the user's message empty; reuse the query only for recall.
