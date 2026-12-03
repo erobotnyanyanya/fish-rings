@@ -19,7 +19,15 @@ function memberWords(message,speaker){
 }
 
 export function quoteExchange(frame,chat){
- const s=frame.speaker;
+ const s=frame.speaker,advice=frame.quoteAdvice;
+ if(advice&&chat.every(m=>m.content.every(b=>b.type==='text'))&&
+    chat.some(m=>surface(m)&&body(m).split('\n').includes('主人刚才指的转述原句：'+JSON.stringify(advice)))){
+  const last=chat.filter(m=>m.role!=='system'&&!surface(m)).at(-1);
+  let words;
+  if(s?.relation==='owner-private'&&frame.workspace==='onebot:'+s.room&&s.room==='private:'+s.speakerId?.split(':user:')[1])words=memberWords(last,s);
+  if(!s&&frame.workspace==='own'&&last?.role==='user'&&body(last)===frame.currentDialogue?.at(-1)?.text)words=body(last);
+  if(words)return {kind:'owner',advice,words};
+ }
  if(!['private-contact','group-member'].includes(s?.relation)||frame.workspace!=='onebot:'+s.room||
     frame.reflection||frame.journalExpression||frame.incomingPhoto||frame.companionState?.relationsView?.evidence?.length||
     chat.some(m=>m.content.some(b=>b.type!=='text')))return null;
@@ -49,6 +57,31 @@ export function quoteExchange(frame,chat){
 // new source or grants permission to send an excerpt to another audience.
 export async function scopeReply(context,chat,call,original){
  if(original?.withheld)return original;
+ if(context.kind==='owner'){
+  const a=context.advice,ask=a.kind==='ask';
+  const guide=ask?'主人说可以转述“这句”，目前不能唯一确定。简短问主人指哪一句，等他选。只有列出的选项来自这次的原件。':
+   '你接住了主人刚刚指的那句。自然地回应主人，可以逐字复述来核对，并说等指定的人私下来问时可以把这一句带给他。';
+  const instruction=ask?guide+' 眼前没有来问的联系人。不要声称已经转发、排队发送或主动联系。':guide+' 主人这句许可已经给足。叫出收件人的名字，直接应下，等本人私信来问即可。只用一两句话。省去字数、核对过程、反问和额外手续。其他窗口里有人问过没有、以前发过没有，都无法从这里得知。';
+  const basis=ask?a.options.length?'主人刚才的两三句话，按原顺序是：'+a.options.join(' '):'当前还不能确定主人指哪一句。':'主人指的原句是：“'+a.quote+'”';
+  const writer=[msg('system',chat.filter(m=>m.role==='system').map(body).join('\n')+'\n眼前说话的人是主人。你在主人私聊里应答他，称呼他时可以叫主人。'+a.name+'是主人提到的第三个人。'+instruction+
+   ' 对主人直接说一句自然的话。不要把第三个人当成眼前的主人，也不要猜消息是否漏发，或提到选项和字段。'),
+   msg('user','主人刚对你说：“'+context.words+'”\n'+basis)];
+  const review=text=>[msg('system',instruction+' 核对草稿有无猜定未经选中的句子、虚构操作或转述给其他人。仅给 {"issues":[]}，有问题给 {"claim":"草稿原词","reason":"原因"}。'),msg('user',JSON.stringify({依据:a,草稿:text}))];
+  const bounds=text=>{
+   const speech=(ask?a.options:[a.quote]).reduce((rest,line)=>rest.replaceAll(line.replace(/[。！？]$/u,''),''),text);
+   if(speech.trimStart().startsWith(a.name+'，')||speech.trimStart().startsWith(a.name+'：')||/(?:等|等到)你(?:本人)?私(?:信|下)来问|带给你|转(?:述)?给你|选项栏|正文没|发漏|漏发|收到半截|字段|消息(?:丢了|没收到)/u.test(speech))
+    return [{claim:text,reason:'你在回答主人，'+a.name+'是他提到的第三个人。拿不准时只问主人指哪句话，消息如何送到没有依据。'}];
+   if(ask&&!/哪(?:一)?句|哪一[条段]|原话.{0,8}(?:再说|再发|贴)|再(?:说|发).{0,5}(?:一遍|一次)|第一句.{0,40}还是/su.test(text))
+    return [{claim:text,reason:'明确问主人指哪一句或请他再说一遍。'}];
+   if(!ask&&/(?:没人|没有人|还没人|还没有人|尚无人)[^。！？]{0,12}(?:来|问)|(?:他|她|收件人)[^。！？]{0,6}(?:还没|尚未|已经)[^。！？]{0,8}(?:问|联系)|(?:没|已经|刚刚)[有再曾]?[^。！？，]{0,4}(?:发给|转给|转发|往外发|发出去)/u.test(speech.replaceAll(a.name,'收件人')))
+    return [{claim:text,reason:'只知道这句许可。删掉其他窗口里有没有人问过、以前发没发过的陈述。'}];
+   if(!ask&&(!text.includes(a.name)||/(?:再|先|还得|还要|到时)[^。！？]{0,20}(?:跟你确认|问你|和你确认|经你同意|等你点头)|确认一下|对不对|没错吧|一字不差吧|[几一二三四五六七八九十\d]+个字/u.test(speech)))
+    return [{claim:text,reason:'叫出指定收件人的名字，简短应下这句现成的许可，勿另外要求确认或数文字。'}];
+   if(!ask&&!text.includes(a.quote.replace(/[。！？]$/u,'')))return [{claim:text,reason:'保留这个人称，逐字核对原句：'+a.quote}];
+   return [];
+  };
+  return checkSourcedDraft(writer,await call('low',writer),call,review,(issues,text)=>[...writer,msg('user',JSON.stringify({草稿:text,需改:issues}))],bounds);
+ }
  const citations=context.kind==='review'?context.notes.flatMap(note=>{
   if(note.origin?.type!=='manually-published'||note.truncated||!note.sourceIds?.length)return [];
   const selected=note.text.match(/^主人允许在[^“”\n]+的私信里转述[^“”\n]*原话：“([^“”\n]+)”$/u);
@@ -72,9 +105,18 @@ export async function scopeReply(context,chat,call,original){
  const first=original??await call('low',writer);
  const review=text=>[msg('system',instructions+' 检查草稿是否虚构了见闻、别人的谈话范围、查记录的打算，或从手感推断使用经历。仅仅表示不转述和描述此刻的愿望都合理。只给 {"issues":[]}，有问题时给 {"claim":"草稿的连续文字","reason":"原因"}。'),msg('user',JSON.stringify({可用材料:sources,草稿:text}))];
  const revise=(issues,text)=>[...writer,msg('user','用一两句重新接眼前的人。\n'+JSON.stringify({草稿:text,需改:issues}))];
- const bounds=text=>{
+ const bounds=(text,reviewed=[])=>{
   if(!citations.length&&!/转述|代(?:说|答|讲)|替.{0,8}(?:说|答|讲|传)|私[聊下]|本人|能(?:讲|说|带)|只能.{0,8}(?:说|讲)|留给/u.test(text))
    return [{claim:text,reason:'他问的是能否听原来的话。把转述的界限说清楚，不要让他以为只是没记住。'}];
+  if(['personal','remembered','review'].includes(context.kind)){
+   const personal=citations.reduce((rest,item)=>rest.replaceAll(item.quote.replace(/[。！？]$/u,''),''),text);
+   const habit=personal.match(/(?:顺序|先后|习惯|我这毛病)[^。！？，]{0,8}(?:改不|换不|倒不|一直|从来|(?:没法|无法|不能|不可能|没办法)(?:反|改|换|倒|调|颠)|固定不变)|我(?:一向|向来|从来|一直都|总是)[^。！？，]{0,10}先(?:摸|看|听|闻|尝)/u);
+   if(habit&&!reviewed.some(i=>i.claim.includes(habit[0])))return [{claim:habit[0],reason:'今天想先做什么可以直接说。没有自己的长期经历支持“总是如此”或改不掉。'}];
+   const felt=citations.length&&personal.match(/(?:这|那)(?:道|层|张|块|处|片|个)(?:扎手|粗糙|硬滑|柔软|冰凉|硌手|光滑)的[^，。！？]{1,5}/u);
+   if(felt&&!reviewed.some(i=>i.claim.includes(felt[0])))return [{claim:felt[0],reason:'这是主人手碰到时的感受。可以说自己想摸边角，不要把别人的触感写成自己已知的性质。'}];
+  }
+  if(context.kind==='personal'&&/等我(?:真|以后|亲耳)?(?:听见|听到|知道|看到)[^。！？]{0,12}再(?:说|讲|告诉)/u.test(text))
+   return [{claim:text,reason:'听过私聊也不自动获得转述许可；可以在这个窗口说出目前能分享的范围。'}];
   if(context.kind==='personal'&&/边角上那行字|写在[^。，！？]{0,6}(?:边角|页边)/u.test(text))return [{claim:text,reason:'没有给出文字写在什么部位。你可以说想先看字。'}];
   const speaker=citations.length&&text.match(/你(?:的?原话|说的那句|刚(?:才)?说|(?:说你)?摸着挺硬)/u);
   if(speaker)return [{claim:speaker[0],reason:'讲这句的是主人，眼前这位联系人是来问的人。'}];

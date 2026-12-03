@@ -111,7 +111,7 @@ $('saveCorrection').onclick=()=>task(async()=>{const r=await api('correct',{orig
 $('cancelCorrection').onclick=()=>{correcting=null;$('correctionBox').hidden=true;};
 for(const n of ['draftTitle','draftText','draftTopic'])$(n).addEventListener('input',changed);
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
-async function showQuotes(){const box=$('quoteList'),{items}=await api('quote-memory/list');box.replaceChildren();for(const q of items){const row=el('article',undefined,'record'),source=el('details'),drop=el('button','整理掉这条转述许可','secondary small');source.append(el('summary','核对主人原话'),el('blockquote',q.words));row.append(el('strong',q.name+(q.uid?' · 私信账号 '+q.uid:' · 等主人指明账号')),el('p',q.quote),source,drop);drop.onclick=()=>task(async()=>{await api('quote-memory/discard',{id:q.id});await showQuotes();notice('这条转述许可已收起。');});box.append(row);}if(!items.length)box.append(el('p','目前没有留下转述许可。','empty'));}
+async function showQuotes(){const box=$('quoteList'),{items}=await api('quote-memory/list');box.replaceChildren();for(const q of items){const row=el('article',undefined,'record'),source=el('details'),drop=el('button','整理掉这条转述许可','secondary small');source.append(el('summary','核对主人原话'),...(q.basis??[]).map(s=>el('blockquote',s.words)),el('blockquote',q.words));row.append(el('strong',q.name+(q.uid?' · 私信账号 '+q.uid:' · 等主人指明账号')),el('p',q.quote),source,drop);drop.onclick=()=>task(async()=>{await api('quote-memory/discard',{id:q.id});await showQuotes();notice('这条转述许可已收起。');});box.append(row);}if(!items.length)box.append(el('p','目前没有留下转述许可。','empty'));}
 $('quoteOrganizer').ontoggle=()=>{
  if($('quoteOrganizer').open)showQuotes().catch(error=>notice(error.message,true));
 };

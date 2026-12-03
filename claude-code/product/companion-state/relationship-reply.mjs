@@ -37,7 +37,7 @@ export async function checkSourcedDraft(chat,answer,call,reviewInput,correctInpu
   for(const [claim,words] of current.text.matchAll(attributed)){
    if(!material.some(text=>text.includes(words)))parsed.issues.push({claim,reason:'这段直接引语无法逐字核对。请用自己的话转述，或从同一个人的发言中取一段连续原文。'});
   }
-  if(extraIssues)parsed.issues.push(...await extraIssues(current.text));
+  if(extraIssues)parsed.issues.push(...await extraIssues(current.text,parsed.issues));
   if(!parsed.issues.length)return {...current,relationshipEdits:edits};
   edits.push({draft:current.text,issues:parsed.issues});
   if(n<2)current=await call('low',correctInput(parsed.issues,current.text,edits.slice(0,-1)));

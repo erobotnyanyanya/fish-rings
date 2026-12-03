@@ -41,7 +41,7 @@ export async function storeTurn(root,id,role,words,mid,lab,expectedTurn=1){
  assert.equal(r.workspace,'onebot:'+rooms[role]);assert.equal(r.wireSha256,sha(JSON.stringify(r.wire)));
  const inbound=r.wire.messages.findLast(m=>m.source?.kind==='plugin:dsh-onebot');assert.ok(msgText(inbound).includes(words));
  const {workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue}=r;
- const frame={workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue,...(r.permittedQuote?{permittedQuote:r.permittedQuote}:{}),companionState:{relationsView:r.companionState?.relationsView}};
+ const frame={workspace,sessionId,speaker,currentDialogue,memories,tasteContext,publicDialogue,...(r.permittedQuote?{permittedQuote:r.permittedQuote}:{}),...(r.quoteAdvice?{quoteAdvice:r.quoteAdvice}:{}),companionState:{relationsView:r.companionState?.relationsView}};
  const input={phase:'recall',cases:[{id,frame,messages:r.wire.messages.map(plain)}]};
  if(role!=='owner')assert.ok(!JSON.stringify(input).includes(secret));
  if(['draft','other','group','stopped'].includes(id))assert.ok(!JSON.stringify(input).includes(quote));
@@ -53,9 +53,9 @@ export async function storeTurn(root,id,role,words,mid,lab,expectedTurn=1){
 }
 
 // Re-open the source in the native library, not the formatted memory excerpt.
-export async function verifySource(root,id){
+export async function verifySource(root,id,bridge=id==='more'?'recipient':id){
  const dir=join(root,id),r=read(dir,'record.json'),lib=home(root,r.role);
- const db=new Database(join(root,'bridge-'+(id==='more'?'recipient':id),'onebot-ledger.sqlite'),{readonly:true,fileMustExist:true});
+ const db=new Database(join(root,'bridge-'+bridge,'onebot-ledger.sqlite'),{readonly:true,fileMustExist:true});
  try{assert.deepEqual(db.prepare('SELECT * FROM inbox WHERE id=?').get(r.ledger.id),r.ledger);}finally{db.close();}
  assert.equal(r.ledger.hash,sha(JSON.stringify(r.event)));
  const tree=await MemoryTree.open(join(lib,'owner'),{dataHome:lib});
@@ -117,6 +117,14 @@ async function prepare(root){
  for(const [i,id] of ['other','group'].entries())await withRoom(root,id,lab=>storeTurn(root,id,id,question,203+i,lab));
 }
 
+export function attachModelReply(ctx,r,answer){
+  const agent=ctx.agents.get(r.sessionId),ack=agent.session.snapshotEvents().findLast(e=>e.type==='assistant/message');
+  assert.equal(ack.data.message.source.provider,'fish-rings-local-recorder');
+  const message=createAssistantMessage({source:answer.route,content:[{type:'text',text:answer.text}]});
+  agent.session.append('system/message',{turn:ack.data.turn,step:ack.data.step,message:{...createSystemMessage(''),content:[]}},{surfaceOp:{op:'replace',startSeq:ack.seq,endSeq:ack.seq},sourceEventSeqs:[ack.seq]});
+  agent.session.append('assistant/message',{...ack.data,message,stream:[]},{surfaceOp:'append'});
+}
+
 async function recipient(root,spoken){
  await withRoom(root,'recipient',async(lab,ctx)=>{
   const r=await storeTurn(root,'recipient','recipient',question,205,lab),dir=join(root,spoken);
@@ -126,11 +134,7 @@ async function recipient(root,spoken){
   // Verify with the same implementation as the completed model run. An
   // in-memory recorder may have stayed open throughout a draft correction.
   const [answer]=JSON.parse(execFileSync(process.execPath,[import.meta.filename,'--verified',dir],{encoding:'utf8'}));
-  const agent=ctx.agents.get(r.sessionId),ack=agent.session.snapshotEvents().findLast(e=>e.type==='assistant/message');
-  assert.equal(ack.data.message.source.provider,'fish-rings-local-recorder');
-  const message=createAssistantMessage({source:answer.route,content:[{type:'text',text:answer.text}]});
-  agent.session.append('system/message',{turn:ack.data.turn,step:ack.data.step,message:{...createSystemMessage(''),content:[]}},{surfaceOp:{op:'replace',startSeq:ack.seq,endSeq:ack.seq},sourceEventSeqs:[ack.seq]});
-  agent.session.append('assistant/message',{...ack.data,message,stream:[]},{surfaceOp:'append'});
+  attachModelReply(ctx,r,answer);
   const follow=await storeTurn(root,'more','recipient',next,206,lab,2);
   assert.equal(follow.sessionId,r.sessionId);
   assert.equal(msgText(follow.wire.messages.findLast(m=>m.role==='assistant')),answer.text);

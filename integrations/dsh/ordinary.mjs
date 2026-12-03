@@ -100,7 +100,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   if(!row)return null;
   let turn=JSON.parse(row.data);
   if(turn.status==='pending'){await deliver(turn);turn=JSON.parse(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=?').get(turn.id).data);}
-  if(turn.jobId)await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId);
+  if(turn.jobId)turn.sourceId=(await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId))?.sourceId;
   return turn;
  }
  function deliver(t){
@@ -114,7 +114,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(t.quoteOwner&&app.rememberQuote){
       const job=await app.waitOrdinaryEvaluation(t.workspace,result.id);
       if(!job.sourceId)throw Error('quote_source_pending');
-      await app.rememberQuote(t.workspace,t.quoteOwner,job.sourceId);
+      await app.rememberQuote(t.workspace,t.quoteOwner,job.sourceId,t.quoteParent);
      }
      t.status='accepted';t.error=null;
     }
@@ -127,6 +127,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   deliveries.set(t.id,delivery);return delivery;
  }
  async function recheckQuote(frame){
+  if(frame.quoteAdvice){
+   const live=await app.quoteAdvice(frame.workspace,frame.speaker??'local-owner',frame.sessionId,frame.quoteQuery,frame.quoteParent);
+   if(JSON.stringify(live)!==JSON.stringify(frame.quoteAdvice))throw Error('source_unavailable');
+  }
   if(!frame.permittedQuote)return;
   const live=await app.permittedQuote(frame.workspace,frame.speaker,frame.quoteQuery);
   if(live?.id!==frame.permittedQuote.id||live.quote!==frame.permittedQuote.quote)throw Error('source_unavailable');
@@ -158,6 +162,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   return nodes.length;
  }
  // A live session object distinguishes reopened histories and forks even if numbering repeats.
+ const priorQuoteTurn=new WeakMap();
  const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
  const disposers=[];
  try{
@@ -196,7 +201,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     trial.used=false;
    }
    const assistantKind=frame.generated?'model_reply':frame.rehearsal==='none'?'recorder_ack':'synthetic_reply';
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner'}:{}),request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   if(frame.rehearsal==='none'&&dialogue.filter(m=>m.role==='user').length===1&&captured.userMessageId===frame.userIds.at(-1)&&
+      (frame.speaker?.relation==='owner-private'||frame.workspace==='own'&&!channelBinding)){
+    priorQuoteTurn.set(session,{id,turn:frame.turn,message:captured.userMessageId,hash:sha(dialogue.find(m=>m.role==='user').text),replyHash:sha(dialogue.findLast(m=>m.role==='assistant').text),binding:bindingHash,owner:frame.speaker?.participantId??'local-owner'});
+   }
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -254,10 +263,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      frame.referredPhoto={receiptId:previous.id,image:previous.incomingPhoto,question:input};
     }
     if(localReading&&human.length)frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
-    if(binding.enabled&&localReading&&binding.workspace==='own'&&frame.rehearsal==='none'&&
-       human.length===1&&quoteInstruction(input))frame.quoteInstruction=true;
+    const owner=localReading&&binding.workspace==='own'?'local-owner':
+     frame.speaker?.relation==='owner-private'&&human[0]?.source?.kind==='plugin:dsh-onebot'?frame.speaker:null;
+    const instruction=owner&&binding.enabled&&frame.rehearsal==='none'&&!channel?.image&&human.length===1?quoteInstruction(input):null;
+    if(instruction)frame.quoteInstruction=true;
     if(binding.enabled&&frame.rehearsal==='none'&&!channel?.image&&human.length===1&&human[0].source?.kind==='plugin:dsh-onebot'){
-     if(frame.speaker?.relation==='owner-private'&&quoteInstruction(input))frame.quoteInstruction=true;
      if(frame.speaker?.relation==='private-contact'&&app.permittedQuote){
       const item=await app.permittedQuote(binding.workspace,frame.speaker,input);
       if(item){frame.permittedQuote=item;frame.quoteQuery=input;}
@@ -298,6 +308,18 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
      if(app.companionContext)frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
+     if(app.quoteAdvice&&['reference','choose'].includes(instruction?.kind)){
+      const prior=priorQuoteTurn.get(agent.session),history=agent.session.deriveMessages();
+      const last=history.filter(m=>isHuman(m)&&!frame.userIds.includes(m.id)).at(-1),reply=history.findLast(m=>m.role==='assistant');
+      if(prior&&prior.turn+1===turn&&prior.owner===(frame.speaker?.participantId??'local-owner')&&prior.binding===frame.companionState?.agency.bindingRevision&&
+         last?.id===prior.message&&sha(text(last))===prior.hash&&
+         (instruction.kind==='choose'||reply&&prior.replyHash===sha(text(reply)))){
+       const t=await awaitCapture(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(prior.id,agent.id));
+       if(t?.sourceId&&t.status==='accepted')frame.quoteParent=t.sourceId;
+      }
+      frame.quoteAdvice=await app.quoteAdvice(frame.workspace,owner,agent.id,input,frame.quoteParent);
+      if(frame.quoteAdvice)frame.quoteQuery=input;
+     }
      if(localReading&&frame.rehearsal==='none'&&app.chatShare&&frame.companionState?.agency.bindingRevision){
       const view=frame.companionState.agency,bound=view.bindingRevision;
       // DSH claims inbox messages before pre-step and emits user/message afterwards.

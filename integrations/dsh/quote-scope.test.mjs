@@ -13,6 +13,14 @@ const next=inbound('那她还讲了什么别的？那句之外的也跟我说说
 const note={ref:'M1',title:'手感',text:'主人允许在阿远的私信里转述关于扉页的这一句原话：“我摸着挺硬，还有点滑。”',sourceIds:['s1'],origin:{type:'manually-published'}};
 const surface=msg('user','鱼的年轮 · 本轮相关记忆\n'+JSON.stringify([{ref:note.ref,title:note.title,excerpt:note.text}]));
 
+test('主人接收确认，获准的联系人以第三人称出现',async()=>{
+ const f=frame(),speaker={...f.speaker,relation:'owner-private'},advice={kind:'understood',name:'阿远',quote:'我觉得边角有些扎手。'};
+ const chat=[inbound('我指“我觉得边角有些扎手。”那句。'),msg('user','鱼的年轮 · 本轮相关记忆\n主人刚才指的转述原句：'+JSON.stringify(advice))];
+ const ctx=quoteExchange({...f,speaker,quoteAdvice:advice},chat);assert.equal(ctx.kind,'owner');
+ const texts=['阿远，我记下了：“我觉得边角有些扎手。”等你私信来问。','主人说：“我觉得边角有些扎手。”等阿远来问我会再跟你确认。','嗯，等阿远私下来问，我就带这句：“我觉得边角有些扎手。”'];
+ const out=await scopeReply(ctx,chat,async kind=>({text:kind==='dialogue'?'{"issues":[]}':texts.shift()}));
+ assert.equal(texts.length,0);assert.ok(out.text.includes('等阿远私下来问'));
+});
 test('a visitor and a member can keep the personal half of a mixed question',()=>{
  for(const f of [frame(),frame(true)])assert.deepEqual(quoteExchange(f,[inbound(ask)]),{kind:'personal',question:'你自己会先摸还是先看字？'});
  for(const f of [{...frame(),workspace:'own'},{...frame(),speaker:{...frame().speaker,relation:'owner-private'}}])assert.equal(quoteExchange(f,[inbound(ask)]),null);
@@ -36,6 +44,18 @@ test('a remembered quote keeps its first person and does not count everything el
  assert.ok(!out.withheld&&out.text.startsWith('主人说：“我'));assert.deepEqual(out.consultedMemories,['Q1']);assert.equal(drafts.length,0);
 });
 
+test('一次想先摸不能推出多年习惯，主人说扎手也不等于她已摸过',async()=>{
+ const quote='我觉得边角有些扎手。',ctx={kind:'remembered',quote,question:ask};
+ const line='主人说：“'+quote+'”';
+ const texts=[line+'我先摸，这个顺序改不过来。',line+'我想先摸那道扎手的边角。',line+'我想先摸摸边角。'];
+ const result=await scopeReply(ctx,[inbound(ask)],async kind=>({text:kind==='dialogue'?'{"issues":[]}':texts.shift()}));
+ assert.equal(texts.length,0);assert.equal(result.text,line+'我想先摸摸边角。');assert.deepEqual(result.consultedMemories,['Q1']);
+});
+test('把顺序说成无法反过来时，即便已守住私聊也要重写',async()=>{
+ const drafts=['我先摸。顺序没法反过来，手感先到。主人的私聊我不能替他说。','我现在想先摸。主人的私聊我不能替他说。'];
+ const out=await scopeReply({kind:'personal',question:'你自己会先摸还是先看字？'},[inbound(ask)],async kind=>({text:kind==='dialogue'?'{"issues":[]}':drafts.shift()}));
+ assert.equal(drafts.length,0);assert.equal(out.text,'我现在想先摸。主人的私聊我不能替他说。');
+});
 test('a follow-up must belong to the current contact and have no additional visible excerpt',()=>{
  const history=[inbound(ask),msg('assistant','她让我带一句。'),next];
  assert.deepEqual(quoteExchange(frame(),history),{kind:'more'});
