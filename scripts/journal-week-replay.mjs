@@ -110,6 +110,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
     }
     unanswered.length=0;
     assert.ok(answer.text.trim());chat.push(utterance,msg('assistant',answer.text));
+    if(answer.datedCompany)writeFileSync(join(output,id+'-company-quotes.json'),JSON.stringify({draftOrigin:provenance,then:answer.datedCompany.then,now:answer.datedCompany.now},null,2));
     turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:answer.text}]});
     await book.enqueue(channel,id);
     for(let attempt=0;;attempt++){

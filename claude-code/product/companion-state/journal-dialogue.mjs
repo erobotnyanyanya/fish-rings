@@ -127,12 +127,32 @@ export async function readJournalJson(model,messages){
 
 const menu=refs=>refs.map(({id,quote})=>[id,quote]);
 
+// In a two-part answer, “现在” inside last night's quotation belongs to
+// its speaker then. Keep the indices so the saved quote remains verbatim.
+function beforeTodayAnswer(text,quote){
+  const start=text.indexOf(quote);
+  if(start<0||text.indexOf(quote,start+1)>=0)return false;
+  const outside=text.replace(/[“「][\s\S]*?[”」]/gu,m=>m[0]+' '.repeat(m.length-2)+m.at(-1));
+  const past=/(?:^|[。！？!?，,\n])\s*(?:我记得)?(?:昨晚|昨天|昨日)/u.exec(outside);
+  if(!past)return false;
+  const pastAt=past.index+past[0].search(/昨晚|昨天|昨日/u);
+  if(pastAt>=start+quote.length||/今天|此刻|现在|这会儿/u.test(outside.slice(0,pastAt)))return false;
+  const parts=outside.matchAll(/(?:^|[。！？!?，,；;”」\n])\s*(?:可是|不过|但是|而|但|可)?(?:今天|现在|此刻|这会儿)/gu);
+  for(const part of parts){
+    const at=part.index+part[0].search(/今天|现在|此刻|这会儿/u);
+    if(at<=pastAt)continue;
+    return start+quote.length<=at&&!/依然如此|一直到现在|直到今天|仍是如此/u.test(outside.slice(start,start+quote.length));
+  }
+  return false;
+}
+
 // Only publish references from this turn to the feeling reader. Resolve the
 // selected sentence back to its real author, line and turn before storage.
 // A neighbouring sentence can date a feeling, or identify it as a wish.
 async function appliesNow(turn,line,quote,feeling,model){
   const source=turn.dialogue[line-1],question=turn.dialogue.slice(0,line-1).findLast(l=>l.role==='user')?.text??'';
-  if(source.role!=='assistant'||(!feelingRecallDays(question).length&&!/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text)))return true;
+  if(source.role==='assistant'&&beforeTodayAnswer(source.text,quote))return false;
+  if(source.role!=='assistant'||(!feelingRecallDays(question).length&&!/时候|那时|当时|那会儿|那天|那晚|昨晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text)))return true;
   // A bare answer inherits an explicitly dated question. Look at what was
   // asked last; the owner may mention yesterday and then ask about today.
   const lastQuestion=question.split(/[，,。！？!?]/u).map(s=>s.trim()).filter(Boolean).at(-1)??'';
@@ -204,7 +224,7 @@ async function refersToEvent(turn,quote,event,model,currentScene=false){
 }
 
 export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
-  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
+  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F').filter(f=>!beforeTodayAnswer(turn.dialogue[f.line-1].text,f.quote));
   const earlier=previous?passages(previous,'user','P'):[];
   const refs=[...owners,...fish];
   const selfLow=observed.find(o=>o.kind==='低落'&&o.turn===turn.id&&fish.some(f=>f.line===o.line&&f.quote===o.quote));
@@ -273,7 +293,7 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
           continue;
         }
       }
-      const scene=event&&owners.includes(event)&&sceneReference(event.quote);
+      const scene=event&&owners.includes(event)&&(sceneReference(event.quote)||/[？?]$/u.test(event.quote));
       if(event&&(earlier.includes(event)||scene)&&!await refersToEvent(turn,source.quote,event.quote,model,scene)){
         event=null;meaning=source.quote;
       }

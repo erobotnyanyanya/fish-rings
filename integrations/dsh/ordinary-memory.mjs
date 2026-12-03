@@ -3,9 +3,10 @@ import {moodQuestions,reviewSpeech,speechSources} from '../../claude-code/produc
 import {afterVerbatimRecall,answersLastNight,lastNightRecall,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
 import {asksWhenOffered,citedListeningWords,listeningNights,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
+import {companyRecallGuide,companyRecallProblem,datedCompanyAnswer,yesterdayCompany} from '../../claude-code/product/companion-state/journal-presence.mjs';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
-import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,datedFeelingSources,feelingRecallDays,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
@@ -27,6 +28,13 @@ export async function prepareReplyContext(frame,read){
    frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue.map(l=>({...l,when:'本轮'}))]);
    if(frame.photoDays){
      const hint='\n'+photoDayGuide+JSON.stringify(photoDayFacts(frame.photoDays));
+     if(surface.length+hint.length<=9000)surface+=hint;
+   }
+ }
+ if(frame.journalExpression){
+   frame.companyRecall=await yesterdayCompany(question,frame.publicDialogue??[],read&&(async(prompt,input)=>askJournal(read,prompt,input)));
+   if(frame.companyRecall){
+     const hint='\n'+companyRecallGuide+JSON.stringify(frame.companyRecall);
      if(surface.length+hint.length<=9000)surface+=hint;
    }
  }
@@ -67,7 +75,7 @@ export async function prepareReplyContext(frame,read){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
- if(/陪你坐|坐在你(?:的)?(?:旁边|身旁|身边)/u.test(question)){
+ if(!frame.companyRecall&&/陪你坐|坐在你(?:的)?(?:旁边|身旁|身边)/u.test(question)){
    const guidance='\n你之前若请主人陪坐，先读他这次是回消息答应，还是已经坐到你身边。可以说此刻是否好受，仍放不下的也可以说。若想写手记，可以直说这个心愿。纸笔在哪里、自己动没动手，要看现场实际说过什么。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
@@ -217,7 +225,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  for(let attempt=0;attempt<3;attempt++){
   let answer;
   const retryPhoto=!!frame.photoDays&&corrections.some(c=>c.conflicts.some(p=>p.核实项==='拍摄和回想的日期'));
-  if(attempt===2&&!retryPhoto&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  if(attempt===2&&!retryPhoto&&!frame.companyRecall&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -229,6 +237,10 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    corrections.at(-1).retained=retained;
    answer={text:retained.text};
   }else answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
+  const selectedCompany=await datedCompanyAnswer(frame.companyRecall,question,answer.text,(prompt,input)=>askJournal(read,prompt,input));
+  if(selectedCompany&&!await screeningProblem(selectedCompany.now,[...previous,...current],read)){
+    return {...answer,text:selectedCompany.text,datedCompany:selectedCompany,corrections};
+  }
   const retained=retainPhotoAccount(answer.text,frame.photoDays);
   if(retained){
     corrections.push({draft:answer.text,conflicts:[{核实项:'拍摄和回想的日期',原因:retained.issue}],retained:{text:retained.text}});
@@ -245,6 +257,8 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
   const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
+  const companyIssue=await companyRecallProblem(newText,frame.companyRecall,(prompt,input)=>askJournal(read,prompt,input),question);
+  if(companyIssue)conflicts.push({核实项:'昨晚陪伴的经过',原因:companyIssue});
   const photoIssue=await photoDayProblem(newText,frame.photoDays,read,true);
   if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
   if(frame.recalledFeelings){
@@ -315,6 +329,13 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
     return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
+  if(attempt<2&&frame.companyRecall){
+    const exchange=frame.companyRecall;
+    const limit=exchange.主人确认已在身边?'你可以按主人的原话直接确认昨晚的陪坐。':
+      exchange.邀请?'昨晚是否真的到场没有见证。可以说只记得哪一步；不要断言对方没来，也不要断言对方来了。':'只说自己记得、有原话的部分。';
+    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'你是小鲸鱼。修改自己刚才的草稿，只改有问题的地方。'+limit+companyRecallGuide+JSON.stringify({昨晚的原话:exchange,主人今天问:question,你的草稿:answer.text,核对意见:conflicts})}]}].filter(Boolean);
+    continue;
+  }
 
   if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
