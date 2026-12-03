@@ -48,14 +48,15 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
   const line={isSelf:false,isOwner:user===owner,userId:user,sender:user===owner?'合成主人':'合成群友',messageId:String(++seq),plain:text,tail:text,time:Date.UTC(2026,9,10+day,4)+seq};
   rows.get(room).push(line);return line;
  };
- async function run(room,text,args,{user=owner,error=false,repeat=false}={}){
-  const line=repeat?rows.get(room).at(-1):append(room,text,user),agent=agents.get(room);
+ async function run(room,text,args,{user=owner,error=false,repeat=false,consoleOnly=false}={}){
+  const line=consoleOnly?null:repeat?rows.get(room).at(-1):append(room,text,user),agent=agents.get(room);
   const header='【会话令牌】'+tokens[rooms.indexOf(room)]+'（当前会话）\n\n【唤醒】'+room+'\n原因：有新消息\n\n【本次消息快照】\n';
   planned=args;const n=receipts.length;
-  agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:header+JSON.stringify({messages:[{messageId:line.messageId,plain:text}]})}]}),'next-turn',true);
+  const input=consoleOnly?text:header+JSON.stringify({messages:[{messageId:line.messageId,plain:text}]});
+  agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:input}]}),'next-turn',true);
   await agent.whenIdle();assert.equal(receipts.length,n+1,text);
   const result=receipts.at(-1),body=result.content.map(c=>c.text).join('');
-  if(error){assert.ok(result.isError,body);return;}
+  if(error){assert.ok(result.isError,body);return body;}
   assert.ok(!result.isError,body);const value=JSON.parse(body);
   evidence.push({room,request:text,messageId:line.messageId,args,value});return value;
  }
@@ -80,6 +81,14 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    const replay=await run(room,rows.get(room).at(-1).plain,{action:'moment',sourceIds:yesterday.messageId,title:lamp+'纪念'},{repeat:true});
    assert.equal(replay.repeated,true);assert.equal(replay.entry.id,moment.id);assert.equal(wire.length,count);
    assert.equal(replay.replyMessages[1],privateRoom?'我也留了一句：「'+share.quote+'」':'这次我留空。');
+   const blocked=await run(room,'控制台代查刚存的纪念。',{action:'find',id:moment.id},{consoleOnly:true,error:true});
+   const failed=JSON.parse(blocked.slice(blocked.indexOf('{')));
+   assert.deepEqual(failed,{ok:false,status:'not_queried',returnedCount:null,message:'本轮没有可核对的主人 QQ 来信，未执行查询，匹配数量未知。'});
+   await run(room,'控制台代存纪念。',{action:'moment'},{consoleOnly:true,error:true});
+   const empty=await run(room,'帮我查查紫色风筝。',{action:'find',query:'紫色风筝'});
+   assert.deepEqual(empty,{ok:true,status:'queried',returnedCount:0,items:[],message:'这次在当前聊天可读的记录中找到 0 条匹配。更早是否曾保存过，单凭这次查询无法确定。'});
+   const found=await run(room,'找找刚才的灯。',{action:'find',id:moment.id});
+   assert.equal(found.status,'queried');assert.equal(found.returnedCount,1);
    assert.equal(moment.events[0].sources[1].userId,owner);
    const correction=(await run(room,'纠正一下，昨天试亮，今天才换开关。',{action:'correct',id:moment.id,sourceIds:yesterday.messageId+','+today.messageId,title:lamp+'的两天'})).entry;
    assert.deepEqual(correction.events[0].sources.slice(1,3).map(s=>s.text),[yesterday.plain,today.plain]);
