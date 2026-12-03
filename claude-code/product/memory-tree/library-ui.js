@@ -4,7 +4,7 @@ function el(tag,text){const n=document.createElement(tag);if(text!==undefined)n.
 function button(label,fn){const n=el('button',label);n.disabled=busy;n.onclick=()=>act(fn);return n;}
 function link(text,path){const a=el('a',text);a.href=path;return a;}
 async function api(route,body={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify(body)});const b=await r.json();if(!r.ok)throw Error(b.error??'操作未完成，请刷新进度。');return b;}
-async function act(fn){if(busy)return;busy=true;$('status').textContent='正在处理…';const disabled=new Map([...document.querySelectorAll('button')].map(b=>[b,b.disabled]));document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();$('status').textContent='已更新。';}catch(e){$('status').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=disabled.get(b)??false);}}
+async function act(fn){if(busy)return;busy=true;$('status').textContent='正在处理…';const disabled=new Map([...document.querySelectorAll('button')].map(b=>[b,b.disabled]));document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();$('status').textContent='已更新。';}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=disabled.get(b)??false);}}
 function checkbox(label,value,selected){const n=el('label');n.className='source-option';const c=el('input');c.type='checkbox';c.checked=selected.has(value);c.onchange=()=>c.checked?selected.add(value):selected.delete(value);n.append(c,el('span',label));return n;}
 async function catalog(reset=false){if(reset){offset=0;$('memories').replaceChildren();}const r=await api('library/catalog',{offset,query:$('search').value});if(reset)catalogSnapshot=r.snapshotId??null;for(const m of r.items)$('memories').append(checkbox(m.title+' · '+m.topic,m.path,selectedPaths));offset=r.nextOffset;$('moreMemories').hidden=offset===null;}
 async function sourcePage(){const r=await api('library/originals',{cursor});for(const s of r.items){if(originals.has(s.eventId))continue;originals.set(s.eventId,s);const option=el('option',s.text.slice(0,100));option.value=s.eventId;$('mediaSource').append(option);$('originals').append(checkbox(s.text.slice(0,180),s.eventId,selectedSources));for(const unit of s.evidence??[]){const o=el('option',unit.speaker+'：'+unit.text.slice(0,90));o.value=JSON.stringify([s.eventId,unit.ref]);$('languageSource').append(o);}}cursor=r.next;$('moreOriginals').hidden=cursor===null;$('mediaMore').hidden=cursor===null;}
@@ -99,6 +99,9 @@ $('mediaSave').onclick=()=>act(async()=>{
  $('mediaFile').value='';await listMedia();
 });
 window.addEventListener('pagehide',clearMedia);
+function effortLabel(effort){
+ return {low:'快速回应',high:'日常整理',max:'深入核对'}[effort]??'未注明整理方式';
+}
 function channelLabel(c){
  const id=c.id.length>18?c.id.slice(0,8)+'…'+c.id.slice(-6):c.id;
  return (c.audience.kind==='group'?'群聊：':'私聊：')+c.audience.key+' · '+id;
@@ -116,17 +119,17 @@ async function findChannels(after=null,query=$('channelQuery').value.trim()){
  if(!page.channels.length&&!after)out.append(el('p','没有找到匹配的已登记聊天。'));
  if(page.next){const more=button('再看较早的聊天',async()=>{await findChannels(page.next,query);more.remove();});out.append(more);}
 }
-async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;selectedModel=s.learning.route;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待回执和重试分别记账。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;selectedModel=s.learning.route;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待结果和重试会分别计入次数。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
  const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels)addChannel(c);if(s.selectedChannel?.id===channel)addChannel(s.selectedChannel);
  $('channel').value=channel;
  $('jobs').replaceChildren();appendJobs(s.learning);
- $('proposals').replaceChildren();for(const p of s.proposals)$('proposals').append(button((labels[p.status]??p.status)+' · '+p.count+' 条',()=>proposal(p.id)));
+ $('proposals').replaceChildren();for(const p of s.proposals)$('proposals').append(button((labels[p.status]??'进度待核对')+' · '+p.count+' 条',()=>proposal(p.id)));
  showDailyBackup(s.dailyBackup);
  $('transferReceive').hidden=!s.backups.transfer;
  if(s.backups.transfer)$('transferInbox').textContent=s.backups.transfer.inbox;
  $('backups').replaceChildren();$('backupLocation').textContent='备份留在本机：'+s.backups.location;appendBackups(s.backups);
- $('explorations').replaceChildren();for(const j of s.exploration.jobs){const row=el('div');row.className='file-row';row.append(el('p',j.title+' · '+(labels[j.status]??j.status)),button(j.videoVisit?'查看观影记录':'查看阅读结果',()=>exploreDetail(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试',async()=>{await api('library/explore-retry',{id:j.id});await refresh();}));$('explorations').append(row);}
+ $('explorations').replaceChildren();for(const j of s.exploration.jobs){const row=el('div');row.className='file-row';row.append(el('p',j.title+' · '+(labels[j.status]??'进度待核对')),button(j.videoVisit?'查看观影记录':'查看阅读结果',()=>exploreDetail(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试',async()=>{await api('library/explore-retry',{id:j.id});await refresh();}));$('explorations').append(row);}
 }
 function retentionText(check,total){
  const counts=['可直接读回 '+check.readable+' 段'];
@@ -157,7 +160,7 @@ function appendBackups(page){
  }
 }
 function appendJobs(page){
- for(const j of page.jobs){const row=el('div');row.className='file-row';row.append(el('p',({organize:'整理原话',semantic:'分类与关联',vocabulary:'用词候选'})[j.kind]+({future:' · 后续对话',selected:' · 手工挑选的旧话'}[j.intakeKind]??'')+' · '+(labels[j.status]??j.status)+' · '+j.effort+' · '+j.count+' 条'+(j.section?' · 第 '+(j.section.index+1)+'/'+j.section.total+' 段':'')),button('查看结果',()=>inspectJob(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试这项任务',async()=>{await api('library/retry',{id:j.id});await refresh();}));if(['queued','running','failed','interrupted'].includes(j.status))row.append(button('取消',async()=>{await api('library/cancel',{id:j.id});await refresh();}));$('jobs').append(row);}
+ for(const j of page.jobs){const row=el('div');row.className='file-row';row.append(el('p',({organize:'整理原话',semantic:'分类与关联',vocabulary:'建议用词'})[j.kind]+({future:' · 后续对话',selected:' · 手工挑选的旧话'}[j.intakeKind]??'')+' · '+(labels[j.status]??'进度待核对')+' · '+effortLabel(j.effort)+' · '+j.count+' 条'+(j.section?' · 第 '+(j.section.index+1)+'/'+j.section.total+' 段':'')),button('查看结果',()=>inspectJob(j.id)));if(['failed','interrupted'].includes(j.status))row.append(button('重试这项任务',async()=>{await api('library/retry',{id:j.id});await refresh();}));if(['queued','running','failed','interrupted'].includes(j.status))row.append(button('取消',async()=>{await api('library/cancel',{id:j.id});await refresh();}));$('jobs').append(row);}
  if(page.nextBefore!==null&&page.nextBefore!==undefined){
   const more=button('再看较早的整理任务',async()=>{
    const earlier=await api('library/jobs',{before:page.nextBefore});
@@ -172,18 +175,18 @@ function receiptRows(j,out){
  for(const a of j.callReceipts){
   const item=el('div');item.className='file-row';
   const state=a.state==='dispatched'?'交付结果尚不清楚':a.dispatched===false?'模型未收到':a.success?'已收到回答':'调用返回了错误';
-  item.append(el('p',new Date(a.startedAt).toLocaleString()+' · '+a.effort+' · '+(a.model??'未登记模型')+' · '+state));
+  item.append(el('p',new Date(a.startedAt).toLocaleString()+' · '+effortLabel(a.effort)+' · '+(a.model??'未登记模型')+' · '+state));
   const use=a.usage;
-  item.append(el('p',use?'输入 '+(use.inputTokens??'未知')+'，输出 '+(use.outputTokens??'未知')+' tokens。':'没有收到用量数字。'));
+  item.append(el('p',use?'输入 '+(use.inputTokens??'未知')+'，输出 '+(use.outputTokens??'未知')+' 个词元。':'没有收到用量数字。'));
   if(a.state==='received'&&a.dispatched!==false)item.append(button('核对这次用量',async()=>{
    const r=await api('library/reconcile-usage',{id:j.id,attemptId:a.id});
-   await inspectJob(j.id);$('jobDetail').append(el('p',({updated:'已按这次调用的回执更新用量。',unchanged:'用量和原记录一致。',unavailable:'暂时查不到新的用量，原记录已保留。'})[r.state]));
+   await inspectJob(j.id);$('jobDetail').append(el('p',({updated:'已根据服务商返回的记录更新用量。',unchanged:'用量和原记录一致。',unavailable:'暂时查不到新的用量，原记录已保留。'})[r.state]));
   }));
-  if(a.estimate&&(a.estimate.inputTokens!=null||a.estimate.outputTokens!=null))item.append(el('p','先前手记的估算：输入 '+(a.estimate.inputTokens??'未知')+'、输出 '+(a.estimate.outputTokens??'未知')+'。收到回执的部分以回执为准。'));
+  if(a.estimate&&(a.estimate.inputTokens!=null||a.estimate.outputTokens!=null))item.append(el('p','先前手记的估算：输入 '+(a.estimate.inputTokens??'未知')+'、输出 '+(a.estimate.outputTokens??'未知')+'。已收到用量的部分以服务商的记录为准。'));
   if(a.dispatched!==false&&(a.state==='received'||['failed','interrupted'].includes(j.status))&&(use?.inputTokens==null||use?.outputTokens==null)){
    const editor=el('details');editor.append(el('summary','为缺少的用量记个估算'));
    const fields={};
-   for(const [key,label] of [['inputTokens','输入 tokens'],['outputTokens','输出 tokens']]){
+   for(const [key,label] of [['inputTokens','输入词元数'],['outputTokens','输出词元数']]){
     if(use?.[key]!=null)continue;
     const wrap=el('label',label),field=el('input');field.type='number';field.min=0;field.step=1;field.placeholder='未知可留空';field.value=a.estimate?.[key]??'';wrap.append(field);editor.append(wrap);fields[key]=field;
    }
@@ -194,13 +197,13 @@ function receiptRows(j,out){
   if(a.recovered)item.append(el('p','这份回答是从 DSH 取回的。'));
   if(a.id===j.callId&&a.state==='dispatched'&&['failed','interrupted'].includes(j.status)){
    if(a.lastCheck)item.append(el('p',a.lastCheck.state==='pending'?'上次查询时 DSH 仍在处理。':'上次查询时 DSH 没有可以取回的回答。是否计费仍未知。'));
-   item.append(button('只查询上次回执',async()=>{await api('library/recover-receipt',{id:j.id});await refresh();await inspectJob(j.id);}));
+   item.append(button('查询上次调用的结果',async()=>{await api('library/recover-receipt',{id:j.id});await refresh();await inspectJob(j.id);}));
    if(j.attempts<3)item.append(button('重新发送一次（可能再次计费）',async()=>{await api('library/retry',{id:j.id,replaceUnknownCall:a.id});await refresh();await inspectJob(j.id);}));
   }
   out.append(item);
  }
 }
-async function inspectJob(id){const j=await api('library/job',{id}),out=$('jobDetail');out.replaceChildren(el('p','状态：'+(labels[j.status]??j.status)));if(j.recording)out.append(el('p',(j.recording.synthetic?'合成目录':'导入的目录')+' · '+j.recording.platform+' · 标题或简介提到了：'+j.recording.matched.join('、')));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}receiptRows(j,out);if(j.section&&j.result?.maintenanceId)out.append(button('在当前版本核对第 '+(j.section.index+1)+' 段',async()=>{const reviewed=await api('library/section-preview',{id});out.append(link('打开这段的候选和原话','/manage#job='+reviewed.result.maintenanceId));}));
+async function inspectJob(id){const j=await api('library/job',{id}),out=$('jobDetail');out.replaceChildren(el('p','状态：'+(labels[j.status]??'进度待核对')));if(j.recording)out.append(el('p',(j.recording.synthetic?'合成目录':'导入的目录')+' · '+j.recording.platform+' · 标题或简介提到了：'+j.recording.matched.join('、')));if(j.error){out.append(el('p',j.errorMessage));const detail=el('details');detail.append(el('summary','查看排查信息'),el('code',j.error));out.append(detail);}receiptRows(j,out);if(j.section&&j.result?.maintenanceId)out.append(button('在当前版本核对第 '+(j.section.index+1)+' 段',async()=>{const reviewed=await api('library/section-preview',{id});out.append(link('打开这段的候选和原话','/manage#job='+reviewed.result.maintenanceId));}));
  else if(j.result?.maintenanceId)out.append(link('核对整理候选并发布','/manage#job='+j.result.maintenanceId));if(j.result?.proposalId)out.append(button('核对分类和关联',()=>proposal(j.result.proposalId)));
  if(j.kind==='organize'&&Number.isInteger(j.result?.candidates))out.append(el('p','共 '+j.result.candidates+' 条整理候选。'));
  for(const c of j.kind==='vocabulary'?(j.result?.candidates??[]):[]){const part=el('div');part.className='file-row';part.append(el('h3',c.term),el('p',c.meaning),el('blockquote',c.basis.map(b=>b.quote).join('\n')),button('确认这个用法',async()=>{await api('library/learn',{channel:j.channel,term:c.term,meaning:c.meaning,sourceIds:j.sourceIds,basis:c.basis,confirm:true});await showLanguage();}));out.append(part);}
@@ -258,7 +261,7 @@ function showWhole(r){
   out.append(el('p',progress.failed+' 批尚未完成。已有建议可先查看，等全部完成后可以发布。'));
   const detail=el('details');
   detail.append(el('summary','查看处理状态'),el('p',progress.errors.join('、')));
-  out.append(detail,button('核对回执并重试未完成批次',async()=>showWhole(await api('library/whole-review-retry',{id:r.id}))));
+  out.append(detail,button('核对进度并继续未完成的整理',async()=>showWhole(await api('library/whole-review-retry',{id:r.id}))));
  }
  out.append(el('h3',r.categories+' 条分类建议 · '+r.relations+' 条连线建议'),
   el('p',(r.eligible-r.categories)+' 条暂保留原分类。展开建议可以看依据。'));
@@ -316,7 +319,7 @@ async function refreshWhole(page=wholePage){
   const r=await api('library/whole-review',page);
   if(request===wholeRequest){wholePage=page;showWhole(r);}
  }catch(e){
-  if(request===wholeRequest)$('wholeReviewStatus').textContent=e.message;
+  if(request===wholeRequest)$('wholeReviewStatus').textContent=window.FishWorkspace.errorMessage(e.message);
  }
 }
 $('wholeMode').onchange=()=>{
@@ -462,7 +465,7 @@ async function showDraftTaxonomy(bundle,r){
   notice.textContent=r.model+' · '+step+' · '+r.ready+' / '+r.batches+' 批'+(r.failed?' · '+r.failed+' 批待重试':'');
   if(r.failed)out.append(button('重试未完成批次',()=>refresh('-retry')));
   if(r.status==='working')topicTimer=setTimeout(()=>{
-   if(back.isConnected)void refresh('').catch(e=>{notice.textContent=e.message;});
+   if(back.isConnected)void refresh('').catch(e=>{notice.textContent=window.FishWorkspace.errorMessage(e.message);});
   },5000);
   return;
  }
@@ -653,7 +656,7 @@ async function refreshTopicSummaries(page=topicPage){
   }
   const r=await api('library/topic-summaries',page);
   if(request===topicRequest){topicPage=page;showTopicSummaries(r);}
- }catch(e){if(request===topicRequest)$('topicSummaryStatus').textContent=e.message;}
+ }catch(e){if(request===topicRequest)$('topicSummaryStatus').textContent=window.FishWorkspace.errorMessage(e.message);}
 }
 $('topicSummaryStart').onclick=()=>act(async()=>{
  const request=++topicRequest;
@@ -776,7 +779,7 @@ async function restore(id){const p=await api('library/restore-preview',{id}),out
    }));
  }
 }
-async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.visit){const v=j.visit,p=v.picked;out.append(el('p',j.status==='ready'?'已写进这段聊天的鱼的日记。':(j.errorMessage??labels[j.status]??j.status)));if(p)out.append(el('h3',p.title),el('p',v.reason));if(v.unavailable?.length)out.append(el('p','没有读到搜索结果的平台：'+v.unavailable.join('、')));if(v.frames)out.append(link('打开这段聊天的鱼的日记','/agency#'+new URLSearchParams({channel:j.channel,diary:'latest'})),renderVideoEvidence({platform:p.platform,id:p.id,synthetic:!['public','playlist'].includes(v.mode),filmId:v.filmId,frames:v.frames}));
+async function exploreDetail(id){const j=await api('library/explore-inspect',{id}),out=$('explorationDetail');out.replaceChildren(el('h3',j.title));if(j.visit){const v=j.visit,p=v.picked;out.append(el('p',j.status==='ready'?'已写进这段聊天的鱼的日记。':(j.errorMessage??labels[j.status]??'进度待核对')));if(p)out.append(el('h3',p.title),el('p',v.reason));if(v.unavailable?.length)out.append(el('p','没有读到搜索结果的平台：'+v.unavailable.join('、')));if(v.frames)out.append(link('打开这段聊天的鱼的日记','/agency#'+new URLSearchParams({channel:j.channel,diary:'latest'})),renderVideoEvidence({platform:p.platform,id:p.id,synthetic:!['public','playlist'].includes(v.mode),filmId:v.filmId,frames:v.frames}));
  if(j.status==='ready'){
   const options=[['easier','下次想看入门'],['deeper','下次想看进阶'],['any','按兴趣挑就好']];
   if(j.feedback?.difficulty)out.append(el('p','已记下：'+options.find(([k])=>k===j.feedback.difficulty)?.[1]));
@@ -819,12 +822,12 @@ $('usageDay').oninput=()=>$('dayUsage').replaceChildren();
 $('loadUsage').onclick=()=>act(async()=>{
  const out=$('dayUsage');out.replaceChildren();
  const report=await api('library/day-usage',{day:$('usageDay').value});
- if(!report.groups.length)out.append(el('p','这一天没有可核对的后台整理回执。'));
+ if(!report.groups.length)out.append(el('p','这一天还没有整理用量记录。'));
  for(const g of report.groups){
-  out.append(el('h3',g.effort+' · '+g.calls+' 次尝试'),
-   el('p','有数字的部分共输入 '+g.input+'、输出 '+g.output+' tokens。另有 '+g.unknownInput+' 次输入、'+g.unknownOutput+' 次输出缺少数字。'),
+  out.append(el('h3',effortLabel(g.effort)+' · '+g.calls+' 次尝试'),
+   el('p','有数字的部分共输入 '+g.input+'、输出 '+g.output+' 个词元。另有 '+g.unknownInput+' 次输入、'+g.unknownOutput+' 次输出缺少数字。'),
    el('p',g.notDispatched+' 次明确未送出，'+g.pending+' 次仍等结果，'+g.recovered+' 次后来找回回答。'));
-  if(g.estimated)out.append(el('p','缺少回执的部分，手记估算共输入 '+g.estimated.input+'、输出 '+g.estimated.output+' tokens，另列供参考。'));
+  if(g.estimated)out.append(el('p','缺少用量记录的部分，手动估算共输入 '+g.estimated.input+'、输出 '+g.estimated.output+' 个词元，仅供参考。'));
  }
 });
 $('saveSchedule').onclick=()=>act(async()=>{await api('library/settings',{enabled:$('enabled').checked,effort:$('effort').value,startHour:Number($('startHour').value),endHour:Number($('endHour').value),dailyCallLimit:$('dailyCallLimit').value===''?null:Number($('dailyCallLimit').value)});await refresh();});
@@ -936,7 +939,7 @@ async function pastTree(selector){
  if(result.status!=='ready'){out.append(el('p',result.status==='unknown_time'?'旧库没有保存准确发布时间，请按版本号查看。':'这个时间或版本没有可查看的发布。'));return;}
  const receipt=result.receipt,actions={experience:'更新经历',entry:'编辑记忆',identity:'初始化',organization:'整理原话',knowledge:'分类与关联',removal:'移出记忆',dialogue:'从对话发布',validity:'更新使用时段',exchange:'导入',review:'发布候选'};
  out.append(el('h3','第 '+result.generation+' 次发布 · 当前可读 '+result.entries.length+' 条'));
- if(receipt){out.append(el('p',new Date(receipt.at).toLocaleString()+' · '+(actions[receipt.action]??receipt.action)+' · 本机主人权限'));if(receipt.taskId)out.append(el('small','操作记录 '+receipt.taskId));}
+ if(receipt){out.append(el('p',new Date(receipt.at).toLocaleString()+' · '+(actions[receipt.action]??'其他操作')+' · 本机主人权限'));if(receipt.taskId)out.append(el('small','操作记录 '+receipt.taskId));}
  else out.append(el('p','旧版本未登记发布时间和操作来源。'));
  for(const n of result.entries){const row=el('details');row.append(el('summary',n.topic+' · '+n.title),el('small',validityText(n.validity)),el('p',n.text));if(!n.path.startsWith('identity/')){const preview=el('div');row.append(button('预览还原这条记忆',()=>previewLeaf({action:'restore',path:n.path,fromSnapshot:result.snapshotId},preview)),preview);}out.append(row);}
 }

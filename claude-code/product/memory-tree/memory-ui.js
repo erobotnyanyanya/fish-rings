@@ -36,7 +36,7 @@ async function eventReview(action=''){
     (data.failed?' · '+data.failed+' 批待重试':''):'';
   if(data.status==='working')eventTimer=setTimeout(()=>eventReview(),4000);
   else if(completed)void load();
- }catch(e){$('eventReviewStatus').textContent=e.message;}
+ }catch(e){$('eventReviewStatus').textContent=window.FishWorkspace.errorMessage(e.message);}
 }
 function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','chip'),el('h2','点一条记忆，查看原话'),el('p','点图里的记忆名字，就能核对当时怎么说。','muted'));}
 async function load(){
@@ -49,7 +49,7 @@ async function load(){
  for(const id of ['cards','topics','history','historyCalendar','changeBody'])$(id).replaceChildren();
  calendarState=null;
  for(const id of ['previous','next','changeDialog','empty'])$(id).classList.add('hidden');
- activity=null;historyRows=[];historyDate=null;historyPath=null;$('historyDateLabel').textContent='全部已载入变化';$('clearHistoryDate').classList.add('hidden');$('historyStatus').textContent='';$('olderHistory').classList.add('hidden');$('count').textContent='—';$('version').textContent='—';$('topicCount').textContent='—';$('results').textContent='正在读取…';resetDetail();reader('history');$('status').textContent='正在读取记忆…';
+ activity=null;historyRows=[];historyDate=null;historyPath=null;$('historyDateLabel').textContent='已加载的所有改动';$('clearHistoryDate').classList.add('hidden');$('historyStatus').textContent='';$('olderHistory').classList.add('hidden');$('count').textContent='—';$('version').textContent='—';$('topicCount').textContent='—';$('results').textContent='正在读取…';resetDetail();reader('history');$('status').textContent='正在读取记忆…';
  try{
   const raw={query:$('search').value,related:$('related').checked,topic,offset,releaseViewId,includeHistory:false,graphLimit,
    similarLinks:$('similarLinks').checked,topicPreview:$('previewLinks').checked,contentPreview:$('contentLinks').checked,
@@ -61,7 +61,7 @@ async function load(){
   }else view=await api('state',raw);
   render();$('status').textContent='';
  }
- catch(e){graph.replaceChildren();$('status').textContent=e.message;$('results').textContent='本次没有读到结果，请清空后重新读取。';}
+ catch(e){graph.replaceChildren();$('status').textContent=window.FishWorkspace.errorMessage(e.message);$('results').textContent='本次没有读到结果，请清空后重新读取。';}
  finally{busy=false;graph.inert=false;graph.removeAttribute('aria-busy');for(const e of document.querySelectorAll('button,input,select'))e.disabled=false;}if(view?.viewId){const key=view.viewId;void showHistory().then(async()=>{if(view?.viewId!==key||historyNext===null)return;try{const rows=await api('activity',{viewId:key});if(view?.viewId===key){activity=rows;renderHistory();}}catch{/* The loaded history and explicit retry remain available. */}});}
 }
 function reader(which){readerRevision++;$('detailTab').setAttribute('aria-pressed',String(which==='detail'));$('historyTab').setAttribute('aria-pressed',String(which==='history'));$('detail').classList.toggle('hidden',which!=='detail');$('historyPanel').classList.toggle('hidden',which!=='history');}
@@ -83,7 +83,7 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
   $('results').textContent=documents.total+' 份待确认 Markdown';
   $('count').textContent=view.visibleTotal??0;$('version').textContent=view.generation??'—';
   $('empty').classList.toggle('hidden',documents.items.length>0);
-  $('emptyTitle').textContent='此范围暂无档案';$('emptyText').textContent='可切换到其他档案范围。';
+  $('emptyTitle').textContent='此范围暂无档案';$('emptyText').textContent='可切换到其他查看哪类档案。';
   setMode(mode);renderGraph();historyNext=0;historyLoaded=false;return;
  }
  $('importedMapOptions').classList.toggle('hidden',workspace!=='own'||!view.contentPreview);
@@ -317,7 +317,7 @@ async function showArchiveFile(id){
     revision=next.revision;savedText=text;archiveDirty=textarea.value!==savedText;
     renderArchiveReading(reading,savedText,r.sources,openSource);
     note.textContent=archiveDirty?'草稿已保存，仍有未保存的编辑':'草稿已保存，尚未发布';
-   }catch(e){if(ticket===detailTicket)note.textContent=e.message;}
+   }catch(e){if(ticket===detailTicket)note.textContent=window.FishWorkspace.errorMessage(e.message);}
    finally{saving=false;if(ticket===detailTicket)save.disabled=!archiveDirty;}
   };
   const sources=el('details'),output=el('section');
@@ -330,7 +330,7 @@ async function showArchiveFile(id){
     try{
      const raw=await openSource(source);
      if(ticket===detailTicket)output.replaceChildren(showArchiveOriginal(raw));
-    }catch(e){if(ticket===detailTicket)output.textContent=e.message;}
+    }catch(e){if(ticket===detailTicket)output.textContent=window.FishWorkspace.errorMessage(e.message);}
    };
    sources.append(button);
   }
@@ -350,13 +350,13 @@ async function showArchiveFile(id){
       if(ticket!==detailTicket)return;
       for(const row of log.querySelectorAll('.archive-history-row'))row.setAttribute('aria-pressed',String(row===entry));
       FishMemoryDiff.render(diff,change.before,change.after);
-     }catch(e){if(ticket===detailTicket)diff.textContent=e.message;}
+     }catch(e){if(ticket===detailTicket)diff.textContent=window.FishWorkspace.errorMessage(e.message);}
     };
     log.append(entry);
    }
    if(page.next!==null){
     const more=el('button','更早的改动');
-    more.onclick=async()=>{try{await addHistory(page.next);more.remove();}catch(e){diff.textContent=e.message;}};
+    more.onclick=async()=>{try{await addHistory(page.next);more.remove();}catch(e){diff.textContent=window.FishWorkspace.errorMessage(e.message);}};
     log.append(more);
    }
    if(!offset)log.querySelector('.archive-history-row')?.click();
@@ -368,12 +368,12 @@ async function showArchiveFile(id){
   editTab.onclick=()=>show(editTab);
   historyTab.onclick=async()=>{
    show(historyTab);
-   try{await addHistory();}catch(e){if(ticket===detailTicket)diff.textContent=e.message;}
+   try{await addHistory();}catch(e){if(ticket===detailTicket)diff.textContent=window.FishWorkspace.errorMessage(e.message);}
   };
   show(readTab);tabs.append(readTab,editTab,historyTab);editor.append(textarea,save,note);
   p.replaceChildren(el('h2',r.card.label),el('small','草稿更新 · '+archiveTime(r.at)),tabs,reading,editor,changes,sources,sourceNotice,output);
   if(innerWidth<=900)p.scrollIntoView({block:'nearest'});
- }catch(e){if(ticket===detailTicket)p.textContent=e.message;}
+ }catch(e){if(ticket===detailTicket)p.textContent=window.FishWorkspace.errorMessage(e.message);}
 }
 async function library(path,body){
  const response=await fetch('/api/library/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify(body)});
@@ -410,7 +410,7 @@ async function showArchiveProof(edge){
   }
   p.append(list);
   if(innerWidth<=900)p.scrollIntoView({block:'nearest'});
- }catch(e){if(ticket===detailTicket)p.textContent=e.message;}
+ }catch(e){if(ticket===detailTicket)p.textContent=window.FishWorkspace.errorMessage(e.message);}
 }
 function closeGraphDetail(){
  if(!leaveArchive())return;
@@ -424,7 +424,7 @@ if(r.provenance?.sourceKind==='external-exported-memory-not-original-chat')p.app
 if(r.provenance?.kind==='portable_import')p.append(el('p','这条记忆从交换文件导入。下方是文件保留的依据；说话人和聊天现场尚未核实。','notice'));
 const review=r.provenance?.semanticReview;
 if(review?.categoryEvidence?.length){const sources=new Map(r.originals.map(o=>[o.eventId,o.text]));const quotes=review.categoryEvidence.filter(q=>originalContains(sources.get(q.sourceId),q.quote));if(quotes.length){const why=el('details');why.className='category-evidence';why.append(el('summary','为什么归入「'+r.topic+'」'));for(const q of quotes){const who={export_head:'摘录前一句',export_reply:'摘录中的回话',user:'用户原话',assistant:'伙伴回话'}[q.speaker];if(who)why.append(el('strong',who));why.append(el('blockquote',q.quote));}p.append(why);}}
-const relations=(view.links??[]).filter(e=>e.from===path||e.to===path);if(relations.length){const group=el('details',undefined,'related-memories');group.append(el('summary','相关记忆 · '+relations.length+' 条线索'));for(const edge of relations){const title=edge.from===path?edge.toTitle:edge.fromTitle;const b=el('button','核对依据 · '+shortTitle(title));b.onclick=()=>showEdge(edge);group.append(b,el('small',FishMemoryMap.relationDescription(edge)));}p.append(group);}p.append(el('span',r.identityProfile?'伙伴身份':r.topic,'chip'),el('h2',r.title),el('div',r.body,'prose'),el('hr',undefined,'divider'),el('h3',`当时的原话 · ${r.originals.length} 份`));for(const o of r.originals){const block=el('div',undefined,'source');block.append(el('small','保存的原话'),el('p',originalText(o),'prose'));if(o.eventId){const info=el('details',undefined,'source-reference');info.append(el('summary','查看来源编号'),el('p',o.eventId));block.append(info);}if(workspace==='own'&&o.mediaCount){const a=el('a','查看这段原话的附件（'+o.mediaCount+'）');a.href='/library#media/'+encodeURIComponent(o.eventId);block.append(a);}p.append(block);}if(innerWidth<=900){p.focus({preventScroll:true});p.scrollIntoView({behavior:motionEnabled?'smooth':'instant',block:'start'});}}catch(e){if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;$('detail').replaceChildren(el('h2','暂时没能读到这条记忆'),el('p','请重新点选；仍不可用时，清空搜索后再试。','muted'));$('status').textContent=e.message;}}
+const relations=(view.links??[]).filter(e=>e.from===path||e.to===path);if(relations.length){const group=el('details',undefined,'related-memories');group.append(el('summary','相关记忆 · '+relations.length+' 条线索'));for(const edge of relations){const title=edge.from===path?edge.toTitle:edge.fromTitle;const b=el('button','核对依据 · '+shortTitle(title));b.onclick=()=>showEdge(edge);group.append(b,el('small',FishMemoryMap.relationDescription(edge)));}p.append(group);}p.append(el('span',r.identityProfile?'伙伴身份':r.topic,'chip'),el('h2',r.title),el('div',r.body,'prose'),el('hr',undefined,'divider'),el('h3',`当时的原话 · ${r.originals.length} 份`));for(const o of r.originals){const block=el('div',undefined,'source');block.append(el('small','保存的原话'),el('p',originalText(o),'prose'));if(o.eventId){const info=el('details',undefined,'source-reference');info.append(el('summary','查看来源编号'),el('p',o.eventId));block.append(info);}if(workspace==='own'&&o.mediaCount){const a=el('a','查看这段原话的附件（'+o.mediaCount+'）');a.href='/library#media/'+encodeURIComponent(o.eventId);block.append(a);}p.append(block);}if(innerWidth<=900){p.focus({preventScroll:true});p.scrollIntoView({behavior:motionEnabled?'smooth':'instant',block:'start'});}}catch(e){if(view?.viewId!==key||workspace!==selectedWorkspace||ticket!==detailTicket)return;$('detail').replaceChildren(el('h2','暂时没能读到这条记忆'),el('p','请重新点选；仍不可用时，清空搜索后再试。','muted'));$('status').textContent=window.FishWorkspace.errorMessage(e.message);}}
 function showChange(h,scroll=true){
  reader('history');for(const b of $('history').children)b.setAttribute('aria-current',String(b.dataset.generation===String(h.generation)));
  $('changeTitle').textContent=h.changes.length>1?h.changes[0].title+' 等 '+h.changes.length+' 个文件':h.changes[0]?.title??('第 '+h.generation+' 次发布');$('changeTime').textContent=(h.timeBasis==='publication'?'发布于 ':'旧版本创建于 ')+formatTime(h.publishedAt);$('changeCommit').textContent=h.commit?'Git '+h.commit.slice(0,12):'Git 提交未记录';$('changeCommit').title=h.commit??'';
@@ -525,7 +525,7 @@ async function showHistory(more=false){
  const key=view.viewId;if(historyBusy===key||historyLoaded&&!more)return;const space=workspace;historyBusy=key;$('olderHistory').disabled=true;$('historyStatus').textContent='正在读取变化记录…';
  try{const result=await api('history',{viewId:key,offset:more?historyNext:0,limit:more?3:6});if(view?.viewId!==key||workspace!==space)return;
   if(!more)historyRows=[];for(const h of result.history)if(!historyRows.some(old=>old.generation===h.generation))historyRows.push(h);historyRows.sort((a,b)=>b.generation-a.generation);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(historyRows.length&&$('changeDialog').classList.contains('hidden')&&$('historyTab').getAttribute('aria-pressed')==='true')showFirstMatchingChange();
- }catch(e){if(view?.viewId===key&&workspace===space){$('historyStatus').textContent=e.message+' 请再次点“变化记录”重试。';historyLoaded=false;}}
+ }catch(e){if(view?.viewId===key&&workspace===space){$('historyStatus').textContent=window.FishWorkspace.errorMessage(e.message)+' 请重新打开「修改记录」。';historyLoaded=false;}}
  finally{if(historyBusy===key){historyBusy=null;$('olderHistory').disabled=false;}}
 }
 
