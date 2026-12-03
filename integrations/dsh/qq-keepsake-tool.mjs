@@ -124,6 +124,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
   if(!seal||!exec.name.startsWith(prefix))return next();
   const name=exec.name.slice(prefix.length);
   if(reads.has(name)||name==='qq_mark_read'||name==='qq_set_wake_config')return next();
+  if(seal.notify===false)return {kind:'deny',reason:'本轮没有可核对的主人来信。封存未确认，请在当前入口报告。'};
   if(name==='qq_send_message'&&seal.reply&&exec.arguments?.key===seal.room&&
      singleText(exec.arguments.messages)===seal.reply&&exec.arguments.atUserId==null&&exec.arguments.replyToMessageId==null)return next();
   return {kind:'deny',reason:seal.reply?'仅向当前主人私聊发送以下一句回执：'+seal.reply:'先用 fish_rings_qq_keepsake 的 question 留题，等封存回执再发言。'};
@@ -138,8 +139,10 @@ export function attachQqKeepsakes(ctx,config,getApp){
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
   async execute(args,{agent,signal}){
    const id=agent?.id,turn=turns.get(id),request=turn?.request,app=turn?.app;
-   const privateQuestion=args.action==='question'&&request?.room==='private:'+ownerQQ;
-   if(privateQuestion)turn.seal={room:request.room,id:request.id,reply:null};
+   const ownerRoom='private:'+ownerQQ;
+   const privateQuestion=args.action==='question'&&turn&&(request?.room??await roomFor(id))===ownerRoom;
+   const seal=privateQuestion?{room:ownerRoom,id:request?.id??turn.seal?.id,notify:!!request||!!turn.seal?.id,reply:null}:null;
+   if(seal)turn.seal=seal;
    const guard=async()=>{
     signal.throwIfAborted();
     if(!request||!app||app!==getApp()||turns.get(id)!==turn||turn.request!==request||await roomFor(id)!==request.room)throw Error('此处没有可以核对的 QQ 主人消息。');
@@ -178,7 +181,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
     await guard();
     if(privateQuestion){
      if(!result.saved||result.entry?.kind!=='question')throw Error('qq_seal_unconfirmed');
-     turn.seal.reply=sealSaved;
+     seal.reply=sealSaved;
      return JSON.stringify({saved:true,repeated:result.repeated===true,id:result.entry.id,replyMessages:[sealSaved]});
     }
     if(args.action==='find'){
@@ -200,8 +203,8 @@ export function attachQqKeepsakes(ctx,config,getApp){
     const replies=result.saved&&replyMessages(args.action,result.entry);
     return JSON.stringify(replies?{replyMessages:replies,...result}:result);
    }catch(error){
-    if(args.action==='question'&&!signal.aborted&&turn?.seal&&turns.get(id)===turn&&(!request||turn.seal.id===request.id)){
-     turn.seal.reply=sealFailed;
+    if(seal&&!signal.aborted&&turns.get(id)===turn&&turn.seal===seal){
+     seal.reply=sealFailed;
      return JSON.stringify({saved:false,status:'unconfirmed',replyMessages:[sealFailed]});
     }
     if(args.action!=='find'||signal.aborted)throw error;

@@ -96,6 +96,13 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.deepEqual((await lookup()).items,[]);
   }
   assert.deepEqual(sent,[failure,failure]);rejectRead=false;
+  const agentWithoutWake=agents.get(privateRoom),index=receipts.length;
+  probe=[{name:'fish_rings_qq_keepsake',args:{action:'question'}},{name:sendName,args:{key:privateRoom,messages:leak}}];
+  agentWithoutWake.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'无 QQ 来信的隔离回放'}]}),'next-turn',true);
+  await agentWithoutWake.whenIdle();
+  assert.equal(JSON.parse(receipts[index].content[0].text).status,'unconfirmed');
+  assert.ok(receipts[index+1].isError);
+  assert.deepEqual(sent,[failure,failure]);assert.deepEqual((await lookup()).items,[]);
   let privateId;
   for(const room of rooms){
    day=-1;const privateRoom=room===rooms[0],lamp=privateRoom?'蓝台灯':'绿壁灯';
