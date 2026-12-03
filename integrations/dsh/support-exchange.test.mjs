@@ -119,3 +119,13 @@ test('原话只加了回顾时间仍保留，想多聊一会无需改成要主�
   assert.equal(a.text,text);
  }
 });
+
+test('照抄资料标题和主人的第一人称不能当作小鲸鱼正确转述',async()=>{
+ const {frame,chat}=scene('你发的那条我已经读过了。'),pair=supportExchange(frame,chat);
+ const draft='当时我想让你先听我把这件事说完。\n主人紧接着说的原话\n你发的那条我已经读过了。';
+ const a=await writeSupportExchange(pair,async kind=>{
+  assert.equal(kind,'low');return {text:'你当时说：“你发的那条我已经读过了。”'};
+ },{text:draft},()=>pair);
+ assert.equal(a.supportExchange.fish.origin,'retained');assert.equal(a.supportExchange.owner.origin,'rewritten');
+ assert.ok(!a.text.includes('原话'));
+});

@@ -102,6 +102,9 @@ function quoteFor(side,pair){
 async function grounded(side,claim,pair,call){
  const source=pair[side];
  if(!source||!(side==='owner'?ownerStart:fishStart).test(claim))return false;
+ if(/(?:说的原话|现在问)[：:\s]*$/u.test(bare(claim)))return false;
+ // An owner's unframed “我” in a fish-authored answer would change speakers.
+ if(side==='owner'&&bare(claim)===bare(source)&&/[我你]/u.test(source))return false;
  // Adding a recall marker to her own statement changes neither its author
  // nor its object. This also covers wishes that never asked to be heard.
  if(side==='fish'&&!/[？?]/u.test(source+claim)){
