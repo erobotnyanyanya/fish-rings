@@ -371,8 +371,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const opportunity=frame.timing?.fresh&&['respond','consider'].includes(frame.timing.action)&&!frame.timing.offer&&!frame.reminderReply?frame.userIds.at(-1):undefined;
      frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true,input);
      if(frame.journalExpression&&app.journalPublicDialogue){
-      frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression);
       frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
+      frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression,frame.currentDialogue.at(-1)?.text);
      }
     }
     if(localReading&&frame.workspace==='own'&&frame.currentDialogue?.length===1){

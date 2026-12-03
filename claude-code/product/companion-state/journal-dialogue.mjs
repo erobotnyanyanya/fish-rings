@@ -1,6 +1,35 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
 import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
 
+// Resolve only an explicitly named calendar day. Keep the offsets as well as
+// their spans so a later reference to yesterday cannot qualify an earlier day.
+export function relativeDays(text){
+  const digits='零一二三四五六七八九';
+  const named={今天:0,今日:0,昨天:1,昨晚:1,前天:2,大前天:3};
+  const hits=[];
+  for(const match of text.matchAll(/大前天|前天|昨天|昨晚|今天|今日|([零一二两三四五六七八九十百千万]+|\d+)天前/gu)){
+    let age=named[match[0]];
+    if(match[1]){
+      const count=match[1].replace('两','二');
+      const tens=/^([一二三]?)十([一二三四五六七八九]?)$/u.exec(count);
+      if(/^\d+$/u.test(count))age=Number(count);
+      else if(tens)age=(digits.indexOf(tens[1])||1)*10+digits.indexOf(tens[2]);
+      else if(count.length===1)age=digits.indexOf(count);
+    }
+    if(Number.isSafeInteger(age)&&age>=0)hits.push({age,start:match.index,end:match.index+match[0].length});
+  }
+  return hits;
+}
+
+export function feelingRecallDays(question=''){
+  if(!/心情|心境|心里|感受|感觉|高兴|开心|难受|低落|提不起劲/u.test(question))return [];
+  const last=question.match(/[^。！？!?\n]+/gu)?.at(-1)??'';
+  if(/(?:现在|今天|此刻|眼下|这会儿)[^。！？]{0,12}(?:心情|心里|觉得|感觉|感受)/u.test(last)&&
+    !/分别|当时|那[两几]天|相比|比起|还记得|回忆|回想/u.test(last))return [];
+  const ages=[...new Set(relativeDays(question).map(hit=>hit.age).filter(age=>age>=1&&age<=35))];
+  return ages.length>=2?ages:[];
+}
+
 export function asksForReflection(question){
   return /(?:回头看|回想|回顾)(?:这|近|最近)几天/u.test(question)&&
     /想[^。！？]{0,10}(?:说|讲|聊)/u.test(question);
@@ -70,6 +99,7 @@ const fishPrompt=[
  '返回 JSON {activity,usual,low}。usual 仅在她亲口说平日喜欢或一贯珍视时给 F 编号。low 是她表达低落、失望或提不起精神的 F 编号。其余填 null。'
 ].join('\n');
 
+export {ask as askJournal};
 async function ask(model,prompt,input){
   const messages=[{role:'system',content:[{type:'text',text:prompt}]},
     {role:'user',content:[{type:'text',text:JSON.stringify(input)}]}];
@@ -102,7 +132,7 @@ const menu=refs=>refs.map(({id,quote})=>[id,quote]);
 // A neighbouring sentence can date a feeling, or identify it as a wish.
 async function appliesNow(turn,line,quote,feeling,model){
   const source=turn.dialogue[line-1],question=turn.dialogue.slice(0,line-1).findLast(l=>l.role==='user')?.text??'';
-  if(source.role!=='assistant'||!/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text))return true;
+  if(source.role!=='assistant'||(!feelingRecallDays(question).length&&!/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text)))return true;
   // A bare answer inherits an explicitly dated question. Look at what was
   // asked last; the owner may mention yesterday and then ask about today.
   const lastQuestion=question.split(/[，,。！？!?]/u).map(s=>s.trim()).filter(Boolean).at(-1)??'';
@@ -821,7 +851,8 @@ export async function readJournalDialogue(turn,model){
   // Start from her words again so an intention dated yesterday cannot fill today's row.
   const recallsAttitude=owners.some(s=>/昨天|昨晚|当时|那时/u.test(s.quote))&&
     owners.some(s=>/下次|以后|还想不想|还拍不拍/u.test(s.quote));
-  if(!action&&(recallsAttitude||owners.some(s=>asksForReflection(s.quote)))){
+  const datedQuestion=owners.some(s=>feelingRecallDays(s.quote).length);
+  if(!action&&(recallsAttitude||datedQuestion||owners.some(s=>asksForReflection(s.quote)))){
     const nowDoubt=fish.find(s=>/下次|以后|过两天/u.test(s.quote)&&/还(?:拍不拍|想不想拍)/u.test(s.quote)&&
       /(?:到现在|现在|今天)(?:我|也|还|还是|仍然)*(?:拿不准|说不准)/u.test(s.quote)&&!/说过|[“「]/u.test(s.quote));
     const present=await ask(model,'主人请她回顾。她有没有从回忆转到此刻的打算，说明自己现在、今天或以后愿不愿意亲手做这件活动？只想说起过去几天的乐趣，说明的是谈话意愿。回忆之前想做、至今还能想起快乐，都不能充当今天的活动打算。只有直接表态的那一段能作引文。若今天确实表态，返回 {"state":"还想再做/当日还想做/愿意做/暂缓/未定/不愿做","ref":"F编号","words":"今天的表态原话"}，其余返回 null。',{指定活动:activity,主人:menu(owners),她的答复:menu(fish)});
@@ -836,10 +867,15 @@ export async function readJournalDialogue(turn,model){
     }
     if(!inclination||outlook?.quote!==inclination.quote)outlook=null;
   }
+  if(!action&&(datedQuestion||owners.some(s=>asksForReflection(s.quote)))&&usual){
+    const answer=await ask(model,'只检查这部分自述有没有另说自己的平日习惯或一贯喜欢的事。回忆指定日子拍时是什么感受，或只说曾经找到乐趣，不能据此新登记平日习惯。若确实说了平日怎样，摘取完整连续原话 {"habit":"原句"}，否则返回 null。',{指定原话:usual,本轮问答:turn.dialogue});
+    usual=typeof answer?.habit==='string'&&answer.habit.trim()&&fish.some(s=>s.quote.includes(answer.habit))?answer.habit:null;
+  }
   // An explicitly dated quotation cannot supply today's experience or wish,
   // even if the owner's question did not itself name yesterday.
-  const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+  const datedQuote=/(?:大前天|前天|昨天|昨晚|\d+天前)(?:我)?[^今。！？，,“「":：]{0,14}?说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
   const outside=turn.dialogue.filter(l=>l.role==='assistant').map(l=>l.text.replace(datedQuote,''));
+  if(usual&&!outside.some(q=>q.includes(usual)))usual=null;
   if(inclination&&!outside.some(q=>q.includes(inclination.quote)))inclination=null;
   if(outlook&&!outside.some(q=>q.includes(outlook.quote)))outlook=null;
   if(experience&&!outside.some(q=>q.includes(experience.quote)))experience=null;

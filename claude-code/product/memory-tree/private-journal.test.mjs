@@ -13,6 +13,34 @@ test('引语里的今晚沿用原发言日期，并且核对实际说话的人',
    assert.equal(citedListeningWords(unsupported,facts),unsupported);
 });
 
+test('回想指定的两天时取回当日公开原话，并重新检查可读范围',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const turns=new Map(),available=new Set();
+ let now=0;
+ const book=privateJournal(db,{clock:()=>now,readDialogue:true,routeReady:()=>true,mood:()=>null,
+   binding:()=>({hash:'relative-days',audience:{kind:'private',key:'local-owner'}}),
+   available:id=>available.has(id),turn:id=>turns.get(id),
+   model:async(_messages,_id,purpose)=>purpose==='dialogue'?'null':
+     JSON.stringify({phase:'平常',feelingNow:'暂未判断',continuity:{weighingOnMe:null,helps:null},page:null,notice:null})});
+ await book.configure('owner',true);
+ for(const day of [1,2,3,4]){
+   now=Date.UTC(2026,10,day,4);
+   const id='turn-'+day;available.add(id);
+   turns.set(id,{channel:'owner',source:id,dialogue:[{role:'user',text:'今天听音乐心情怎样？'},{role:'assistant',text:'这是第'+day+'天我自己说的话。'}]});
+   await book.enqueue('owner',id);await book.assess('owner');
+ }
+ now+=86400000;
+ const view=await book.expression('owner');
+ const words='这是第1天我自己说的话。';
+ assert.ok(!(await book.publicDialogue('owner',view)).some(l=>l.text===words));
+ const question='四天前和前天，说到听音乐，你那两天分别是什么心情？';
+ const asked=await book.publicDialogue('owner',view,question);
+ assert.deepEqual(asked.find(l=>l.text===words),{role:'assistant',text:words,when:'4天前发言'});
+ assert.ok(!(await book.publicDialogue('owner',view,'四天前和前天都聊过音乐。你今天心情怎样？')).some(l=>l.text===words));
+ available.delete('turn-1');
+ await assert.rejects(book.publicDialogue('owner',view,question),/journal_scope/u);
+});
+
 test('以后意愿由第二次阅读找到时，核对它自己引用的那句话',async()=>{
  const {readJournalDialogue}=await import('../companion-state/journal-dialogue.mjs');
  const later='下次还想不想拍，我拿不准。';

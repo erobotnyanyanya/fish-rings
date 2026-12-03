@@ -1,3 +1,4 @@
+import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {moodQuestions,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
@@ -19,8 +20,15 @@ import {programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} f
 // source-backed account for a real reply using only the public conversation.
 export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
- if(!read||!frame.currentDialogue?.length)return surface;
+ if(!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ const ages=feelingRecallDays(question);
+ if(ages.length&&frame.journalExpression){
+   frame.recalledFeelings=datedFeelingSources(ages,frame.publicDialogue??[]);
+   const hint='\n'+datedFeelingGuide+JSON.stringify(frame.recalledFeelings);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ if(!read)return surface;
  const earlierSpeech=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  if(/昨天.*问过|昨天.*问.{0,8}(?:心情|感觉)/u.test(question)){
    const yesterday=speechSources(earlierSpeech).filter(l=>l.when==='昨天发言');

@@ -94,7 +94,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
      continue;
     }
     const before=await book.expression(channel);
-    const frame={memories:[],journalExpression:before,publicDialogue:[...await book.publicDialogue(channel,before),...unanswered],currentDialogue:[{role:'user',text:user}]};
+    const frame={memories:[],journalExpression:before,publicDialogue:[...await book.publicDialogue(channel,before,user),...unanswered],currentDialogue:[{role:'user',text:user}]};
     const surface=reviewPublic?await prepareReplyContext(frame,async wire=>(await call('dialogue',wire)).text):memoryContext(frame);
     assert.ok(!surface.includes('weighingOnMe')&&!surface.includes('previousPage')&&!surface.includes('moodHistory'));
     const utterance=msg('user',user);
@@ -151,7 +151,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
     const proposal=provenance==='real-model'?proposedEvidence(measured.text):null;
     const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:measured.origin??provenance,before:before&&{phase:before.phase,effect:before.effect,balance:before.balance},reply:answer.text,
      after:result.phase,feeling:result.feelingNow,balance:result.feelingBalance??null,dailyBalance:list.balance??null,continuity:result.continuity,diary:result.page,
-     ...(answer.corrections?.length&&{corrections:answer.corrections}),
+     ...(answer.corrections?.length&&{corrections:answer.corrections}),...(answer.datedSelection&&{datedSelection:true}),
      contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],feelingEvidence:result.feelingEvidence??null,
      visibleDialogue:context.contactTurns,moodEvidence:context.moodHistory,
      hoursSincePrevious:context.hoursSincePrevious,previousDays:context.recentDays.length,replyMs:answer.ms,appraisalMs:measured.ms,
