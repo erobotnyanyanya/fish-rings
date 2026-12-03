@@ -6,6 +6,7 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,datedFeelingSources,feelingRecallDays,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
@@ -13,8 +14,15 @@ import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObje
 // source-backed account for a real reply using only the public conversation.
 export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
- if(!read||!frame.currentDialogue?.length)return surface;
+ if(!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ const ages=feelingRecallDays(question);
+ if(ages.length&&frame.journalExpression){
+   frame.recalledFeelings=datedFeelingSources(ages,frame.publicDialogue??[]);
+   const hint='\n'+datedFeelingGuide+JSON.stringify(frame.recalledFeelings);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ if(!read)return surface;
  const earlierSpeech=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  if(/昨天.*问过|昨天.*问.{0,8}(?:心情|感觉)/u.test(question)){
    const yesterday=speechSources(earlierSpeech).filter(l=>l.when==='昨天发言');
@@ -196,7 +204,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  if(attempt===2&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -219,6 +227,10 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
   const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
+  if(frame.recalledFeelings){
+    const reason=await checkDatedFeelings(answer.text,frame.recalledFeelings,read,true);
+    if(reason)conflicts.push({核实项:'指定日期的心情',原因:reason});
+  }
   const recalled=frame.photoRecall;
   // A question about yesterday's words can invite a new feeling today. Attribute
   // the historical part before reviewing anything she adds in her own voice.
@@ -284,6 +296,12 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   corrections.push({draft:answer.text,conflicts});
 
+  if(frame.recalledFeelings&&attempt<2){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
+     datedFeelingGuide+' 只用一两句回答这几天各自的心情或是否记得，不用解释如何查，也不用讲操作细节。'+
+       JSON.stringify({问题:question,各天:frame.recalledFeelings})}]}].filter(Boolean);
+   continue;
+  }
   if(attempt<2&&frame.photoRecall){
    const instruction='以「昨天我说过：」开头，接一对中文双引号，在引号里将 moment 和可选的 outlook 逐字连续引用。'+(attempt===0?'若另有今天的感受，可以引完再从“今天”开始说。':'发完这一句就结束。');
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:instruction+JSON.stringify({主人问:current.at(-1)?.text,小鲸鱼昨天原话:frame.photoRecall})}]}].filter(Boolean);
@@ -324,6 +342,21 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
    {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。谈节目单时分别说消息来自谁、谁亲自去看了。由主人告诉你的事可以直接这样说；是否到过现场另找目击。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次节目单消息:frame.programmeSource,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
+ }
+ // If every requested day is blank, a complete expression of uncertainty
+ // from her own drafts answers the question without importing another day.
+ if(frame.recalledFeelings?.every(d=>!d.当日公开发言.length)&&frame.recalledFeelings.length){
+   for(const rejected of corrections.slice().reverse()){
+     const clause=rejected.draft.split(/[，,；;。！？!?\n]/u).map(q=>q.trim()).find(plainUncertainty);
+     if(clause){
+       rejected.retained={text:clause};
+       return {text:clause+'。',corrections};
+     }
+   }
+ }
+ if(frame.recalledFeelings?.length){
+   const text=await chooseDatedWords(frame.recalledFeelings,question,call,corrections);
+   if(text)return {text,corrections,datedSelection:true};
  }
  // The date and the words must come from the same public turn.
  if(options.length){

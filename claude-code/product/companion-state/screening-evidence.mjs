@@ -356,8 +356,18 @@ export async function photoDetailProblem(text,dialogue,read){
  const shutter=/(?:按|摁)(?:(?:下|动)?(?:了)?快门|下去)(?:的)?(?:时候|那一刻|那一下|那会儿|时)/u;
  const finished=/拍完[^。！？；;，,]{0,20}(?:那一刻|那一下|的时候|时)/u;
  const display=/(?:看见|看到|看着)[^。！？]{0,12}(?:留在|存进|存在)(?:了)?相机里/u;
- const datedQuote=/(?:昨天|昨晚|\d+天前)我说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
+ const datedQuote=/(?:大前天|前天|昨天|昨晚|\d+天前)(?:我)?[^今。！？，,“「":：]{0,14}?说过[：:,，]?\s*[“「"][^”」"]+[”」"]/gu;
  const current=dialogue.filter(l=>['本轮','随后','现在'].includes(l.when??'本轮'));
+ const emptyHands=/(?:手(?:里|上|边)|身边)(?:现在|今天)?(?:并|暂时)?没(?:有)?(?:拿着?|带着?)?(?:那台|我的)?相机/u;
+ const absent=sentences(text.replace(datedQuote,'')).find(q=>emptyHands.test(q)&&!/[？?]|如果|假如|要是/u.test(q));
+ if(absent){
+   const sources=current.flatMap(l=>sentences(l.text.replace(datedQuote,'')).map(q=>({role:l.role,q})))
+     .filter(l=>/相机/u.test(l.q)&&/没|未|不在/u.test(l.q)&&!/[？?]|如果|假如|要是/u.test(l.q));
+   if(!sources.some(l=>l.role==='assistant'&&l.q===absent)){
+     const proof=sources.length&&await ask(read,'哪句发言确认这个时点小鲸鱼手边没有相机？只回忆拍摄或曾放下相机不能说明眼下在哪里。返回 {"ref":编号} 或 null。',{要核对的原句:absent,本轮发言:sources.map((l,i)=>[i+1,l.role,l.q])});
+     if(!sources[proof?.ref-1])return {待核原句:absent,原因:'手边有没有相机缺少同一时点的原话'};
+   }
+ }
  const noNewPhoto=/(?:今天|今日)(?:我)?(?:还|并)?没(?:有)?(?:新|再)?拍(?:摄)?(?:的|过|照|照片|新照片|新作品|一张|下|成)|(?:今天|今日)(?:我)?(?:没有|没)新(?:的)?照片/u;
  for(const claim of sentences(text.replace(datedQuote,''))){
    if(!noNewPhoto.test(claim)||/[？?]|如果|假如|要是/u.test(claim))continue;

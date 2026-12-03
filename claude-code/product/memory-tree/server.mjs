@@ -771,7 +771,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   companionContext,
   validateJournal:frame=>journal.verify(frame.sessionId,frame.journalExpression),
   journalExpression:(w,c,turn,preview)=>w==='own'?journal.expression(c,turn,preview):null,
-  journalPublicDialogue:(w,c,view)=>w==='own'?journal.publicDialogue(c,view):[],
+  journalPublicDialogue:(w,c,view,question)=>w==='own'?journal.publicDialogue(c,view,question):[],
   takeJournalWords:(frame,key)=>frame.workspace==='own'?journal.takeWords(frame.sessionId,frame.journalExpression,key):null,
   relationshipContext:relations,
   async directReminder(workspace,request){return (await agencyFor({workspace})).directReminder(request);},
