@@ -46,7 +46,7 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],admi
   catch(e){db.prepare('UPDATE outbox SET status=? WHERE id=?').run('unknown',id);throw Error('onebot_delivery_unknown',{cause:e});}
  };
  const appFor=workspace=>{const app=channels.get(workspace.replace(/^onebot:/,''));if(!app)throw Error('onebot_audience_denied');return app;};
- const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','rememberQuote','recordOrdinaryTurn','waitOrdinaryEvaluation']){
+ const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','rememberQuote','quoteAdvice','recordOrdinaryTurn','waitOrdinaryEvaluation']){
   if([...channels.values()].every(app=>typeof app[method]==='function'))scoped[method]=(workspace,...args)=>appFor(workspace)[method]('own',...args);
  }
  scoped.permittedQuote=async(workspace,speaker,query)=>{
