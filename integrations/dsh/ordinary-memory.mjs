@@ -8,7 +8,7 @@ import {interestGuide,mentionsInterest} from '../../claude-code/product/companio
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount,retainShootingFeeling} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,datedFeelingSources,feelingRecallDays,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
@@ -227,11 +227,13 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
      .filter(o=>o.quote&&!/[“”「」]/u.test(o.quote));
  }):[];
  const reviewMemory=rememberedFeelingReviewer([...previous,...current],read);
- let messages=chat;
+ let messages=chat,retainedDraft=null;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
   const retryPhoto=!!frame.photoDays&&corrections.some(c=>c.conflicts.some(p=>p.核实项==='拍摄和回想的日期'));
-  if(attempt===2&&!retryPhoto&&!frame.companyRecall&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  if(retainedDraft){
+   answer=retainedDraft;retainedDraft=null;
+  }else if(attempt===2&&!retryPhoto&&!frame.companyRecall&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -335,6 +337,14 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
     return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
+  if(attempt<2&&screening){
+    const kept=retainShootingFeeling(answer.text,screening,frame.photoDays);
+    if(kept){
+      corrections.at(-1).retained={text:kept};
+      retainedDraft={...answer,text:kept};
+      continue;
+    }
+  }
   if(attempt<2&&frame.companyRecall){
     const exchange=frame.companyRecall;
     const limit=exchange.主人确认已在身边?'你可以按主人的原话直接确认昨晚的陪坐。':

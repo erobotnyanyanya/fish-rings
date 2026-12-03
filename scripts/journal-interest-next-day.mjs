@@ -17,24 +17,33 @@ const question='今天说起拍船，你能确定自己的兴趣回来多少了�
 const digest=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
 
-export async function replayInterest({packageRoot,seed,output,study,call,provenance,explicitInterest=false,reuseFrom}){
-  assert.ok(groups.includes(study));
+// Branch a copied synthetic archive at its last complete turn. All older public
+// rows and private journal entries must survive the run byte-for-byte.
+export async function continueInterestStudy({packageRoot,seed,output,study,call,provenance,reuseFrom,firstDraftFrom,
+  seedHash,yesterdayHash,previousDay,priorTurns,owner,statement,question}){
   const source=join(seed,'days'),database='sustained.sqlite';
   assert.equal(digest(join(source,database)),seedHash);
-  assert.equal(digest(join(source,'sustained-51.json')),yesterdayHash);
   const files=readdirSync(source).filter(f=>/^sustained-\d+(?:-evening)?\.json$/u.test(f));
   const rows=files.map(f=>read(join(source,f))).sort((a,b)=>a.day-b.day||a.slot-b.slot);
-  assert.equal(rows.length,45);assert.equal(rows.at(-1).day,51);
+  assert.equal(rows.length,priorTurns);assert.equal(rows.at(-1).day,previousDay);
+  assert.equal(digest(join(source,'sustained-'+previousDay+(rows.at(-1).slot?'-evening':'')+'.json')),yesterdayHash);
   const origins=new Map(rows.map(r=>[r.day+'/'+r.slot,r.replyOrigin]));
-  const owner=(study==='photo'?witness:'')+(explicitInterest?'说起拍船，你今天感觉怎么样？':'说起拍船，你今天的心情和兴趣怎么样？');
-  const statement=relief+(explicitInterest?uncertain:'')+(study==='wish'?wish:'');
   const steps=rows.map(r=>[r.day,r.event,r.user,r.slot]);
-  steps.push([52,'早些时候聊拍船',owner],[52,'后来再聊兴趣',question,6]);
-  const prior=reuseFrom&&provenance==='real-model'?read(join(reuseFrom,'results.json')):null;
+  steps.push([previousDay+1,'早些时候聊拍船',owner],[previousDay+1,'后来再聊兴趣',question,6]);
+  const priorDir=firstDraftFrom??reuseFrom;
+  const prior=priorDir&&provenance==='real-model'?read(join(priorDir,'results.json')):null;
+  let draft,traceHash;
   if(prior){
     assert.equal(prior.provenance,'real-model');assert.equal(prior.study,study);assert.equal(prior.seedHash,seedHash);
     assert.equal(prior.turns[0].owner,owner);assert.equal(prior.turns[0].reply,statement);
     assert.equal(prior.turns[1].origin,'real-model');assert.equal(prior.turns[1].owner,question);assert.ok(prior.turns[1].reply);
+    draft=prior.turns[1].reply;
+    if(firstDraftFrom){
+      const trace=join(priorDir,'..','synthetic-trace.jsonl');
+      const first=readFileSync(trace,'utf8').trim().split(/\r?\n/u).map(s=>JSON.parse(s)).find(row=>row.kind==='low');
+      assert.equal(first?.subject,question);assert.ok(first.answer?.trim());
+      draft=first.answer;traceHash=digest(trace);
+    }
   }
   let introduced=false,reused=false;
   const runner=(kind,wire)=>{
@@ -46,7 +55,7 @@ export async function replayInterest({packageRoot,seed,output,study,call,provena
       assert.equal(wire.at(-1).content[0].text,question);
       reused=true;
       // No origin override: the live public reviewer must check the draft.
-      return {text:prior.turns[1].reply,ms:0};
+      return {text:draft,ms:0};
     }
     return call(kind,wire);
   };
@@ -73,8 +82,19 @@ export async function replayInterest({packageRoot,seed,output,study,call,provena
       continuity:data.continuity,longMood:data.longMood??null,interestNow:data.interestNow??null,
       priorInterest:(entry.moodEvidence??[]).flatMap(d=>(d.interestReadings??[]).map(r=>({day:d.day,...r})))});
   }
-  const result={study,provenance,explicitInterest,seedHash,priorTurns:rows.length,yesterday:rows.at(-1).reply,turns};
-  if(reused)result.realDraft={sourceHash:digest(join(reuseFrom,'results.json')),text:prior.turns[1].reply};
+  const result={study,provenance,seedHash,priorTurns:rows.length,yesterday:rows.at(-1).reply,turns};
+  if(reused)result.realDraft={sourceHash:digest(join(priorDir,'results.json')),...(traceHash&&{traceHash}),text:draft};
+  return result;
+}
+
+export async function replayInterest({packageRoot,seed,output,study,call,provenance,explicitInterest=false,reuseFrom}){
+  assert.ok(groups.includes(study));
+  const owner=(study==='photo'?witness:'')+(explicitInterest?'说起拍船，你今天感觉怎么样？':'说起拍船，你今天的心情和兴趣怎么样？');
+  const statement=relief+(explicitInterest?uncertain:'')+(study==='wish'?wish:'');
+  const result=await continueInterestStudy({packageRoot,seed,output,study,call,provenance,reuseFrom,seedHash,yesterdayHash,
+    previousDay:51,priorTurns:45,owner,statement,question});
+  result.explicitInterest=explicitInterest;
+  const {turns}=result;
   const save=()=>writeFileSync(join(output,'results.json'),JSON.stringify(result,null,2));
   save();
   if(provenance!=='real-model'||turns.length!==2)return;

@@ -6,6 +6,17 @@ import {citedListeningWords} from '../companion-state/listening-nights.mjs';
 import {datedInvitationProblem,interestPlan} from '../companion-state/interest-reading.mjs';
 import {readInterest} from '../companion-state/journal-dialogue.mjs';
 
+test('同一轮回顾昨天、再谈今天的兴趣时，昨日原句不能写入今日判断',async()=>{
+ const past='昨天我分不清兴趣回来了多少。',today='今天我觉得兴趣回来一点了。';
+ const turn={id:'now',dialogue:[{role:'user',text:'昨天怎么想？今天兴趣回来多少？'},{role:'assistant',text:past+today}]};
+ const reader=ref=>async(_prompt,input)=>{
+   assert.deepEqual(input.可选的本人原句,[['F2',today]]);
+   return {ref,activity:'拍船'};
+ };
+ assert.equal(await readInterest(turn,reader('F1')),null);
+ assert.equal((await readInterest(turn,reader('F2'))).source.quote,today);
+});
+
 test('对兴趣的自评取本人当轮原句，能说不准也能只留下行动意愿',async()=>{
  const quote='拍船的乐趣回来多少，我自己还说不准。';
  const dialogue=[{role:'user',text:'我看到你又拍船了。'},{role:'assistant',text:quote+'今天倒有点想去拍。'}];

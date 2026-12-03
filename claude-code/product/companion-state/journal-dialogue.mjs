@@ -130,7 +130,7 @@ const menu=refs=>refs.map(({id,quote})=>[id,quote]);
 
 export async function readInterest(turn,ask,activityReading=null){
   if(!turn.dialogue.some(l=>mentionsInterest(l.text)))return null;
-  const own=passages(turn,'assistant','F');
+  const own=passages(turn,'assistant','F').filter(s=>!beforeTodayAnswer(turn.dialogue[s.line-1].text,s.quote));
   if(!own.length)return null;
   const reading=await ask('只提取小鲸鱼对自己眼下某项具体活动的兴趣判断。可以说没回来、回来一点，也可以明确说拿不准。只说心情改善、想去试、平时喜欢、昨天觉得有趣或有人见她做了，不单独代作兴趣程度。结合问题和她整段答复，选最能保留程度、否定、犹豫的一整句本人原话。请返回 {"activity":"具体活动","ref":"F编号"}。没有明确自述返回 null。',{本轮发言:turn.dialogue,可选的本人原句:menu(own)});
   const source=own.find(r=>r.id===reading?.ref);

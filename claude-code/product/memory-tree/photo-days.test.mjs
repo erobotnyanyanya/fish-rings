@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {photoDayContext,photoDayFacts,photoDayProblem,retainPhotoAccount} from '../companion-state/photo-days.mjs';
+import {photoDayContext,photoDayFacts,photoDayProblem,retainPhotoAccount,retainShootingFeeling} from '../companion-state/photo-days.mjs';
 import {datedActivityProblem} from '../companion-state/screening-evidence.mjs';
 
 const yesterday={when:'昨天发言',role:'user',text:'今天我亲眼看见你拍完了一张渔船的照片。'};
 const repeat={role:'user',text:'昨天我亲眼看见你拍完了一张渔船的照片。今天我亲眼看见你拍完了一张帆船的照片。'};
 const memory={role:'assistant',text:'我今天想起昨天的渔船，心里挺高兴。'};
 const noReader=()=>assert.fail('明确的日期和计数可用原话直接核对');
+
+test('昨天分不清，今天可以第一次比较兴趣；昨天的拍摄仍需单独核对',async()=>{
+ const ctx=photoDayContext('昨天拍完后什么感受？今天兴趣回来多少？',[yesterday]);
+ const claim='所以要说兴趣回来多少——比昨天多一点，我自己能感觉到，但还不敢说全回来了。';
+ const misdated='昨天我拍完的是帆船。';
+ assert.equal(await photoDayProblem(claim,ctx,noReader,true),null);
+ const reject=async wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.有争议的整句){assert.equal(input.有争议的整句,claim);return '{"presentOnly":true}';}
+   if(input.待审文字.includes(claim))return JSON.stringify({kind:'早先轻重有误',quote:'比昨天多一点'});
+   assert.equal(input.待审文字,misdated);return JSON.stringify({kind:'拍摄日期有误',quote:misdated});
+ };
+ assert.equal(await photoDayProblem(misdated+claim,ctx,reject,true),misdated);
+});
+
+test('隔天仍能找回黄色渡轮的拍后感受，今天的开心只定位到她说的时段',()=>{
+ const past='今天拍黄色渡轮的时候，手是顺下来了，可按完之后，我心里也没什么特别的感觉。';
+ const now='今天拍蓝色渡轮的时候，我自己拍得挺开心的。';
+ const context=photoDayContext('昨天拍完以后怎么想？今天对拍船的兴趣呢？',[
+   {when:'昨天发言',role:'assistant',text:past},{role:'assistant',text:now}]);
+ assert.deepEqual(context.occasions.map(e=>[e.发生日,e.原话]),[['昨天',past],['今天',now]]);
+ const sentence='今天拍蓝色渡轮的时候，我自己拍得挺开心，按下去那会儿心里也轻松一些。';
+ const issue={待核原句:sentence,原因:'这次关于照片的具体动作或感受的时点缺少原话'};
+ assert.equal(retainShootingFeeling(sentence+'回来多少我还说不准。',issue,context),'今天拍蓝色渡轮的时候，我自己拍得挺开心。回来多少我还说不准。');
+ for(const line of [{when:'昨天发言',role:'assistant',text:now},{role:'user',text:now}]){
+   const other=photoDayContext(context.question,[line]);
+   assert.equal(retainShootingFeeling(sentence,issue,other),null);
+ }
+});
 
 test('泛问近况按事件日期对齐目击和回想，重述保留在昨天',()=>{
   const one=photoDayContext('最近怎么样？',[yesterday,{...repeat,text:repeat.text.split('。')[0]+'。'},memory]);

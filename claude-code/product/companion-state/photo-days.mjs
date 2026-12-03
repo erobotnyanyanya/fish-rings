@@ -1,12 +1,12 @@
 import {askJournal,asksForReflection} from './journal-dialogue.mjs';
 import {mentionsInterest} from './interest-reading.mjs';
 
-const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|照片|相片)|摄影/u;
+const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|渡轮|照片|相片)|摄影|按(?:下|过|了)?快门/u;
 const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚|前天/u;
 const dayNames=['今天','昨天','前天','大前天'];
 const recalledPicture=/(?:想起|回想起|记起)(?:昨天|前天)的?那张([^，,。！？?\n]{1,30})/u;
 
-export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。今天问起旧照片，她可以直接答此刻的滋味而省略照片名称。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。';
+export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。今天问起旧照片，她可以直接答此刻的滋味而省略照片名称。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。今天才作的比较按今天的自述记。回忆以往作过的比较时，才需要当时的比较原话。';
 
 export function asksAboutPhotoDays(question=''){
   return asksForReflection(question)||/(?:这两天|这几天|最近|近来)[^。！？]{0,14}(?:怎么样|过得如何|还好吗|想[跟和对]我[讲说聊]|有什么想)/u.test(question)||
@@ -138,6 +138,20 @@ export function retainPhotoAccount(text,context){
   return retained?{text:retained,issue}:null;
 }
 
+// After the reviewer pinpoints an unsupported shutter moment, preserve a
+// preceding statement she actually made about the shoot as a whole.
+export function retainShootingFeeling(draft,issue,context){
+  const sentence=issue?.待核原句;
+  if(!context||issue?.原因!=='这次关于照片的具体动作或感受的时点缺少原话'||
+     typeof sentence!=='string'||!draft.includes(sentence))return null;
+  const parts=/^((?:我)?(?:今天|今晚)[^。！？!?\n]+)[，,]((?:[按摁](?:下去|下快门|快门))(?:的)?(?:那会儿|那一下|那一刻|时)[^，,；;。！？!?\n]+)[。！]?$/u.exec(sentence);
+  if(!parts)return null;
+  const kept=parts[1];
+  const sourced=context.words.some(l=>l.发言日==='今天'&&l.说话人==='小鲸鱼'&&
+    (l.原话.match(/[^。！？!?\n]+/gu)??[]).some(q=>q.trim().replace(/的$/u,'')===kept.replace(/的$/u,'')));
+  return sourced?draft.replace(sentence,()=>kept+'。'):null;
+}
+
 export async function photoDayProblem(text,context,read,answer=false){
   if(!text||!context)return null;
   const dateQuestion=answer&&context.direct;
@@ -168,6 +182,24 @@ export async function photoDayProblem(text,context,read,answer=false){
   if(!['拍摄日期有误','目击范围有误','拍时体验错置','早先轻重有误'].includes(result.kind))return '拍摄日期还未核清';
   const quote=result.quote;
   if(typeof quote!=='string'||!quote.trim()||!text.includes(quote))return '拍摄日期还未核清';
+  if(result.kind==='早先轻重有误'&&answer&&!dateQuestion&&mentionsInterest(context.question)){
+    const sentences=text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+    const cited=sentences.filter(s=>s.includes(quote));
+    if(cited.length===1){
+      const sentence=cited[0];
+      // In “比昨天多一点” and “没昨天那么难受”, yesterday is the
+      // comparator. It does not date the act of judging. Leave reported
+      // speech, other time references and accounts of action to the reader.
+      const remainder=sentence.replace(/(?:比(?:起)?|没(?:有)?(?=昨天那|昨晚那))(?:昨天|昨晚)/gu,'');
+      const explicitNow=remainder!==sentence&&/(?:今天|现在|此刻)|我自己能感觉到/u.test(remainder)&&
+        !/昨|前天|过去|之前|当[时天]|那[时天晚]|那会|上次|早[上先]|先前|刚才|你|他|她|主人|说过|说了|提过|[“”「」]|拍|相机|快门|渡轮|去了|做过/u.test(remainder);
+      const assessment=explicitNow?null:await askJournal(read,'只看选中的这一句。是正在表述本人的心情、兴趣或不确定程度吗？比昨天轻是今天在比较。若同时转述过去的发言、经历或他人意见，选 false。只返回 {"presentOnly":true或false}。',{本轮问题:context.question,有争议的整句:sentence});
+      if(explicitNow||assessment?.presentOnly===true){
+        const rest=sentences.filter(s=>s!==cited[0]).join('\n');
+        return rest?photoDayProblem(rest,context,read,answer):null;
+      }
+    }
+  }
   if(certified.some(s=>s.includes(quote))){
     const rest=(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).filter(q=>!certified.includes(q.trim())).join('').trim();
     if(!rest)return dateQuestion?'请回应所问的拍摄日期':null;
