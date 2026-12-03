@@ -1,4 +1,18 @@
 import test from 'node:test';import assert from 'node:assert/strict';
+import {gzipSync,deflateSync,brotliCompressSync} from 'node:zlib';
+import {decodePublicBody} from './public-reader.mjs';
+
+test('公开网页先解压再读取正文，保留媒体原始字节并限制解压大小',async()=>{
+ const source=Buffer.from('锔补白瓷杯。'.repeat(30));
+ for(const [encoding,compress] of [['gzip',gzipSync],['deflate',deflateSync],['br',brotliCompressSync]]){
+  const wire=compress(source);
+  assert.deepEqual(await decodePublicBody(wire,encoding,source.length),source);
+  await assert.rejects(decodePublicBody(wire,encoding,source.length-1),/explore_too_large/);
+ }
+ assert.deepEqual(await decodePublicBody(source,undefined,source.length),source);
+ await assert.rejects(decodePublicBody(source,'unsupported',source.length),/explore_unsupported_encoding/);
+ await assert.rejects(decodePublicBody(source,'gzip',source.length),/explore_invalid_encoding/);
+});
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createLearningIntake} from './learning-intake.mjs';
