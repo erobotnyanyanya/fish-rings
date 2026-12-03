@@ -89,10 +89,14 @@ test('主人刚说的更正和猜测可直接转述，不用先发布或再确�
   assert.equal(result.text,'你刚才说：“'+quote+'”');assert.deepEqual(result.consultedMemories,[]);
   assert.deepEqual(result.outingEvidence,[{kind:'主人私聊',quote}]);
  }
- for(const quote of ['如果我们去了木偶剧场就好了。','转发小午的话：“我记得那晚我们去了木偶剧场。”']){
+ for(const quote of ['如果我们去了木偶剧场就好了。','转发小午的话：“我记得那晚我们去了木偶剧场。”','那晚我朋友去了木偶剧场。']){
   assert.equal(privateOutingContext(f,()=>direct(quote)),null);
  }
  const quote='我记错了，那晚我们去了修复馆。';
+ const picture={role:'user',source:{kind:'user'},content:[{type:'image'}]};
+ assert.ok(privateOutingContext(f,()=>[picture,msg('assistant','收到。'),...direct(quote)]));
+ const withAttachment=direct(quote);withAttachment[0].content.push({type:'image'});
+ assert.equal(privateOutingContext(f,()=>withAttachment),null);
  assert.equal(privateOutingContext(f,()=>direct(quote).slice(-1)),null);
  assert.ok(privateOutingContext(f,()=>[msg('user','谈谈午饭吧。'),msg('assistant','好。'),...direct(quote)]));
  assert.equal(privateOutingContext(f,()=>[...direct(quote).slice(0,2),msg('user','谈谈午饭吧。'),msg('assistant','好。'),msg('user',question)]),null);

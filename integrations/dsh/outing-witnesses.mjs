@@ -45,7 +45,9 @@ function conversationEvent(line){
  return line?.match(/^(?:是|就是|说的是)?([^，。！？?]{2,45}?(?:的)?那(?:一)?[回次趟])(?:[，。！？?]|$)/u)?.[1]??null;
 }
 function adjacentOwnerAccount(line){
- if(!assertion(line)||!/(?:我|咱们)/u.test(line)||/["「“”」]|(?:转发|照抄|复制|听.{0,8}说|他说|她说|如果|假如)/u.test(line))return false;
+ if(!assertion(line)||/["「“”」]|(?:转发|照抄|复制|听.{0,8}说|他说|她说|如果|假如)/u.test(line))return false;
+ const ownTrip=/(?:我们|咱们|我俩|咱俩|我)(?:那晚|那天|当时|最后|后来|最终|其实|应该|可能|好像|也许|一起|还是|才|就|都|也|没能|没有|没)*去/u;
+ if(!ownTrip.test(line))return false;
  return recordsTravel({text:line},line)||/(?:我猜|我(?:也)?不确定|我印象中|好像|可能|也许)/u.test(line);
 }
 function privateReports(frame,readHistory,line,notes){
@@ -75,7 +77,8 @@ function privateReports(frame,readHistory,line,notes){
  // An adjacent statement and the published quote refer to the same speaker.
  // A second account in the authorized notes needs its own event match.
  if(!matched.length){
-  if(turns.some(m=>m.content.some(b=>b.type!=='text')))return null;
+  const relevantTurns=!ownerNote&&direct?turns.slice(-3):turns;
+  if(relevantTurns.some(m=>m.content.some(b=>b.type!=='text')))return null;
   if(!ownerNote&&!direct)return null;
   const otherAccount=(frame.memories??[]).some(n=>n!==ownerNote&&
    (attributed(n)||typeof n.text==='string'&&recordsTravel(n,n.text)));
@@ -114,7 +117,7 @@ export async function respondToOutingWitnesses(frame,chat,line,call){
   refs=[...new Set([ownerRef,...reports.map(r=>r.note.ref)].filter(Boolean))];
   evidence=[{kind:'主人私聊',quote:owner,...(ownerRef?{ref:ownerRef}:{})},...reports.map(r=>({kind:'群内发言',speaker:r.name,ref:r.note.ref,quote:r.quote}))];
   const question=line.replace(/^[^，,]{2,45}那(?:一)?[回次趟][，,]\s*/u,'');
-  if(!ownerRef&&!reports.length&&owner.length<=180&&/^(?:[那这](?:天|晚|次|回|趟))?(?:我们|咱们)?(?:最后|最终|到底|实际)?去了哪(?:儿|里|家)?[呀呢啊]?[？?]?$/u.test(question)){
+  if(!ownerRef&&!reports.length&&owner.length<=180&&/^(?:[那这](?:天|晚|次|回|趟))?(?:我们|咱们)?(?:最后|最终|到底|实际)?去[了的]?哪(?:儿|里|家)?了?[呀呢啊]?[？?]?$/u.test(question)){
    return {text:'你刚才说：“'+owner+'”',consultedMemories:[],outingEvidence:evidence,corrections:[]};
   }
   if(reports.length){
