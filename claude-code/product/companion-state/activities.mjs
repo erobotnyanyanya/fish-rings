@@ -30,7 +30,7 @@ export async function recordExploration({request, signal}) {
   };
 }
 
-export function createActivities({db, scheduler, clock, sources, binding, interest, settings, diaryStep, diaryEnabled,
+export function createActivities({db, scheduler, clock, sources, binding, interest, settings, diaryStep, diaryEnabled, journalCardBasis,
   gate, reserve, bump, revision, executor = recordExploration, timeoutMs = 10000, checkpoint = () => {}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS companion_activities(
     id TEXT PRIMARY KEY, channel TEXT NOT NULL, topic TEXT NOT NULL,
@@ -90,10 +90,17 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     const version = revision(job.channel);
     if (job.reviewOf && !reviewScope(job)) fail('activity_stale');
     if (digest(binding(job.originChannel)) !== job.bindingHash) fail('activity_stale');
-    const current = await interest(job.channel, job.interestKey);
-    if (!current?.affectsResponse || current.choice.revision !== job.choiceRevision) fail('activity_interest_paused');
-    const diary = job.diaryTurnId ? await diaryStep(job.diaryTurnId, job.originChannel, job.interestKey) : null;
-    if (job.diaryTurnId && !diary?.question) fail('activity_stale');
+    let diary;
+    if(job.journalPage){
+      const page=await journalCardBasis?.(job.originChannel,job.journalPage.pageId,job.bindingHash);
+      if(!page||page.fingerprint!==job.journalPage.fingerprint||page.sourceId!==job.sourceIds[0]||page.turnId!==job.diaryTurnId)fail('activity_stale');
+      diary={question:page.question,sourceId:page.sourceId,evidence:[]};
+    }else{
+      const current = await interest(job.channel, job.interestKey);
+      if (!current?.affectsResponse || current.choice.revision !== job.choiceRevision) fail('activity_interest_paused');
+      diary = job.diaryTurnId ? await diaryStep(job.diaryTurnId, job.originChannel, job.interestKey) : null;
+      if (job.diaryTurnId && !diary?.question) fail('activity_stale');
+    }
     const head = await sources.head(), originals = [];
     for (const id of job.sourceIds) {
       const source = await sources.original(id);
@@ -102,10 +109,43 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     }
     if (head !== await sources.head()) fail('activity_stale');
     if (digest(binding(job.originChannel)) !== job.bindingHash || version !== revision(job.channel)) fail('activity_stale');
+    if(job.journalPage&&diary)diary.evidence=diaryEvidence(originals);
     return {originals,diary};
   }
   async function available(job) { try { await guard(job); return true; } catch { return false; } }
 
+  db.exec('CREATE TABLE IF NOT EXISTS qq_diary_activity_selections(scope TEXT NOT NULL,channel TEXT NOT NULL,selection TEXT NOT NULL,invitation TEXT NOT NULL,slot INTEGER NOT NULL,card TEXT NOT NULL,PRIMARY KEY(scope,channel,selection))');
+  async function journalCardReceipt({scope,channel,selectionId}){
+    const r=db.prepare('SELECT card,slot FROM qq_diary_activity_selections WHERE scope=? AND channel=? AND selection=?').get(scope,channel,selectionId);
+    if(!r)return null;
+    const job=scoped({channel,id:r.card});
+    await guard(job);
+    return {卡号:job.id,序号:r.slot,问题:job.plan.question,日记:job.journalPage.pageId,原话出处:job.sourceIds[0],状态:job.status};
+  }
+  async function adoptJournalPage({channel,option,scope,number,selectionId,invitationId,verify,verifyOwner}){
+    const duplicate=await journalCardReceipt({channel,scope,selectionId});
+    if(duplicate)return duplicate;
+    const bound=binding(channel),bindingHash=digest(bound);
+    const source=await journalCardBasis(channel,option.pageId,bindingHash);
+    if(!source||digest(source)!==digest(option))fail('diary_source_changed');
+    const anchor=digest(['owner-diary-card',scope,channel,option.pageId,option.fingerprint]);
+    const topic='diary-'+anchor;
+    const old=db.prepare('SELECT data FROM companion_activities WHERE channel=? AND topic=? AND anchor=?').get(bound.stateChannel,topic,anchor);
+    const job=old?JSON.parse(old.data):{id:randomUUID(),originChannel:channel,channel:bound.stateChannel,bindingHash,interestKey:topic,
+      interestTitle:'日记活动',sourceIds:[option.sourceId],diaryTurnId:option.turnId,journalPage:{pageId:option.pageId,fingerprint:option.fingerprint},anchor,
+      plan:{action:'exploration_card',title:option.question,question:option.question,why:option.quote,successCriterion:'用日记和当时的原话核对后续',planningMethod:'private-journal-page-v1',realWorldCompletion:false},
+      previousId:null,priorFeedback:null,status:'suggested',revision:0,createdAt:clock(),attempts:0,result:null,feedback:null,error:null,automaticSend:false};
+    await guard(job);
+    if(!await verifyOwner()||!verify())fail('diary_selection_stale');
+    db.transaction(()=>{
+      if(!old){
+        db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(job.id,job.channel,topic,anchor,JSON.stringify(job));
+        log(job,'proposed',{planningMethod:job.plan.planningMethod});bump(job.channel);
+      }
+      db.prepare('INSERT INTO qq_diary_activity_selections VALUES(?,?,?,?,?,?)').run(scope,channel,selectionId,invitationId,number,job.id);
+    })();
+    return journalCardReceipt({scope,channel,selectionId});
+  }
   async function recentDiary(channel, current) {
     for (const observation of current.history) {
       if (observation.confidence === 'low') continue;
@@ -640,7 +680,7 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
           const anchor=digest(['next-day-review',job.id,ticket.seq]);
           const child={id:childId,channel:job.channel,originChannel:job.originChannel,bindingHash:job.bindingHash,
             interestKey:job.interestKey,interestTitle:job.interestTitle,choiceRevision:job.choiceRevision,
-            sourceIds:job.sourceIds,anchor,reviewOf:job.id,previousId:job.id,priorFeedback:job.feedback,diaryTurnId:job.diaryTurnId,
+            sourceIds:job.sourceIds,anchor,reviewOf:job.id,previousId:job.id,priorFeedback:job.feedback,diaryTurnId:job.diaryTurnId,...(job.journalPage?{journalPage:job.journalPage}:{}),
             plan:{...job.plan,question:decision.question,why:decision.reason,planningMethod:decision.action==='adjust'?'owner-feedback-v1':'review-next-v1'},
             status:'suggested',revision:0,createdAt:at,attempts:0,result:null,feedback:null,error:null,automaticSend:false};
           db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(child.id,child.channel,child.interestKey,anchor,JSON.stringify(child));
@@ -674,7 +714,7 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     }
     if(rows.length<100)automaticCursor=0;
   }
-  return {previewDraft, acceptDraft, propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
+  return {journalCardReceipt, adoptJournalPage, previewDraft, acceptDraft, propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },
     async close() { closed = true; if (active) { active.controller.abort(Error('activity_closed')); await active.promise; } },
   };

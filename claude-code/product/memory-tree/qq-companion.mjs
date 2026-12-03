@@ -10,6 +10,8 @@ export const companionOperations=Object.freeze({
  interests:'兴趣目录',
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
+ 'diary-options':'列出本段私聊可以做成活动卡的日记，按原样发清单',
+ 'diary-card':'按主人刚在 QQ 选的序号，从清单建一张有日记和原话出处的活动卡',
  'diary-write':'根据这段主人私聊的原话亲笔写一篇手记，自选分享范围',
  'interest-suggest':'直接记下自己正在好奇或想放下的事，同一个 key 可以接着写；也可凭聊天原话提正式候选',
  'plan-suggest':'提出本地活动安排，留给主人确认',

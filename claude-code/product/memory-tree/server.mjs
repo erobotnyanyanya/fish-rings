@@ -9,6 +9,7 @@ import {modelBilling} from './model-billing.mjs';
 import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
+import {privateDiaryMenu} from './qq-diary-menu.mjs';
 import {privateDiaryChoices} from '../../../integrations/dsh/private-diary-choices.mjs';
 import {relationshipCases} from '../companion-state/relationship-cases.mjs';
 import {qqCompanion} from './qq-companion.mjs';
@@ -186,7 +187,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  let qqOwnerSession=null;
  const qqIdentity='qq-owner-production';
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
- const agency=createAgency(tree,db,{scheduler,reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
+ const agency=createAgency(tree,db,{scheduler,reminderRegister,journalCardBasis:(c,id,bindingHash)=>qqOwnerSession===c?journal.cardBasis(c,id,bindingHash):null,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
  const ownerEvaluator={
   async allowed(channel,epoch){return qqOwnerSession===channel&&!!epoch&&await journal.enabledEpoch(channel)===epoch;},
   async call({request,id,channel,epoch},signal){
@@ -307,6 +308,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   model:readBackground,
  });
+ const dailyDiaryCards=privateDiaryMenu(db,journal,agency);
  db.exec('CREATE TABLE IF NOT EXISTS recall_settings(slot INTEGER PRIMARY KEY,data TEXT NOT NULL)');
  const recallSettings=()=>JSON.parse(db.prepare('SELECT data FROM recall_settings WHERE slot=1').get()?.data??'{"maxCandidates":128,"maxMemories":4,"maxCharacters":1200}');
  function setRecallSettings({maxCandidates,maxMemories,maxCharacters}){
@@ -1026,6 +1028,12 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   qqJournalEpoch(channel){return qqOwnerSession===channel?journal.enabledEpoch(channel):null;},
   async qqCompanion(channel,input,current,signal,origin){
    const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
+   if(['diary-options','diary-card'].includes(input.action)){
+    await guard();
+    if(!origin?.scope)throw Error('qq_companion_scope');
+    if(input.action==='diary-options')return dailyDiaryCards.list(channel,origin.scope,guard);
+    return dailyDiaryCards.adopt(channel,{...origin,current},guard);
+   }
    if(input.action==='notes'||input.action==='note-write'){
     await guard();return qqNotes.act(channel,input,origin,guard);
    }

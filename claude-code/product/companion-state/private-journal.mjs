@@ -9,6 +9,7 @@ import {checkDatedFeelings,datedFeelingGuide,datedFeelingSources,feelingRecallDa
 import {listeningNights} from './listening-nights.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
 
+import {diaryCardQuestion} from '../memory-tree/qq-diary-menu.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {feelings,wishes,instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
@@ -459,9 +460,30 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const channels=db.prepare('SELECT DISTINCT channel FROM journal_queue WHERE retry=0').all();
     for(const {channel} of channels)void assess(channel).catch(()=>{ /* A failed model attempt needs an explicit retry. */ });
   }
+  async function cardBasis(c,id,bindingHash){
+    const s=JSON.stringify([c,bindingHash]);
+    const entry=indexedPage(id),anchor=entry&&row(entry.anchor_id);
+    if(!setting(s)?.enabled||entry?.scope!==s||!anchor||!await valid(anchor,s))return null;
+    const p=JSON.parse(entry.page),question=diaryCardQuestion(p);
+    if(!question)return null;
+    return {pageId:id,turnId:entry.anchor_id,sourceId:anchor.source,question,quote:p.quote,
+      fingerprint:createHash('sha256').update(entry.page).digest('hex')};
+  }
+  async function cardOptions(c){
+    const b=await binding(c);
+    if(!b||b.audience?.kind!=='private'||b.audience.key!=='local-owner')return [];
+    const s=JSON.stringify([c,b.hash]),result=[];
+    const pages=db.prepare("SELECT id FROM journal_page_index WHERE scope=? AND json_extract(page,'$.wish')='愿意分享' ORDER BY at DESC,authored DESC,seq DESC");
+    for(const p of pages.all(s)){
+      const option=await cardBasis(c,p.id,b.hash);
+      if(option)result.push(option);
+      if(result.length===2)break;
+    }
+    return result;
+  }
   async function enabledEpoch(c){
     const s=await scope(c), cfg=s&&setting(s);
     return cfg?.enabled?cfg.epoch:null;
   }
-  return {enabledEpoch,configure,enqueue,assess,list,page,shown,writingBasis,writePage,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
+  return {cardBasis,cardOptions,enabledEpoch,configure,enqueue,assess,list,page,shown,writingBasis,writePage,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
 }

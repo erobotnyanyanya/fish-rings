@@ -301,7 +301,7 @@ function renderActivities(){
   row.append(el('p',activityWords[j.status]));
   if(j.contentUnavailable)row.append(el('p','旧记录保留，当前不再读取或执行其中的内容。'));
   else{
-   row.append(el('p',j.plan.question),el('small',j.interestTitle+' · '+(j.plan.planningMethod==='diary-next-v1'?'来自日记里的打算':j.plan.planningMethod==='owner-feedback-v1'?'按你的反馈调整':j.plan.planningMethod==='review-next-v1'?'隔天回顾后继续':'本地探索卡')));
+   row.append(el('p',j.plan.question),el('small',j.interestTitle+' · '+(['private-journal-page-v1','diary-next-v1'].includes(j.plan.planningMethod)?'来自日记里的打算':j.plan.planningMethod==='owner-feedback-v1'?'按你的反馈调整':j.plan.planningMethod==='review-next-v1'?'隔天回顾后继续':'本地探索卡')));
    if(j.error)row.append(el('p',activityErrors[j.error]??'整理未完成，输入和回执已保留；请查看记录。'));
    if(j.result)row.append(el('p',j.result.completion));
    if(j.feedback)row.append(el('p','你的反馈：'+feedbackWords[j.feedback.kind]+' · '+j.feedback.note));
