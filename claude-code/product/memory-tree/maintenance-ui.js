@@ -3,7 +3,9 @@ let catalog=null;
 let workspace=window.FishWorkspace?.initial??'own',state,job=null,compact=null,busy=false,sourceLimit=50;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;if(['button','input','select','textarea'].includes(tag))n.disabled=busy;return n;};
 async function api(route,data={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...data,workspace})});const b=await r.json();if(!r.ok)throw Error(b.error??'操作没有完成，请刷新后重试。');return b;}
-function availability(){document.querySelectorAll('button,input,select,textarea').forEach(b=>b.disabled=busy||b.dataset.pinLimit==='true');document.querySelectorAll('#sources input').forEach(b=>{const s=state?.originals.find(o=>o.eventId===b.value);b.disabled=busy||s?.corrected||s?.organizable===false;});$('prepare').disabled=busy||!state?.originals.length;$('review').disabled=busy||!job?.nodes?.length||['published','publishing'].includes(job.status);$('publish').disabled=busy||!['previewed','publishing'].includes(job?.status);if(job?.status==='publishing')document.querySelectorAll('#candidates input,#candidates textarea,#candidates button').forEach(e=>e.disabled=true);$('compactApply').disabled=busy||!compact;$('compactPreview').disabled=busy||!$('compactSession').value;}
+function availability(){document.querySelectorAll('button,input,select,textarea').forEach(b=>b.disabled=busy||b.dataset.pinLimit==='true');document.querySelectorAll('#sources input').forEach(b=>{const s=state?.originals.find(o=>o.eventId===b.value);b.disabled=busy||s?.corrected||s?.organizable===false;});$('prepare').disabled=busy||!state?.originals.length;$('review').disabled=busy||!job?.nodes?.length||['published','publishing'].includes(job.status);$('publish').disabled=busy||!job?.nodes?.length||job.status==='published';
+ $('publish').textContent=job?.status==='previewed'&&job.duplicates?.length?'保留重复项并加入记忆树':'确认加入记忆树';
+ if(job?.status==='publishing')document.querySelectorAll('#candidates input,#candidates textarea,#candidates button').forEach(e=>e.disabled=true);$('compactApply').disabled=busy||!compact;$('compactPreview').disabled=busy||!$('compactSession').value;}
 async function action(fn){if(busy)return;busy=true;availability();$('status').textContent='正在处理…';try{await fn();}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;availability();}}
 function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);location.hash=tab;}
 async function openTab(tab){activate(tab);if(tab==='files'||tab==='imagine'){clearComparison();await files(false);}if(tab==='context')await sessions();}
@@ -11,7 +13,7 @@ function renderSources(){originResult.replaceChildren();const list=$('sources');
  $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';
  $('probeSource').replaceChildren(new Option('检查能否找到这条记忆',''));for(const s of state.originals)$('probeSource').append(new Option((s.suggestedText??s.displayText??s.text).slice(0,80),s.eventId));}
 function renderJobs(){$('jobs').replaceChildren();for(const j of state.jobs){const b=node('button',`${new Date(j.createdAt).toLocaleString()} · ${({prepared:'待整理',previewed:'待确认',publishing:'发布待确认',published:'已发布'})[j.status]}`,'history-item');b.onclick=()=>action(async()=>{job=await api('manage/inspect',{id:j.id});renderJob();$('status').textContent=job.status==='published'?`已发布为第 ${job.publication.generation} 版。`:'已载入，核对后可继续。';});$('jobs').append(b);}}
-function invalidatePreview(){job.status='prepared';delete job.previewHash;delete job.duplicates;$('preview').classList.add('hidden');availability();}
+function invalidatePreview(){job.status='prepared';delete job.previewHash;delete job.duplicates;for(const tag of $('candidates').querySelectorAll('[data-duplicate]'))tag.remove();$('preview').classList.add('hidden');availability();}
 function renderJob(){
  const list=$('candidates'),review=$('proposalReview');list.replaceChildren();review.replaceChildren();$('preview').classList.add('hidden');
  if(!job||job.status==='published'){$('candidateHint').textContent=job?'这次整理已经发布，原话和旧版本都保留。':'先在左边选原话，再点「生成记忆草稿」。你可以改好内容后再加入记忆树。';return;}
@@ -26,14 +28,20 @@ function renderJob(){
  $('candidateHint').textContent=job.nodes.length?`${job.nodes.length} 条候选。核对人物、时间与原话；不合适的可以移除，原件不会被删除。`:'目前没有待发布候选。原话仍保留，可以重新准备整理。';
  for(const [index,n]of job.nodes.entries()){
   const box=node('article',undefined,'candidate-edit'),head=node('div',undefined,'candidate-head');
-  head.append(node('h3',`候选 ${index+1}`));const remove=node('button','移除这条候选');remove.setAttribute('aria-label','移除候选 '+(index+1));remove.onclick=()=>{job.nodes=job.nodes.filter(x=>x!==n);invalidatePreview();renderJob();availability();$('candidateHint').focus();$('status').textContent='已从本次候选移除，尚未发布。原话仍保留。';};head.append(remove);box.append(head);
+  head.append(node('h3',`候选 ${index+1}`));
+  const duplicate=job.duplicates?.find(d=>d.index===index);
+  if(duplicate){
+   const tag=node('span',duplicate.existingPath?'与已有记忆重复':`与候选 ${duplicate.candidateIndex+1} 重复`,'chip');
+   tag.dataset.duplicate='';head.append(tag);
+  }
+  const remove=node('button','移除这条候选');remove.setAttribute('aria-label','移除候选 '+(index+1));remove.onclick=()=>{job.nodes=job.nodes.filter(x=>x!==n);invalidatePreview();renderJob();availability();$('candidateHint').focus();$('status').textContent='已从本次候选移除，尚未发布。原话仍保留。';};head.append(remove);box.append(head);
   const p=n.provenance;
   if(p?.classification){box.append(node('p',({report:'原话整理',interpretation:'可能的理解',plan:'尚未完成的计划'})[p.classification],'candidate-kind'),node('p',`候选标注：${p.subject} · ${p.time}（请核对）`,'muted'));}
   for(const [key,label,type]of [['title','记忆标题','input'],['topic','主题，如 生活/约定','input'],['text','准备记住的内容','textarea']]){const id='edit-'+index+'-'+key,caption=node('label',label),input=node(type);caption.htmlFor=id;input.id=id;input.value=n[key];if(type==='textarea')input.rows=5;input.maxLength=key==='text'?65536:key==='title'?150:163;input.oninput=()=>{n[key]=input.value;invalidatePreview();};box.append(caption,input);}
   if(p?.evidence?.length){const citations=node('div',undefined,'candidate-quotes');citations.append(node('h4','整理时引用的原话'));for(const b of p.evidence){citations.append(node('small',({user:'你的原话',assistant:'伙伴当时的回应，不能独立证明事实',source:'资料原文'})[b.speaker]??'资料原文'),node('blockquote',b.quote,'prose'));}box.append(citations);}
   const d=node('details'),s=node('summary','展开完整来源');d.append(s);for(const id of n.sourceIds){const original=job.sources.find(o=>o.eventId===id);d.append(node('p',original?.displayText??original?.text??'来源不可用','prose'));}box.append(d);list.append(box);
  }
- if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。原话出处已检查，请核对草稿有没有记对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，建议移除后重新预览。`:'');}
+ if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。原话出处已检查，请核对草稿有没有记对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，可以移除，也可以保留。`:'');}
 }
 async function refresh(){state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
 async function files(rebuild){const r=await api('manage/files',{rebuild});$('fileStatus').textContent=r.recompiled?'目录已重建。原话、已发布记忆及版本均未改动。':r.cache==='current'?'目录校验记录与当前版本一致。':'显示当前可读目录；可点击“重建目录”记录校验结果。';catalog=r;$('directoryText').textContent=r.markdown;$('fileRows').replaceChildren();const groups=new Map();
@@ -114,8 +122,23 @@ const selected=()=>[...document.querySelectorAll('#sources input:checked')].map(
 $('selectPending').onclick=()=>{let count=0;document.querySelectorAll('#sources input').forEach(c=>{const s=state.originals.find(s=>s.eventId===c.value);c.checked=!s.organized&&!s.corrected&&count++<20;});};
 $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};$('refresh').onclick=()=>action(async()=>{await refresh();$('status').textContent='原话列表已刷新。';});
 $('prepare').onclick=()=>action(async()=>{if(!selected().length)throw Error('请至少勾选一段原话，每次最多 20 段。');job=await api('manage/prepare',{sourceIds:selected(),mode:$('mode').value});renderJob();renderJobs();$('status').textContent='候选已准备好，还没有发布。';});
-$('review').onclick=()=>action(async()=>{job=await api('manage/preview',{id:job.id,nodes:job.nodes});renderJob();$('status').textContent='请核对候选内容与原话，再决定发布。';});
-$('publish').onclick=()=>action(async()=>{const r=await api('manage/publish',{id:job.id,previewHash:job.previewHash,confirm:true});job={...job,status:'published',publication:r.publication};renderJob();await refresh();$('status').textContent=`已发布为第 ${r.publication.generation} 版。原话和旧版本仍保留。`;});
+async function previewJob(){
+ job=await api('manage/preview',{id:job.id,nodes:job.nodes});
+ renderJob();
+}
+$('review').onclick=()=>action(async()=>{await previewJob();$('status').textContent=job.duplicates.length?'已标出内容和来源完全相同的记忆。':'来源已核对，这批草稿没有发现重复。';});
+$('publish').onclick=()=>action(async()=>{
+ if(job.status==='prepared'){
+  await previewJob();
+  if(job.duplicates.length){
+   $('status').textContent='发现重复记忆。可以移除标出的草稿，也可以选择保留。';
+   return;
+  }
+ }
+ const r=await api('manage/publish',{id:job.id,previewHash:job.previewHash,confirm:true});
+ job={...job,status:'published',publication:r.publication};renderJob();await refresh();
+ $('status').textContent=`已加入记忆树，保存在第 ${r.publication.generation} 版。`;
+});
 const originResult=$('originResult');
 for(const id of ['probeSource','probeQuote','claimRole','claimDay'])$(id).addEventListener('input',()=>originResult.replaceChildren());
 $('checkOrigin').onclick=()=>action(async()=>{
