@@ -25,7 +25,7 @@ export async function observedOriginal(tree,binding,channel,evaluationId,job,{ca
  try{source=await tree.original(job.sourceId);}catch(e){if(e.message!=='source_unavailable')throw e;return null;}
  if(source.corrected)return null;
  let turn;try{turn=JSON.parse(source.text);}catch{return null;}
- if(captured&&(job.mode==='qq-owner-model'||turn.capturedAt!==job.createdAt||turn.synthetic!==false||job.input?.synthetic!==false))return null;
+ if(captured&&(job.mode==='qq-owner-model'||turn?.capturedAt!==job.createdAt||turn?.synthetic!==false||job.input?.synthetic!==false))return null;
  if(turn?.format!=='dsh-observed-turn-v1'||turn.channel!==channel||turn.turnKey!==job.turnKey||
   turn.participant!==job.input?.participant||!Array.isArray(turn.dialogue)||turn.assistantKind!==job.input?.assistantKind||
   JSON.stringify(turn.dialogue)!==JSON.stringify(job.input.dialogue))return null;
