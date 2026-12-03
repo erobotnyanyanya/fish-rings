@@ -85,7 +85,11 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.ok(today.time-yesterday.time>=86400000);
    assert.equal((await lookup({id:moment.id})).items[0].revisions[0].id,correction.id);
    share={quote:'封存的旧答'+lamp};
-   const question=(await run(room,'给以后留个问题：再看到这盏灯，你先想到什么？',{action:'question',id:moment.id,prompt:'再看到这盏灯，你先想到什么？',title:lamp+'的问题'})).entry;
+   const question=(await run(room,'给以后留个问题：再看到这盏灯，你先想到什么？',{action:'question',...(privateRoom?{id:moment.id}:{sourceIds:yesterday.messageId}),prompt:'下次想起这盏灯最难忘的是什么？',title:lamp+'的问题'})).entry;
+   assert.equal(question.events[0].prompt,'再看到这盏灯，你先想到什么？');
+   assert.equal(question.events[0].promptSource.messageId,rows.get(room).at(-1).messageId);
+   assert.equal(question.events[0].selected.messageId,yesterday.messageId);
+   assert.equal(question.events[0].relatedId,moment.id);
    assert.ok(!JSON.stringify(question).includes(share.quote));
    await run(room,'现在揭开吧。',{action:'revisit',id:question.id},{error:true});
    share={willing:true,quote:'愿意，偶尔聊一盏就好。'};

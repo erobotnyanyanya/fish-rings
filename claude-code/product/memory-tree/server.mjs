@@ -231,6 +231,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
      {role:'user',content:[{type:'text',text:JSON.stringify({题目:moment.title,主人原话:moment.owner.quote})}]}
     ];
     if(moment.group)messages[0].content[0].text+=' 这句话将用于当前 QQ 群聊，只用此处提供的群消息，选择你愿意在群里说的话。';
+    if(moment.qqRoute&&task?.kind==='question')messages[0].content[0].text+=' 这是一次独立作答。题目和问题用来辨认事情；关于当时的事实，只以主人原话为据。如果被问到的细节没有记下来，可以说拿不准，再说此刻最有感触的地方。如果有画面浮现在你心里，请用“现在我会想象”这样的说法，把它说成今天的联想。';
     if(moment.invitation&&!task)messages[1].content[0].text=JSON.stringify({题目:moment.title,主人选中的原话:moment.owner.quote,主人的邀请:moment.invitation});
     const result=await call.call(configuredLink,{id:attempt,route:selected,wire:{messages}},AbortSignal.timeout(60000));
     if(!result.ok)throw Error('ordinary_moment_reply');
