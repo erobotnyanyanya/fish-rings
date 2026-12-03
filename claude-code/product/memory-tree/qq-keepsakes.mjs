@@ -63,7 +63,7 @@ export function createQqKeepsakes(db,tree,invite){
    if(lines)revisions.push({id:correction.id,at:correction.at,original:lines[0]});
   }
   const source=first.sources.find(s=>s.messageId===first.selected.messageId);
-  const selectedSource=source&&{sender:source.sender,messageId:source.messageId,date:source.date,quote:first.selected.quote};
+  const selectedSource=source&&{role:source.userId===first.sources[0].userId?'主人':'群友',sender:source.sender,messageId:source.messageId,date:source.date,quote:first.selected.quote};
   return {id:row.id,kind:row.action,title:first.title,at:row.at,lastAt:latest.at,room:first.sources[0].room,state,events,revisions,selectedSource};
  }
  async function history({scope,id,query='',before}={}){
@@ -88,7 +88,10 @@ export function createQqKeepsakes(db,tree,invite){
      speaker:'小鲸鱼',action:e.action,date:e.date,at:e.at,quote:e.reply.quote
     })):[];
     if(query&&!matchedReplies.length&&!item.title.includes(query)&&!item.events.some(e=>e.sources.some(s=>s.text.includes(query))))continue;
-    items.push({id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state,...(matchedReplies.length?{matchedReplies,selectedSource:item.selectedSource}:{})});
+    const summary={id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state};
+    if(matchedReplies.length||(query&&item.selectedSource?.quote.includes(query)))summary.selectedSource=item.selectedSource;
+    if(matchedReplies.length)summary.matchedReplies=matchedReplies;
+    items.push(summary);
     if(items.length===limit){next=row.id;break;}
    }
    if(rows.length<32)break;
