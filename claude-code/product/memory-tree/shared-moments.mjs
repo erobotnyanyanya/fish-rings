@@ -83,14 +83,14 @@ export function sharedMoments(db,{original,allows,invite}){
   return {future,tradition:tradition?{activity:tradition.activity,state:tradition.state,at:tradition.at,choice:JSON.parse(tradition.data),events}:null,id:row.id,title:row.title,savedAt:row.at,owner:{...owner,channel:row.channel,
    start:row.start,quote:owner.quote.slice(row.start,row.start+row.length)},partner:partner?.quote?{...partner,attempt:reply.attempt,at:reply.at}:null,invited:!!reply};
  }
- async function save({channel,job,title,quote}){
-  if(typeof title!=='string'||!title.trim()||title.trim().length>80||typeof quote!=='string'||!quote.trim()||quote.length>500)throw Error('ordinary_moment_invalid');
+ async function save({channel,job,title='',quote}){
+  if(typeof title!=='string'||title.trim().length>80||typeof quote!=='string'||!quote.trim()||quote.length>500)throw Error('ordinary_moment_invalid');
   if(!await allows(channel,channel))throw Error('source_unavailable');
   const evidence=await original(channel,job,channel);
   if(!evidence)throw Error('source_unavailable');
   const start=evidence.quote.indexOf(quote);
   if(start<0||evidence.quote.indexOf(quote,start+1)>=0)throw Error('ordinary_moment_invalid');
-  const row={id:randomUUID(),channel,job,source:evidence.sourceId,title:title.trim(),start,length:quote.length,at:Date.now()};
+  const row={id:randomUUID(),channel,job,source:evidence.sourceId,title:title.trim()||[...quote.trim().split(/\r?\n/u)[0]].slice(0,32).join(''),start,length:quote.length,at:Date.now()};
   const persisted=db.prepare(`INSERT INTO ordinary_shared_moments VALUES(@id,@channel,@job,@source,@title,@start,@length,@at)
    ON CONFLICT(channel,job,start,length) DO UPDATE SET title=ordinary_shared_moments.title RETURNING *`).get(row);
   const moment=await read(persisted,channel);
