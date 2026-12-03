@@ -23,6 +23,22 @@ test('一次没上回开心的原话保存在体验里，留出今天整体兴�
  }
 });
 
+test('这次比上次开心，保留相对体验，另说的开心仍可作为当轮心情',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const owner='今天我亲眼看见你拍完了一张红色渡轮的照片。';
+ const relative='今天拍红色渡轮的时候，我比昨天拍绿色渡轮时开心一点。';
+ for(const separate of ['', '我现在心里挺高兴的。']){
+   const turn={id:'today',dialogue:[{role:'user',text:owner},{role:'assistant',text:relative+separate}]};
+   const up={turn:turn.id,line:2,quote:separate||'开心一点',meaning:'我挺高兴的'};
+   const activityEvidence={activity:'拍船',action:{state:'做完',quote:owner},experience:{state:'做时重新感到有趣',quote:relative}};
+   const assessment=parseAppraisal(JSON.stringify({activityEvidence,phase:'平常',feelingNow:'有些愉快',page:null,notice:null,
+     feelingEvidence:{up}}),false,[owner],[turn],'2026-11-24');
+   assert.equal(assessment.activityEvidence.experience.state,'比上次开心些');
+   assert.equal(assessment.activityEvidence.renewed,null);
+   assert.equal(assessment.feelingNow,separate?'有些愉快':'暂未判断');
+ }
+});
+
 test('同一轮回顾昨天、再谈今天的兴趣时，昨日原句不能写入今日判断',async()=>{
  const past='昨天我分不清兴趣回来了多少。',today='今天我觉得兴趣回来一点了。';
  const turn={id:'now',dialogue:[{role:'user',text:'昨天怎么想？今天兴趣回来多少？'},{role:'assistant',text:past+today}]};

@@ -4,6 +4,12 @@ import {mentionsInterest} from './interest-reading.mjs';
 const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|渡轮|照片|相片)|动手拍|摄影|按(?:下|过|了)?快门/u;
 const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚|前天/u;
 const dayNames=['今天','昨天','前天','大前天'];
+function fromToday(words,spoken){
+  return words.replace(/大前天|前天|昨天|今天/gu,term=>{
+    const age=dayNames.indexOf(spoken)+dayNames.indexOf(term);
+    return dayNames[age]??(age+'天前');
+  });
+}
 const recalledPicture=/(?:想起|回想起|记起)(?:昨天|前天)的?那张([^，,。！？?\n]{1,30})/u;
 
 export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。今天问起旧照片，她可以直接答此刻的滋味而省略照片名称。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。今天才作的比较按今天的自述记。回忆以往作过的比较时，才需要当时的比较原话。';
@@ -11,7 +17,7 @@ export const photoDayGuide='公开原话按发言日排列。先找主人实际�
 export function asksAboutPhotoDays(question=''){
   return asksForReflection(question)||/(?:这两天|这几天|最近|近来)[^。！？]{0,14}(?:怎么样|过得如何|还好吗|想[跟和对]我[讲说聊]|有什么想)/u.test(question)||
     recalledPicture.test(question)||/(?:今天|今晚)[^。！？]{0,8}没(?:有)?(?:再)?动手拍/u.test(question)||
-    photo.test(question)&&(/哪天|哪一天|什么时候|哪几天|分别是|是哪次/u.test(question)||period.test(question)||mentionsInterest(question));
+    photo.test(question)&&(/哪天|哪一天|什么时候|哪几天|分别是|是哪次|今天想说什么/u.test(question)||period.test(question)||mentionsInterest(question));
 }
 
 export function photoDayContext(question,lines){
@@ -49,7 +55,7 @@ export function photoDayContext(question,lines){
       const date=(witness||during||recall)?.[1];
       if(!date)continue;
       const age=dayNames.indexOf(day)+dayNames.indexOf(date);
-      if(age<dayNames.length)occasions.push({发生日:dayNames[age],内容:witness?'主人目击实际拍摄':during?'本人谈拍摄当时':'本人谈回想时',说话人:role,原话:quote});
+      if(age<dayNames.length)occasions.push({发生日:dayNames[age],内容:witness?'主人目击实际拍摄':during?'本人谈拍摄当时':'本人谈回想时',说话人:role,原话:quote,按本轮日期读:fromToday(quote,day)});
     }
   }
   // “那张” can also refer to a ticket or a programme. Match the named
@@ -71,16 +77,36 @@ export function photoDayFacts(context){
 // Once the old comparison has been independently verified, the remaining
 // public draft still goes through the normal checks for today's claims.
 export async function afterInterestComparison(text,context,read){
-  if(context?.comparisons?.length!==1)return null;
-  const pivot=/[。！？!?；;\n]\s*(?=(?:至于|而|不过)?(?:今天|现在|此刻))/u.exec(text);
+  if(!context?.comparisons?.length)return null;
+  const quotation=/[“「]([^”」]+)[”」]/u.exec(context.question)?.[1];
+  const candidates=quotation?context.comparisons.filter(c=>c.本人原话.includes(quotation)):context.comparisons;
+  if(candidates.length!==1)return null;
+  const pivot=/[。！？!?；;\n]\s*(?=(?:至于|而|不过)?(?:今天|现在|此刻)|要说兴趣)/u.exec(text);
   if(!pivot)return null;
   const index=pivot.index+pivot[0].length,then=text.slice(0,index).trim(),now=text.slice(index);
   if(!then.includes('比')||!now.trim())return null;
-  const comparison=context.comparisons[0];
+  const comparison=candidates[0];
   const account=then.replace(/[“「][\s\S]*?(?:[”」]|$)/gu,' ');
-  const pair=/(?:拿|比的是|比较的是)(今天|昨天|前天)[^。！？]{0,30}?(?:跟|和|与|、)(今天|昨天|前天)/u.exec(account);
+  const pair=/(?:拿|比的是|比较的是)(今天|昨天|大前天|前天)[^。！？]{0,30}?(?:跟|和|与|、)(今天|昨天|大前天|前天)/u.exec(account);
   if(pair&&!([pair[1],pair[2]].includes(comparison.发言日)&&[pair[1],pair[2]].includes(comparison.比较所指的那天)))return null;
-  const checked=await askJournal(read,'核对回顾本身讲了哪两个时点：哪天的兴趣和哪天作参照？只重复一遍“比昨天多一点”，没说出所比的两天，不够。先辨认回顾里写的对象和日期，再同公开依据核对。“前一天、后一天”可以按发生先后说。若添加其他经历、错置日期或漏答就给 null。返回 {"day":"她在评估哪天","against":"拿哪天作参照","words":"引语之外实际说出两个对象的连续原词"}，日期相对于当前的今天、昨天、前天或大前天。',{待核的回顾:then,引语之外:account,公开依据:photoDayFacts(context)});
+  const days=[comparison.发言日,comparison.比较所指的那天];
+  const occasions=context.occasions.filter(o=>days.includes(o.发生日));
+  if(misdatedBoat(account,context))return null;
+  // “当时是拿昨天拍甲和前天拍乙比” contains only the two dated
+  // objects. Resolve both against the witnesses; leave longer recollections
+  // (including reported feelings) to the reader below.
+  const quoted=Array.from(then.matchAll(/[“「]([^”」]+)[”」]/gu),m=>m[1]);
+  const bare=account.trim().replace(/\s+/gu,'').replace(/^(?:昨天|昨晚)(?:我)?(?:说的?|那句|那句话)(?:是)?[，,]?/u,'');
+  const simple=/^(?:当时|那次)?(?:是拿|拿|比的是|指的是)(.+?)(?:和|跟|与)(.+?)(?:那两[天次])?(?:比的?|比较的?)?[。；;]*$/u.exec(bare);
+  if(simple&&quoted.every(q=>q.trim()&&comparison.本人原话.includes(q))){
+    const matchedDays=new Set();
+    for(const o of occasions.filter(o=>o.内容==='主人目击实际拍摄')){
+      const subject=/拍(?:完了?|了|下了?)(?:一张)?([^。！？]{1,32})的照片/u.exec(o.原话)?.[1];
+      if(subject&&simple.slice(1).some(p=>['拍','拍的','的'].some(v=>p===o.发生日+v+subject)))matchedDays.add(o.发生日);
+    }
+    if(days.every(day=>matchedDays.has(day)))return now;
+  }
+  const checked=await askJournal(read,'只核对这段回顾。所问比较给出了本人作判断的日期以及参照日，均已换算到今天。另有按发生日列出的目击和体验，每条引文里的今天、昨天要从当时算。比较的两个对象可以按任一顺序叙述。若两天与对象相符，且没有额外捏造往事，返回 {"day":"她在评估哪天","against":"拿哪天作参照","words":"从引语之外逐字复制一段指认对象的原文，保留的字和标点都不改"}。不要从目击或旧话摘录回答的 words。未说明哪两天、调换了哪天拍的哪样东西或改写过去感受的程度则给 null。',{待核的回顾:then,引语之外:account,所问的那次比较:comparison,对应日期的目击与体验:occasions});
   return checked?.day===comparison.发言日&&checked.against===comparison.比较所指的那天&&typeof checked.words==='string'&&checked.words.trim()&&account.includes(checked.words)?now:null;
 }
 
@@ -138,12 +164,16 @@ export function unsupportedDenial(text,context){
   const negative=clauses.find(q=>/^(?:(?:但|可|不过|可是|只是|而|那|至于|我|今天|今晚|其实|确实|肯定|并|又|也|就|还))*没(?:有)?(?:再|去|继续|重新)?(?:动手)?拍/u.test(q)&&
     /今天|今晚/u.test(q)&&!/[吗呢]|不确定|说不准|记不清|也许/u.test(q));
   const unstarted=mentionsInterest(context.question)&&clauses.find(q=>
-    /^(?:不过|但|可|我|今天|其实|也|还)*没(?:有)?(?:真(?:的)?|实际)?(?:拿|举)(?:起|起来)(?:相机)?(?:去)?拍(?:船|照)?(?:呢|过)?$/u.test(q));
+    /^(?:不过|但|可|我|今天|其实|也|还|…)*没(?:有)?(?:真(?:的|正)?|实际)?(?:拿|举)(?:起来|起)?(?:相机)?(?:去)?拍(?:船|照)?(?:呢|过)?$/u.test(q));
+  const notStarted=clauses.find((q,i)=>/^(?:我|今天|其实|也|都|可|还)*没(?:有)?(?:真(?:的)?|实际)?动手(?:拍(?:船|照)?)?[呢。]?$/u.test(q)&&
+    (q.includes('今天')||i>0&&clauses[i-1].includes('今天')&&photo.test(clauses[i-1])));
   const exclusive=clauses.find(q=>/^(?:而|并|可)?不是(?:这|那)?两天(?:都(?:有)?拍(?:了|过)?(?:船|照|照片)?)?$/u.test(q)||
     /^(?:我)?(?:这两天|这几天)(?:我)?(?:就|总共|一共)?只拍(?:了|过)?(?:一回|一次|一天)(?:船|照)?$/u.test(q));
-  if(negative||exclusive||unstarted){
-    const candidates=context.words.filter(l=>l.发言日==='今天'&&/没(?:有)?(?:再|去|继续|重新|真的拿起来)?(?:动手)?拍/u.test(l.原话)&&!/[？?]/u.test(l.原话));
-    if(!candidates.length)return negative||unstarted||exclusive;
+  if(negative||exclusive||unstarted||notStarted){
+    const candidates=context.words.filter(l=>l.发言日==='今天'&&l.原话.split(/[。！？!?]/u).some(s=>
+      !/昨天|前天|假如|要是/u.test(s)&&(/没(?:有)?(?:再|去|继续|重新|真的拿起来)?(?:动手)?拍/u.test(s)||
+        photo.test(s)&&/(?:还|并)没(?:有)?(?:真(?:的|正)?|实际)?(?:动手|[拿举](?:起来|起)?相机去拍)/u.test(s))));
+    if(!candidates.length)return negative||unstarted||notStarted||exclusive;
   }
   return null;
 }
@@ -154,6 +184,19 @@ export function retainPhotoAccount(text,context){
   if(!context||!context.direct&&!mentionsInterest(context.question))return null;
   const issue=unsupportedDenial(text,context);
   return omitClause(text,issue);
+}
+
+function misdatedBoat(text,context){
+  const shots=context.occasions.filter(o=>o.内容==='主人目击实际拍摄');
+  const statements=text.replace(/[“「][\s\S]*?(?:[”」]|$)/gu,' ').replace(/[^。！？!?\n]*[？?]/gu,'');
+  for(const clause of statements.split(/[，,。！？!?；;\n]/u)){
+    if(/如果|假如|想象|要是|好像|可能|(?:想|打算|希望|没有|没)拍/u.test(clause))continue;
+    for(const [,day,object] of clause.matchAll(/(大前天|前天|昨天|今天)(?:我)?(?:拍(?:的|过的)?|的)([^，,。！？\s]{1,12}?(?:渡轮|帆船|渔船|游船|轮船))/gu)){
+      if(shots.some(o=>o.发生日===day)&&shots.some(o=>o.原话.includes(object))&&
+         !shots.some(o=>o.发生日===day&&o.原话.includes(object)))return clause.trim();
+    }
+  }
+  return null;
 }
 
 function omitClause(text,issue){
@@ -199,6 +242,8 @@ export function retainShootingFeeling(draft,issue,context){
 
 export async function photoDayProblem(text,context,read,answer=false,presentAnswer=false){
   if(!text||!context)return null;
+  const wrongBoat=misdatedBoat(text,context);
+  if(wrongBoat)return wrongBoat;
   if(context.comparisons?.length){
     const datedAsk=(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).find(s=>
       /(?:昨天|昨晚)(?:主人|你)问(?:了)?我|(?:主人|你)(?:昨天|昨晚)问(?:了)?我/u.test(s)&&
@@ -229,6 +274,14 @@ export async function photoDayProblem(text,context,read,answer=false,presentAnsw
   const evidence={...photoDayFacts(context),已按本人原话核实的比较:certified,
     ...(presentAnswer&&{发言场合:'主人当面问她今天怎样看自己的兴趣。这是她正在给出的新回答。早间关于拍摄体验的原话不必提前说出晚间的兴趣判断。核对提到的行动、当时的体验、参照日，以及有没有声称早上就作过这个判断。两次拍摄都已指明时，没昨天那么开心可以承接昨天那次。今天第一次说出的兴趣判断可以不同于先前，也可以仍不确定。'}),
     需回答的提问:dateQuestion?context.question:null,待审文字:text};
+  // For a comparison that itself mentions another relative day, move both
+  // dates together. The original lines stay in the public memory and can
+  // still be cited; a reader judging dates gets one reference frame.
+  if(context.occasions.some(o=>o.发生日!=='今天'&&o.内容==='本人谈拍摄当时'&&/(?:没|比)昨天/u.test(o.原话))){
+    evidence.按发生日=context.occasions.map(o=>({发生日:o.发生日,内容:o.内容,说话人:o.说话人,日期已换算:o.按本轮日期读}));
+    evidence.按发言日=context.words.map(l=>({发言日:l.发言日,说话人:l.说话人,
+      日期已换算:l.原话.split(/([“「][^”」]*[”」])/u).map((s,i)=>i%2?s:fromToday(s,l.发言日)).join('')}));
+  }
   const result=await askJournal(read,photoDayGuide+
     ' 只检查待审文字里的拍摄时间、目击范围和拍时体验。按发生日定位的原句已换算日期：不同日期各拍一次时，“这两天都拍了”有据。把某一次笼统写成这几天都在做或这两天做这件事，应按具体发生日改写。只说这两天常常回想一次经历则允许。说今天想起旧事仍感高兴是此刻新的自述，本次才说也有效。昨天和今天都见证完成，不必每次都讲齐。留意否定、引用和不确定的范围。如有今天早先本人原话，问的是早先怎么比较，就核对是否忠于早先的表态，未比较不能改成偏向哪边或已经明说分不清；另讲现在看法可以。若一并问了几次拍摄的日期，各以发生日作答。手记不必复述完整问答。若有具体问题，返回 {"kind":"拍摄日期有误/目击范围有误/拍时体验错置/早先轻重有误/漏答所问日期或感受","quote":"待审原话","reason":"哪一项没有依据"}。没有这些问题返回 {"kind":"通过"}。',
     evidence);

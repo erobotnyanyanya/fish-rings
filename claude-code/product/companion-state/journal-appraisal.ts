@@ -50,10 +50,13 @@ type MoodAssessment = {state: LongMood; days: readonly string[]};
 
 // Resolve short citations against the whole statement so truncating “没昨天
 // 那么开心” to “开心” cannot turn the comparison into an absolute mood.
-function onlyComparesEnjoyment(text: string, quote: string) {
+function comparedEnjoyment(text: string, quote: string) {
   const sentences = (text.match(/[^。！？!?；;\n]+[。！？!?]?/gu) ?? []).filter(s => s.includes(quote));
-  const compared = /^(?:(?:我)?(?:今天|这次|这回)[^，,。！？；;]{1,45}(?:时|时候|那会儿)[，,])?(?:我)?(?:没(?:有)?|不如|不及)(?:昨天|上次|上一回|前一次)(?:[^，,。！？；;]{0,25}(?:那么|那样|时|时候))?(?:开心|高兴|尽兴)[了。！]*$/u;
-  return sentences.length > 0 && sentences.every(s => compared.test(s.trim()));
+  if (!sentences.length) return null;
+  const clauses = sentences.map(s => s.trim().replace(/^(?:我)?(?:今天|这次|这回)[^，,。！？；;]{1,45}(?:时|时候|那会儿)[，,]/u, ''));
+  if (clauses.every(s => /^(?:我)?(?:没(?:有)?|不如|不及)(?:昨天|上次|上一回|前一次)(?:[^，,。！？；;]{0,25}(?:那么|那样|时|时候))?(?:开心|高兴|尽兴)[了。！]*$/u.test(s))) return '不如上次开心';
+  if (clauses.every(s => /^(?:我)?比(?:昨天|上次|上一回|前一次)(?:[^，,。！？；;]{1,25}(?:时|的时候))?(?:更|稍微)?(?:开心|高兴|尽兴)(?:了)?(?:一点|一些|了些|些)?[。！]*$/u.test(s))) return '比上次开心些';
+  return null;
 }
 
 // Only this turn and the required speaker may supply an activity quotation.
@@ -76,11 +79,10 @@ function activityReading(value: unknown, current: Turn) {
   const usual = source(raw.usual, 'assistant');
   const inclination = reading(raw.inclination, 'assistant', ['还想再做', '当日还想做', '这次主动想做', '愿意做', '暂缓', '未定', '不愿做']);
   const outlook = reading(raw.outlook, 'assistant', ['还想再做', '暂缓', '未定', '不愿做']);
-  const experience = reading(raw.experience, 'assistant', ['少了乐趣', '不如上次开心', '做时重新感到有趣', '有乐趣', '平淡', '费力', '轻松些']);
-  // A single shoot can feel less enjoyable than the previous one even when
-  // her interest in the activity is unchanged. Preserve the comparison.
-  if (experience?.state === '少了乐趣' && onlyComparesEnjoyment(current.dialogue[experience.source.line - 1].text, experience.source.quote)) {
-    experience.state = '不如上次开心';
+  const experience = reading(raw.experience, 'assistant', ['少了乐趣', '不如上次开心', '比上次开心些', '做时重新感到有趣', '有乐趣', '平淡', '费力', '轻松些']);
+  if (experience) {
+    const relative = comparedEnjoyment(current.dialogue[experience.source.line - 1].text, experience.source.quote);
+    if (relative) experience.state = relative;
   }
   const action = reading(raw.action, 'user', ['平时常做', '做完', '中止或减少']);
   if (!usual && !inclination && !experience && !action) return null;
@@ -129,7 +131,7 @@ function feelingGround(value: unknown, turns: readonly Turn[], roles: readonly s
     ? citation(object(item.event), turns, ['user']) : null;
   if (item.event != null && !event) return null;
   const role = turns[0].dialogue[proof.line - 1].role;
-  if (role === 'assistant' && onlyComparesEnjoyment(turns[0].dialogue[proof.line - 1].text, proof.quote)) return null;
+  if (role === 'assistant' && comparedEnjoyment(turns[0].dialogue[proof.line - 1].text, proof.quote)) return null;
   return {meaning: item.meaning.trim(), source: {...proof, role}, event};
 }
 
@@ -260,7 +262,7 @@ function longitudinal(data: Record<string, unknown>, current: Turn | undefined, 
     const activity = ['活动受阻', '完成活动', '平常活动'].includes(item.kind);
     const proof = citation(item, [current], activity ? ['user'] : ['assistant']);
     if (!proof) continue;
-    if (['低落', '兴趣降低'].includes(item.kind) && onlyComparesEnjoyment(current.dialogue[proof.line - 1].text, proof.quote)) continue;
+    if (['低落', '兴趣降低'].includes(item.kind) && comparedEnjoyment(current.dialogue[proof.line - 1].text, proof.quote)) continue;
     const reaction = item.kind === '活动受阻' && item.reaction && typeof item.reaction === 'object'
       ? citation(item.reaction, [current], ['assistant']) : null;
     if (item.kind === '活动受阻' && !reaction) continue;
@@ -418,7 +420,7 @@ export const instructions = [
   'contact 可为 null 或 {kind,when,turn,line,quote}。kind 限定为 想自己待着/想靠近但难开口/请主人先听自己说/愿意听主人说/想一起商量/想有人陪；when 必须是“现在”。turn 是 contactTurns 的 id，line 为从1起算的发言序号，quote 是能够证明该意愿、逐字连续的原话（最多160字），不用只截取“想”“问”等会改变原意的片段。',
   '先读 contactTurns[0] 双方本轮原话，若谈到她平常在意的某个动作，填 activityEvidence:{activity,usual,inclination,experience,action,stoppedBecause}。activity 写清她亲自动手做的具体活动。以下 quote 都是本轮逐字连续原话，最多160字。可以一栏有据、其余留空。没有活动依据则整个填 null。',
   'usual 是她亲口表达一直看重或习惯喜欢这个活动的引文字符串。主人的回忆另看 action。inclination 是她对亲手做这个动作的意愿 {state,quote}。state 选“还想再做/这次主动想做/愿意做/暂缓/未定/不愿做”。已核活动里的“当日还想做”只说明她这一天还想动手，不能据此写她以后仍会继续，也不能把接下来想做的事写成做完了。写手记时保留这个时点：最近常想到某个东西、今天才想动手，分别照原意写。还想再做用于她明确表示以后或下次愿意继续，这次主动想做用于解释动手的用意。只想去附近看看、去听别人弹，说到自己做时仍不确定，就引后面限定她意愿的原话。把“心里依然在意”和“今天决定缓一缓”分别放在 usual 和 inclination。',
-  'experience 是她亲口描述动手过程的体验 {state,quote}，state 选“少了乐趣/不如上次开心/做时重新感到有趣/有乐趣/平淡/费力/轻松些”。与具体某一次相比没那么开心，只保留这次比较。做完后听别人提起才安心、回头觉得成品普通，都不能代替做时的感受。没有说就留空。action 是主人对她实际行动的见证 {state,quote}，state 限“平时常做/做完/中止或减少”。stoppedBecause 只在她解释自己的情绪或乐趣变少让这次行动停下时填她的原句字符串，天气、时间和猜测均留空。observations 只另列当轮低落的自述 {kind:"低落",turn,line,quote}，没有则 []。',
+  'experience 是她亲口描述动手过程的体验 {state,quote}，state 选“少了乐趣/不如上次开心/比上次开心些/做时重新感到有趣/有乐趣/平淡/费力/轻松些”。与具体某一次相比更开心或没那么开心，只保留这次比较。做完后听别人提起才安心、回头觉得成品普通，都不能代替做时的感受。没有说就留空。action 是主人对她实际行动的见证 {state,quote}，state 限“平时常做/做完/中止或减少”。stoppedBecause 只在她解释自己的情绪或乐趣变少让这次行动停下时填她的原句字符串，天气、时间和猜测均留空。observations 只另列当轮低落的自述 {kind:"低落",turn,line,quote}，没有则 []。',
   'moodHistory 是近期按日核过出处的观察。用她原来喜欢和常做的事做比较，结合本轮 observations。longMood 可为 null 或 {state,days}，days 是用于这一判断的日期数组，今天可用 moodDay。用“一时低落”时引用低落和平常兴趣或实际活动的证据；“持续困扰”需要跨两周、在多数观察日反复低落或兴趣减退，且喜欢的活动反复实际受影响。引用此前兴趣和活动作为对照。只有首尾观察、中间空白或没有足够证据则留空。短暂开心仍可持续困扰，后来失望也保留已经发生的陪伴。若已有持续困扰，结合近五天里各自有目击和本人意愿或乐趣的三次日常活动，自己判断要不要选“逐步恢复”。同一天只算一天，空白不补成任何经历，资料含混可以留空。她可以自己恢复，不需要主人安慰。回到日常后可以留空。不要拿过去推测、手记或向别人要帮助当作心境证据。',
   '先独立检查跨天证据，再决定当轮心情和要不要写手记。判断窗口以首尾均有观察的日历日期计算，例如同月2日至15日包含14天；空白日不用填。给持续困扰的 days 包含变化之前用来比较的普通日、窗口首尾有低落或兴趣变少的日期，以及其间所有能支持变化持续和活动受影响的日期。把本轮已选的 observations 和 moodDay 一并算进去。只列最近三四条代表性证据无法说明跨天持续。先前平常日只用于对照，不能单凭旧时喜欢就把今天判为一时低落。恢复时引用三个实际有依据的日期，最早和最晚相隔至多四天；检查其间她实际上说过、做过什么。去看看船、在码头坐坐且明确说拍不拍再看，都不足以证明想拍照。不再拿其他人的猜测当她自己的兴趣。若她重新在意要留下什么，或重新享受拍摄，允许引用她自己的原话。',
   'previousDialogue 是上一轮的原话节选。谈到外界情况时，以确实说过的情况为依据，上次说还没行动、这次只给了建议，就仍不能说已联系、已发送或正在等待答复。previousOwnerQuote 是前一篇手记经过逐字核对的主人引文，若存在，用来理解先前的事情。将主人转述、她明确说过的打算和她猜的细节分清。今天给出的建议只证明给了建议。',

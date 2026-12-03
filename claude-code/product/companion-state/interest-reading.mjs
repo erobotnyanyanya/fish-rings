@@ -22,7 +22,7 @@ export async function interestPlan(activity,proposal,dialogue,ask){
     /^(?:我|也|还|只|是|想|先|就|这样|自己)*(?:待|歇|缓)一(?:会儿?|下|缓)$/u.test(part));
   if(candidates.every(verdictOnly))return null;
   const check=await ask('单独读行动意愿。她不急着判断兴趣回来多少，和不打算去做，是两个决定。若同一句既说兴趣几成难确定，又说有点想亲自去做，按后者记录行动意愿。想推迟判断、想自己待着，都不单独作这个活动的意愿。只看本人此刻是否愿意亲自做指定活动；回述过去、假设、推测不计。保留条件。返回 {"state":"还想再做/当日还想做/这次主动想做/愿意做/暂缓/未定/不愿做","words":"表达这项行动意愿的连续原词"}，没有给 null。',{活动:activity,本人发言:candidates,本轮问题:dialogue.filter(l=>l.role==='user').map(l=>l.text)});
-  if(check?.state==='未定'&&/回来多少|几成|多少乐趣/u.test(candidates.join(''))&&
+  if(check?.state==='未定'&&/回来多少|几成|多少乐趣|兴趣[^。！？]{0,12}(?:回升|回落)/u.test(candidates.join(''))&&
      !/要不要|想不想|愿不愿|去不去|拍不拍|想去|想拍|愿意|不打算|拿不定.{0,8}(?:去|拍)/u.test(candidates.join('')))return null;
   return ['还想再做','当日还想做','这次主动想做','愿意做','暂缓','未定','不愿做'].includes(check?.state)&&
     typeof check.words==='string'&&check.words.trim()&&candidates.some(s=>s.includes(check.words))?{state:check.state,quote:check.words}:null;

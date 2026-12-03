@@ -127,7 +127,7 @@ export async function readJournalJson(model,messages){
 }
 
 const menu=refs=>refs.map(({id,quote})=>[id,quote]);
-const experienceStates=['少了乐趣','不如上次开心','费力','平淡','轻松些','有乐趣','做时重新感到有趣'];
+const experienceStates=['少了乐趣','不如上次开心','比上次开心些','费力','平淡','轻松些','有乐趣','做时重新感到有趣'];
 
 export async function readInterest(turn,ask,activityReading=null){
   if(!turn.dialogue.some(l=>mentionsInterest(l.text)))return null;
@@ -290,6 +290,11 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         }
       }
       if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+      if(accepted==='up'&&/比(?:起)?昨天[^，。！？]{0,18}(?:开心|高兴)/u.test(source.quote)&&/兴趣/u.test(source.quote)){
+        const now=await ask(model,'在这句里拿掉比较拍摄体验和判断兴趣程度的部分。剩下的原话是否还直接说了眼下自己的心情？若有，返回那段独立的连续原话 {"felt":"原词"}，否则返回 null。',{原句:source.quote});
+        if(typeof now?.felt!=='string'||!now.felt.trim()||!source.quote.includes(now.felt)||
+           !source.quote.split(/[，,；;。！？]/u).some(s=>s.includes(now.felt)&&!/比昨天|兴趣/u.test(s)))continue;
+      }
       if(accepted==='steady'&&/兴趣|吸引力/u.test(source.quote)){
         // Knowing where her interest stands can coexist with any mood.
         const calm=await ask(model,'只读指定句。她既可以判断一项活动还有多少吸引力，也可以另外说自己此刻踏实了。把直接表达内心安定的连续原词填入 calm；只说喜欢、心里知道、兴趣保持原样或拿不准，就填 null。返回 JSON {calm}。',{指定句:source.quote});
@@ -815,7 +820,7 @@ export async function readJournalDialogue(turn,model){
     '核对小鲸鱼对一个具体动作的态度。见证的活动优先；没有见证时用主人具体问的动作，若泛问打算，取她此刻主要想做的一件。只在同一动作内以最后的意愿为准。想看、想亲自做、想问别人是不同活动。如果给定的候选名涵盖两个动作，缩为最贴切的一个。没有涉及具体活动返回 null。',
     '返回 JSON 对象。activity 填动作名称。usual、inclination、experience 分别给出证据，没有该项填 null。证据对象必须包括 ref 为 F 编号及 words 为该句里连续的原话；inclination 和 experience 必须各有 state，直接填写下列一个选项。出处只取小鲸鱼原话，主人仅帮助确认指代。意愿若带条件，words 要连同条件一起摘取。',
     'usual 需要她自己说平常喜欢或一直珍视做指定的事。知道怎么做、评价作品、事后满意不代表一贯爱好。inclination.state 六选一：还想再做、这次主动想做、愿意做、暂缓、未定、不愿做。之后还想亲自再做选还想再做；解释本次动手的用意选这次主动想做；当下希望去做也可选愿意做。是否再做有明确条件时引出条件。拿不准要不要做另一件事，与此无关。',
-    'experience.state 选少了乐趣、不如上次开心、费力、平淡、轻松些、有乐趣、做时重新感到有趣。仅提取亲自做这件事时的体验。只与上一次比较没那么开心，选不如上次开心。experience 也必须填 phase：“进行中”“事后”或“设想”。只有她说动作做起来吃力、勉强或消耗精力才选费力。心情沉重和操作困难分别核对。只在做完后觉得踏实、喜欢作品、手熟练、动手时犹豫但没说感受属于哪一类，都给 null。做着开心可选有乐趣；只有她表达重新找回以往的趣味才选做时重新感到有趣。',
+    'experience.state 选少了乐趣、不如上次开心、比上次开心些、费力、平淡、轻松些、有乐趣、做时重新感到有趣。仅提取亲自做这件事时的体验。只比较两次体验时，按方向选不如上次开心或比上次开心些。experience 也必须填 phase：“进行中”“事后”或“设想”。只有她说动作做起来吃力、勉强或消耗精力才选费力。心情沉重和操作困难分别核对。只在做完后觉得踏实、喜欢作品、手熟练、动手时犹豫但没说感受属于哪一类，都给 null。做着开心可选有乐趣；只有她表达重新找回以往的趣味才选做时重新感到有趣。',
     '例如一项意愿的格式为 {"state":"暂缓","ref":"F2","words":"逐字摘出的原话"}。只摘足以说明所选含义的分句，保留否定和限制。'
   ].join('\n'),{指定活动:typeof target==='string'?target:null,主人具体问的动作:asked,本轮已见证的动作:action?seen.activity:null,主人:menu(owners),小鲸鱼:menu(fish)}):null;
   let activity=action?seen.activity:scoped?.activity??target;
@@ -920,7 +925,7 @@ export async function readJournalDialogue(turn,model){
     }
   }
   if(experience){
-    const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、不如上次开心、费力、平淡、轻松些、有乐趣、做时重新感到有趣。只说不如前一次开心，保留这个比较。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
+    const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、不如上次开心、比上次开心些、费力、平淡、轻松些、有乐趣、做时重新感到有趣。只说比前一次开心或不如前一次开心，保留比较的方向。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
     experience=attitude({...during,ref:scoped.experience.ref},experienceStates);
     const sentence=quoteAt(fish,scoped.experience.ref);
     if(experience&&/(?:的时候|过程中|拍摄时|拍[^，,]{0,12}时)/u.test(sentence)&&sentence.includes(experience.quote))experience.quote=sentence;
@@ -963,7 +968,7 @@ export async function readJournalDialogue(turn,model){
         choices.push({id:'C'+(choices.length+1),quote});
       }
     }
-    const matched=choices.length?await ask(model,'只挑一句本人讲到今天实际操作时感受的原话。今天想到往事轻快，仍属于回想时的感受。“做时重新感到有趣”要在这次操作中明确体会到乐趣回来了；只说做着开心可选有乐趣。只与前一次相比没那么开心，选不如上次开心，保留今天体验和比较对象的完整原句。用 JSON {"ref":"C编号","state":"少了乐趣/不如上次开心/费力/平淡/轻松些/有乐趣/做时重新感到有趣"}。不确定时间、对象或感受则返回 null。',{本轮目击:action?.quote,本人原话:menu(choices)}):null;
+    const matched=choices.length?await ask(model,'只挑一句本人讲到今天实际操作时感受的原话。今天想到往事轻快，仍属于回想时的感受。“做时重新感到有趣”要在这次操作中明确体会到乐趣回来了；只说做着开心可选有乐趣。若只与前一次比较，按方向选比上次开心些或不如上次开心，保留今天体验和比较对象的完整原句。用 JSON {"ref":"C编号","state":"少了乐趣/不如上次开心/比上次开心些/费力/平淡/轻松些/有乐趣/做时重新感到有趣"}。不确定时间、对象或感受则返回 null。',{本轮目击:action?.quote,本人原话:menu(choices)}):null;
     const source=choices.find(s=>s.id===matched?.ref);
     experience=source&&experienceStates.includes(matched?.state)?{state:matched.state,quote:source.quote}:null;
   }

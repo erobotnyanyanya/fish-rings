@@ -27,6 +27,17 @@ test('隔天问旧比较，用当时的发言日换算参照日，今天的比�
  assert.ok(await photoDetailProblem('今天相机还是举起来了。',[yesterday],noReader));
 });
 
+test('连续两晚作过比较，按主人引的原话选中那一晚',async()=>{
+ const ctx=photoDayContext('昨天你说兴趣“今天大概是比昨天回落了一点”，当时拍船是哪两天比？',[
+   {when:'2天前发言',role:'assistant',text:'拍船的兴趣比昨天多一点。'},
+   {when:'昨天发言',role:'assistant',text:'所以要说兴趣的话，今天大概是比昨天回落了一点。'}]);
+ assert.equal(ctx.comparisons.length,2);
+ const now='今天我自己还说不清。';
+ const verify=async()=>JSON.stringify({day:'昨天',against:'前天',words:'拿昨天跟前天比'});
+ assert.equal(await afterInterestComparison('当时是拿昨天跟前天比。'+now,ctx,verify),now);
+ assert.equal(await afterInterestComparison('当时是拿今天跟昨天比。'+now,ctx,noReader),null);
+});
+
 test('昨天分不清，今天可以第一次比较兴趣；昨天的拍摄仍需单独核对',async()=>{
  const ctx=photoDayContext('昨天拍完后什么感受？今天兴趣回来多少？',[yesterday]);
  const claim='所以要说兴趣回来多少——比昨天多一点，我自己能感觉到，但还不敢说全回来了。';
