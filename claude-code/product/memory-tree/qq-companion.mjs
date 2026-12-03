@@ -1,9 +1,10 @@
+import {asksAboutPhotoDays,photoDayContext,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
 
 export const companionOperations=Object.freeze({
- self:'回看自己的起点和变化；带上问题可按日期核对心情',
+ self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
  interests:'兴趣目录',
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
@@ -39,11 +40,15 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   if(input.query!==undefined){
    if(typeof input.query!=='string'||input.query.length>600)throw Error('invalid_search');
    const ages=feelingRecallDays(input.query);
-   if(ages.length){
+   if(ages.length||asksAboutPhotoDays(input.query)){
     const mood=await journal.expression(channel);
     if(!mood)return {可核对:false,说明:'这段主人私聊还没有可用的心情记录。'};
     const words=await journal.publicDialogue(channel,mood,input.query);
-    return {可核对:true,指定日期:datedFeelingSources(ages,words),使用说明:datedFeelingGuide};
+    const photos=photoDayContext(input.query,words);
+    if(photos)return {可核对:true,...(ages.length?{指定日期:datedFeelingSources(ages,words)}:{}),
+     按发生日:photos.occasions,按发言日:photos.words,使用说明:photoDayGuide+(ages.length?' '+datedFeelingGuide:'')};
+    if(ages.length)return {可核对:true,指定日期:datedFeelingSources(ages,words),使用说明:datedFeelingGuide};
+    if(/拍|摄影|相片|照片/u.test(input.query))return {可核对:false,说明:'没有找到这几天能够核对的拍摄原话。'};
    }
   }
   const snapshot=await tree.publishedProfile(),profile=snapshot.status==='ready'?snapshot.profile:null;

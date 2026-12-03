@@ -21,3 +21,12 @@ test('主人私聊按所问的两天取原话，各自标出说话人，空白�
  assert.equal((await qqCompanion({journal},channel,{action:'self',query},async()=>{})).可核对,false);
  await assert.rejects(qqCompanion({journal},channel,{action:'self',query},async()=>{throw Error('unbound');}),/unbound/);
 });
+
+test('主人私聊区分拍摄与回想，两端保留各自当天的原话',async()=>{
+ const query='哪天拍了船？',channel='owner-session';
+ const lines=[{when:'昨天发言',role:'user',text:'今天我亲眼看到你拍完那条船。'},
+  {when:'本轮',role:'assistant',text:'今天想起那条船还是挺高兴的。'}];
+ const journal={async expression(){return {};},async publicDialogue(id,m,q){assert.equal(id,channel);assert.equal(q,query);return lines;}};
+ const result=await qqCompanion({journal},channel,{action:'self',query},async()=>{});
+ assert.deepEqual(result.按发生日.map(r=>[r.发生日,r.内容,r.原话]),[['昨天','主人目击实际拍摄',lines[0].text],['今天','本人谈回想时',lines[1].text]]);
+});

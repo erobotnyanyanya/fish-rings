@@ -1,3 +1,4 @@
+import {photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {citedListeningWords,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
@@ -356,7 +357,8 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
 
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  const retryPhoto=!!frame.photoDays&&corrections.some(c=>c.conflicts.some(p=>p.核实项==='拍摄和回想的日期'));
+  if(attempt===2&&!retryPhoto&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -388,6 +390,11 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    answer=await checkTasteReply(chat,answer,call,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
+  const retained=retainPhotoAccount(answer.text,frame.photoDays);
+  if(retained){
+    corrections.push({draft:answer.text,conflicts:[{核实项:'拍摄和回想的日期',原因:retained.issue}],retained:{text:retained.text}});
+    answer={...answer,text:retained.text};
+  }
   if(frame.viewRecall){
    const witness=frame.viewRecall;
    if(answersViewedObject(answer.text,witness))return {...answer,corrections};
@@ -399,6 +406,8 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
   const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
+  const photoIssue=await photoDayProblem(newText,frame.photoDays,read,true);
+  if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
   if(frame.recalledFeelings){
     const reason=await checkDatedFeelings(answer.text,frame.recalledFeelings,read,true);
     if(reason)conflicts.push({核实项:'指定日期的心情',原因:reason});
@@ -474,6 +483,12 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   }
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
+     photoDayGuide+' 你是小鲸鱼，用一两句自己的话回答主人最后的问题。谈到做过的事时标明哪天，只写自己有把握的部分。'+
+       JSON.stringify({主人问:question,按发生日:frame.photoDays.occasions,公开发言:frame.photoDays.words,需改正:conflicts})}]}].filter(Boolean);
+   continue;
+  }
   if(frame.recalledFeelings&&attempt<2){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
      datedFeelingGuide+' 只用一两句回答这几天各自的心情或是否记得，不用解释如何查，也不用讲操作细节。'+
@@ -537,7 +552,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    if(text)return {text,corrections,datedSelection:true};
  }
  // The date and the words must come from the same public turn.
- if(options.length){
+ if(options.length&&!frame.photoDays?.direct){
    const prompt='主人想听你回想这几天的一刻。选一句你自己已经公开说过、现在还愿意提的话，用“昨天我说过”或对应的数字加“天前我说过”开头，随后冒号和中文双引号，完整引用所选原句。原句里的“今天”属于那一天。只发这一句。也可以返回空串。';
    const answer=await call('low',[{role:'system',content:[{type:'text',text:prompt}]},
      {role:'user',content:[{type:'text',text:JSON.stringify({主人的问题:current.at(-1).text,自己当时说过的原话:options})}]}]);
