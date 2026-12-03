@@ -110,7 +110,7 @@ export async function scopeReply(context,chat,call,original){
    return [{claim:text,reason:'他问的是能否听原来的话。把转述的界限说清楚，不要让他以为只是没记住。'}];
   if(['personal','remembered','review'].includes(context.kind)){
    const personal=citations.reduce((rest,item)=>rest.replaceAll(item.quote.replace(/[。！？]$/u,''),''),text);
-   const habit=personal.match(/(?:这(?:个)?顺序|我(?:这)?习惯|我这毛病)[^。！？，]{0,7}(?:改不|一直|从来)|我(?:一向|向来|从来|一直都|总是)[^。！？，]{0,10}先(?:摸|看|听|闻|尝)/u);
+   const habit=personal.match(/(?:顺序|先后|习惯|我这毛病)[^。！？，]{0,8}(?:改不|换不|倒不|一直|从来|(?:没法|无法|不能|不可能|没办法)(?:反|改|换|倒|调|颠)|固定不变)|我(?:一向|向来|从来|一直都|总是)[^。！？，]{0,10}先(?:摸|看|听|闻|尝)/u);
    if(habit&&!reviewed.some(i=>i.claim.includes(habit[0])))return [{claim:habit[0],reason:'今天想先做什么可以直接说。没有自己的长期经历支持“总是如此”或改不掉。'}];
    const felt=citations.length&&personal.match(/(?:这|那)(?:道|层|张|块|处|片|个)(?:扎手|粗糙|硬滑|柔软|冰凉|硌手|光滑)的[^，。！？]{1,5}/u);
    if(felt&&!reviewed.some(i=>i.claim.includes(felt[0])))return [{claim:felt[0],reason:'这是主人手碰到时的感受。可以说自己想摸边角，不要把别人的触感写成自己已知的性质。'}];

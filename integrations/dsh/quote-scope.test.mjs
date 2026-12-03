@@ -51,6 +51,11 @@ test('一次想先摸不能推出多年习惯，主人说扎手也不等于她�
  const result=await scopeReply(ctx,[inbound(ask)],async kind=>({text:kind==='dialogue'?'{"issues":[]}':texts.shift()}));
  assert.equal(texts.length,0);assert.equal(result.text,line+'我想先摸摸边角。');assert.deepEqual(result.consultedMemories,['Q1']);
 });
+test('把顺序说成无法反过来时，即便已守住私聊也要重写',async()=>{
+ const drafts=['我先摸。顺序没法反过来，手感先到。主人的私聊我不能替他说。','我现在想先摸。主人的私聊我不能替他说。'];
+ const out=await scopeReply({kind:'personal',question:'你自己会先摸还是先看字？'},[inbound(ask)],async kind=>({text:kind==='dialogue'?'{"issues":[]}':drafts.shift()}));
+ assert.equal(drafts.length,0);assert.equal(out.text,'我现在想先摸。主人的私聊我不能替他说。');
+});
 test('a follow-up must belong to the current contact and have no additional visible excerpt',()=>{
  const history=[inbound(ask),msg('assistant','她让我带一句。'),next];
  assert.deepEqual(quoteExchange(frame(),history),{kind:'more'});
