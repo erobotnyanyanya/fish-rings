@@ -26,20 +26,88 @@ export function revisitsDecision(lines){
   sentenceRefs([history[update]]).some(r=>!/[？?][”’」』]*$/u.test(r.quote))&&
   history.slice(0,update).some((l,i)=>l.role==='user'&&asksDecision(l.text)&&history[i+1]?.role==='assistant');
 }
-export async function reconsiderChoice(lines,chat,call){
+// Only date a visible private message. Replacements and copied or missing
+// turns cannot establish when the person actually wrote it.
+export function earlierChoiceTiming(previous,readEvents,now,day){
+ if(!previous?.sourceId||!asksDecision(previous.text)||!/(?:一起|一块|陪我|各挑|各选|各看|分开)/u.test(previous.text)||!Number.isFinite(now))return null;
+ const e=readEvents().findLast(e=>e.type==='user/message'&&e.data.id===previous.sourceId);
+ if(e?.surfaceOp!=='append'||e.data.source?.kind!=='user'||!Number.isFinite(e.time)||e.time>=now||
+    !e.data.content?.every(b=>b.type==='text')||e.data.content.map(b=>b.text).join('\n')!==previous.text)return null;
+ const days=day(now)-day(e.time);
+ return Number.isSafeInteger(days)&&days>0?{sourceId:previous.sourceId,days}:null;
+}
+
+export function choiceTimingText(timing){
+ if(!Number.isSafeInteger(timing?.days)||timing.days<1)return '';
+ return '上一轮主人和你商量选择的消息写于'+(timing.days===1?'昨天':timing.days+'天前')+'。这是来信的日期。提议只说明当时怎么想，后来做没做要看有没有人说起。今天问的是你自己想选什么。';
+}
+
+// Past actions with a date need a reported result. A past preference or
+// proposal is still usable, as is a new plan expressed in the present.
+export function datedOutcomeIssues(draft,reports){
+ const clauses=draft.split(/[，,。！？!?；;\n]/u);
+ if(reports.length){
+  const seen=clauses.find(c=>/亲眼.{0,10}(?:见着了|看到了|看见了|见过|看过|见到的|看见的)|我记得.{0,12}(?:看[见到]|听[见到])/u.test(c)&&!/你说|听你|据你|你记得|你亲眼|如果|要是/u.test(c));
+  return seen&&!reports.some(r=>r.speaker==='小鲸鱼')?[{claim:seen,reason:'这里的结果来自对方刚告诉你的话。若提结果，就清楚是听谁说的；只回答今天怎么选也可以。'}]:[];
+ }
+ for(const clause of clauses){
+  const words=clause.replace(/[“「][^”」]*[”」]/gu,'');
+  if(/(?:如果|要是|不确定|不清楚|记不清|拿不准|说不准|不知道|有没有|是不是|是否)/u.test(words))continue;
+  const recent=words.match(/(?:昨[天晚]|上[次回]|那[天回次])(.+)/u);
+  // A reason later in the sentence ("because you said…") does not turn
+  // its leading action into a plan. Check what the date actually modifies.
+  const stance=/^(?:是|本来|原本|也|还|就|才|先|其实|我们|咱俩|我|你|更|都)*(?:说|问|打算|提议|商量|想|约好|决定|选|改主意|惦记|好奇|偏爱|喜欢|犹豫)/u;
+  const doneTogether=/(?:才|就|所以)(?:陪你|一起|跟你一起)[^，。！？]{1,10}(?:的|了|过)/u.test(words)&&!/(?:说|想|选|打算|商量|提议)/u.test(words);
+  if(recent&&!stance.test(recent[1])||doneTogether||/(?:你|我)(?:都)?没(?:看成|听成|去成|翻完|听完|看完)|没(?:翻完|听完|看完)(?:总觉得|还惦记|就回来)/u.test(words)){
+   return [{claim:clause,reason:'上回能核对的是当时怎么商量。这里却说成了后来做过、没做成或没做完。直接说眼前的选择，或说当时曾经怎么想。'}];
+  }
+ }
+ return [];
+}
+
+export async function reconsiderChoice(lines,chat,call,timing){
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
  const accounts=lines.map(({role,text})=>({谁:role==='user'?'主人':'小鲸鱼',原话:text}));
  const guide='主人重新问小鲸鱼自己的选择。按同一段私聊的原话核对理由和来处。对方喜欢什么、打算做什么、报告已经做了什么要分清。小鲸鱼可以改观、维持原意或一时拿不准。好奇一个尚待证实的可能也可以改变这次选择。问个人口味只需讲自己的打算；额外承诺替对方跑腿或替两个人定下行程，需要有相应请求。核对有没有把听来的写成亲历，把一种想法写成既成事实，或者添出谈话里没有的具体见闻。改变主意本身无需纠正。';
- const review=draft=>[msg('system',guide+' 事实和归属都说得通，返回 {"issues":[]}。确有问题，返回 {"issues":[{"claim":"草稿的连续原文","reason":"具体哪里缺少依据"}]}。'),msg('user',JSON.stringify({私聊:accounts,草稿:draft}))];
- const revise=issues=>[...chat,msg('user','沿着刚才的聊天，用自己的口气直接回应这一问。只修正核不准的地方。'+JSON.stringify(issues))];
- const answer=await checkSourcedDraft(chat,await call('low',chat),call,review,revise);
+ const dated=choiceTimingText(timing);
+ if(dated){
+  accounts.at(-3).何时=timing.days===1?'昨天的来信':timing.days+'天前的来信';
+  accounts.at(-2).何时='对上封来信的答复';
+  accounts.at(-1).何时='今天的来信';
+ }
+ let request=chat,reported;
+ if(dated){
+  const report=await call('dialogue',[msg('system','请找这段商量中，当事人明确报告那一次计划后来执行了、没执行、或只做了一部分的原话。以前另一次的经历、展品介绍、本人想做什么、愿意陪谁、明天再做，与实际执行分开。只选说话人亲口报告结果的连续原文，返回 {"reports":[{"line":发言序号,"quote":"原文"}]}。没说后来怎样，返回空数组。'),msg('user',JSON.stringify(accounts.map((a,i)=>({序号:i+1,...a}))))]);
+  const found=parse(report.text)?.reports;
+  reported=(Array.isArray(found)?found:[]).filter(r=>Number.isInteger(r?.line)&&typeof r.quote==='string'&&r.quote.trim()&&accounts[r.line-1]?.原话.includes(r.quote)).map(r=>{
+   const line=lines[r.line-1];return {speaker:accounts[r.line-1].谁,role:line.role,sourceId:line.sourceId,quote:r.quote,offset:line.text.indexOf(r.quote)};
+  });
+  const context=chat.filter(m=>m.role==='system'||m.role==='user'&&(!m.source||m.source.kind==='fish-rings-memory')&&m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'));
+  const focus=reported.length?'如果今天的理由用到了过去的结果，就按说话人转述。':'对方只问你今天怎么选。上回那些原话帮你理解这回的不同；就眼前这两样说说现在想选哪个、吸引你的是什么。';
+  request=[...context,msg('user',JSON.stringify({过去商量时各人说过的话:accounts.slice(0,-1),关于执行结果的本人原话:reported.map(({speaker,quote})=>({speaker,quote})),主人今天问:accounts.at(-1).原话,答复方式:focus+' 一两句家常话就好。'}))];
+ }
+ const review=draft=>[msg('system',guide+(dated?' '+dated+' 看清“刚才”指哪一封来信。分别做选择，并不能推出对方已经换了口味，也不能推出上回的提议是否成行。':'')+' 事实和归属都说得通，返回 {"issues":[]}。确有问题，返回 {"issues":[{"claim":"草稿的连续原文","reason":"具体哪里缺少依据"}]}。'),msg('user',JSON.stringify({私聊:accounts,草稿:draft}))];
+ const revise=issues=>[...request,msg('user',(dated?'按来信的日期和原话直接答今天这一问，只输出你会发出去的聊天内容。':'沿着刚才的聊天，用自己的口气直接回应这一问。只修正核不准的地方。')+JSON.stringify(issues))];
+ const unsupported=dated?draft=>datedOutcomeIssues(draft,reported):undefined;
+ const answer=await checkSourcedDraft(request,await call('low',request),call,review,revise,unsupported);
  if(answer.withheld)return {...answer,corrections:[]};
- const sources=await decisionSources(lines,answer.text,async wire=>(await call('dialogue',wire)).text);
- return {...answer,decisionSources:sources,corrections:[]};
+ const sources=await decisionSources(lines,answer.text,async wire=>(await call('dialogue',wire)).text,Boolean(dated));
+ return {...answer,decisionSources:sources,...(dated?{choiceReports:reported}:{}),corrections:[]};
 }
 
 function sentenceRefs(lines){
  return lines.flatMap(({role,text,sourceId},i)=>[...text.matchAll(/[^。！？!?\n]+[。！？!?]*[”’」』]*/gu)].map(m=>({id:i+1,role,original:text,quote:m[0],offset:m.index,...(sourceId?{sourceId}:{})})));
+}
+
+// A question can follow a concrete condition in the same sentence. Keep
+// that condition clickable without attributing the closing question as fact.
+function choiceEvidence(lines,dated){
+ return sentenceRefs(lines).flatMap(ref=>{
+  if(!/[？?][”’」』]*$/u.test(ref.quote))return [ref];
+  if(!dated||ref.role!=='user')return [];
+  const prefix=ref.quote.match(/^(.+)[，,]\s*(?:那)?你(?:自己|个人)?(?:怎么选|会选哪|想先|更想|喜欢哪)/u)?.[1];
+  return prefix?[{...ref,quote:prefix}]:[];
+ });
 }
 const menu=refs=>refs.map((r,i)=>({编号:i+1,发言人:r.role==='user'?'主人':'小鲸鱼',原话:r.quote}));
 function parse(raw){
@@ -48,14 +116,21 @@ function parse(raw){
 
 // The caller supplies only turns the current speaker may read. The model picks
 // references; every displayed quotation comes directly from the selected turn.
-export async function decisionSources(dialogue,reply,read){
+export async function decisionSources(dialogue,reply,read,datedChoice=false){
  const lines=dialogue.filter(line=>['user','assistant'].includes(line.role)&&typeof line.text==='string'&&line.text.trim()).slice(-16);
  if(!reply?.trim()||!lines.length)return [];
  const prompt='回读刚才的实际答复。哪些原话能具体说明答复里的判断或改变？只选与答复直接相关的发言，也可以包括被明确区分开来的对方偏好。泛泛的问题不选。每项只填发言编号及这段发言中的一段连续原文，禁止改字、拼接或编造。没有依据时返回空数组。只输出 JSON，例如 {"sources":[{"id":1,"quote":"原文"}]}。';
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
  if(!photoTopic(lines)){
-  const candidates=sentenceRefs(lines).filter(ref=>!/[？?][”’」』]*$/u.test(ref.quote));
+  const candidates=choiceEvidence(lines,datedChoice);
   if(!candidates.length)return [];
+  if(datedChoice){
+   const prompt='把这条真实答复中明确用到的信息连回原话。逐项抄下答复中的连续短句，并选最直接支持该短句的一个原句编号。提到各人以前的意愿时尽量选那个人自己说的。两个人选择相同或用同一个词，本身不能说明其中一方的意愿是另一方今天的理由。只返回 {"links":[{"words":"答复中的原文","sentence":编号}]}。';
+   const links=parse(await read([msg('system',prompt),msg('user',JSON.stringify({原句:menu(candidates),答复:reply}))]))?.links;
+   if(!Array.isArray(links))return [];
+   const selected=links.filter(l=>Number.isInteger(l?.sentence)&&candidates[l.sentence-1]&&typeof l.words==='string'&&l.words.trim()&&reply.includes(l.words));
+   return [...new Set(selected.map(l=>candidates[l.sentence-1]))];
+  }
   const origin=revisitsDecision(lines)?' 答复用到了中间某人提出的可能或带回的见闻，要选此人最初讲它的原句。答复也提到原先的口味时，另选小鲸鱼亲口讲那项理由的原句。':'';
   const request=[msg('system','答复中提到了哪些具体理由？请从编号原句中挑选能直接解释它们的句子。把原先的个人理由、对方的偏好和这一次改变安排的新情况分别对上。特别看最近一次发言有没有带来答复用到的新消息。'+origin+'只给编号，不需要重新抄话。没有依据就留空。输出 {"sentences":[1,2]}。'),msg('user',JSON.stringify({原句:menu(candidates),答复:reply}))];
   const selected=parse(await read(request))?.sentences;

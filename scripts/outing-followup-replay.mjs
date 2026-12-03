@@ -68,6 +68,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
    const {workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker}=r;
    const frame={workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker,memories};
    if(r.tasteContext)frame.tasteContext=r.tasteContext;
+   if(r.choiceTiming)frame.choiceTiming=r.choiceTiming;
    if(r.choiceDialogue)frame.choiceDialogue=r.choiceDialogue;
    frame.companionState={relationsView:r.companionState?.relationsView};
    assert.deepEqual(currentDialogue,[{role:'user',text:words}]);
@@ -88,6 +89,7 @@ export async function replay(dir){
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());
   assert.deepEqual(r.consultedMemories,answer.consultedMemories);
   if(r.decisionSources)assert.deepEqual(r.decisionSources,answer.decisionSources);
+  if(r.choiceReports||answer.choiceReports)assert.deepEqual(r.choiceReports,answer.choiceReports);
   if(r.outingEvidence||answer.outingEvidence)assert.deepEqual(r.outingEvidence,answer.outingEvidence);
   if(r.reflectionSources||answer.reflectionSources)assert.deepEqual(r.reflectionSources,answer.reflectionSources);
   const spoken=r.calls.findLast(c=>c.kind==='low'&&c.result.text===answer.text);assert.ok(spoken);

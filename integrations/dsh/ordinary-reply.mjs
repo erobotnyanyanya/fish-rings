@@ -1,4 +1,4 @@
-import {asksDecision,checkedDecision,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
@@ -187,8 +187,12 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
  const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
- if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&revisitsDecision(decisionDialogue))
-  return reconsiderChoice(decisionDialogue,chat,call);
+ if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size){
+  const timing=frame.choiceTiming,marker=choiceTimingText(timing);
+  const dated=marker&&decisionDialogue.at(-3)?.role==='user'&&decisionDialogue.at(-3).sourceId===timing.sourceId&&
+   chat.some(m=>m.role==='user'&&(!m.source||m.source.kind==='fish-rings-memory')&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.split('\n').includes(marker)));
+  if(dated||revisitsDecision(decisionDialogue))return reconsiderChoice(decisionDialogue,chat,call,dated?timing:undefined);
+ }
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
  const scopedTaste=frame.tasteContext&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(frame.tasteContext)));
  const groupInquiry=scopedTaste&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&publicPartOfInquiry(frame,chat);

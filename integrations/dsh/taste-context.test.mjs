@@ -1,8 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {tasteContext} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {choiceTimingText,datedOutcomeIssues,decisionSources,earlierChoiceTiming,tasteContext} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {checkRelationshipReply} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {generatePublicReply} from './ordinary-reply.mjs';
+
+test('只给同一条可见来信标记隔日；改写过的消息、同一天和倒拨的时钟留空',()=>{
+ const before=Date.UTC(2027,0,3,15,59),after=before+120000;
+ const prior={sourceId:'u2',text:'咱俩一起挑一样，你怎么选？'};
+ const event={type:'user/message',time:before,surfaceOp:'append',data:{id:'u2',source:{kind:'user'},content:[{type:'text',text:prior.text}]}};
+ const when=(p,events,now)=>earlierChoiceTiming(p,()=>events,now,calendarDay);
+ const timing=when(prior,[event],after);
+ assert.deepEqual(timing,{sourceId:'u2',days:1});
+ assert.match(choiceTimingText(timing),/昨天/u);
+ assert.equal(when(prior,[event],before+1000),null);
+ assert.equal(when(prior,[event],before-1000),null);
+ assert.equal(when({...prior,sourceId:'missing'},[event],after),null);
+ assert.equal(when({...prior,text:'这次一起选，你怎么选？'},[event],after),null);
+ assert.equal(when(prior,[event,{...event,surfaceOp:{op:'replace'}}],after),null);
+ assert.equal(when(prior,[{...event,data:{...event.data,source:{kind:'fish-rings-memory'}}}],after),null);
+ assert.equal(earlierChoiceTiming({sourceId:'u2',text:'今天我先离开。'},()=>assert.fail('unrelated history'),after,calendarDay),null);
+});
+
+test('追问前半句说了新情况，出处按原句的位置点回去',async()=>{
+ const lines=[{role:'user',sourceId:'u3',text:'两样都在。我得先走了，你自己怎么选？'}];
+ const refs=await decisionSources(lines,'那我自己先听。',async wire=>{
+  const rows=JSON.parse(wire[1].content[0].text).原句;
+  assert.deepEqual(rows.map(x=>x.原话),['两样都在。','我得先走了']);
+  return '{"links":[{"words":"自己","sentence":2},{"words":"并没说过","sentence":1}]}';
+ },true);
+ assert.equal(refs[0].sourceId,'u3');assert.equal(refs[0].quote,'我得先走了');
+ assert.equal(refs[0].offset,lines[0].text.indexOf(refs[0].quote));
+});
+
+test('昨天的提议、主人报告的结果和小鲸鱼自己的见闻分开',()=>{
+ assert.equal(datedOutcomeIssues('昨天是顺着你那句“想安静”翻的字典。',[]).length,1);
+ assert.equal(datedOutcomeIssues('昨天陪你翻字典很合适。',[]).length,1);
+ assert.equal(datedOutcomeIssues('昨天翻字典是图两个人各看各的安静。',[]).length,1);
+ assert.equal(datedOutcomeIssues('昨天翻字典是顺着你说想安静。',[]).length,1);
+ assert.equal(datedOutcomeIssues('昨天是你说想安静，才一起翻的字典。',[]).length,1);
+ assert.equal(datedOutcomeIssues('没听完总觉得悬着。',[]).length,1);
+ assert.deepEqual(datedOutcomeIssues('昨天说想一起翻字典，今天我也还想去。',[]),[]);
+ const reported=[{speaker:'主人',quote:'昨天一起翻了字典。'}];
+ assert.equal(datedOutcomeIssues('铅笔写的身高也亲眼见着了。',reported).length,1);
+ assert.deepEqual(datedOutcomeIssues('听你说昨天一起翻过字典了。我也想亲眼看看那页。',reported),[]);
+ assert.deepEqual(datedOutcomeIssues('我亲眼看见了。',[{speaker:'小鲸鱼',quote:'我看见了。'}]),[]);
+});
 
 test('新选项只参考当轮可用的私人笔记，群里的追问使用群内范围',()=>{
  const question='这两件里你想先听哪个？';

@@ -25,7 +25,7 @@ async function measure(ctx,root){
    const answer=input.phase==='citation-read'?await call('dialogue',c.messages):
     ['formation','ordinary-wire'].includes(input.phase)?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
    assert.ok(answer.text?.trim()&&!answer.withheld,'no grounded reply');
-   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,decisionSources:answer.decisionSources,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
+   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,decisionSources:answer.decisionSources,choiceReports:answer.choiceReports,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
   }
  }
  try{
