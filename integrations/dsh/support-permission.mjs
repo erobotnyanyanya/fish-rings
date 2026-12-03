@@ -1,0 +1,83 @@
+// A past offer and the present turn have different witnesses. Keep the
+// original offer even after the owner closes or reopens the conversation.
+const pastCue=/当时|当初|先前|之前|那时|那会儿|曾经|记得/u;
+const pastAct=/答应过|(?:答应|同意).{0,6}听|说过.{0,6}(?:愿意|能|可以|肯)听/u;
+const nowCue=/现在|此刻|这会儿|眼下/u;
+const goOn=/(?:接着|继续|往下|再往下)(?:[讲说聊]|把话)|还可以讲|还能讲/u;
+export function permissionSlots(q){
+ const past=pastCue.test(q)&&pastAct.test(q)&&/(?:我|主人)/u.test(q);
+ const now=nowCue.test(q)&&goOn.test(q)&&/能|可不可以|可以|要不要|适合/u.test(q);
+ return [...(past?['past']:[]),...(now?['now']:[])];
+}
+const clean=s=>s.trim().replace(/[。！!，,；;]+$/u,'');
+const stop=/^(?:(?:好|嗯|那)[，,])?(?:我们|咱们)?(?:现在|今天|这会儿)?(?:先不[说聊讲](?:了)?|先别(?:接着|继续)?[聊讲说](?:了)?|先停(?:一下|在这儿|在这里)?|先(?:说|聊)到这[里儿]?)(?:吧|了)?$/u;
+const start=/^(?:(?:好|行|嗯)[，,])?(?:我(?:现在|这会儿)?(?:可以|愿意|能)听(?:你(?:说|讲)(?:了)?)?|(?:你|我们)?(?:现在|可以)?(?:接着|继续|往下)(?:说|讲|聊)(?:吧|好了)?|我听着[，,]你(?:接着|继续)(?:说|讲))$/u;
+const another=/换个?话题|换件事|另(?:一件|外一件)|放首歌|听音乐/u;
+const indirect=/[？?“”「」『』"]|(?:她|他|别人|你)(?:说|问|觉得)|如果|假如|要是|是不是|没说|不是说|可能|也许|说不定/u;
+const laterDay=/^(?:隔天了|过了一夜|第二天了|今天是新的一天)[。！]?$/u;
+function act(text,topic){
+ if(indirect.test(text))return null;
+ const units=text.split(/[，,]/u),last=clean(units.at(-1));
+ // A topic-preface may name the same matter. Conditions and unrelated
+ // prefaces cannot turn a quoted or limited offer into a general one.
+ let part=clean(text);
+ if(topic&&units.length===2&&units[0].includes(topic)&&
+    [/^(?:说回|回到|至于)/u,/^我想再听/u].some(re=>re.test(units[0])))part=last;
+ if(stop.test(part))return 'paused';
+ return start.test(part)?'open':null;
+}
+function returnsTo(s,topic,context){
+ if(!s||!/(?:还想|接着|继续|说回|刚才那件事)/u.test(s))return false;
+ if(topic&&s.includes(topic)||/刚才那件事/u.test(s))return true;
+ const name=s.match(/^(?:刚才的|说回)?([^，,。]{2,20}?)(?:的事|那件事|[，,])/u)?.[1];
+ return !!name&&context.includes(name);
+}
+export function permissionEvidence(question,slots,rows,selected,topic,starts){
+ const out={question,slots,past:null,now:null,state:'unknown'};
+ if(!selected)return out;
+ const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown';
+ for(let j=i+1;j<rows.length;j++){
+  const r=rows[j],prev=rows[j-1];
+  if(!r||another.test(r.text)||laterDay.test(r.text)||starts.has(j)){
+   linked=false;otherSubject=true;state='unknown';latest=null;continue;
+  }
+  if(r.role!=='user')continue;
+  const named=!!topic&&r.text.includes(topic);
+  const action=act(r.text,topic);
+  if(!action)continue;
+  const same=j===i+1||named||linked||!otherSubject&&action==='paused'||prev?.role==='assistant'&&returnsTo(prev.text,topic,context);
+  if(!same)continue;
+  // An explicit pause can follow a read receipt even without any offer.
+  if(!ever&&action==='open')ever=r;
+  linked=true;otherSubject=false;latest=r;state=action;
+ }
+ if(slots.includes('past'))out.past=ever;
+ if(slots.includes('now')){out.now=latest;out.state=state;}
+ return out;
+}
+const historyTime=/当时|当初|先前|之前|那时|那会儿|曾经|后来|答应过|同意过|说过/u;
+export function permissionClaim(part,key,e){
+ const s=clean(part);
+ if(key==='past'){
+  if(!e.past||!historyTime.test(s))return false;
+  const spoken=s.match(/^(?:(?:我记得|记得)[，,]?)?(?:(?:当时|那时|那会儿|先前|之前|后来))?(?:你|主人)(?:当时|先前|之前|后来|那会儿|那时)?(?:说过|说|回我)[：:,，\s]*[“「"](.+)[”」"]$/u);
+  if(spoken)return clean(spoken[1])===clean(e.past.text);
+  return /^(?:(?:是的|是|记得|我记得)[，,]?)?(?:当时|那时|之前|后来|先前)?(?:你|主人)?(?:当时|那时|那会儿|之前|后来|确实|是)?(?:有)?(?:答应|同意)(?:过|了)?(?:先?听我(?:讲|说)(?:下去|完)?)?(?:了|的)?$/u.test(s)||
+    /^(?:我记得[，,]?)?(?:你|主人)(?:当时|那时|那会儿|先前|之前|后来)(?:说过|说)?(?:你)?(?:愿意|可以|能|肯)听(?:我(?:说|讲)(?:下去)?)?(?:了|的)?$/u.test(s);
+ }
+ if(e.state==='unknown')return false;
+ if(e.state==='paused')return /^(?:(?:好|嗯|不了|不行|不能|好吧)[，,])?(?:(?:那|现在|这会儿|眼下|那就|所以)[，,]?)?(?:我们|咱们|我)?(?:现在|这会儿|眼下)?(?:就|还是)?(?:先|暂时)?(?:不(?:能|用|再)?(?:接着|继续|往下)?[说讲聊](?:这件事)?|停(?:在这[儿里]|一下)|到这里|不行|不能)(?:了|吧|啦)?$/u.test(s);
+ return /^(?:(?:好的|好|嗯|行)[，,])?(?:那|现在|这会儿|眼下)?(?:我们|我)?(?:现在|这会儿)?(?:还)?(?:当然)?(?:可以|能)(?:(?:接着|继续|往下)(?:讲|说|聊)(?:这件事)?|说下去)?(?:了|的)?$/u.test(s);
+}
+export function permissionFallback(key,e){
+ if(key==='past')return e.past?'你当时说过：“'+e.past.text+'”':'你那时有没有答应听，我记不准。';
+ return {paused:'那我先不往下讲了。',open:'我现在可以接着讲。',unknown:'我拿不准现在还能不能接着讲。'}[e.state];
+}
+export function permissionRepair(key,e){
+ const line=(role,text)=>({role,content:[{type:'text',text}]});
+ const past=key==='past';
+ return [line('system',past?'你是小鲸鱼，与对面的主人说话，只用一句自己的话回忆他当时答应了什么。称呼对方为你。':'你是小鲸鱼。只回答自己眼下能不能继续说，不展开故事。用自然的第一人称回答。'),
+  line('user',past?'我当时说“我愿意带伞。”那时我答应过吗？':'我刚说“先别翻书了”。你现在还能继续翻吗？'),
+  line('assistant',past?'你当时答应过带伞。':'那我先不翻了。'),
+  line('user',past?'我当时说“'+e.past.text+'”我当时答应过听你讲吗？':'我最后说的是“'+e.now.text+'”你现在还能接着讲吗？')];
+}
