@@ -1,9 +1,9 @@
 {
   "format": 1,
-  "exportId": "FISH-RINGS-DSH-ALIGNED-TABS-2026-12-01",
-  "previousCommit": "f88048e954e950b26b3ac2b8cfdcd8a92ae1782b",
+  "exportId": "FISH-RINGS-DSH-CUSTOMER-WORDING-2026-12-04",
+  "previousCommit": "71e0c25dba3e3269f552fe29d2fbad15ea82b734",
   "firstPushManifestSha256": "863d8127096105add3209f981dabde4b457db7497952b3bae974e166056182dc",
-  "previousManifestSha256": "23e510582612d104efeba7690414366c7a4893ead0cb9ea4e9d7828a9c0d7324",
+  "previousManifestSha256": "0855749062d5c6aaf817264e76d70ba3ec3a7c78354bc5e7e45486e8a569d7ba",
   "core": "CORE-P0-08-R1, derived from preserved Claude seal-v18; Windows process identity repair",
   "formalAcceptance": "not_run",
   "files": [
@@ -465,7 +465,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency-ui.js",
-      "sha256": "adcff51c538ed3ca16a09ae1a57fc1d69ecaa60ffbf6b5f2ff9851f469c97c69"
+      "sha256": "05be1b39d3b99fc04de7055588debb08b33712effc9d034503abce2bc39003d1"
     },
     {
       "path": "claude-code/product/memory-tree/agency.css",
@@ -473,7 +473,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/agency.html",
-      "sha256": "8245c967f0af282aacdbca2fda48cf2fe26b3aab8358ad369eb458175554583a"
+      "sha256": "5ff96769170b74b95b541ffa5a14557852c48bed2f36f4b059c9db1668eab897"
     },
     {
       "path": "claude-code/product/memory-tree/backup.mjs",
@@ -529,7 +529,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/companion-ui.js",
-      "sha256": "8b5e7ac3c2c58bf07d03d20eaec9c7295f67824bef72b71c40074cb3d028f64d"
+      "sha256": "e309b04cab038506d9252eeb22f328c5b3620e765fe7b44493d11bf65becad11"
     },
     {
       "path": "claude-code/product/memory-tree/companion-work.mjs",
@@ -537,7 +537,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/companion.html",
-      "sha256": "b3f748df9fd26c881b2f8bd134158618bf7985c4c8c645ebaabaaa670d54a0c5"
+      "sha256": "a5c4c3b033b7c511f16a0147382bfecce4e66ab90ba2df7c1de033b3ecfbc7e3"
     },
     {
       "path": "claude-code/product/memory-tree/conversation-change.mjs",
@@ -569,11 +569,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/dsh-ui.js",
-      "sha256": "69ee39d3fd46954e9eb50f47a35e5984bb8bacfd86b21ddb7f84f7d590242fa0"
+      "sha256": "1cf5ae1fd8d7092a2d2c5e7fca0474d8d807d72b6e9fb859bee07dcddb426257"
     },
     {
       "path": "claude-code/product/memory-tree/dsh.html",
-      "sha256": "f7940c631682864dcf74857fe760e321077a6a7e196e355f2a438b59bc9df4cc"
+      "sha256": "54862e1f20079952857c28a6626cf8b60f44524f4d38b1591eecc6e1e6f23573"
     },
     {
       "path": "claude-code/product/memory-tree/erasure-history.mjs",
@@ -589,7 +589,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/experience-ui.js",
-      "sha256": "532243250dd468cc3109bd210c5c6bf81e8857aea7e150e619ba6169a0d55f3d"
+      "sha256": "06a0286a08597711a564721ba813e591fcbcef172ea510c1266e6cebdc6de703"
     },
     {
       "path": "claude-code/product/memory-tree/experience.mjs",
@@ -665,7 +665,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/init-ui.js",
-      "sha256": "4c94f44614c97b0d8ffbc41c1fd8b08eec9c78c3146fb620ef4f191b6d6311fc"
+      "sha256": "b678a6679640fc0bed66a348c33a30084aefdc0b49607f7becf493422b0aaa9f"
     },
     {
       "path": "claude-code/product/memory-tree/initialization.mjs",
@@ -701,11 +701,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/library-ui.js",
-      "sha256": "ba0bff464a1e245db5c205989173b44c8caa10b007c0b2c91e3c7320e1061a9f"
+      "sha256": "6d51fe1d5ca21beda7e5a66324205e27a9e7067a150c1bfa7ad157df255281e2"
     },
     {
       "path": "claude-code/product/memory-tree/library.html",
-      "sha256": "abb94c38d1e34fd36a757dde276746cb05781f14799731faf0d61711243d82eb"
+      "sha256": "f170aeef273afc43874e5a78e8f275d86119501a04ffe967a2153d4963fff821"
     },
     {
       "path": "claude-code/product/memory-tree/local-perception.mjs",
@@ -713,11 +713,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/maintenance-ui.js",
-      "sha256": "c07a142f64e628e01f470b5985c1c9a99e6ee36ad3b5858056bdfb5f634bfbd2"
+      "sha256": "062a85cca4c0fb086017bded1efab766775093fe6f2f0982b1cca698daa8c164"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.html",
-      "sha256": "9bd37e2b112445750b6bdbe492ad27f05f03d072e46c61ada26e5e3bdd6188d5"
+      "sha256": "90f9a07eeb077486ee202deced3488610e5d8a667554dd09ca758ea9f51e6478"
     },
     {
       "path": "claude-code/product/memory-tree/maintenance.mjs",
@@ -761,11 +761,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/memory-ui.js",
-      "sha256": "76fe5569322e3b8ee47cb79c3ea9b24b77114f020624428fa095581dcf21f982"
+      "sha256": "74aa59e9e8bffc6e0dacd62e78663392000d473240f2b4d5bd72eadc206c7bd6"
     },
     {
       "path": "claude-code/product/memory-tree/memory.html",
-      "sha256": "2b5d754e07f5dbb14415f085adacf002a6cbfa1cce3f934e7f1cbb98c4b95c6b"
+      "sha256": "1fc4f2af9e77e7a318a7e94a2ba4ebad6a4a0a4fb7bb058e62addc86dd2417eb"
     },
     {
       "path": "claude-code/product/memory-tree/model-billing.mjs",
@@ -797,11 +797,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/offline-ui.js",
-      "sha256": "d93b8bf0a1b123fba7d57bfb0e6215b10a45128d0d624a0cd88e5f2a13dd9a7f"
+      "sha256": "c46a470e1e669fb8df4ab5e276485164ccba4cc6e6c9bd71dd47dcddfd37bd2b"
     },
     {
       "path": "claude-code/product/memory-tree/offline.html",
-      "sha256": "6bdefa33c8c5bd912b53c0a6ef9b95ce30c052789f2ef23ec438d8b735106b20"
+      "sha256": "ebc45272f7d31974acb8aa4ffd080932b07f08aba1f95d65e280740b982a8ee5"
     },
     {
       "path": "claude-code/product/memory-tree/offline.test.mjs",
@@ -809,11 +809,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/ordinary-ui.js",
-      "sha256": "d25f55aa8047839787dcdd9c5066784ec13737b327a6c1680a2879a897e1de5e"
+      "sha256": "42f7593dc934f51a835a50b0ef20f7a25fb22e64f52a1e266089bdfb21e799a2"
     },
     {
       "path": "claude-code/product/memory-tree/ordinary.html",
-      "sha256": "abb5bb17cfc3184d0da1c27f07d5c740a650539d6d711da1a240033736de7656"
+      "sha256": "0e6d2292ae1e7196cf2e9365a6856b0edc82c900f40b68be4077e5b07df77fdf"
     },
     {
       "path": "claude-code/product/memory-tree/organization-model.mjs",
@@ -837,7 +837,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/page-shell.mjs",
-      "sha256": "f0b243b918df656b96175b6fb713f25e76370244fbc470fbb11074aedf038356"
+      "sha256": "57b6acc5dddd52717ec8c97047184f82854ab553dd3e55142245c78da425d3de"
     },
     {
       "path": "claude-code/product/memory-tree/plan-language.ts",
@@ -921,7 +921,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/server.mjs",
-      "sha256": "c92d83b587f22222c0fe3deb9eeafb07e8f1e40fee9c350bbb03443c991aff24"
+      "sha256": "43b8f2c01c973a65cbe8b94a3fa8b9c797f8d34897653b3064f7e0bed726770f"
     },
     {
       "path": "claude-code/product/memory-tree/shared-work.ts",
@@ -933,7 +933,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/speech-ui.js",
-      "sha256": "bbd6a67fd61411e38a1bad6355b9028f6af38182d9dcded3aabffbf31c25c566"
+      "sha256": "0d4d797e24d18f749f5c030cb908c91ff6cddc901dd339b0e76719383f37e3f0"
     },
     {
       "path": "claude-code/product/memory-tree/street-observations.json.gz",
@@ -953,11 +953,11 @@
     },
     {
       "path": "claude-code/product/memory-tree/talk-ui.js",
-      "sha256": "6b679b370fbaebafa9df454b681265ceb7321c1123277ce85b2c02b0069a9206"
+      "sha256": "b98066eaececa26dbb271d5b60ec9541a7070c442a5ce414634b91d24b561668"
     },
     {
       "path": "claude-code/product/memory-tree/talk.html",
-      "sha256": "087be55e659437bf35a9b1b9907d92fdf92d3b41c07380e881a8575d8db33626"
+      "sha256": "36d83526015738edb7e32cc53c574b037e1408dc79c04e2cf569d64cd1acd89b"
     },
     {
       "path": "claude-code/product/memory-tree/video-catalog.ts",
@@ -985,7 +985,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/video-ui.js",
-      "sha256": "f0e384056ff811518d06864ce959c27c0454fab7f36d8bd6961c58bdff9e5406"
+      "sha256": "6bce46759748323a05200459924126015773390399db718f7983a3d8993150fe"
     },
     {
       "path": "claude-code/product/memory-tree/video-visit.mjs",
@@ -1037,7 +1037,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workbench.html",
-      "sha256": "f05988378dfd8ae9c0460f69a38d0eaedb8a46cfd8159937db5c95712b69edff"
+      "sha256": "88604b97f5871cca68a18fdf4696ed6f0effdb3e68bf22a469b8f7aae744740d"
     },
     {
       "path": "claude-code/product/memory-tree/workbench.test.mjs",
@@ -1045,7 +1045,7 @@
     },
     {
       "path": "claude-code/product/memory-tree/workspace-ui.js",
-      "sha256": "9b8ecbf58e664acd609bc1cb982f0d9788bbfbce4849e119dc46dfb4df46beaf"
+      "sha256": "ecee4d22f7d35034cd8284469390afb0c9729ff93649668d03b9e562692731bf"
     },
     {
       "path": "claude-code/product/memory-tree/youtube-list.test.mjs",

@@ -4,9 +4,9 @@ const labels={queued:'准备中',understand:'理解当前对话',retrieve:'找�
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function status(s){$('status').textContent=s;}
 async function api(path,b={}){const requestedWorkspace=workspace;const r=await fetch('/api/talk/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...b,workspace})});const x=await r.json();if(requestedWorkspace!==workspace)throw Error('view_changed');if(!r.ok)throw Error(x.error);return x;}
-async function safely(fn){const epoch=viewEpoch;try{await fn();}catch(e){if(epoch===viewEpoch&&e.message!=='view_changed')status(e.message);}}
+async function safely(fn){const epoch=viewEpoch;try{await fn();}catch(e){if(epoch===viewEpoch&&e.message!=='view_changed')status(window.FishWorkspace.errorMessage(e.message));}}
 function selectedSession(){return state.sessions.find(s=>s.id===selected);}
-function linkState(){const l=state.link;if(l.offlineOnly){$('setup').hidden=true;$('transport').value='demo';$('transport').querySelector('[value=dsh]').disabled=true;$('modelStatus').textContent='当前版本仅做离线演练。真实模型与 QQ 等功能验收后再开放。';return;}$('linkHelp').textContent=l.integration==='dsh-native'?'已经在 DSH 内运行，直接读取已有模型列表即可。无需另装接头、复制目录或填写密钥。':l.prepared?'本地接头已准备好。在 DSH 点击“插件 → 添加插件”，粘贴下面的本地目录：\n'+l.installPath+'\n安装后点“立即启用”，回来点“检查连接”。目录内的配对信息只保存在本机，请勿上传。':'点击“准备本地接头”，会生成一份供 DSH 安装的本地插件；不会读取旧聊天或修改模型密钥。';$('prepareLink').classList.toggle('hidden',l.integration==='dsh-native');$('modelStatus').textContent=l.route?'已选 DSH 模型：'+l.route.provider+' / '+l.route.model:'目前未连接 DSH 模型。可以先用本地演练检验整条流程。';}
+function linkState(){const l=state.link;if(l.offlineOnly){$('setup').hidden=true;$('transport').value='demo';$('transport').querySelector('[value=dsh]').disabled=true;$('modelStatus').textContent='当前版本仅做离线演练。真实模型与 QQ 等功能验收后再开放。';return;}$('linkHelp').textContent=l.integration==='dsh-native'?'已经在 DSH 内运行，直接读取已有模型列表即可。无需另装接头、复制目录或填写密钥。':l.prepared?'本地接头已准备好。在 DSH 点击“插件 → 添加插件”，粘贴下面的本地目录：\n'+l.installPath+'\n安装后点“立即启用”，回来点“检查连接”。目录内的配对信息只保存在本机，请勿上传。':'点击“准备连接聊天模型”，会生成一份供 DSH 安装的本地插件；不会读取旧聊天或修改模型密钥。';$('prepareLink').classList.toggle('hidden',l.integration==='dsh-native');$('modelStatus').textContent=l.route?'已选 DSH 模型：'+l.route.provider+' / '+l.route.model:'目前未连接 DSH 模型。可以先用本地演练检验整条流程。';}
 async function refresh(){const epoch=viewEpoch,next=await api('state');if(epoch!==viewEpoch)return;state=next;if(!state.sessions.length){const s=await api('session');if(epoch!==viewEpoch)return;selected=s.id;const refreshed=await api('state');if(epoch!==viewEpoch)return;state=refreshed;}if(!state.sessions.some(s=>s.id===selected))selected=state.sessions[0].id;
  $('sessions').replaceChildren(...state.sessions.map(s=>{const o=el('option',s.label+' · '+s.seq+' 轮');o.value=s.id;return o;}));$('sessions').value=selected;linkState();
  $('jobs').replaceChildren(...state.jobs.filter(j=>j.sessionId===selected).map(j=>{const b=el('button',(j.mode==='demo'?'本地演练':'DSH 模型')+' · '+labels[j.status]+' · '+new Date(j.createdAt).toLocaleTimeString(),'history-item');b.onclick=()=>safely(()=>inspect(j.id));return b;}));
@@ -37,22 +37,32 @@ function voiceControl(j){
  });return button;
 }
 function clearResult(){stopReading();$('send').disabled=false;$('cancel').disabled=true;$('retry').classList.add('hidden');current=null;previewHash=null;$('previewBody').replaceChildren();$('publish').disabled=true;$('candidate').classList.add('hidden');$('memories').replaceChildren();$('inputs').replaceChildren();$('ledger').replaceChildren();$('dialogue').replaceChildren();$('understanding').textContent='准备理解这轮对话…';}
+function attemptDescription(attempt){
+ const states={dispatched:'已发出，等待回答',received:'已收到回答',validated:'回答已核对',invalid:'回答格式无法使用',failed:'未能完成',unknown:'结果待确认'};
+ const state=states[attempt.status]??'进度待核对';
+ const model=attempt.simulated?'本地演练，无模型费用':attempt.route.provider+' / '+attempt.route.model;
+ const amounts=[];
+ if(Number.isFinite(attempt.usage?.inputTokens))amounts.push('输入 '+attempt.usage.inputTokens+' 个词元');
+ if(Number.isFinite(attempt.usage?.outputTokens))amounts.push('输出 '+attempt.usage.outputTokens+' 个词元');
+ const usage=amounts.length?amounts.join('，'):'未提供用量';
+ return (attempt.stage==='understand'?'理解你的话':'准备回答')+' · '+state+' · '+model+'\n'+usage;
+}
 function render(j){stopReading();current=j;const busy=active.has(j.status);$('send').disabled=busy;$('cancel').disabled=!busy;$('retry').classList.toggle('hidden',!['failed','cancelled','interrupted'].includes(j.status)||j.contentUnavailable);status(labels[j.status]+(j.error?'；'+(j.error==='request_stale'?'来源已变化，请重新开始一轮。':'记录已保留，请检查连接或输入后明确重试。'):''));
- $('ledger').replaceChildren(...j.attempts.map(a=>el('p',(a.stage==='understand'?'理解':'回应')+' · '+a.status+' · '+(a.simulated?'本地演练，无模型费用':a.route.provider+' / '+a.route.model)+'\n用量：'+(a.usage?JSON.stringify(a.usage):'未知（不是零）'))),el('small',j.cost));
+ $('ledger').replaceChildren(...j.attempts.map(a=>el('p',attemptDescription(a))),el('small',j.cost));
  if(j.contentUnavailable){$('dialogue').replaceChildren(el('p',j.notice));$('understanding').textContent='来源状态已变化，旧内容已收起。';$('memories').replaceChildren();$('inputs').replaceChildren();$('candidate').classList.add('hidden');return;}
  $('dialogue').replaceChildren();for(const m of [...j.history,{role:'user',content:j.input},...(j.result?[{role:'assistant',content:j.result.reply}]:[])]){const row=el('div',undefined,'round');row.append(el('div',m.role==='user'?'你':j.mode==='demo'?'本地演练结果':'伙伴回应','role'),el('p',m.content,'prose'));$('dialogue').append(row);}
  if(j.status==='completed'&&j.result?.reply)$('dialogue').append(voiceControl(j));
- $('understanding').textContent=j.understanding?j.understanding.summary+'\n检索词：'+(j.understanding.queries.join('、')||'无')+'\n'+j.understanding.uncertainties.join('\n'):'正在准备…';
+ $('understanding').textContent=j.understanding?j.understanding.summary+'\n用来找记忆的词：'+(j.understanding.queries.join('、')||'无')+'\n'+j.understanding.uncertainties.join('\n'):'正在准备…';
  const replyRefs=new Set(j.result?.basisRefs??[]),candidateRefs=new Set(j.result?.candidate?.sourceRefs??[]),memories=j.memories??[];
  $('memories').replaceChildren();
  if(j.result){const cited=memories.filter(m=>replyRefs.has(m.ref)).length;$('memories').append(el('p','找回 '+memories.length+' 段经历，回应标注引用 '+cited+' 段。'+(replyRefs.has('U0')?'也引用了你本轮的话。':'')),el('small','引用由模型标注，不代表回答已经核实；展开经历可以核对原话。'));
   if(memories.length&&cited===0)$('memories').append(el('p','找回的经历没有被标注为回应依据。可以检查是否找偏，或本轮只需回应当前话题。','muted'));}
- for(const m of memories){const d=el('details'),use=[...(replyRefs.has(m.ref)?['回应引用']:[]),...(candidateRefs.has(m.ref)?['记忆候选引用']:[])];d.append(el('summary',m.ref+' · '+m.title+' · '+(use.join(' / ')||(j.result?'仅找回，未引用':'已找回，等待回应'))),el('p',m.text,'prose'));if(m.recall)d.append(el('small','找回依据：'+m.recall.reasons.join('；')+'。请核对时间和人物。'));for(const o of m.originals)d.append(el('p','原话：'+o.text+(o.truncated?'（节选）':''),'source prose'));$('memories').append(d);}
- if(j.memories?.length===0)$('memories').append(el('p','这一轮没有命中可用记忆。没命中不等于没有保存。','muted'));
+ for(const m of memories){const d=el('details'),use=[...(replyRefs.has(m.ref)?['回应引用']:[]),...(candidateRefs.has(m.ref)?['草稿引用']:[])];d.append(el('summary',m.title+' · '+(use.join(' / ')||(j.result?'仅找回，未引用':'已找回，等待回应'))),el('p',m.text,'prose'));if(m.recall)d.append(el('small','找回依据：'+m.recall.reasons.join('；')+'。请核对时间和人物。'));for(const o of m.originals)d.append(el('p','原话：'+o.text+(o.truncated?'（节选）':''),'source prose'));$('memories').append(d);}
+ if(j.memories?.length===0)$('memories').append(el('p','这次没找到与这句话相关的记忆。','muted'));
  if(j.result?.uncertainties?.length)$('memories').append(el('p','仍需确认：'+j.result.uncertainties.join('；'),'muted'));
  const c=j.result?.candidate;$('candidate').classList.toggle('hidden',!c||!!j.publication);$('candidateHint').textContent=j.publication?'这条记忆已发布。可以到“我的记忆”按主题查看并核对原话。':c?(c.kind==='inference'?'这是一项推测，请尤其留意是否理解错了。':'这是对你本轮表达的整理，不代表已经查证属实。'):'这轮无需新增长期记忆，也可以正常回应。';
  if(c){$('candidateTitle').value=c.title;$('candidateTopic').value=c.topic;$('candidateText').value=c.text;}
- $('inputs').replaceChildren(...(j.inputs??[]).map(a=>{const d=el('details');d.append(el('summary',a.stage==='understand'?'理解阶段收到的输入':'回应阶段收到的输入'));for(const m of a.messages)d.append(el('h3',m.category==='identity'?'规则与初始身份':m.category==='memory'?'本轮资料':'当前对话'),el('pre',m.text));return d;}));
+ $('inputs').replaceChildren(...(j.inputs??[]).map(a=>{const d=el('details');d.append(el('summary',a.stage==='understand'?'理解你的话时参考的内容':'准备回答时参考的内容'));for(const m of a.messages)d.append(el('h3',m.category==='identity'?'规则与伙伴档案':m.category==='memory'?'本轮资料':'当前对话'),el('pre',m.text));return d;}));
 }
 async function inspect(id){const epoch=viewEpoch;clearTimeout(timer);jobId=id;previewHash=null;$('publish').disabled=true;$('previewBody').replaceChildren();const j=await api('inspect',{id});if(epoch!==viewEpoch||jobId!==id)return;render(j);if(active.has(j.status))timer=setTimeout(()=>safely(()=>inspect(id)),800);else await refresh();}
 for(const w of ['own','example'])$(w).onclick=()=>safely(async()=>{viewEpoch++;clearTimeout(timer);workspace=w;window.FishWorkspace?.set(w);selected=null;jobId=null;operation=null;clearResult();for(const x of ['own','example'])$(x).setAttribute('aria-pressed',String(x===w));$('exampleNotice').classList.toggle('hidden',w!=='example');await refresh();status('已切换资料库。');});

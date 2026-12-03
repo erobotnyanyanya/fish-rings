@@ -19,7 +19,7 @@
    if(rev!==revision||context!==view())return;
    $('voiceDraft').hidden=result.status!=='preview';$('voiceText').value=result.text;
    $('voiceStatus').textContent=result.text?'请核对听写，再放入输入框。':'没有辨认出文字，可重新录制或打字。';sourceView=context;
-  }catch(e){if(rev===revision)$('voiceStatus').textContent=e.message;}
+  }catch(e){if(rev===revision)$('voiceStatus').textContent=window.FishWorkspace.errorMessage(e.message);}
   finally{if(rev===revision)controls(false);}
  }
  mic=(window.fishMicrophoneBridge||window.fishRingsMicrophone)((state,value)=>{
@@ -38,7 +38,7 @@
    const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
    await transcribe(btoa(binary),context,rev);
-  }catch(e){if(rev===revision)$('voiceStatus').textContent=e.message;}
+  }catch(e){if(rev===revision)$('voiceStatus').textContent=window.FishWorkspace.errorMessage(e.message);}
  };
  $('voiceDiscard').onclick=reset;
  $('voiceApply').onclick=()=>{

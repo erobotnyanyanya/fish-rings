@@ -31,7 +31,24 @@
   document.getElementById('example')?.setAttribute('aria-pressed',String(selected==='example'));
   document.getElementById('exampleNotice')?.classList.toggle('hidden',selected!=='example');
  }
- window.FishWorkspace={initial:selected,set};set(selected,params.get('channel'));
+ // Keep error codes available to callers. Only the text presented on screen is translated.
+ const errorMessages={
+  source_unavailable:'这段原话现在无法查看。请刷新后重新选择来源。',
+  library_stale:'记忆库已经更新，请刷新后再选择资料。',
+  request_stale:'准备这次操作时资料发生了变化，请刷新后重新核对。',
+  work_stale:'这项整理使用的资料已经改变，请重新选择原话。',
+  maintenance_stale:'这份草稿的依据已经改变，请重新核对原话。',
+  organization_quote_mismatch:'引用的文字和原话对不上。请重新选择要引用的句子。',
+  panel_closed:'页面已关闭，请重新打开鱼的年轮。',
+  panel_route_denied:'当前页面无法执行这项操作，请重新打开鱼的年轮。',
+  'Failed to fetch':'连接中断了，请检查插件是否仍在运行。'
+ };
+ function errorMessage(message){
+  if(Object.hasOwn(errorMessages,message))return errorMessages[message];
+  if(typeof message==='string'&&/[\u3400-\u9fff]/u.test(message))return message;
+  return '这项操作未完成。请刷新页面，查看最新状态。';
+ }
+ window.FishWorkspace={initial:selected,set,errorMessage};set(selected,params.get('channel'));
 })();
 
 (function startStarfield(){

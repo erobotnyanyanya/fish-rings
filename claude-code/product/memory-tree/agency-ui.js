@@ -40,22 +40,39 @@ async function act(fn){
  const controls=document.querySelectorAll('.main button:enabled, #channel:enabled');
  controls.forEach(control=>control.disabled=true);
  try{await fn();}
- catch(e){$('status').textContent=e.message;}
+ catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}
  finally{busy=false;controls.forEach(control=>control.disabled=false);}
 }
 function action(label,fn){const b=el('button',label);b.onclick=()=>act(fn);return b;}
 async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 async function change(j,kind,minutes){await api('agency/change',{id:j.id,action:kind,minutes});await refresh();$('status').textContent='安排已更新，旧记录仍保留。';}
+function renderMoodPreview(view){
+ const box=$('moodPreview');
+ box.replaceChildren();
+ if(view.moodMode==='off'){
+  box.textContent='下次回复时不会参考心情。';
+  return;
+ }
+ box.append(el('p','这段时间的心情：'+view.mood));
+ if(view.emotion&&view.emotion!==view.mood)box.append(el('p','此刻的感受：'+view.emotion));
+ const feelings=view.signals.map(signal=>signal.label).filter(label=>label!==view.mood&&label!==view.emotion);
+ if(feelings.length)box.append(el('p','还有些'+feelings.join('、')+'。'));
+ if(view.moodMode==='evidence'&&view.basis.length){
+  const list=el('ul');
+  for(const entry of view.basis)list.append(el('li',entry.note));
+  box.append(el('h3','这份心情从哪里来'),list);
+ }
+}
 function render(){
  const v=state.observedMood??state.view,p=state.settings;$('mood').textContent=v.mood;$('moodNote').textContent=v.basis.length?'此刻反应：'+(v.emotion??v.mood)+'。延续的心情平复得更慢；两者都可核对来处。':'尚无这段对话的心情记录。没有依据时保持平静。';
  $('basis').replaceChildren();for(const b of v.basis){const item=el('p',(origins[b.origin]||'状态记录')+(b.affectsResponse?'':' · 仅记录，不影响回复')+'：'+b.note);item.append(' ',action('看依据',()=>inspect('event',b.id)));$('basis').append(item);}
- $('moodPreview').textContent=state.view.moodMode==='off'?'心情注入已关闭。':JSON.stringify({此刻反应:state.view.emotion,延续心情:state.view.mood,并存倾向:state.view.signals.map(s=>s.label),依据:state.view.basis.map(b=>b.note)},null,2);
+ renderMoodPreview(state.view);
  $('history').replaceChildren();for(const h of state.history){const item=el('li',h.contentUnavailable?'有一条旧依据已不可用':time(h.createdAt)+' · '+h.label+(h.note?'：'+h.note:''));$('history').append(item);}if(!state.history.length)$('history').append(el('li','还没有变化。'));
  $('moreHistory').hidden=state.historyNext===null;$('moreIntents').hidden=state.intentsNext===null;
  $('activity').textContent=p.paused?'已暂停':({lively:'活泼主动',natural:'自然主动',quiet:'安静陪伴'})[p.style];$('pause').textContent=p.paused?'恢复主动':'暂停主动';$('pause').setAttribute('aria-pressed',String(p.paused));
- $('intents').replaceChildren();for(const j of state.intents){const row=el('article');row.className='agency-entry';row.append(el('h3',j.contentUnavailable?'依据已不可用的安排':j.title),el('small',j.contentUnavailable?'旧正文已隐藏':(reasons[j.reason]||j.reason)+' · '+time(j.dueAt)));
+ $('intents').replaceChildren();for(const j of state.intents){const row=el('article');row.className='agency-entry';row.append(el('h3',j.contentUnavailable?'依据已不可用的安排':j.title),el('small',j.contentUnavailable?'旧正文已隐藏':(reasons[j.reason]||'进度待核对')+' · '+time(j.dueAt)));
   if(!j.contentUnavailable){row.append(el('p',j.note));if(j.selection)row.append(el('p',(j.selection.decision==='defer'?'为什么暂缓：':'为什么先准备它：')+j.selection.reasons.join('；')));if(j.status==='ready'&&j.draft)row.append(el('pre',j.draft));const actions=el('div');actions.className='agency-actions';actions.append(action('看依据',()=>inspect('intent',j.id)));
-   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action('确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||r.reason;}));if(j.status==='on_hold'||j.topicHoldUntil>Date.now())actions.append(action('继续聊这件事',()=>change(j,'resume')));else actions.append(action('先换个话题',()=>change(j,'hold')));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
+   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action('确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||'进度待核对。';}));if(j.status==='on_hold'||j.topicHoldUntil>Date.now())actions.append(action('继续聊这件事',()=>change(j,'resume')));else actions.append(action('先换个话题',()=>change(j,'hold')));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
   }$('intents').append(row);
  }if(!state.intents.length){$('intents').append(el('p','还没有挂念的事。可以记下一项约定或兴趣，模型之后提出的想法也会留在这里。'));}
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
@@ -188,7 +205,7 @@ $('diaryRandom').onclick=()=>act(()=>openDiary({random:true,...(diaryDay?{exclud
 $('diaryMore').onclick=()=>act(()=>openDiary({day:diaryDay,offset:diaryOffset,...(diaryFilter?{filter:diaryFilter}:{})}));
 async function refresh(reset=false){if(reset)clearDiary();state=await api('agency/state');state.evaluations=(await api('evaluation/state')).jobs;render();if(reset){await loadJournal();const p=state.settings;for(const id of ['style','quietStart','quietEnd','moodMode','moodConfidence','moodHalfLifeHours'])$(id).value=p[id];$('limit').value=p.dailyLimit;$('cooldown').value=p.cooldownMinutes;
  $('localActivities').checked=p.localActivities===true;
- $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'手动试用区':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
+ $('channel').replaceChildren();for(const [i,c]of state.channels.entries()){const option=el('option',c==='local'?'在这里试一试':c.startsWith('fish-rings-')?'DSH 聊天 · '+c.slice(11,27).replace('T',' ').replaceAll('-',':'):'对话与理解 · 会话 '+i);option.value=c;$('channel').append(option);}$('channel').value=channel;
  const sources=await api('manage/state');$('source').replaceChildren(el('option','这次由我手动提出'));$('source').firstChild.value='';for(const o of sources.originals.filter(x=>x.organizable&&!x.corrected)){const option=el('option',o.text.slice(0,65));option.value=o.eventId;$('source').append(option);}
  if(currentPanel==='diary')await openDiary();
  }}
@@ -203,13 +220,13 @@ $('setMood').onclick=()=>act(async()=>{await api('agency/mood',{kind:$('moodKind
 $('offer').onclick=()=>act(async()=>{const dueAt=$('due').value?Date.parse($('due').value+':00+08:00'):Date.now();await api('agency/offer',{kind:$('intentKind').value,title:$('title').value,note:$('intentNote').value,sourceIds:$('source').value?[$('source').value]:[],dueAt,operationId:crypto.randomUUID()});await refresh();$('status').textContent='已经记下。它会按主动节奏准备草稿，仍不会自动发送。';});
 const stages={seed:'刚萌芽',exploring:'继续探索',sustained:'多日延续',resting:'暂时放一放',uncertain:'还不确定'},choices={candidate:'待你采用',adopted:'已采用',paused:'你已暂停',dismissed:'你已忽略'};
 const evaluationWords={queued:'排队中',evaluating:'单独评估中',received:'结果已收到',applying:'正在保存',completed:'已保存变化',no_change:'本轮没有需要采用的变化',cancelled:'已取消',failed:'未完成，可以检查后重试',interrupted:'上次中断，旧记录保留'};
-function renderContinuity(){const c=state.continuity;$('continuityControls').hidden=!c.registered;$('continuityNote').textContent=!c.registered?'请从“普通对话接入”选择具体聊天，再设置延续。':c.binding.partnerId?'当前延续：'+(c.partners.find(p=>p.id===c.binding.partnerId)?.label??'已绑定伙伴'):'当前只在本段聊天保留状态。';$('partner').replaceChildren(el('option','只保留在本段聊天'));$('partner').firstChild.value='';for(const p of c.partners){const o=el('option',p.label);o.value=p.id;$('partner').append(o);}$('partner').value=c.binding.partnerId??'';}
+function renderContinuity(){const c=state.continuity;$('continuityControls').hidden=!c.registered;$('continuityNote').textContent=!c.registered?'先到「聊天里的记忆」选一段聊天，再回来选它属于哪位伙伴。':c.binding.partnerId?'当前延续：'+(c.partners.find(p=>p.id===c.binding.partnerId)?.label??'已绑定伙伴'):'当前只在本段聊天保留状态。';$('partner').replaceChildren(el('option','只保留在本段聊天'));$('partner').firstChild.value='';for(const p of c.partners){const o=el('option',p.label);o.value=p.id;$('partner').append(o);}$('partner').value=c.binding.partnerId??'';}
 async function interestChoice(i,actionName){await api('agency/interest-choice',{key:i.key,action:actionName,expectedRevision:i.choice.revision});await refresh();$('status').textContent='兴趣设置已保存，原有变化记录保留。';}
 function showSources(d,sources){for(const source of sources??[]){let turn;try{turn=JSON.parse(source.text);}catch{}if(turn?.format==='dsh-observed-turn-v1'){for(const m of turn.dialogue){const p=el('p',(m.role==='user'?'本轮用户：':'本轮助手：')+m.text);p.className='source';d.append(p);}}else{const p=el('p',source.text);p.className='source';d.append(p);}}}
 async function interestDetail(key){const r=await api('agency/interest-inspect',{key}),d=$('detail');d.replaceChildren(el('h2','兴趣是怎样变化的'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已变化，旧内容暂不展示。'));else{for(const e of r.item.history)d.append(el('p',time(e.createdAt)+' · '+(origins[e.origin]??'评估')+'：'+e.note));d.append(el('h3','对应原话'));showSources(d,r.sources);}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
-function renderInterests(){$('interests').replaceChildren();for(const i of state.interests.items){const row=el('article');row.className='agency-entry';if(i.contentUnavailable)row.append(el('p','有一个兴趣的依据已不可用，旧内容保留在原始证据中。'));else{row.append(el('h3',i.title),el('small',stages[i.stage]+' · '+choices[i.choice.status]+(i.affectsResponse?' · 会进入下轮上下文':'')),el('p',i.note),el('p','可用观察 '+i.observedTurns+' 轮，分布在 '+i.observedDays+' 天；这不是能力分数。'));const actions=el('div');actions.className='agency-actions';actions.append(action('看变化与原话',()=>interestDetail(i.key)));if(i.choice.status!=='adopted')actions.append(action('采用这个兴趣',()=>interestChoice(i,'adopt')));if(i.choice.status!=='paused')actions.append(action('先暂停',()=>interestChoice(i,'pause')));if(i.choice.status!=='dismissed')actions.append(action('忽略这个候选',()=>interestChoice(i,'dismiss')));row.append(actions);}$('interests').append(row);}if(!state.interests.items.length)$('interests').append(el('p','还没有兴趣候选。可以在普通对话接入中选择“兴趣萌芽”合成演练，再发送一轮并刷新。'));$('moreInterests').hidden=!state.interests.next;}
+function renderInterests(){$('interests').replaceChildren();for(const i of state.interests.items){const row=el('article');row.className='agency-entry';if(i.contentUnavailable)row.append(el('p','有一个兴趣的依据已不可用，旧内容保留在原始证据中。'));else{row.append(el('h3',i.title),el('small',stages[i.stage]+' · '+choices[i.choice.status]+(i.affectsResponse?' · 下次回复时会参考':'')),el('p',i.note),el('p','可用观察 '+i.observedTurns+' 轮，分布在 '+i.observedDays+' 天；这不是能力分数。'));const actions=el('div');actions.className='agency-actions';actions.append(action('看变化与原话',()=>interestDetail(i.key)));if(i.choice.status!=='adopted')actions.append(action('采用这个兴趣',()=>interestChoice(i,'adopt')));if(i.choice.status!=='paused')actions.append(action('先暂停',()=>interestChoice(i,'pause')));if(i.choice.status!=='dismissed')actions.append(action('忽略这个兴趣',()=>interestChoice(i,'dismiss')));row.append(actions);}$('interests').append(row);}if(!state.interests.items.length)$('interests').append(el('p','这里会显示小鲸鱼在聊天中提到、还等你确认的兴趣。'));$('moreInterests').hidden=!state.interests.next;}
 function renderEvaluations(){$('evaluations').replaceChildren();for(const j of state.evaluations??[]){const row=el('div');row.className='agency-entry';row.append(el('p',time(j.createdAt)+' · '+(evaluationWords[j.status]??'待核对')),action('查看双方原话与评估',()=>evaluationDetail(j.id)));if(['failed','interrupted'].includes(j.status))row.append(action('重试这次评估',async()=>{await api('evaluation/retry',{id:j.id});await refresh();$('status').textContent='已重新排队；收到过的有效结果会复用，不重复增长状态。';}));if(['queued','evaluating','received','interrupted'].includes(j.status))row.append(action('取消评估',async()=>{await api('evaluation/cancel',{id:j.id});await refresh();}));$('evaluations').append(row);}if(!state.evaluations?.length)$('evaluations').append(el('p','这段聊天还没有评估记录。双方说完后回来刷新；失败、暂停或只有系统消息的一轮不会产生情感判断。'));}
-async function evaluationDetail(id){const r=await api('evaluation/inspect',{id}),d=$('detail');d.replaceChildren(el('h2','这一轮的独立评估'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p',r.notice));else{for(const m of r.input.dialogue){const p=el('p',(m.role==='user'?'用户：':'助手：')+m.text);p.className='source';d.append(p);}d.append(el('h3','评估结论'),el('p',r.result?.summary??evaluationWords[r.status]));if(r.result?.appraisal)d.append(el('p',r.result.appraisal.note));for(const note of r.result?.uncertainties??[])d.append(el('p',note));if(r.error)d.append(el('p','本次未完成。原对话和已收到的结果保留，可以刷新后重试；绑定或来源变化时请在当前聊天重新演练。'));const details=el('details');details.append(el('summary','核对详情：实际评估输入与回执'));const raw=el('pre',JSON.stringify(r.attempts,null,2));details.append(raw);d.append(details);}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
+async function evaluationDetail(id){const r=await api('evaluation/inspect',{id}),d=$('detail');d.replaceChildren(el('h2','这一轮的独立评估'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p',r.notice));else{for(const m of r.input.dialogue){const p=el('p',(m.role==='user'?'用户：':'助手：')+m.text);p.className='source';d.append(p);}d.append(el('h3','评估结论'),el('p',r.result?.summary??evaluationWords[r.status]));if(r.result?.appraisal)d.append(el('p',r.result.appraisal.note));for(const note of r.result?.uncertainties??[])d.append(el('p',note));if(r.error)d.append(el('p','本次未完成。原对话和已收到的结果保留，可以刷新后重试；绑定或来源变化时请在当前聊天重新演练。'));const details=el('details');details.append(el('summary','技术详情（评估记录）'));const raw=el('pre',JSON.stringify(r.attempts,null,2));details.append(raw);d.append(details);}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 $('createPartner').onclick=()=>act(async()=>{await api('agency/partner-create',{label:$('partnerName').value,expectedRevision:state.continuity.binding.revision,confirm:true});$('partnerName').value='';await refresh();$('status').textContent='已建立延续记录；其他聊天仍需你明确绑定。';});
 $('bindPartner').onclick=()=>act(async()=>{await api('agency/partner-bind',{partnerId:$('partner').value||null,expectedRevision:state.continuity.binding.revision,confirm:true});await refresh();$('status').textContent='聊天归属已更新，旧聊天没有自动合并。';});
 $('moreInterests').onclick=()=>act(async()=>{const p=await api('agency/interest-page',{before:state.interests.next});state.interests.items.push(...p.items);state.interests.next=p.next;renderInterests();});
@@ -234,8 +251,8 @@ function renderActivities(){
    if(['suggested','failed','interrupted'].includes(j.status)&&j.attempts<3){
     if(j.reason==='eligible')controls.append(action(j.status==='suggested'?'开始整理':'重试这件事',async()=>{
      const r=await api('activity/start',{...activityBody(j),rehearsal:$('activityRehearsal').value});await refresh();
-     $('status').textContent=r.reason?(reasons[r.reason]??r.reason):'已开始本地整理。完成后可以看成果、留下反馈。';
-    }));else row.append(el('p',reasons[j.reason]??j.reason));
+     $('status').textContent=r.reason?(reasons[r.reason]??'安排已更新。'):'已开始本地整理。完成后可以看成果、留下反馈。';
+    }));else row.append(el('p',reasons[j.reason]??'进度待核对'));
    }
    if(!['completed','cancelled'].includes(j.status))controls.append(action('取消这件事',async()=>{await api('activity/cancel',activityBody(j));await refresh();$('status').textContent='已取消，旧输入和回执保留。';}));
    if(j.attempts>=3&&j.status==='failed')row.append(el('p','已尝试三次，不再重试。请查看记录，或取消后重新考虑方向。'));
@@ -288,7 +305,7 @@ async function showScheduleHistory(id){
   const part=el('section');
   part.append(el('h3',move.from+' → '+move.to),el('small',time(move.at)),el('p',move.reason));
   if(move.cause){part.append(el('h4','影响这次安排的兴趣 · '+move.cause.title));if(move.cause.why)part.append(el('p',move.cause.why));appendChoiceEvidence(part,move.cause);}
-  if(move.status)part.append(el('p','当时的进展：'+(activityWords[move.status]??move.status)));
+  if(move.status)part.append(el('p','当时的进展：'+(activityWords[move.status]??'进展待核对')));
   if(move.evidence){part.append(el('h4','这张卡 · '+move.evidence.title));appendChoiceEvidence(part,move.evidence);}
   panel.append(part);
  }
@@ -347,7 +364,7 @@ async function activityDetail(id){
    }));
   }else if(j.feedback)d.append(el('h3','这次反馈'),el('p',feedbackWords[j.feedback.kind]+'：'+j.feedback.note));
   if(j.error)d.append(el('p',j.attempts>=3?'这件事已尝试三次，不再重试。输入和回执仍保留，可以回到“想做的事”取消后重新考虑方向。':['failed','interrupted'].includes(j.status)?'这次没有完成，输入和已收到的结果仍在。回到“想做的事”可重试；不会重复算成进步。':'输入和回执仍保留，请按当前任务状态处理。'));
-  const details=el('details');details.append(el('summary','核对执行回执与失败记录'),el('pre',JSON.stringify({attempts:r.attempts,history:r.history},null,2)));d.append(details);
+  const details=el('details');details.append(el('summary','技术详情（执行记录与错误）'),el('pre',JSON.stringify({attempts:r.attempts,history:r.history},null,2)));d.append(details);
  }
  d.append(action('收起',()=>{d.classList.add('hidden');setTimeout(()=>{const trigger=[...document.querySelectorAll('[data-activity-detail]')].find(e=>e.dataset.activityDetail===id);(trigger??$('refresh')).focus();},0);}));d.tabIndex=-1;d.focus({preventScroll:true});d.scrollIntoView({block:'start',behavior:'instant'});
 }

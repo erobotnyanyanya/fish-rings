@@ -10,7 +10,7 @@ function selectionChanged(){previewDirty=true;window.initUnsaved=true;$('initCon
 function sync(){ $('initPreview').disabled=busy||!plan||formDirty||plan.status==='published'||plan.status==='unavailable';$('initPublish').disabled=busy||!plan?.preview||previewDirty||formDirty||!$('initConfirm').checked||plan.status==='published';}
 window.syncInitButtons=sync;
 function identity(){return Object.fromEntries(fields.map(f=>[f,$('init-'+f).value]));}
-function showProfile(){const box=$('initProfile');box.replaceChildren();if(profile?.status==='ready'){box.append(el('strong','当前已发布身份：'+profile.profile.fields.name),el('p','本机已发布，尚未注入 DSH 或任何模型。','muted'));}else box.append(el('p',profile?.status==='empty'?'尚未发布初始身份。':'当前身份来源不可用或待修订，请先核对。','muted'));}
+function showProfile(){const box=$('initProfile');box.replaceChildren();if(profile?.status==='ready'){box.append(el('strong','当前已发布身份：'+profile.profile.fields.name),el('p','本机已发布，尚未注入 DSH 或任何模型。','muted'));}else box.append(el('p',profile?.status==='empty'?'尚未发布伙伴档案。':'当前身份来源不可用或待修订，请先核对。','muted'));}
 // Fixed byte windows keep random access cheap. Snap both adjoining boundaries
 // to the same UTF-8 character, including when a character spans four bytes.
 const pageBytes=8192;
@@ -37,7 +37,7 @@ function slicePicker(row,f){
   prev.disabled=index===0;next.disabled=index>=total-1;cancel.hidden=true;
   hint.textContent='第 '+(index+1)+(f.windowCount===2?'–'+(index+2):'')+' / '+total+' 段。准备时只取选定范围。';
   try{const part=await windowAt(f.file,index,f.windowCount??1);if(serial===ticket&&row.isConnected)preview.textContent=part.text.slice(0,450);}
-  catch(e){if(serial===ticket)preview.textContent=e.message;}
+  catch(e){if(serial===ticket)preview.textContent=window.FishWorkspace.errorMessage(e.message);}
  }
  function choose(i,count=1){f.window=i;f.windowCount=count;changed();return draw();}
  prev.onclick=()=>choose(Math.max(0,(f.window??0)-1));next.onclick=()=>choose(Math.min(total-1,(f.window??0)+1));
@@ -54,12 +54,12 @@ function slicePicker(row,f){
    tail=query.length>1?joined.slice(1-query.length):'';
    if(i%20===0)hint.textContent='已查到第 '+(i+1)+' / '+total+' 段。';
   }hint.textContent='从当前段到文件末尾没有找到这句原话。';}
-  catch(e){if(ticket===serial)hint.textContent=e.message;}
+  catch(e){if(ticket===serial)hint.textContent=window.FishWorkspace.errorMessage(e.message);}
   finally{if(ticket===serial)cancel.hidden=true;}
  };
  void draw();
 }
-function showFiles(){const list=$('initFilesList');list.replaceChildren();for(const [i,f] of chosenFiles.entries()){const row=el('div',undefined,'record');row.append(el('strong',f.name),el('span',' · '+f.size+' 字节','muted'));const select=el('select');select.setAttribute('aria-label','资料类型：'+f.name);for(const [v,label] of Object.entries(labelKinds)){const o=el('option',label);o.value=v;select.append(o);}select.value=f.kind;select.onchange=()=>{f.kind=select.value;changed();};const remove=el('button','移除这份选择','secondary small');remove.onclick=()=>{chosenFiles.splice(i,1);changed();showFiles();};row.append(select,remove);list.append(row);if(f.file&&f.size>65536)slicePicker(row,f);else if(f.range)row.append(el('small','上次选择的节选 · 字节 '+f.range.startByte+' 至 '+(f.range.endByte-1)));}if(!chosenFiles.length)list.append(el('p','未选择旧资料；可以只建立初始身份。','muted'));}
+function showFiles(){const list=$('initFilesList');list.replaceChildren();for(const [i,f] of chosenFiles.entries()){const row=el('div',undefined,'record');row.append(el('strong',f.name),el('span',' · '+f.size+' 字节','muted'));const select=el('select');select.setAttribute('aria-label','资料类型：'+f.name);for(const [v,label] of Object.entries(labelKinds)){const o=el('option',label);o.value=v;select.append(o);}select.value=f.kind;select.onchange=()=>{f.kind=select.value;changed();};const remove=el('button','移除这份选择','secondary small');remove.onclick=()=>{chosenFiles.splice(i,1);changed();showFiles();};row.append(select,remove);list.append(row);if(f.file&&f.size>65536)slicePicker(row,f);else if(f.range)row.append(el('small','上次选择的节选 · 字节 '+f.range.startByte+' 至 '+(f.range.endByte-1)));}if(!chosenFiles.length)list.append(el('p','未选择旧资料；可以只建立伙伴档案。','muted'));}
 function renderPlan(){const box=$('initCandidates');box.replaceChildren();selectionControls=[];if(!plan)return;
  if(plan.status==='published'){box.append(el('p','这次初始化已发布到第 '+plan.receipt.generation+' 版。重复点击不会重复导入。'));$('initFinalPreview').replaceChildren();return;}
  if(plan.status==='unavailable'){box.append(el('p',plan.message));return;}
@@ -117,7 +117,7 @@ function renderPlan(){const box=$('initCandidates');box.replaceChildren();select
  }
  countLabel();showPreview();
 }
-function showPreview(){const box=$('initFinalPreview');box.replaceChildren();if(!plan?.preview)return;const p=plan.preview;box.append(el('h3','确认前预览'),el('p','将发布 1 份初始身份、'+p.items.length+' 条选中记忆；导入 '+p.selectedDocumentCount+' 份来源（大文件仅保存所选段）。未选入 '+p.ignoredDocumentCount+' 份资料。'));
+function showPreview(){const box=$('initFinalPreview');box.replaceChildren();if(!plan?.preview)return;const p=plan.preview;box.append(el('h3','确认前预览'),el('p','将发布 1 份伙伴档案、'+p.items.length+' 条选中记忆；导入 '+p.selectedDocumentCount+' 份来源（大文件仅保存所选段）。未选入 '+p.ignoredDocumentCount+' 份资料。'));
  const identity=el('article',undefined,'record');for(const f of fields)identity.append(el('p',names[f]+'：'+p.identity[f],'raw'));box.append(identity);
  for(const n of p.items){const card=el('article',undefined,'record');card.append(el('h3',n.title),el('p',n.topic+' · '+n.transformation,'muted'),el('p',n.text,'raw'),el('p','出处：'+n.source.name+(n.source.range?'（文件字节 '+n.source.range.startByte+' 至 '+(n.source.range.endByte-1)+' 的节选）':'')+'，段内第 '+n.source.startLine+'–'+n.source.endLine+' 行 · '+labelKinds[n.source.kind],'muted'));box.append(card);}
  box.append(el('p','发布只进入本机记忆树。它不会修改 QQ 桥人设、启动 DSH 插件、调用模型或发送消息。','muted'));
@@ -126,7 +126,7 @@ async function load(){const r=await api('init/state');profile=r.profile;plan=r.p
 $('initFiles').onchange=()=>{const files=[...$('initFiles').files];if(files.length+chosenFiles.length>4){notice('一次最多选择 4 份资料。',true);return;}for(const f of files){chosenFiles.push({name:f.name,size:f.size,kind:'reference',file:f});}changed();showFiles();};
 for(const f of fields)$('init-'+f).oninput=changed;
 $('initPrepare').onclick=()=>task(async()=>{const files=[];for(const f of chosenFiles){let base64=f.bytesBase64,range=f.range;if(!base64){const part=f.size>65536?await windowAt(f.file,f.window??0,f.windowCount??1):null;const bytes=part?part.bytes:new Uint8Array(await f.file.arrayBuffer());range=part?.range;let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);base64=btoa(binary);}files.push({name:f.name,kind:f.kind,bytesBase64:base64,...(range?{range}:{})});}
- const now=await api('state',{includeEntries:false});plan=await api('init/prepare',{identity:identity(),files,baseSnapshotId:now.current?.snapshotId??null,expectedPlanId:plan?.id??null});formDirty=false;previewDirty=true;window.initUnsaved=false;renderPlan();notice('资料已在本机暂存。请展开文件、勾选片段，然后生成确认前预览。');});
+ const now=await api('state',{includeEntries:false});plan=await api('init/prepare',{identity:identity(),files,baseSnapshotId:now.current?.snapshotId??null,expectedPlanId:plan?.id??null});formDirty=false;previewDirty=true;window.initUnsaved=false;renderPlan();notice('资料已在本机暂存。请展开文件、勾选片段，然后预览要保存的内容。');});
 $('initPreview').onclick=()=>task(async()=>{const selections=selectionControls.filter(x=>x.chosen).map(x=>({chunkId:x.chunk.id,title:x.title,topic:x.topic,text:x.text===x.chunk.text.replace(/\r\n?/g,'\n')?x.chunk.text:x.text}));plan=await api('init/preview',{planId:plan.id,selections});previewDirty=false;window.initUnsaved=false;$('initConfirm').checked=false;showPreview();notice('预览已保存。检查身份、选中内容和出处，确认后才会发布。');});
 $('initConfirm').onchange=sync;
 $('initPublish').onclick=()=>task(async()=>{await api('init/publish',{planId:plan.id,previewHash:plan.preview.hash,confirmed:$('initConfirm').checked});window.initUnsaved=false;formDirty=false;previewDirty=true;await load();await refresh(false);notice('初始化已发布到本机记忆树。可以按主题找回，并点开核对导入原件。尚未接入 DSH 或真实模型。');});
