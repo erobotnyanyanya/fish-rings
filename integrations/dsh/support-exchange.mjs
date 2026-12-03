@@ -32,7 +32,9 @@ export function supportExchange(frame,chat){
   const fish=rows[i],owner=rows[i+1];
   if(fish?.role!=='assistant'||fish.text.includes('“')&&fish.text.startsWith('你说'))continue;
   const answer=i+1<rows.length-1&&owner?.role==='user'?owner:null;
-  if(!floor.test(fish.text)&&(!answer||!offer.test(answer.text)||/[？?]/u.test(answer.text)))continue;
+  const before=rows[i-1];
+  const askedPreference=before?.role==='user'&&/(?:想|希望).{0,8}(?:怎么|怎样)(?:陪|聊)|你想我先.{0,20}还是/u.test(before.text);
+  if(!askedPreference&&!floor.test(fish.text)&&(!answer||!offer.test(answer.text)||/[？?]/u.test(answer.text)))continue;
   const topic=[rows[i-2],rows[i-1],fish,answer].filter(Boolean).map(r=>r.text).join('\n');
   candidates.push({fish:fish.text,owner:answer?.text??'',topic});
  }

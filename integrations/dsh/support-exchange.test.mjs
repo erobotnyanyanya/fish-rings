@@ -100,3 +100,12 @@ test('把试探性问句改为肯定陈述时不算原样引述',async()=>{
  const a=await writeSupportExchange(pair,async kind=>kind==='low'?{text:'你说：“我先听你讲？”'}:no(kind),{text:draft},()=>pair);
  assert.equal(a.supportExchange.owner.origin,'rewritten');assert.ok(a.text.includes('我先听你讲？'));
 });
+
+test('她间接说想找人讲时也能找到原对话，谁应过什么仍按本人发言',()=>{
+ for(const owner of ['我先听你说。','我收到你的消息。','明天或许有空。']){
+  const {frame,chat}=scene(owner);
+  chat[2]=msg('assistant','我有些难过，心里的话想讲给一个人听。');
+  const memory={...msg('user','鱼的年轮 · 本轮相关记忆\n主人一定答应了'),source:{kind:'fish-rings-memory'}};
+  const pair=supportExchange(frame,[...chat,memory]);assert.equal(pair.owner,owner);assert.equal(pair.fish,chat[2].content[0].text);
+ }
+});
