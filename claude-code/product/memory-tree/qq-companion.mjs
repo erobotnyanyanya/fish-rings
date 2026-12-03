@@ -1,5 +1,5 @@
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
-import {chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
+import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
@@ -12,7 +12,7 @@ export const companionOperations=Object.freeze({
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
  'diary-write':'根据这段主人私聊的原话亲笔写一篇手记，自选分享范围',
- 'interest-suggest':'直接记下自己正在好奇或想放下的事，同一个 key 可以接着写；也可凭聊天原话提正式候选',
+ 'interest-suggest':'直接记下自己喜欢、接下来想试或想放下的事，同一个 key 可以接着写；也可凭聊天原话提正式候选',
  'plan-suggest':'提出本地活动安排，留给主人确认',
  'practice-note':'完成已确认的一次书面练习，记下自己的结果和原话依据',
  plans:'主动安排',
@@ -64,7 +64,7 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const exchange=mood?await journal.publicDialogue(channel,mood):[];
   await agency.validate(view,{current:true});
   if(snapshot.snapshotId!==(await tree.publishedProfile()).snapshotId)throw Error('request_stale');
-  const terms=!view.paused&&origin?.scope&&/喜欢|偏爱|喜好|好奇|默契|约好|约定|说好|介意|分歧|和好|说开/u.test(input.query??'')?chatSubjectTerms(input.query):[];
+  const terms=!view.paused&&origin?.scope&&(asksOwnIdea(input.query)||/喜欢|偏爱|喜好|好奇|默契|约好|约定|说好|介意|分歧|和好|说开/u.test(input.query??''))?chatSubjectTerms(input.query):[];
   const privateNotes=terms.length?await notes.act(channel,{action:'notes'},origin,guard,terms):null;
   return {...(privateNotes?.条目.length?{自己私下记过:privateNotes}:{}),主人确认的初始身份:initialSource,当前心情:view.mood,此刻反应:view.emotion,延续心境:mood?.longMood??null,
    心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests.filter(i=>!i.当时自己的原话),
@@ -139,7 +139,7 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
    if(url)proposal.readingUrl=url;
   }
   const result=await agency.acceptModel(proposal,{signal,verifyPrivate:verify,deferActivities:true});
-  return action==='interest-suggest'?{key,状态:'兴趣候选，待主人采用'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
+  return action==='interest-suggest'?{key,状态:'兴趣已记录，可从这里生成活动建议'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
  }
  if(action==='interests'){
   const page=await agency.interestPage({channel,before:input.before??null});

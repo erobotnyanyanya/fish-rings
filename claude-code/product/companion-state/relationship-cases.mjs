@@ -7,19 +7,24 @@ const predicate="json_extract(data,'$.sourceId') IS NOT NULL AND ("+hints.map(wo
 const indexed=new WeakSet();
 const preferenceQuestion=/(?:你(?:自己)?[^。！？?]{0,24})?(?:更?喜欢|偏爱|中意|想选|会选|更想去|更想要|更想看)[^。！？?]{0,6}哪|你(?:自己)?(?:的)?(?:喜好|口味)/u;
 const statedTaste=/(?:^|[。！？!？\n]\s*)我(?:自己|倒是|个人|这回|这次)?(?:更喜欢|比较喜欢|还是喜欢|会选|想选|偏爱|喜欢|好奇|想知道|想弄清|对[^。！？]{1,24}(?:感兴趣|好奇))/u;
+// An idea is kept with its question and speaker, including uncertainty.
+const directedIdea=/你(?:自己|还|也|更|最|会|下次|下回|上次|上回|刚才|刚刚|那时|当时|以后|后来|接下来|下一步|之前|本来|原本|现在|说过|说|提到|提过)*(?:想(?:先|再|自己|亲手)?(?:试|尝试|做|画|写|用|把)|打算(?:先|再|怎么|做))/u;
+export const asksOwnIdea=line=>typeof line==='string'&&directedIdea.test(line);
+const ownIdea=/(?:^|[。！？!？\n，,]\s*)(?:(?:下次|接下来|下一步)[，, ]*)?我(?:自己|倒是|还|也|有点|下次|接下来|下一步)?(?:想(?:先|再|自己|亲手)?(?:试|尝试|做|画|写|用|把)|打算(?:先|试|做|画|写|用|把))/u;
 const segmenter=new Intl.Segmenter('zh',{granularity:'word'});
-const genericWords=new Set('上次 之前 当时 后来 先前 原来 从前 过去 记得 记住 回想 怎么 为什么 什么 哪个 哪张 哪家 哪种 哪本 选择 选项 理由 觉得 喜欢 中意 更喜欢 自己 你的 我的 一张 时候 主人 小鲸鱼 那次 比较 以前 最近 偏爱 口味 喜好 想选 还是 更想 好奇 兴趣 分歧 默契 介意 哪些 怎么样 说好 打算 哪儿 我们 咱们 咱俩 之间 已经 后续 修复 约定 意见 这件 事情 那件 感兴趣 偏好 这点 问过'.split(' '));
+const genericWords=new Set('上次 之前 当时 后来 先前 原来 从前 过去 记得 记住 回想 怎么 为什么 什么 哪个 哪张 哪家 哪种 哪本 选择 选项 理由 觉得 喜欢 中意 更喜欢 自己 你的 我的 一张 时候 主人 小鲸鱼 那次 比较 以前 最近 偏爱 口味 喜好 想选 还是 更想 好奇 兴趣 分歧 默契 介意 哪些 怎么样 说好 打算 哪儿 我们 咱们 咱俩 之间 已经 后续 修复 约定 意见 这件 事情 那件 下次 下一步 接下来 打算 想试 想做 试试 尝试 什么事 感兴趣 偏好 这点 问过'.split(' '));
 
 function spokenPreference(input){
  if(input?.assistantKind!=='model_reply'||input.rehearsal!=='none'||input.synthetic)return null;
  const question=userWords({input});
  const replies=input.dialogue.filter(m=>m.role==='assistant');
- if(!question||replies.length!==1||replies[0].text.length>1400||/(?:上次|当时|还记得|之前).{0,30}(?:喜欢|选)|(?:以前|上次|之前)怎么想/u.test(question))return null;
+ if(!question||replies.length!==1||replies[0].text.length>1400||/(?:上次|当时|还记得|之前).{0,30}(?:喜欢|选|想试|想先试|打算)|(?:以前|上次|之前)怎么想/u.test(question))return null;
  const quote=replies[0].text.trim();
  // A question about taste can receive a refusal or an uncertain answer. Keep
  // the actual words as a reply, not as a categorical personality attribute.
- if(!statedTaste.test(quote)&&!(preferenceQuestion.test(question)&&/你(?:自己)?[^，。！？?]{0,18}(?:喜欢|偏爱|中意|想选|会选|更想)/u.test(question)))return null;
- return {question,quote};
+ const intention=ownIdea.test(quote)||asksOwnIdea(question);
+ if(!intention&&!statedTaste.test(quote)&&!(preferenceQuestion.test(question)&&/你(?:自己)?[^，。！？?]{0,18}(?:喜欢|偏爱|中意|想选|会选|更想)/u.test(question)))return null;
+ return {question,quote,...(intention?{intention:true}:{})};
 }
 
 export function hasPersonalObservation(input){
@@ -43,7 +48,7 @@ export function chatSubjectTerms(query){
 }
 
 function tasteTerms(query){
- if(!preferenceQuestion.test(query)&&!(/你/u.test(query)&&/喜欢|偏爱|偏好|好奇|感兴趣/u.test(query))&&!/(?:你.{0,12}(?:当时|上次|之前)|(?:当时|那次)为什么).{0,16}(?:挑|选|喜欢)/u.test(query))return [];
+ if(!asksOwnIdea(query)&&!preferenceQuestion.test(query)&&!(/你/u.test(query)&&/喜欢|偏爱|偏好|好奇|感兴趣/u.test(query))&&!/(?:你.{0,12}(?:当时|上次|之前)|(?:当时|那次)为什么).{0,16}(?:挑|选|喜欢)/u.test(query))return [];
  return chatSubjectTerms(query);
 }
 
@@ -183,6 +188,7 @@ export async function relationshipCases(db,agency,sources,channel,participant,qu
   db.exec("CREATE INDEX IF NOT EXISTS relation_source_channel ON companion_evaluations(json_extract(data,'$.channel'),json_extract(data,'$.bindingHash')) WHERE json_extract(data,'$.sourceId') IS NOT NULL");indexed.add(db);
  }
  const terms=tasteTerms(query),preferences=[];
+ const onlyIdea=asksOwnIdea(query)&&!preferenceQuestion.test(query);
  const data=db.prepare(`SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel') IN (SELECT value FROM json_each(?))
  AND json_extract(data,'$.sourceId') IS NOT NULL AND (${predicate} OR (?=1 AND json_extract(data,'$.input.assistantKind')='model_reply')) ORDER BY rowid`);
  const rows=data.all(JSON.stringify(channels),Number(terms.length>0));
@@ -194,7 +200,7 @@ export async function relationshipCases(db,agency,sources,channel,participant,qu
   const line=userWords(job,!!job.input.participant);
   if(!line)continue;
   const personal=terms.length&&who===(reader??'local-owner')&&spokenPreference(job.input);
-  const taste=personal&&terms.some(term=>personal.question.includes(term)||personal.quote.includes(term));
+  const taste=personal&&(!onlyIdea||personal.intention)&&terms.some(term=>personal.question.includes(term)||personal.quote.includes(term));
   const relational=!!relationStep(line)||!!detail(line);
   if(!taste&&!relational)continue;
   if(job.bindingHash!==(await agency.binding(job.channel)).hash)continue;

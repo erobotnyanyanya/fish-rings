@@ -95,6 +95,37 @@ test('分歧原话归档即能查到，评估还在排队；已停用或换人�
  }finally{release();}
 });
 
+test('还没评估也能记起小鲸鱼自己想试的事，单纯偏好或对方的愿望不能代答',async t=>{
+ let entered,release;
+ const started=new Promise(r=>{entered=r;}),held=new Promise(r=>{release=r;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer({affect:null}));});
+ await register(x.agency,'A');
+ await x.flow.submit(await x.input('A','busy'));
+ try{
+  await started;
+  const ask='上次聊书签，你当时说想试什么？';
+  const note=async(key,question,reply)=>{
+   const turn=await x.input('A',key,'none','model_reply');
+   turn.input.dialogue=[{role:'user',text:question},{role:'assistant',text:reply}];
+   if(!hasPersonalObservation(turn.input))return false;
+   const job=await x.flow.submit(turn);
+   await x.flow.ordinarySource(job.id,{fromChat:true});
+   assert.equal((await x.flow.inspect(job.id)).attempts.length,0);
+   return true;
+  };
+  assert.equal(await note('other','你记得我下次想试什么吗？','你说你想画星星。'),false);
+  assert.equal(await note('reported','你觉得阿远下次想试什么？','阿远提过想学织布。'),false);
+  assert.ok(await note('liked','说到书签呀。','我喜欢潮线那张。'));
+  const lookup=()=>relationshipCases(x.db,x.agency,x.sources,'A',undefined,ask);
+  assert.equal((await lookup()).preferences,undefined);
+  const words='下次我想试试用两种深浅的蓝画潮线。';
+  assert.ok(await note('try','今天聊点书签吧。',words));
+  assert.equal((await lookup()).preferences[0].quote,words);
+  assert.equal((await x.agency.activityPage({channel:'A'})).items.length,0);
+  assert.equal(await note('remembered',ask,words),false);
+ }finally{release();}
+});
+
 test('post-turn evaluation receives the actual pair once and the evaluator chooses affect rather than keyword logic',async t=>{
  let calls=0,request;const x=fixture(t,async(a)=>{calls++;request=a.request;return result(answer());});
  const b=await x.input(),job=await x.flow.submit(b),done=await x.flow.wait(job.id);
