@@ -2,6 +2,7 @@ import {photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '..
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {citedListeningWords,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
+import {allowsMomentParaphrase,matchesRecalledMoment,presentSpeakingChoice} from '../../claude-code/product/companion-state/speaking-pace.mjs';
 import {matchesPhotoRecall,quotesPhotoRecall,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 import {afterVerbatimRecall,answersLastNight,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
@@ -404,7 +405,10 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   }
   if(quotesPhotoRecall(answer.text,frame.photoRecall))return {...answer,corrections};
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
-  const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
+  // These drafts contain only a present speaking preference. They have
+  // no events to extract; coverage of the question is still checked below.
+  const currentChoice=presentSpeakingChoice(answer.text);
+  const claims=currentChoice?new Map():await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
   const photoIssue=await photoDayProblem(newText,frame.photoDays,read,true);
   if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
@@ -449,9 +453,13 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
     {role:'user',content:[{type:'text',text:JSON.stringify({新进展:key,进展依据:item,本轮发言:current,回答草稿:answer.text})}]}]);
    if(coverage?.choice===1)conflicts.push({遗漏事项:key,依据:item});
   }
-  const review=await readJournalJson(read,[
-   {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'}]},
-   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:newText})}]}]);
+  const checkMoment=!currentChoice&&recallingMoment&&options.length&&allowsMomentParaphrase(newText,question)&&
+    !matchesRecalledMoment(newText,question,options);
+  const momentGuide=checkMoment?' 若草稿用自己的话回忆具体一刻，请另填 moment。整段回忆的事件、人物、时间、事实或猜测的语气须与同一条本人发言一致。可以另说此刻想怎么聊。“怕会”不能证明已经发生。有据填 {"supported":true,"ref":发言编号,"quote":"那一条完整原文"}，否则填 null。':'';
+  const review=currentChoice?{problems:[]}:await readJournalJson(read,[
+   {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'+momentGuide}]},
+   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:newText,
+     ...(checkMoment?{本人回顾可用的发言:options.map((o,i)=>({编号:i+1,日期:o.when,原文:o.quote}))}:{})})}]}]);
   if(Array.isArray(review?.problems)){
    for(const p of review.problems){
     if(!['另添既成事实','声称先前说错'].includes(p?.issue)||typeof p.draft!=='string'||!p.draft.trim()||!answer.text.includes(p.draft)||typeof p.source!=='string'||!p.source.trim())continue;
@@ -469,7 +477,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
       const present=answer.text.trim().split(/[，,；;。！？!?\n]+/u).filter(Boolean).every(part=>
         /^(?:以后|今后|下次)(?:我)?(?:还|也|自己)*(?:想|愿意|打算)|^(?:我)?(?:现在|此刻|眼下)(?:我)?(?:心里|有点|挺|觉得|想)|^(?:我)?(?:说不清|记不清|拿不准)/u.test(part)&&
         !/昨天|前天|那[次刻时]|当时|的时候|刚才|已经|拍完|看见|看了|看到|站着/u.test(part));
-      if(!present&&!options.some(o=>answer.text.trim()===o.when+'我说过：“'+o.quote+'”')){
+      if(!present&&!matchesRecalledMoment(answer.text,question,options,review?.moment)){
         corrections.push({draft:answer.text,conflicts:[{核实项:'回顾的具体时刻',原因:'把回忆的那部分对回本人当日的发言'}]});
         break;
       }

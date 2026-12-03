@@ -1,4 +1,5 @@
 import {readJournalJson} from './journal-dialogue.mjs';
+import {presentSpeakingChoice} from './speaking-pace.mjs';
 
 const split=text=>text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
 const again=/(?:又(?:来|一次)?|再次|再度|第二次|重新)问|问(?:了)?(?:我)?(?:第二次|不止一次)/u;
@@ -200,9 +201,10 @@ async function checkSentence(sentence,rows,read){
   return null;
 }
 
-export function speechReviewer(dialogue,read){
+export function speechReviewer(dialogue,read,{addressed=false}={}){
  const rows=speechSources(dialogue),cache=new Map();
  async function inspect(sentence){
+   if(presentSpeakingChoice(sentence,{addressed}))return null;
    if(!cache.has(sentence))cache.set(sentence,await checkSentence(sentence,rows,read));
    return cache.get(sentence);
  }
@@ -229,5 +231,5 @@ export function speechReviewer(dialogue,read){
 }
 
 export function reviewSpeech(text,dialogue,read){
-  return speechReviewer(dialogue,read)(text);
+  return speechReviewer(dialogue,read,{addressed:true})(text);
 }
