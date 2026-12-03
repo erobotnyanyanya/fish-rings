@@ -1,7 +1,8 @@
 import {askJournal,asksForReflection} from './journal-dialogue.mjs';
 
 const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|照片|相片)|摄影/u;
-const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚/u;
+const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚|前天/u;
+const dayNames=['今天','昨天','前天'];
 
 export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。';
 
@@ -13,10 +14,13 @@ export function asksAboutPhotoDays(question=''){
 export function photoDayContext(question,lines){
   if(!asksAboutPhotoDays(question))return null;
   const direct=photo.test(question)&&/(?:哪天|哪一天|什么时候|哪几天|分别是|是哪次)/u.test(question);
-  const words=[],occasions=[];
+  const words=[],occasions=[],earlierSelf=[];
+  const asksEarlierBalance=/(?:早些时候|早上|先前|之前|刚才)[^。！？]{0,28}(?:轻重|哪[边份一种样][^。！？]{0,8}更|更[重多])/u.test(question);
   for(const line of lines){
-    const day=line.when==='昨天发言'?'昨天':[undefined,null,'上轮','先前','随后','本轮','今天发言'].includes(line.when)?'今天':null;
+    const day=line.when==='2天前发言'?'前天':line.when==='昨天发言'?'昨天':
+      [undefined,null,'上轮','先前','随后','本轮','今天发言'].includes(line.when)?'今天':null;
     if(!day||!['user','assistant'].includes(line.role))continue;
+    if(asksEarlierBalance&&day==='今天'&&line.role==='assistant'&&!['本轮','随后'].includes(line.when))earlierSelf.push(line.text.slice(0,900));
     if(!photo.test(line.text)&&!/高兴|轻快|发沉|那份乐趣|那一张/u.test(line.text))continue;
     const role=line.role==='user'?'主人':'小鲸鱼';
     const excerpt=line.text.slice(0,900);
@@ -27,16 +31,71 @@ export function photoDayContext(question,lines){
     for(const sentence of outside.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]){
       const quote=sentence.trim();
       if(/[？?“”「」]|做梦|梦里|假如|假设|要是|好像|似乎|听说|看错|认错/u.test(quote))continue;
-      const witness=role==='主人'&&/^(?:我)?(今天|昨天)(?:我)?(?:亲眼)?(?:看见|看到)你拍(?:完|了|下)/u.exec(quote);
-      const during=role==='小鲸鱼'&&/^(?:我)?(今天|昨天)(?:我)?拍[^，。！？]{1,26}(?:的时候|时)[，,]/u.exec(quote);
-      const recall=role==='小鲸鱼'&&/^(?:我)?(今天|昨天)(?:我)?(?:想起|回想起|记起)/u.exec(quote);
+      const witness=role==='主人'&&/^(?:我)?(今天|昨天|前天)(?:我)?(?:亲眼)?(?:看见|看到)你拍(?:完|了|下)/u.exec(quote);
+      const during=role==='小鲸鱼'&&/^(?:我)?(今天|昨天|前天)(?:我)?拍[^，。！？]{1,26}(?:的时候|时)[，,]/u.exec(quote);
+      const recall=role==='小鲸鱼'&&/^(?:我)?(今天|昨天|前天)(?:我)?(?:想起|回想起|记起)/u.exec(quote);
       const date=(witness||during||recall)?.[1];
       if(!date)continue;
-      const age=Number(day==='昨天')+Number(date==='昨天');
-      if(age<=1)occasions.push({发生日:age?'昨天':'今天',内容:witness?'主人目击实际拍摄':during?'本人谈拍摄当时':'本人谈回想时',说话人:role,原话:quote});
+      const age=dayNames.indexOf(day)+dayNames.indexOf(date);
+      if(age<dayNames.length)occasions.push({发生日:dayNames[age],内容:witness?'主人目击实际拍摄':during?'本人谈拍摄当时':'本人谈回想时',说话人:role,原话:quote});
     }
   }
-  return words.some(r=>photo.test(r.原话))?{direct,question,words:words.slice(-12),occasions:occasions.slice(-16)}:null;
+  return words.some(r=>photo.test(r.原话))?{direct,question,words:words.slice(-12),occasions:occasions.slice(-16),
+    ...(asksEarlierBalance&&{earlierSelf:earlierSelf.slice(-6)})}:null;
+}
+
+export function photoDayFacts(context){
+  return {按发生日:context.occasions,按发言日:context.words,
+    ...(context.earlierSelf&&{今天早先本人原话:context.earlierSelf,
+      轻重的依据:'早先本人原话的说话人是小鲸鱼。向主人回忆时说“我当时说过”。明确说分不清，说明当时比较过而得不出轻重。只分别说了两种感受时，轻重没有被谈及。若此刻才有判断，可以另讲现在。'})};
+}
+
+// Read the source and the later claim independently. Comparing but finding
+// neither side stronger differs from never voicing a comparison at all.
+async function comparisonMeaning(lines,read){
+  const words=lines.flatMap(l=>l.match(/[^。！？!?\n]+/gu)??[]);
+  // An unqualified statement can be checked literally. Send multiple
+  // accounts, qualifications and changes of mind to the semantic reader.
+  if(lines.length===1){
+    const otherWords=words.slice(0,-1);
+    const simpleFeelings=otherWords.every(q=>/^今天我心里[^，,。！？]{1,12}[，,](?:因为|一)?想起/u.test(q)&&
+      !/比较|更重|更多|分不清|不过|可是|后来|[“「]/u.test(q));
+    const last=words.at(-1)?.trim()??'';
+    if(simpleFeelings){
+      const own=last.replace(/^(?:今天在我心里[，,]|今天早些时候|早上|早先)/u,'');
+      if(/^(?:我)?(?:只是分别说了两种感受[，,])?没(?:有)?(?:比较|比)过轻重$/u.test(own))return '没作比较';
+      if(/^(?:两样都是真的[，,])?(?:我)?(?:明说了两样)?分不清哪边更重$/u.test(own))return '明确分不清';
+      const tilt=/^(?:还是)?(?:那份)?(高兴|开心|难受|失落)(?:占得更多|更重)$/u.exec(own);
+      if(tilt)return ['高兴','开心'].includes(tilt[1])?'高兴更重':'难受更重';
+    }
+  }
+  const result=await askJournal(read,'只读小鲸鱼本人这组话。她说自己高兴和难受哪边更重了吗？只分别讲两种感受与它们的缘由，记“没作比较”。亲口说两边分不出轻重，记“明确分不清”。不要按情绪词多少自行判断。只说自己没比较过，也记“没作比较”。若有了新的判断，辨别说的是过去还是现在；两种说法冲突且无法确定要回顾哪一次，则留空。返回 {"kind":"高兴更重/难受更重/明确分不清/没作比较","quote":"原话中说明比较结果的连续引句，没作比较可空"}。',{本人发言:words});
+  if(result?.kind==='没作比较')return result.kind;
+  if(['高兴更重','难受更重','明确分不清'].includes(result?.kind)&&typeof result.quote==='string'&&result.quote.trim()&&words.some(q=>q.includes(result.quote)))return result.kind;
+  return null;
+}
+
+async function comparisonAttribution(text,context,read){
+  if(!context.earlierSelf)return null;
+  const clauses=text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+  const certified=[];
+  for(const clause of clauses){
+    if(!/早上|早先|早些时候|刚才|之前|先前|当时/u.test(clause)||!/哪边|哪个更|占得更|轻重|更重|比较过|没比过/u.test(clause))continue;
+    if(/(?:你|主人)(?:自己)?(?:说过|说了|明说|说)[：:“「，,]/u.test(clause)&&
+       !context.words.some(l=>l.说话人==='主人'&&l.发言日==='今天'&&(l.原话.match(/[^。！？!?]+[。！？!?]?/gu)??[])
+         .some(q=>!/[？?]/u.test(q)&&/哪边更重|轻重|占得更多/u.test(q))))return {issue:clause.trim()};
+    if(!context.earlierSelf.length)continue;
+    // Only certify a clause confined to her own earlier feelings. Other
+    // events, another speaker and newly volunteered views keep full review.
+    if(photo.test(clause)||/现在|这会儿|此刻|后来|[；;]|主人|你|[“「]/u.test(clause))continue;
+    const original=await comparisonMeaning(context.earlierSelf,read);
+    const claimed=await comparisonMeaning([clause],read);
+    if(!original||!claimed)continue;
+    if(original!==claimed)return {issue:clause.trim()};
+    const scope=await askJournal(read,'只检查本句是否专在回述自己早先表达过哪些感受或是否比较过轻重。若额外声称其他事情，填 false。不要重判轻重。只返回 {"only":true或false}。',{本句:clause});
+    if(scope?.only===true)certified.push(clause.trim());
+  }
+  return {certified};
 }
 
 function unsupportedDenial(text,context){
@@ -71,26 +130,37 @@ export function retainPhotoAccount(text,context){
 export async function photoDayProblem(text,context,read,answer=false){
   if(!text||!context)return null;
   const dateQuestion=answer&&context.direct;
-  if(!dateQuestion&&!photo.test(text)&&!/那一张|这两天|这几天|这两次|没(?:有)?(?:再|去|继续|重新)?拍/u.test(text))return null;
+  const mentionsEarlierBalance=context.earlierSelf&&/早上|早些时候|先前|刚才|之前/u.test(text);
+  if(!dateQuestion&&!mentionsEarlierBalance&&!photo.test(text)&&!/那一张|这两天|这几天|这两次|没(?:有)?(?:再|去|继续|重新)?拍/u.test(text))return null;
   const issue=unsupportedDenial(text,context);
   if(issue)return issue;
+  const comparison=await comparisonAttribution(text,context,read);
+  if(comparison?.issue)return comparison.issue;
+  const certified=comparison?.certified??[];
+  if(!dateQuestion&&certified.includes(text.trim()))return null;
   // A plain count is decided by distinct witnessed days. Additional
   // objects, reasons or feelings still require the full semantic review.
   const count=/^(?:我)?这两天(?:我)?(?:每天|每一天|两天)?都拍(?:了|过)?(船|照|照片)[。！!]?$/u.exec(text.trim());
   if(count&&!dateQuestion){
     const witness=context.occasions.filter(l=>l.内容==='主人目击实际拍摄'&&(count[1]!=='船'||l.原话.includes('船')));
-    if(new Set(witness.map(l=>l.发生日)).size===2)return null;
+    const days=new Set(witness.map(l=>l.发生日));
+    if(days.has('今天')&&days.has('昨天'))return null;
   }
-  const evidence={按发生日定位的原句:context.occasions,按发言日保留的上下文:context.words,
+  const evidence={...photoDayFacts(context),已按本人原话核实的比较:certified,
     需回答的提问:dateQuestion?context.question:null,待审文字:text};
   const result=await askJournal(read,photoDayGuide+
-    ' 只检查待审文字里的拍摄时间、目击范围和拍时体验。按发生日定位的原句已换算日期：不同日期各拍一次时，“这两天都拍了”有据。把某一次笼统写成这几天都在做或这两天做这件事，应按具体发生日改写。只说这两天常常回想一次经历则允许。说今天想起旧事仍感高兴是此刻新的自述，本次才说也有效。昨天和今天都见证完成，不必每次都讲齐。留意否定、引用和不确定的范围。若有具体问题，返回 {"kind":"拍摄日期有误/目击范围有误/拍时体验错置/漏答所问日期或感受","quote":"待审原话","reason":"哪一项没有依据"}。没有这些问题返回 {"kind":"通过"}。',
+    ' 只检查待审文字里的拍摄时间、目击范围和拍时体验。按发生日定位的原句已换算日期：不同日期各拍一次时，“这两天都拍了”有据。把某一次笼统写成这几天都在做或这两天做这件事，应按具体发生日改写。只说这两天常常回想一次经历则允许。说今天想起旧事仍感高兴是此刻新的自述，本次才说也有效。昨天和今天都见证完成，不必每次都讲齐。留意否定、引用和不确定的范围。如有今天早先本人原话，问的是早先怎么比较，就核对是否忠于早先的表态，未比较不能改成偏向哪边或已经明说分不清；另讲现在看法可以。若一并问了几次拍摄的日期，各以发生日作答。手记不必复述完整问答。若有具体问题，返回 {"kind":"拍摄日期有误/目击范围有误/拍时体验错置/早先轻重有误/漏答所问日期或感受","quote":"待审原话","reason":"哪一项没有依据"}。没有这些问题返回 {"kind":"通过"}。',
     evidence);
   if(!result?.kind)return '拍摄日期还未核清';
   if(result.kind==='通过')return null;
   if(result.kind==='漏答所问日期或感受')return dateQuestion?'请回应主人问到的日期或感受':null;
-  if(!['拍摄日期有误','目击范围有误','拍时体验错置'].includes(result.kind))return '拍摄日期还未核清';
+  if(!['拍摄日期有误','目击范围有误','拍时体验错置','早先轻重有误'].includes(result.kind))return '拍摄日期还未核清';
   const quote=result.quote;
   if(typeof quote!=='string'||!quote.trim()||!text.includes(quote))return '拍摄日期还未核清';
+  if(certified.some(s=>s.includes(quote))){
+    const rest=(text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).filter(q=>!certified.includes(q.trim())).join('').trim();
+    if(!rest)return dateQuestion?'请回应所问的拍摄日期':null;
+    return photoDayProblem(rest,{...context,question:context.question.split(/[？?]/u)[0],earlierSelf:undefined},read,answer);
+  }
   return quote;
 }

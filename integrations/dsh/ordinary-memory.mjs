@@ -6,7 +6,7 @@ import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {photoDayContext,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,datedFeelingSources,feelingRecallDays,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {matchesPhotoRecall,photoFeelingRecall,quotesPhotoRecall,readOperatorQuestion,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject,programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
@@ -24,9 +24,9 @@ export async function prepareReplyContext(frame,read){
    if(surface.length+hint.length<=9000)surface+=hint;
  }
  if(frame.journalExpression){
-   frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue]);
+   frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue.map(l=>({...l,when:'本轮'}))]);
    if(frame.photoDays){
-     const hint='\n'+photoDayGuide+JSON.stringify({按发生日:frame.photoDays.occasions,按发言日:frame.photoDays.words});
+     const hint='\n'+photoDayGuide+JSON.stringify(photoDayFacts(frame.photoDays));
      if(surface.length+hint.length<=9000)surface+=hint;
    }
  }
@@ -315,7 +315,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
      photoDayGuide+' 你是小鲸鱼，用一两句自己的话回答主人最后的问题。谈到做过的事时标明哪天，只写自己有把握的部分。'+
-       JSON.stringify({主人问:question,按发生日:frame.photoDays.occasions,公开发言:frame.photoDays.words,需改正:conflicts})}]}].filter(Boolean);
+       JSON.stringify({主人问:question,...photoDayFacts(frame.photoDays),需改正:conflicts})}]}].filter(Boolean);
    continue;
   }
   if(frame.recalledFeelings&&attempt<2){
