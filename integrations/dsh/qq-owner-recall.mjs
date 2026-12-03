@@ -6,6 +6,8 @@ import {companionOperations} from '../../claude-code/product/memory-tree/qq-comp
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
+import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
+
 export const QQ_RECALL_TOOL='fish_rings_qq_recall';
 
 export function installQqOwnerRecall(ctx,config,getApp){
@@ -13,7 +15,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const {bridgeHome,ownerQQ}=config;
  if(typeof bridgeHome!=='string'||!isAbsolute(bridgeHome)||typeof ownerQQ!=='string'||!/^[1-9]\d{4,14}$/.test(ownerQQ))throw Error('qq_recall_config');
  const state=join(bridgeHome,'state','sessions.json'),owner='private:'+ownerQQ;
- const noteScope=createHash('sha256').update(owner).digest('hex');
+ const noteScope=qqNoteOwnerScope(ownerQQ);
  async function mappings(){
   // Disk state is the bridge's own session mapping. Never accept a room,
   // sender, or audience label from the model, prompt text, or tool arguments.
