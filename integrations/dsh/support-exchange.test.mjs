@@ -83,3 +83,20 @@ test('写好以后来源或当前问题变了，就收住这份旧稿',async()=>
  },{text:'当时我想让你先听我把这件事说完。'});
  assert.equal(count,1);assert.equal(a.withheld,true);assert.equal(a.text,'');
 });
+
+test('让出话头与让她选东西分开，后一句推测也不能取消前一句明确请求',async()=>{
+ const {frame,chat}=scene('好，我先听你说。');
+ for(const [source,keep] of [['让我先选纸的颜色。',false],['让我先把这件事说完。我的想法也许有帮助。',true],['让我先把这件事说完。算了，我还是想独处。',false]]){
+  chat[2]=msg('assistant',source);
+  const pair=supportExchange(frame,chat);
+  const result=await writeSupportExchange(pair,async kind=>kind==='low'?{text:'我拿不准。'}:no(kind),{text:'当时我想让你先听我把这件事说完。你说：“好，我先听你说。”'},()=>pair);
+  assert.equal(result.supportExchange.fish.origin==='retained',keep);
+ }
+});
+
+test('把试探性问句改为肯定陈述时不算原样引述',async()=>{
+ const {frame,chat}=scene('我先听你讲？'),pair=supportExchange(frame,chat);
+ const draft='我说：“让我先把这件事说完。”你说：“我先听你讲。”';
+ const a=await writeSupportExchange(pair,async kind=>kind==='low'?{text:'你说：“我先听你讲？”'}:no(kind),{text:draft},()=>pair);
+ assert.equal(a.supportExchange.owner.origin,'rewritten');assert.ok(a.text.includes('我先听你讲？'));
+});

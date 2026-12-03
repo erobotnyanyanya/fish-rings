@@ -518,7 +518,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，用自己的口吻回答对面的主人。我指小鲸鱼，你指主人。第一句简短回答是哪晚或哪几晚，可直接用日期作答，不必引述。第二句讲自己今天想做什么。'+JSON.stringify(input)}]}].filter(Boolean);
    continue;
   }
-  if(attempt<2&&!frame.lastNight&&/昨天|昨晚/u.test(currentWords||'')&&conflicts.some(c=>c.核实项==='问候与聊法')){
+  if(attempt<2&&!frame.lastNight&&/昨天|昨晚/u.test(currentWords||'')&&/心情|感觉|感受|谁先|[我你]先提/u.test(currentWords||'')&&conflicts.some(c=>c.核实项==='问候与聊法')){
    const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
    continue;
