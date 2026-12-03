@@ -401,6 +401,24 @@ test('省略书签名称的选择结果只接在已核对的上一轮实答后�
  await turn('result',report,'收到','recorder_ack',hash);
  const before=await notes();assert.deepEqual(before.map(n=>n.quote),[promise,report]);
  assert.equal(before[1].afterReplySourceId,linked.sourceId);assert.notEqual(first.sourceId,linked.sourceId);
+ const recalled=reply+'后来你告诉我选中了向左折回去的短线。';
+ const parent=createHash('sha256').update(JSON.stringify([question,recalled])).digest('hex');
+ const correction='我刚翻了照片，那晚最后挑的是旁边那道浅浅的弧线，我把短线记错了。';
+ for(const [key,words] of [['wrong-object',correction.replace('把短线','把长线')],['hearsay','阿远说'+correction],['uncertain',correction.replace('最后','可能最后')]]){
+  await turn('recall-'+key,question,recalled,'model_reply');
+  await turn(key,words,'收到','recorder_ack',parent);
+  assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
+ }
+ await turn('no-parent',correction,'收到','recorder_ack');
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
+ const lastReply=await turn('recall-result',question,recalled,'model_reply');
+ await turn('correct-result',correction,'收到','recorder_ack',parent);
+ const revised=await notes();
+ assert.deepEqual(revised.map(n=>n.quote),[promise,report,correction]);
+ assert.equal(revised[2].afterReplySourceId,lastReply.sourceId);
+ assert.equal(revised[2].correctsSourceId,before[1].sourceId);
+ x.records.get(lastReply.sourceId).corrected=true;
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
  x.records.get(linked.sourceId).corrected=true;
  assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
 });
