@@ -85,3 +85,10 @@ test('补写里有据的一句也可独立留下，两句全对则初稿标点�
  const a=await run(s,'你最初只是说看到了。',async()=>({text:'你后来可以听我讲了。我记得我们还一起去看了电影。'}));
  assert.equal(a.supportTimeline.later.origin,'rewritten');assert.ok(!a.text.includes('电影'));
 });
+
+test('不把过去的现在当作此刻的邀请，也不把别的也许当作有空',async()=>{
+ const q='石版图那回，后来我答应听了吗？';
+ const a=await run(scene('我现在可以听。',q),'你现在可以听我讲。',async()=>({text:'你后来说你那时可以听我讲。'}));
+ assert.equal(a.supportTimeline.later.origin,'rewritten');
+ const other=scene('也许明天会下雨。',q);assert.equal(supportTimeline(other.frame,other.chat).later,null);
+});

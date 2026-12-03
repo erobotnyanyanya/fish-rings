@@ -22,7 +22,9 @@ function timeSlots(question){
  return ['first','later'].filter(key=>(key==='first'?firstTime:laterTime).test(question));
 }
 function hasDirectAnswer(s){
- return !/[？?“”「」"]|你(?:是说|说过)|(?:他|她)(?:说|让)/u.test(s)&&meaning(s)!=='other';
+ if(/[？?“”「」"]|你(?:是说|说过)|(?:他|她)(?:说|让)/u.test(s))return false;
+ const kind=meaning(s);
+ return kind!=='other'&&(kind!=='possible'||/有空|空闲|腾出|有时间|能听|听你|顾得上/u.test(s));
 }
 const quoteTopic=q=>q.match(/^(?:说起|回到|提到|说到|关于)?([^，,。？?]{1,26}?)(?:那会儿|那一回|那阵子|那次|那回|那天)/u)?.[1];
 export function supportTimeline(frame,chat){
@@ -85,6 +87,7 @@ function supported(text,key,evidence){
  const norm=raw.replace(/^(?:你|主人)(?:当时|最初|起初|一开始|第一句|头一句|后来|随后|之后|最先|最早)?/u,'').replace(/^[，,\s]+/u,'');
  const quoted=/^(?:那句(?:话)?的意思是(?:你说)?|(?:当时)?的意思是(?:你说)?|(?:只(?:是)?|就|是)?(?:说(?:了句|过|的是|了)?|回(?:答说|的是|了句|了)?|答的是|表示))[：:,，\s]*[“「"](.+)[”」"]$/u.exec(norm);
  if(quoted)return bare(quoted[1])===bare(source);
+ if(/现在|这会儿|此刻/u.test(norm)&&!explicit&&!/当时|那时|那会儿|说过/u.test(claim))return false;
  if(/[“”「」"？?]|听完|听过|已经听|一直|一定听|答应过以后|因为|所以/u.test(norm))return false;
  const body=norm.replace(/^(?:只(?:是)?|就|是)?(?:跟我说|告诉我|回复说|回答说|回应说|回了句|表示|说的是|说过|说了句|说|回我)?[：:,，\s]*/u,'');
  switch(meaning(source)){
