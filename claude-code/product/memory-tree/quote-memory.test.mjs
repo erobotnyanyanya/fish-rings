@@ -81,6 +81,20 @@ test('整理只移除所选许可，重试同一原件不会复活，账号和�
  f.pages.get('alias').corrected=true;assert.equal(await f.lookup(contact,other),null);
  f.pages.get('alias').corrected=false;f.pages.delete('two');assert.equal(await f.lookup(contact,other),null);
 });
+test('一句口头交代在本人私信生效；不要求照念模板或去整理页点采用',async t=>{
+ const f=fixture(t);await f.say('account','阿远的QQ号是8103。');
+ await f.say('line',next);
+ const plain='阿远私信问起，就把这句告诉他。',ask='主人让我来问，那句话是怎么说的？';
+ await f.say('ok',plain,owner,'line');
+ assert.equal((await f.lookup(contact,ask)).quote,next);
+ assert.equal((await f.lookup(contact,'那句话怎么说的？')).quote,next);
+ assert.equal(await f.lookup(contact,'这句话不想给别人看。'),null);
+ assert.equal(await f.lookup(member('8104'),ask),null);
+ assert.equal(await f.lookup({...contact,relation:'group-member'},ask),null);
+ for(const q of ['如果'+plain,plain+'不过还得先问我。',plain.replace('私信','在群里'),plain.replace('就把','别把')])assert.equal(quoteInstruction(q),null);
+ await f.say('second',first);await f.say('another',plain,owner,'second');
+ assert.equal(await f.lookup(contact,ask),null);
+});
 test('本地主人的原件可整理，同一库中不能用个显示名把本地许可带到外部账号',async t=>{
  const f=fixture(t);await f.say('local',words,'local-owner');
  const [item]=await f.service.list();assert.equal(item.words,words);assert.equal(item.uid,null);assert.equal(await f.lookup(),null);

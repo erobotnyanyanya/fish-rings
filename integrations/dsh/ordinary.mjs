@@ -97,14 +97,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const get=id=>db.prepare(localBindings+' AND id=?').get(id);
  const isHuman=m=>m.source?.kind==='user'||(!!channelBinding&&m.source?.kind==='plugin:dsh-onebot');
  const sessionOptions=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
- const deliveries=new Map();
+ const deliveries=new Map(),quoteWrites=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
- async function awaitCapture(row,{originalOnly=false}={}){
+ async function awaitCapture(row,{originalOnly=false,forQuote=false}={}){
   if(!row)return null;
   let turn=JSON.parse(row.data);
   if(turn.status==='pending'){await deliver(turn);turn=JSON.parse(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=?').get(turn.id).data);}
   if(turn.jobId){
-   if(!originalOnly)turn.sourceId=(await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId))?.sourceId;
+   if(forQuote&&app.quoteSource)turn.sourceId=await app.quoteSource(turn.workspace,turn.jobId);
+   else if(!originalOnly)turn.sourceId=(await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId))?.sourceId;
    else if(ownerPlans.attests(turn.sessionId,turn.id,turn.jobId,true))turn.sourceId=await app.ordinarySource(turn.jobId);
   }
   return turn;
@@ -118,9 +119,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }else{
      const result=await app.recordOrdinaryTurn(t.workspace,t.request);t.jobId=result.id;
      if(t.quoteOwner&&app.rememberQuote){
-      const job=await app.waitOrdinaryEvaluation(t.workspace,result.id);
-      if(!job.sourceId)throw Error('quote_source_pending');
-      await app.rememberQuote(t.workspace,t.quoteOwner,job.sourceId,t.quoteParent);
+      const source=app.quoteSource?await app.quoteSource(t.workspace,result.id):(await app.waitOrdinaryEvaluation(t.workspace,result.id))?.sourceId;
+      if(!source)throw Error('quote_source_pending');
+      await app.rememberQuote(t.workspace,t.quoteOwner,source,t.quoteParent);
      }
      t.status='accepted';t.error=null;
     }
@@ -129,7 +130,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     t.error=e.message;
    }
    saveTurn(t);
-  })().finally(()=>deliveries.delete(t.id));
+  })().finally(()=>{deliveries.delete(t.id);quoteWrites.delete(t.id);});
+  if(t.quoteOwner?.audienceId)quoteWrites.set(t.id,{account:t.quoteOwner.audienceId.split(':private:')[0],delivery});
   deliveries.set(t.id,delivery);return delivery;
  }
  async function recheckQuote(frame){
@@ -275,6 +277,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(instruction)frame.quoteInstruction=true;
     if(binding.enabled&&frame.rehearsal==='none'&&!channel?.image&&human.length===1&&human[0].source?.kind==='plugin:dsh-onebot'){
      if(frame.speaker?.relation==='private-contact'&&app.permittedQuote){
+      const account=frame.speaker.audienceId.split(':private:')[0];
+      await Promise.all([...quoteWrites.values()].filter(write=>write.account===account).map(write=>write.delivery));
       const item=await app.permittedQuote(binding.workspace,frame.speaker,input);
       if(item){frame.permittedQuote=item;frame.quoteQuery=input;}
      }
@@ -320,7 +324,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       if(prior&&prior.turn+1===turn&&prior.owner===(frame.speaker?.participantId??'local-owner')&&prior.binding===frame.companionState?.agency.bindingRevision&&
          last?.id===prior.message&&sha(text(last))===prior.hash&&
          (instruction.kind==='choose'||reply&&prior.replyHash===sha(text(reply)))){
-       const t=await awaitCapture(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(prior.id,agent.id));
+       const t=await awaitCapture(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(prior.id,agent.id),{forQuote:true});
        if(t?.sourceId&&t.status==='accepted')frame.quoteParent=t.sourceId;
       }
       frame.quoteAdvice=await app.quoteAdvice(frame.workspace,owner,agent.id,input,frame.quoteParent);

@@ -1116,6 +1116,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    return service[method](request);
   },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
+  async quoteSource(workspace,id){return (await postTurnFor({workspace})).ordinarySource(id,{ownerQuote:true});},
   async quoteAdvice(workspace,speaker,channel,words,prior){return workspace==='own'?quotes.preview(speaker,channel,words,prior):null;},
   async rememberQuote(workspace,speaker,source,prior){if(workspace==='own')await quotes.remember(speaker,source,prior);},
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},

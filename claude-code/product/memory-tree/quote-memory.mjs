@@ -11,6 +11,9 @@ const grant=new RegExp(permissionHead+'[：:]“([^“”<>\\n]{1,220})”([\\s\
 // A separate permission must end here. A qualification or another clause
 // needs a new, unambiguous statement from the owner.
 const reference=new RegExp(permissionHead+'[。！!]?$','iu');
+// “阿远私信问起，就把这句告诉他” grants the same narrow use in everyday speech.
+// Keep the room and the recipient explicit, and consume the whole utterance.
+const casualReference=new RegExp('^'+person+'(?:私信|私聊|私下)(?:来问|问起|来问起|问)(?:你)?[，,]\\s*(?:你)?(?:就|可以|就可以|直接)?把(?:我)?这句(?:原话|话)?(?:告诉|转述给|带给)(?:他|她)(?:就行|就好|吧)?[。！!]?$','iu');
 const restricted=/(?:前提|除非|如果|要是|假如|假设|比如|举例|不过|但|改口|算了|别告诉|先别|先不|不要告诉|不能|仅当|只有|等我|一次|这次|今天|明天|不许|不再|收回|撤回)/u;
 
 function ownSentences(words,assistant){
@@ -35,6 +38,8 @@ export function quoteInstruction(text){
  if(literal)return {kind:'choose',literal:literal[1]};
  const pick=text.trim().match(/^我指(?:的是)?我(?:刚才|原话里)说的第([一二三])句[。！!]?$/u);
  if(pick)return {kind:'choose',at:'一二三'.indexOf(pick[1])};
+ const casual=text.trim().match(casualReference);
+ if(casual&&!restricted.test(text)&&!/(?:如果|要是|等到|等|万一|即使|不让|别让)/u.test(casual[1]))return {kind:'reference',name:casual[1],uid:null,topic:'',subject:''};
  const ref=text.trim().match(reference);
  if(ref&&!restricted.test(text))return {kind:'reference',name:ref[2],uid:ref[3]??null,topic:ref[1]??'',subject:ref[4]};
  const g=text.trim().match(grant);
@@ -150,13 +155,14 @@ export function createQuoteMemory(tree,db){
   },
   async lookup(owner,s,query){
    const contact=principal(s,'private-contact');
+   const askingForQuote=typeof query==='string'&&(/那句原话/u.test(query)||/^(?:主人让我(?:来)?问(?:问)?[，,]?)?(?:那|这)(?:一)?句(?:原)?话(?:是(?:怎么|怎样)说的|是什么|怎么说的|是怎么讲的)[呀呢吗]?[？?。]?$/u.test(query));
    if(!contact||!owner.startsWith(contact.account+':private:')||typeof query!=='string'||
-      !/主人|她(?:当时|怎么说|的原话)|那句原话/u.test(query))return null;
+      !askingForQuote&&!/主人|她(?:当时|怎么说|的原话)/u.test(query))return null;
    const selected=[];
    for(const row of db.prepare("SELECT * FROM quote_sources WHERE owner=? AND kind='grant' AND uid=? AND discarded=0").all(owner,contact.uid)){
     const item=await proof(row);if(!item)continue;
     const {topic,subject,quote}=item.value;
-    if(topic&&!query.includes(topic)||subject&&!query.includes(subject)||!topic&&!subject&&!/那句原话/u.test(query))continue;
+    if(topic&&!query.includes(topic)||subject&&!query.includes(subject)||!topic&&!subject&&!askingForQuote)continue;
     if(!db.prepare('SELECT 1 FROM quote_sources WHERE source=? AND discarded=0').get(row.source))continue;
     selected.push({id:row.handle,recipient:s.participantId,quote});
    }
