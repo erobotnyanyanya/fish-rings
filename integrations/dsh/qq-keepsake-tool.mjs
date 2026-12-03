@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
+import {bridgeConsoleToken} from './qq-journal-receipts.mjs';
 import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 
 const messageId=/^-?[1-9]\d{0,19}$/u;
@@ -9,6 +10,13 @@ const roomId=/^(?:group|private):[1-9]\d{0,15}$/u;
 const prefix='mcp__snowluma__';
 const reads=new Set(['qq_get_unread_messages','qq_wait_for_messages','qq_get_recent_messages']);
 const tokenPattern=/^[A-Za-z0-9_-]{16,160}$/u;
+const sealFailed='这次没能确认问题和今天的原答已封存。';
+const sealSaved='问题和今天的原答已封存。下次重访时，我会先独立作答。';
+const sealGuide='主人私聊要求留题时，先调用 question。当天的答案仅在封存时单独生成。成功或失败都只用 qq_send_message 发送返回的那一句回执，别现场作答、猜答或另存随手记。';
+function singleText(messages){
+ if(typeof messages==='string'&&/^\s*[\["]/u.test(messages))messages=parse(messages);
+ return Array.isArray(messages)&&messages.length===1?messages[0]:messages;
+}
 function parse(text){try{return JSON.parse(text);}catch{return null;}}
 function replyMessages(action,entry){
  const first=entry.events[0];
@@ -66,6 +74,13 @@ export function attachQqKeepsakes(ctx,config,getApp){
  function update(turn,room,token,rows){
   const latest=incoming(rows);
   if(!latest)return;
+  const id=String(latest.messageId);
+  if(turn.seal?.id!==id||turn.seal.room!==room){
+   turn.seal=null;
+   if(room==='private:'+ownerQQ&&/(?:给以后留个问题|留(?:个|一道|一个|下这个|下一个)问题|封存.{0,10}(?:原答|答案)|(?:原答|答案).{0,6}封存)/u.test(latest.plain??'')){
+    turn.seal={room,id,reply:null};
+   }
+  }
   const preceding=room.startsWith('group:')?rows[rows.lastIndexOf(latest)-1]:undefined;
   turn.request={room,token,id:String(latest.messageId),peer:preceding?.isOwner===false?preceding:undefined};
  }
@@ -102,6 +117,17 @@ export function attachQqKeepsakes(ctx,config,getApp){
    if(body?.ok===true&&body.key===call.room)update(turn,call.room,call.token,body.newMessages??body.messages);
   }
  });
+ // A private sealed question has one deliverable on QQ: the storage receipt.
+ // Apply the limit at the native outbound boundary, even if the model improvises.
+ const offSeal=ctx.on('tools/pre-execute',async(exec,next)=>{
+  const seal=turns.get(exec.agent?.id)?.seal;
+  if(!seal||!exec.name.startsWith(prefix))return next();
+  const name=exec.name.slice(prefix.length);
+  if(reads.has(name)||name==='qq_mark_read'||name==='qq_set_wake_config')return next();
+  if(name==='qq_send_message'&&seal.reply&&exec.arguments?.key===seal.room&&
+     singleText(exec.arguments.messages)===seal.reply&&exec.arguments.atUserId==null&&exec.arguments.replyToMessageId==null)return next();
+  return {kind:'deny',reason:seal.reply?'仅向当前主人私聊发送以下一句回执：'+seal.reply:'先用 fish_rings_qq_keepsake 的 question 留题，等封存回执再发言。'};
+ });
  const tool=defineTool({
   name:'fish_rings_qq_keepsake',description:instructions+' correct 留下纠正；moment 共同纪念；question 留问题，revisit 隔日作答后揭开旧答案；tradition 商量，join/skip/pause/resume 记一次参与、跳过、暂停或恢复。保存或重访的结果带 replyMessages 时，将这些话按顺序原样发到当前 QQ 聊天。留空是已经作出的选择。find 可按关键词查询，传 id 回读详情。有 matchedQuery 时用它翻页。群聊只用本群来源。',
   parameters:{action:{type:'string',required:true,enum:['find','correct','moment','question','revisit','tradition','join','skip','pause','resume']},
@@ -112,6 +138,8 @@ export function attachQqKeepsakes(ctx,config,getApp){
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
   async execute(args,{agent,signal}){
    const id=agent?.id,turn=turns.get(id),request=turn?.request,app=turn?.app;
+   const privateQuestion=args.action==='question'&&request?.room==='private:'+ownerQQ;
+   if(privateQuestion)turn.seal={room:request.room,id:request.id,reply:null};
    const guard=async()=>{
     signal.throwIfAborted();
     if(!request||!app||app!==getApp()||turns.get(id)!==turn||turn.request!==request||await roomFor(id)!==request.room)throw Error('此处没有可以核对的 QQ 主人消息。');
@@ -123,7 +151,8 @@ export function attachQqKeepsakes(ctx,config,getApp){
     if(String(cfg?.ownerQQ)!==ownerQQ||!Number.isInteger(port)||port<1||port>65535)throw Error('qq_keepsake_config');
     const url=new URL('/api/socialV2/recent','http://127.0.0.1:'+port);
     url.searchParams.set('key',request.room);url.searchParams.set('limit','100');
-    const res=await fetch(url,{headers:{'x-agent-token':request.token},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
+    const consoleToken=await bridgeConsoleToken(bridgeHome,cfg);
+    const res=await fetch(url,{headers:{'x-console-token':consoleToken,'x-agent-call':'1','x-agent-token':request.token},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])});
     if(!res.ok)throw Error('当前 QQ 聊天的消息暂时无法核对。');
     const packet=await res.json(),rows=packet.messages;
     if(packet.ok!==true||packet.key!==request.room||!Array.isArray(rows)||String(incoming(rows)?.messageId)!==request.id)throw Error('QQ 已有新消息，请按当前发言重新判断。');
@@ -147,6 +176,11 @@ export function attachQqKeepsakes(ctx,config,getApp){
     verified=true;
     let result=await app.qqKeepsakes.act(context,args,guard);
     await guard();
+    if(privateQuestion){
+     if(!result.saved||result.entry?.kind!=='question')throw Error('qq_seal_unconfirmed');
+     turn.seal.reply=sealSaved;
+     return JSON.stringify({saved:true,repeated:result.repeated===true,id:result.entry.id,replyMessages:[sealSaved]});
+    }
     if(args.action==='find'){
      const terms=args.query&&!args.id&&!args.before?provenanceTerms(context.message.text):[];
      for(const query of terms){
@@ -166,6 +200,10 @@ export function attachQqKeepsakes(ctx,config,getApp){
     const replies=result.saved&&replyMessages(args.action,result.entry);
     return JSON.stringify(replies?{replyMessages:replies,...result}:result);
    }catch(error){
+    if(args.action==='question'&&!signal.aborted&&turn?.seal&&turns.get(id)===turn&&(!request||turn.seal.id===request.id)){
+     turn.seal.reply=sealFailed;
+     return JSON.stringify({saved:false,status:'unconfirmed',replyMessages:[sealFailed]});
+    }
     if(args.action!=='find'||signal.aborted)throw error;
     const status=verified?'unavailable':'not_queried';
     const message=verified?'未取得可核对的查询结果，本次匹配数量未知。':request?'本轮 QQ 来源未能通过核对，未执行查询，匹配数量未知。':'本轮没有可核对的主人 QQ 来信，未执行查询，匹配数量未知。';
@@ -179,7 +217,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
   const turn=turns.get(agent?.id);
   if(turn&&modelSelection?.provider&&modelSelection.model)turn.route={provider:modelSelection.provider,model:modelSelection.model};
   if(step>1||decision?.kind!=='enter'||!await roomFor(agent?.id)||!decision.messages.length||decision.messages.some(m=>m.source?.kind==='plugin:qq-keepsake-guide'))return decision;
-  return {...decision,messages:[...decision.messages,createUserMessage({source:{kind:'plugin:qq-keepsake-guide'},content:[{type:'text',text:instructions}]})]};
+  return {...decision,messages:[...decision.messages,createUserMessage({source:{kind:'plugin:qq-keepsake-guide'},content:[{type:'text',text:instructions+sealGuide}]})]};
  });
- return ()=>{closed=true;turns.clear();offHint();offTool();offEvent();};
+ return ()=>{closed=true;turns.clear();offHint();offTool();offSeal();offEvent();};
 }

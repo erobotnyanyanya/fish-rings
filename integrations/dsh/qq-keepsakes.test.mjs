@@ -5,6 +5,7 @@ import {mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createUserMessage,LlmAdapter} from '@deepseek-ai/dsh-llm';
+import {defineTool} from '@deepseek-ai/dsh-tools';
 import {testHost} from './test-host.mjs';
 import {activate} from '../dsh-plugin/index.mjs';
 import {MemoryTree,RUNS} from '../../claude-code/product/memory-tree/index.mjs';
@@ -15,24 +16,33 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
  mkdirSync(join(bridgeHome,'state'),{recursive:true});
  const owner='76543210',rooms=['private:'+owner,'group:888888'],tokens=['a'.repeat(48),'b'.repeat(48)];
  const sessions={},rows=new Map(rooms.map(room=>[room,[]])),agents=new Map(),wire=[],receipts=[],evidence=[];
+ const consoleToken='synthetic-console-token-0123456789';
+ writeFileSync(join(bridgeHome,'state','console-token'),consoleToken);
+ let rejectRead=false;
  const http=createServer((req,res)=>{
   const url=new URL(req.url,'http://localhost'),room=url.searchParams.get('key');
-  if(url.pathname!=='/api/socialV2/recent'||!rooms.includes(room)||tokens[rooms.indexOf(room)]!==req.headers['x-agent-token']){res.writeHead(403).end();return;}
+  if(req.headers['x-console-token']!==consoleToken){res.writeHead(401).end();return;}
+  if(rejectRead||url.pathname!=='/api/socialV2/recent'||!rooms.includes(room)||req.headers['x-agent-call']!=='1'||tokens[rooms.indexOf(room)]!==req.headers['x-agent-token']){res.writeHead(403).end();return;}
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({ok:true,key:room,messages:rows.get(room)}));
  });
  await new Promise(r=>http.listen(0,'127.0.0.1',r));
  writeFileSync(join(bridgeHome,'config.json'),JSON.stringify({ownerQQ:owner,consolePort:http.address().port}));
- let seq=1000,day=0,planned,share,plugin,browser;
+ let seq=1000,day=0,planned,share,plugin,browser,probe;
+ const sent=[],sendName='mcp__snowluma__qq_send_message';
  const ctx=await testHost();
+ ctx.tools.register(defineTool({name:sendName,description:'合成私聊回执',parameters:{key:{type:'string'},messages:{type:'string'}},
+  output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},
+  async execute(a){sent.push(a.messages);return 'sent';}}));
  class QqRecorder extends LlmAdapter{
   async listModels(){return [{provider:'qq-room',id:'fixture',name:'隔离 QQ 作答记录器'}];}
   async *stream(request){
    if(request.messages.length===1&&request.messages[0].role==='user'&&request.messages[0].content[0]?.text.startsWith('{')){
     wire.push(JSON.stringify(request.messages));yield {type:'text-delta',text:JSON.stringify(share)};yield {type:'finish',reason:{kind:'stop'}};return;
    }
-   if(planned){
+   if(probe?.length||planned){
     assert.ok(request.tools.some(t=>t.name==='fish_rings_qq_keepsake'));
-    const args=JSON.stringify(planned),id=randomUUID(),name='fish_rings_qq_keepsake';planned=null;
+    const op=probe?.length?probe.shift():{name:'fish_rings_qq_keepsake',args:planned};
+    const args=JSON.stringify(op.args),id=randomUUID(),name=op.name;planned=null;
     yield {type:'block-start',index:0,blockType:'tool-call'};
     yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args};
     yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}};
@@ -68,6 +78,24 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    agents.set(room,await ctx.agentLoop.create(sessions[room],{provider:'qq-room',model:'fixture'}));
   }
   writeFileSync(join(bridgeHome,'state','sessions.json'),JSON.stringify({sessions}));
+  const privateRoom=rooms[0],failure='这次没能确认问题和今天的原答已封存。',leak='本应保密的合成原答';
+  for(const fault of ['bridge','answer']){
+   rejectRead=fault==='bridge';share={quote:null};
+   const line=append(privateRoom,'给以后留个问题：合成'+fault+'？');
+   const send=(text)=>({name:sendName,args:{key:privateRoom,messages:text}});
+   probe=[send(leak),{name:'fish_rings_qq_keepsake',args:{action:'question'}},send(leak),send(failure)];
+   const index=receipts.length;
+   const header='【会话令牌】'+tokens[0]+'（当前会话）\n【唤醒】'+privateRoom+'\n【本次消息快照】\n';
+   const agent=agents.get(privateRoom);
+   agent.send(createUserMessage({source:{kind:'user'},content:[{type:'text',text:header+JSON.stringify({messages:[line]})}]}),'next-turn',true);
+   await agent.whenIdle();
+   const batch=receipts.slice(index);
+   assert.equal(batch.length,4);
+   assert.ok(batch[0].isError);assert.ok(batch[2].isError);assert.ok(!batch[3].isError);
+   assert.deepEqual(JSON.parse(batch[1].content[0].text),{saved:false,status:'unconfirmed',replyMessages:[failure]});
+   assert.deepEqual((await lookup()).items,[]);
+  }
+  assert.deepEqual(sent,[failure,failure]);rejectRead=false;
   let privateId;
   for(const room of rooms){
    day=-1;const privateRoom=room===rooms[0],lamp=privateRoom?'蓝台灯':'绿壁灯';
@@ -101,9 +129,9 @@ test('隔离 DSH 在 QQ 私聊与群聊留下四项陪伴记录，从记忆树�
    assert.equal((await lookup({id:moment.id})).items[0].revisions[0].id,correction.id);
    share={quote:'封存的旧答'+lamp};
    const left=await run(room,'给以后留个问题：再看到这盏灯，你先想到什么？',{action:'question',...(privateRoom?{id:moment.id}:{sourceIds:yesterday.messageId}),prompt:'下次想起这盏灯最难忘的是什么？',title:lamp+'的问题'});
-   assert.ok(left.replyMessages[0].includes('再看到这盏灯，你先想到什么？'));
+   assert.ok(left.replyMessages[0].includes(privateRoom?'已封存':'再看到这盏灯，你先想到什么？'));
    assert.ok(!JSON.stringify(left).includes(share.quote));
-   const question=left.entry;
+   const question=privateRoom?(await lookup({id:left.id})).items[0]:left.entry;
    assert.equal(question.events[0].prompt,'再看到这盏灯，你先想到什么？');
    assert.equal(question.events[0].promptSource.messageId,rows.get(room).at(-1).messageId);
    assert.equal(question.events[0].selected.messageId,yesterday.messageId);

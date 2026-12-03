@@ -67,14 +67,18 @@ export function observeQqJournal(turn,event,owner){
 
 // Resolve candidate IDs through the bridge's private-room read API. Wake prompts
 // can supply IDs, but none of their text is ever treated as a QQ quotation.
+export async function bridgeConsoleToken(bridgeHome,config){
+ let token=String(config.consoleToken??'').trim();
+ if(!/^[A-Za-z0-9_-]{16,128}$/.test(token))token=(await readFile(join(bridgeHome,'state','console-token'),'utf8')).trim();
+ if(!/^[A-Za-z0-9_-]{16,128}$/.test(token))throw Error('qq_journal_auth');
+ return token;
+}
 export async function ownerRecent(bridgeHome,owner){
  const config=JSON.parse(await readFile(join(bridgeHome,'config.json'),'utf8'));
  if(String(config.ownerQQ)!==owner)throw Error('qq_journal_owner_changed');
  const port=config.consolePort??3100;
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('qq_journal_endpoint');
- let token=String(config.consoleToken??'').trim();
- if(!/^[A-Za-z0-9_-]{16,128}$/.test(token))token=(await readFile(join(bridgeHome,'state','console-token'),'utf8')).trim();
- if(!/^[A-Za-z0-9_-]{16,128}$/.test(token))throw Error('qq_journal_auth');
+ const token=await bridgeConsoleToken(bridgeHome,config);
  const room='private:'+owner,url=new URL('/api/socialV2/recent','http://127.0.0.1:'+port);
  url.searchParams.set('key',room);url.searchParams.set('limit','100');
  const res=await fetch(url,{headers:{'x-console-token':token},redirect:'error',signal:AbortSignal.timeout(4500)});
