@@ -19,7 +19,9 @@ import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
-import {asksDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksDecision,earlierChoiceTiming,tasteContext} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksTasteBasis,updatesTaste} from './taste-claims.mjs';
+import {asksSensation} from './sensory-witnesses.mjs';
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
 const RETIRED_SOURCE='fish-rings-memory-retired';
@@ -339,6 +341,17 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(localReading&&frame.workspace==='own'&&frame.currentDialogue?.length===1){
      const accounts=privateOutingContext(frame,()=>[...agent.session.deriveMessages(),...human]);if(accounts)frame.outingAccounts=accounts;
     }
+    const taste=human.length===1&&tasteContext(frame,input);
+    if(taste)frame.tasteContext=taste;
+    if(localReading&&frame.enabled&&frame.workspace==='own'&&human.length===1&&asksDecision(input)&&
+       /自己|个人|按你/u.test(input)&&!frame.journalExpression&&!frame.incomingPhoto){
+     const visible=visibleReflectionDialogue(agent.session.deriveMessages()).filter(m=>!frame.userIds.includes(m.sourceId));
+     const last=visible.at(-2);
+     if(last?.role==='user'&&visible.at(-1)?.role==='assistant'){
+      const timing=earlierChoiceTiming(last,()=>agent.session.snapshotEvents(),frame.observedAt,calendarDay);
+      if(timing)frame.choiceTiming=timing;
+     }
+    }
     const contextText=await prepareReplyContext(frame);
     signal.throwIfAborted();frames.set(agent.id,frame);save(frame,'prepared');
     const context=createUserMessage({source:{kind:MEMORY_SOURCE,form:'recall',sessionId:agent.id,receiptId:frame.id},content:[{type:'text',text:contextText}]});
@@ -436,7 +449,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(JSON.stringify(wire).length>2000000)throw Error('ordinary_input_limit');
      if(frame.reflection)frame.reflectionDialogue=visibleReflectionDialogue(wire.messages);
      if(frame.enabled&&frame.rehearsal==='none'&&frame.workspace==='own'&&!frame.speaker&&!frame.journalExpression&&
-        !frame.companionState?.relationsView?.evidence?.length&&frame.currentDialogue?.length===1&&asksDecision(frame.currentDialogue[0].text)){
+        !frame.companionState?.relationsView?.evidence?.length&&frame.currentDialogue?.length===1&&
+        (asksDecision(frame.currentDialogue[0].text)||asksTasteBasis(frame.currentDialogue[0].text)||updatesTaste(frame.currentDialogue[0].text)||asksSensation(frame.currentDialogue[0].text))){
       const dialogue=visibleReflectionDialogue(wire.messages);
       if(dialogue.at(-1)?.sourceId===frame.userIds.at(-1))frame.choiceDialogue=dialogue.map(({role,text,sourceId})=>({role,text,sourceId}));
      }

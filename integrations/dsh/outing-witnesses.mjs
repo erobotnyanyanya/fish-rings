@@ -31,7 +31,7 @@ export function outingWitnessGuide(frame){
   return '你记得的是主人后来告诉你的那句话。如果对方说查到了一样东西，可以先说对方查到后怎么告诉你的，再顺着那句话带出去处。用你平常的口气，说完去处就收住。先前商量过的安排、谁先前怎么记的，这次没有问到。';
  return '';
 }
-function visibleNotes(frame,chat){
+export function visibleNotes(frame,chat){
  const shown=chat.filter(memory).flatMap(m=>text(m).split('\n').flatMap(s=>{
   if(!s.startsWith('['))return [];
   try{const arr=JSON.parse(s);return Array.isArray(arr)?arr:[];}catch{return [];}

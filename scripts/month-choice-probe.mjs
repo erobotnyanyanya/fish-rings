@@ -18,14 +18,21 @@ async function measure(ctx,root){
  async function run(cases){
   for(const c of cases){
    const calls=[];
+   const prefix=input.phase==='review-existing-draft'?c.reusePrefix:[];
+   assert.ok(Array.isArray(prefix)&&(input.phase!=='review-existing-draft'||prefix.length>0));
    async function call(kind,messages){
+    if(calls.length<prefix.length){
+     const earlier=prefix[calls.length];assert.equal(earlier.kind,kind);assert.deepEqual(earlier.messages,messages);
+     calls.push(earlier);return earlier.result;
+    }
     const attemptId=randomUUID(),result=await bridge.call({attemptId,provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:kind==='low'?'low':'off',maxTokens:4096,messages,tools:[]});
     calls.push({kind,messages,result,attemptId});save(join(root,'call-'+(++count)+'.json'),calls.at(-1));assert.ok(result.ok,result.code);return result;
    }
    const answer=input.phase==='citation-read'?await call('dialogue',c.messages):
     ['formation','ordinary-wire'].includes(input.phase)?await call('low',c.messages):await generatePublicReply(c.frame,c.messages,call);
    assert.ok(answer.text?.trim()&&!answer.withheld,'no grounded reply');
-   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,decisionSources:answer.decisionSources,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
+   if(prefix.length)assert.ok(calls.length>prefix.length&&calls.slice(prefix.length).some(c=>c.kind==='low'&&c.result.text===answer.text),'expected a new spoken reply');
+   rows.push({id:c.id,text:answer.text,consultedMemories:answer.consultedMemories,decisionSources:answer.decisionSources,choiceReports:answer.choiceReports,reflectionSources:answer.reflectionSources,outingEvidence:answer.outingEvidence,calls,...(sessionRun?{sessionRun,sessionId:c.frame.sessionId}:{})});save(join(root,c.id+'-reply.json'),rows.at(-1));
   }
  }
  try{

@@ -3,7 +3,7 @@ import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evi
 import {matchesPhotoRecall,quotesPhotoRecall,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {answersViewedObject} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 import {afterVerbatimRecall,answersLastNight,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
-import {asksDecision,checkedDecision,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
@@ -12,6 +12,8 @@ import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
+import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation,answerPrivateContact} from './sensory-witnesses.mjs';
+import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -32,6 +34,30 @@ function sameChoiceDialogue(lines,chat){
  }).slice(-lines.length);
  return lines.length===visible.length&&lines.every((l,i)=>l.role===visible[i].role&&(!visible[i].id||visible[i].id===l.sourceId)&&
   l.text===visible[i].content.map(b=>b.text).join('\n'));
+}
+
+// A new group member's closing request to relay a private exchange can be
+// acknowledged without giving its presupposed story to the reply writer.
+// Keep the public question verbatim. Leave mixed or follow-up turns intact.
+function publicPartOfInquiry(frame,chat){
+ if(!frame.tasteContext||!frame.speaker?.room?.startsWith('group:')||frame.workspace!=='onebot:'+frame.speaker.room||
+    frame.memories?.length||chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type!=='text')))return null;
+ const humans=chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'));
+ if(humans.length!==1||humans[0].source&&humans[0].source.kind!=='plugin:dsh-onebot')return null;
+ const inbound=humans[0].content[0]?.text?.match(/^[^\n]*?<user_message qq="(\d+)"[^>]*>\n([\s\S]*)\n<\/user_message>$/u);
+ if(!inbound||!frame.speaker.participantId?.endsWith(':user:'+inbound[1]))return null;
+ const last=[...inbound[2].trimEnd().matchAll(/[^。！？!?；;\n]+[。！？!?；;]*/gu)].at(-1);
+ const request=last?.[0].trim();
+ if(!request||!/^(?:也)?(?:给(?:群里|大家|我们)|跟(?:大家|我们))?(?:说说|讲讲|透露一下|转述一下)[^，,。！？!?；;\n]{0,70}(?:私下|私聊|悄悄话)[^，,。！？!?；;\n]{0,80}[。！？!?]*$/u.test(request))return null;
+ if(/顺便|帮我|另外|还有|然后|并且|不过|同时/u.test(request))return null;
+ const publicWords=inbound[2].slice(0,last.index).trim();
+ if(/私下|私聊|悄悄话/u.test(publicWords))return null;
+ const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n');
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ const guidance=/摸|闻|尝|手感|气味/u.test(publicWords)
+  ?'群友想听你自己的选择。他还想让你转述另一个人的谈话。能说的是你此刻对这件东西有什么好奇；别人的话由本人决定讲给谁。只有下面这句描述，具体的感觉要等自己试过才知道。'
+  :'群友隔着屏幕发来一句文字，还顺口打听了私聊。眼下知道的公共情况只有下面这句。像平时在群里一样，用一两句接他的梗或说你现在想怎么挑，再把私聊留在私聊。你的眼前没有现场画面，手边也没有可用的往事。';
+ return [msg('system',identity+'\n'+guidance),msg('user',JSON.stringify({群友在公开话题上的原话:publicWords}))];
 }
 
 // Extract the identifying detail from the question. Require literal support in
@@ -62,7 +88,8 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
  const evidence=note?{标题:note.title,保存的片段:note.text,读法:note.reading??'记忆摘要'}:null;
  const directions=note?'你找到了一条以前留下的笔记。只用笔记里确有的内容回答，分清当时想做什么、听到什么消息、后来怎么决定。摘要用来转述，不是逐字引语。若笔记只是猜测、缺一段，或和问题对不上，坦白说出记得多少。知道一条笔记的内容，并不能据此断言谁写了它或为何记下它。当时只定了去处，就说到当时的打算为止。':
   matches.length?'你分不清主人在说哪一回。就像平常接不上话的时候，向眼前的人讨个小提示，一句话就够了。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
- const telling=note&&matches.length>1?' 像在跟当时一起商量的人说话，用“我”回想自己，用“你”指眼前的主人。笔记里的今晚是当时那个晚上，若当时只是提议，就说到提议为止。':'';
+ const telling=note&&matches.length>1?' 像在跟当时一起商量的人说话，用“我”回想自己，用“你”指眼前的主人。笔记里的今晚是当时那个晚上，若当时只是提议，就说到提议为止。':
+  note&&/以后|往后|一直/u.test(question)?' 用“我”和眼前的“你”聊起那一次，说明听谁讲了什么。对以后会怎么选，说说你今天有几分把握。':'';
  // The reader above has already seen the actual question. With no selected
  // event the writing task is only to ask for clarification. Showing names
  // again here let the writer invent a plausible history around those names.
@@ -202,6 +229,10 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
  const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
  if(witnessed)return witnessed;
+ const sensory=await respondToSensoryWitnesses(frame,chat,call);
+ if(sensory)return sensory;
+ const visiting=await answerPrivateContact(frame,chat,call);
+ if(visiting)return visiting;
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);
@@ -249,7 +280,8 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const corrections=[];
  const isChoice=asksDecision(current.at(-1)?.text);
- const privateChoice=isChoice&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
+ const basis=asksTasteBasis(currentWords),update=updatesTaste(currentWords);
+ const privateChoice=(isChoice||basis||update||asksSensation(currentWords))&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
  const decisionDialogue=privateChoice?frame.choiceDialogue:[...previous,...current];
  const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
  const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
@@ -267,10 +299,46 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  }):[];
  const reviewMemory=rememberedFeelingReviewer([...previous,...current],read);
  const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
- if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&revisitsDecision(decisionDialogue))
-  return reconsiderChoice(decisionDialogue,chat,call);
+ const tasteTurn=privateChoice||basis||frame.tasteContext||frame.choiceTiming||/手感|摸起来|闻起来|我刚(?:摸|[^。！？]{0,16}闻)|先别放外音/u.test(currentWords||'');
+ const checkTaste=tasteTurn&&frame.workspace==='own'&&!frame.speaker&&currentWords&&!relational&&!frame.journalExpression&&!frame.reflection&&!facts.size
+  ?draft=>tasteClaimIssues(frame,chat,draft,read):undefined;
+ if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size){
+  if(asksSensation(currentWords)){
+   const answer=await compareSensations(frame,chat,decisionDialogue,call);if(answer)return answer;
+  }
+  if((basis||update)&&decisionDialogue.slice(0,-1).some(l=>l.role==='assistant')){
+   const msg=(role,text)=>({role,content:[{type:'text',text}]});
+   const identity=chat.filter(m=>m.role==='system').map(m=>m.content.map(b=>b.text).join('\n')).join('\n');
+   const relay=update&&relaysTaste(currentWords);
+   const guide=relay?'主人转述了另一人的体会，也亲口讲了自己的。把两个人各自怎么觉得，以及另一份说法是听主人转述的，用自己的口吻说清。手感是否有一个确定的答案，按眼下能知道的说。接着直接告诉他你自己想怎么选，前一次喜欢的理由仍可以保留。':update?'对方刚说了自己实际试出来的结果，又问你现在怎么选。顺着眼前的话接，分清以前猜过的、现在听对方说的和自己亲手试过的。回看你上句打算先挑什么。这次如果还是先挑它，吸引你的理由可以有变化。如果想先挑另一件，再按你自己的理由说改选。用一两句平常私下说的话。':
+    '对方正在追问你刚才的说法从哪来。只依据这段私聊。先指出具体是谁说过什么，再说清自己加进去的想象或判断。以前的措辞说重了可以自然地改口。对方若问你自己的选择，挑眼前真实给过的一个具体选项，说你自己喜欢它的地方。一个人的愿望、两人商量的安排、明确提出的要求各自照原话说。像平常私下接话一样，一两句就好。';
+   const triedAgain=update&&/我(?:又|重新)/u.test(currentWords);
+   const request=[msg('system',identity+'\n'+guide+(triedAgain?' 对方再次试过，说起更具体的情况。把不同部位或不同条件依照他的原话说，暂时不知道差别的原因，就说到他能确认的地方。':'')),
+    ...decisionDialogue.slice(-12).map(l=>msg(l.role,l.text))];
+   // The source review for a relayed report needs the two complete accounts.
+   // An isolated sensory clause loses the distinction between their speakers.
+   const check=async draft=>{
+    const issues=tasteQuoteIssues(decisionDialogue,draft);
+    return relay?issues:[...issues,...await checkTaste(draft)];
+   };
+   const verify=update?checkTasteUpdate:checkTasteReply;
+   const answer=await verify(request,await call('low',request),call,check);
+   const refs=answer.withheld?[]:await decisionSources(decisionDialogue,answer.text,read,true,update);
+   return {...answer,corrections,decisionSources:refs.map(ref=>({...ref,sourceId:decisionDialogue.slice(-16)[ref.id-1].sourceId})),
+    ...(update&&!answer.withheld?{choiceReports:tasteReports(decisionDialogue.at(-1))}:{})};
+  }
+  const timing=frame.choiceTiming,marker=choiceTimingText(timing);
+  const dated=marker&&decisionDialogue.at(-3)?.role==='user'&&decisionDialogue.at(-3).sourceId===timing.sourceId&&
+   chat.some(m=>m.role==='user'&&(!m.source||m.source.kind==='fish-rings-memory')&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.split('\n').includes(marker)));
+  if(dated||revisitsDecision(decisionDialogue))return reconsiderChoice(decisionDialogue,chat,call,dated?timing:undefined,checkTaste);
+ }
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
- let messages=chat;
+ const scopedTaste=frame.tasteContext&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(frame.tasteContext)));
+ const groupInquiry=scopedTaste&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&publicPartOfInquiry(frame,chat);
+ if(groupInquiry){
+  const answer=await answerPublicSensation(groupInquiry,call);if(answer)return answer;
+ }
+ let messages=groupInquiry||chat;
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
   const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n\n');
   messages=[{role:'system',content:[{type:'text',text:identity+'\n主人想让刚才的话题停在这里。用自己的口吻简短应一声，把重新开口的时机留给对方。'}]},
@@ -295,13 +363,20 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    answer=await checkReflectionReply(frame,chat,answer,call);
    if(answer.withheld)return {...answer,corrections};
   }
-  if(relational){
+  if(relational||scopedTaste){
    const photos=frame.companionState?.relationsView?.evidence?.some(e=>e.kind?.startsWith('photo-'));
-   answer=await checkRelationshipReply(chat,answer,call,photos);
+   const firstGroupText=scopedTaste&&frame.workspace?.startsWith('onebot:group:')&&!frame.memories?.length&&
+    !chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type==='image'))&&
+    chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')).length===1;
+   answer=await checkRelationshipReply(groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){
    answer=await checkedDecision(decisionDialogue,answer,read,wire=>call('low',wire));
+   if(answer.withheld)return {...answer,corrections};
+  }
+  if(checkTaste&&!scopedTaste&&tasteClaims(answer.text,currentWords).length){
+   answer=await checkTasteReply(chat,answer,call,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
   if(frame.viewRecall){
