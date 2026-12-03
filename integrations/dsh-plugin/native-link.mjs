@@ -5,6 +5,10 @@ export function nativeLink(db,bridge,billing=modelBilling(db)){
  db.exec('CREATE TABLE IF NOT EXISTS dsh_native_route(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL)');
  const route=()=>{const row=db.prepare('SELECT data FROM dsh_native_route WHERE slot=1').get();return row?JSON.parse(row.data):null;};
  const state=()=>({prepared:true,integration:'dsh-native',route:route()});
+ async function callForSession(a,signal){
+  signal?.throwIfAborted();const cancel=()=>bridge.cancel(a.id);signal?.addEventListener('abort',cancel,{once:true});
+  try{return await paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}
+ }
  return {state,prepare:state,models:()=>bridge.models(),
   async choose(b){const list=await bridge.models();if(!list.routes.some(x=>x.provider===b.provider&&x.model===b.model))throw Error('link_route_missing');
    if(b.reasoningEffort!==undefined&&(typeof b.reasoningEffort!=='string'||b.reasoningEffort.length>60))throw Error('cognition_invalid');
@@ -19,9 +23,9 @@ export function nativeLink(db,bridge,billing=modelBilling(db)){
    try{return await paid({attemptId:a.id,receiptKey:a.receiptKey,...selected,reasoningEffort,maxTokens:8192,messages:a.wire.messages,tools:[]});}
    finally{signal?.removeEventListener('abort',cancel);}
   },
+  callForSession,
   async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');
-   signal?.throwIfAborted();const cancel=()=>bridge.cancel(a.id);signal?.addEventListener('abort',cancel,{once:true});
-   try{return await paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]});}finally{signal?.removeEventListener('abort',cancel);}
+   return callForSession(a,signal);
   }
  };
 }
