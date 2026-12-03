@@ -27,9 +27,22 @@ function answerParts(message){
 }
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const numeric=x=>Number.isSafeInteger(x)&&x>0;
-async function vendor(options){
+async function vendor(options,watchDiaryRecalls){
  const root=dirname(createRequire(import.meta.url).resolve('dsh-onebot-qq/package.json'));
- const {OneBotConnection}=await import(pathToFileURL(join(root,'lib/connection.js')).href);return new OneBotConnection(options);
+ const {OneBotConnection}=await import(pathToFileURL(join(root,'lib/connection.js')).href);
+ const version=createRequire(import.meta.url)('dsh-onebot-qq/package.json').version;
+ if(!watchDiaryRecalls||version!=='0.10.0'||typeof OneBotConnection.prototype.onFrame!=='function')return new OneBotConnection(options);
+ // 0.10.0 exposes only poke via onNotice. Observe private recalls on this one verified transport.
+ class DiaryConnection extends OneBotConnection{
+  diaryRecallSupported=true;
+  onFrame(data){
+   super.onFrame(data);
+   let frame;
+   try{frame=JSON.parse(data.toString());}catch{return;}
+   if(frame?.post_type==='notice'&&frame.notice_type==='friend_recall'&&frame.echo==null)this.onNotice(frame);
+  }
+ }
+ return new DiaryConnection(options);
 }
 async function audioFile(file,root){
  if(!root||!file||!isAbsolute(file))throw Error('qq_voice_unavailable');
@@ -39,7 +52,7 @@ async function audioFile(file,root){
  try{const st=await handle.stat();if(!st.isFile()||st.size>690000)throw Error('speech_format');
  const bytes=Buffer.alloc(st.size);const {bytesRead}=await handle.read(bytes);if(bytesRead!==bytes.length)throw Error('speech_format');return bytes.toString('base64');}finally{await handle.close();}
 }
-export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db,simulation}={}){
+export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db,simulation,diaryChoices}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS qq_received(id TEXT PRIMARY KEY,bot INTEGER,room TEXT,speaker INTEGER,mid INTEGER,signature TEXT)`);
  outbox.exec(`CREATE TABLE IF NOT EXISTS qq_sent(id TEXT PRIMARY KEY,status TEXT,mid INTEGER)`);
  let connection,config,epoch=0,ready=false,error=null,connecting=false,closing=false;
@@ -108,6 +121,10 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
  function capture(event){
   if(!ready||!Array.isArray(event.message)||!Number.isSafeInteger(event.message_id))return;
   const who=speaker(event);if(!who||!event.message.length||event.message.length>32)return;
+  if(diaryChoices&&(connect!==vendor||connection.diaryRecallSupported)){
+   const stamp=epoch,link=connection;
+   diaryChoices.capture(event,who,{verify:()=>verify(stamp),call:(op,args)=>{verify(stamp);return link.call(op,args);}});
+  }
   const id=hash([config.bot,who.room,event.message_id]);
   const fresh=db.transaction(()=>{
    const group=who.relation==='group-member',enabled=config.autoGroup&&group;
@@ -134,7 +151,7 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
   })();
   if(fresh)wake();
  }
- async function stop(){epoch++;config?.controller.abort();retained=null;ready=false;const old=connection;connection=null;config=null;await old?.stop();return state();}
+ async function stop(){epoch++;diaryChoices?.reset();config?.controller.abort();retained=null;ready=false;const old=connection;connection=null;config=null;await old?.stop();await diaryChoices?.drain();return state();}
  async function start(b){
   if(connecting||connection||closing||b.confirm!==true||!numeric(b.bot)||!numeric(b.owner)||!Array.isArray(b.rooms)||!Array.isArray(b.members)||!b.rooms.length||b.rooms.length>128||!b.rooms.every(x=>/^(group|private):[1-9]\d{0,15}$/.test(x))||!b.members.length||!b.members.every(numeric))throw Error('qq_configuration');
   const port=Number(b.port),token=process.env.FISH_RINGS_ONEBOT_TOKEN;
@@ -143,12 +160,14 @@ export function qqDelivery(db,{connect=vendor,transcribe=speechPreview,outbox=db
      b.members.some(member=>!simulation.members.includes(member))))throw Error('qq_simulation_scope');
   connecting=true;const opening=++epoch;
   try{
-   const c=await connect({mode:'forward',host:'127.0.0.1',port,url:'ws://127.0.0.1:'+port,accessToken:token,callTimeoutMs:8000,reconnectMaxAttempts:3,log:()=>{}});
+   const c=await connect({mode:'forward',host:'127.0.0.1',port,url:'ws://127.0.0.1:'+port,accessToken:token,callTimeoutMs:8000,reconnectMaxAttempts:3,log:()=>{}},!!diaryChoices);
    if(opening!==epoch){await c.stop();throw Error('qq_disconnected');}
    config={controller:new AbortController(),bot:b.bot,owner:b.owner,rooms:[...b.rooms],members:[...b.members],autoGroup:b.autoGroup===true};connection=c;
-   c.onStatus=online=>{if(c!==connection)return;const stamp=++epoch;ready=false;error=null;
+   c.onStatus=online=>{if(c!==connection)return;const stamp=++epoch;ready=false;error=null;diaryChoices?.reset();
     if(online)void c.call('get_login_info',{}).then(x=>{if(c===connection&&stamp===epoch){ready=x.user_id===b.bot;error=ready?null:'qq_account_mismatch';if(ready)wake();}}).catch(()=>{if(stamp===epoch)error='qq_identity_unverified';});};
-   c.onMessage=event=>{if(connection===c)capture(event);};await c.start();return state();
+   c.onMessage=event=>{if(connection===c)capture(event);};
+   if(diaryChoices)c.onNotice=event=>{if(ready&&connection===c)diaryChoices.recall(event,config);};
+   await c.start();return state();
   }catch(e){await stop();throw e;}finally{connecting=false;}
  }
  const row=id=>db.prepare('SELECT * FROM qq_received WHERE id=?').get(id);
