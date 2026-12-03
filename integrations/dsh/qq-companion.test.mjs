@@ -15,6 +15,7 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  const evaluation={summary:'聊到观察天体',uncertainties:[],affect:null,initiative:null,
   interests:[{subject:'companion',key:'astronomy',title:'天文',signal:'spark',confidence:'high',note:'伙伴愿意试试辨认星座',sourceRefs:['U0','A0']}]};
  const linkFactory=()=>({state:()=>({integration:'dsh-native',route}),callBackground:async req=>{
+  if(req.wire.messages[1].content[0].text.includes('"ownerQuotes"'))return {ok:true,route,text:JSON.stringify({phase:'平常',feelingNow:'平稳',page:null,notice:null})};
   calls.push(req);return {ok:true,route,text:JSON.stringify(evaluation)};
  }});
  const open=()=>startWorkbench({dataHome,root:join(dataHome,'owner'),listen:false,linkFactory});
@@ -51,6 +52,35 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.equal(calls.length,1);assert.ok(calls[0].wire.messages[1].content[0].text.includes(dialogue[1].text));
  let list=await call('interests');assert.equal(list.兴趣[0].状态,'candidate');
  assert.equal((await call('interest',{key:'astronomy'})).变化[0].来源,'model');
+ await app.invoke('/api/journal/retry',{channel:'owner'});
+ const basis=(await call('diary')).写作依据;
+ assert.ok(basis?.id);
+ const quote=dialogue[1].text,write={id:basis.id,body:'我还是想抬头找找星座。',quote,wish:'愿意分享'};
+ await assert.rejects(call('diary-write',write,'group'),/denied/);
+ await assert.rejects(call('diary-write',{...write,quote:'凭空补的一句'}),/source_unavailable/);
+ const page=await call('diary-write',write);
+ assert.equal((await call('diary-write',write)).id,page.id);
+ assert.equal((await call('diary',{id:page.id})).正文,write.body);
+ const privatePage=await call('diary-write',{...write,body:'先把念头留给自己。',wish:'想自己留着'});
+ assert.equal((await call('diary',{id:privatePage.id})).可分享,false);
+ const propose={id:basis.id,quote,title:'看星图',key:'sky-map',note:'想把认过的星座画出来。'};
+ assert.equal((await call('interest-suggest',propose)).key,'sky-map');
+ await call('interest-suggest',propose);
+ assert.equal((await call('interests')).兴趣.find(i=>i.key==='sky-map').状态,'candidate');
+ const plan=await call('plan-suggest',propose);
+ assert.equal((await call('plan-suggest',propose)).id,plan.id);
+ assert.ok((await call('plans')).待确认安排.some(p=>p.id===plan.id));
+ assert.ok(!(await call('plans')).我的安排.some(p=>p.id===plan.id));
+ await assert.rejects(call('plan-suggest',propose,'group'),/denied/);
+ const exercise={id:plan.id,note:'先认出三颗星，再试着连成星座。'};
+ await assert.rejects(call('practice-note',exercise),/unavailable/);
+ const settings=(await app.invoke('/api/agency/state',{channel:'owner'})).settings;
+ await app.invoke('/api/agency/settings',{...settings,channel:'owner',expectedRevision:settings.revision,localActivities:true});
+ await app.invoke('/api/agency/change',{id:plan.id,channel:'owner',action:'confirm'});
+ assert.equal((await call('plans')).一次练习[0].id,plan.id);
+ assert.equal((await call('practice-note',exercise)).结果,exercise.note);
+ assert.equal((await call('practice-note',exercise)).依据,quote);
+ assert.ok((await call('plans')).已完成练习.some(i=>i.id===plan.id));
  await assert.rejects(call('read',{key:'astronomy',url:'https://example.com/'}),/explore_interest_changed/);
  assert.deepEqual((await call('self')).已采用兴趣,[]);
  await app.invoke('/api/agency/interest-choice',{channel:'owner',key:'astronomy',action:'adopt',expectedRevision:0});
@@ -62,6 +92,8 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  await app.recordQqOwnerTurn('owner',turn,async()=>true);
  assert.equal((await call('interests')).兴趣[0].观察轮数,1);
  await app.close();app=await open();await adapter.sync();
+ assert.equal((await call('diary',{id:page.id})).正文,write.body);
+ assert.ok((await call('plans')).已完成练习.some(i=>i.id===plan.id));
  assert.equal((await call('self')).已采用兴趣[0].title,'天文');
  assert.ok(Array.isArray((await call('plans')).本地活动));
  await writeFile(path,JSON.stringify({sessions:{...rooms,'group:67890':'owner'}}));

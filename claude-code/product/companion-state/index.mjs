@@ -119,12 +119,13 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function offer(b){const op=operation(b);if(op.result)return op.result;const j=intentInput(b,'owner');await verifiedSources(j.sourceIds);db.transaction(()=>{put(j);bump(j.channel);remember(op,{id:j.id});})();return {id:j.id};}
  // Called only with validated cognition output. One transaction commits both
  // state and proposal, so replaying a received model result cannot grow it twice.
- async function acceptModel(b,{signal,deferActivities=false}={}){
+ async function acceptModel(b,{signal,deferActivities=false,verifyPrivate}={}){
   const op=operation(b);if(op.result)return op.result;
   checkBinding(b.channel,b.expectedBinding);const updates=interestUpdates(b.interestUpdates),observedAt=b.observedAt??clock();if(!Number.isSafeInteger(observedAt)||observedAt<0||observedAt>clock())fail('agency_invalid');
   const e=b.appraisal?eventInput({...b.appraisal,channel:b.channel,operationId:b.operationId,sourceIds:b.sourceIds,causedBy:b.operationId,observedAt},b.simulated?'rehearsal':'model'):null;
   if(b.initiative&&(!Number.isInteger(b.initiative.delayMinutes)||b.initiative.delayMinutes<0||b.initiative.delayMinutes>10080))fail('agency_invalid');
   const j=b.initiative?intentInput({...b.initiative,channel:b.channel,sourceIds:b.sourceIds,dueAt:observedAt+b.initiative.delayMinutes*60000},b.simulated?'rehearsal':'model'):null;
+  if(verifyPrivate&&j){j.confirmed=false;j.companionProposal=true;j.sourceQuote=b.quote;j.bindingHash=b.expectedBinding;}
   if(!b.sourceIds?.length)fail('agency_invalid');await verifiedSources(refs(b.sourceIds));
   signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);const result={eventId:e?.id??null,intentId:j?.id??null};
   const feedback=b.topicResponse;
@@ -136,6 +137,15 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
     if(!settings().paused&&item.confirmed!==false&&['waiting','ready'].includes(item.status)&&item.expiresAt>clock()&&(item.topicRevision??0)===feedback.revision&&await usable(item))target=item;
    }
    result.topicChanged=!!target;
+  }
+  if(verifyPrivate){
+   if(settings().paused)fail('qq_companion_paused');
+   for(const update of updates){
+    const existing=await interests.find(resolve(b.channel),update.key);
+    if(existing&&existing.choice.status!=='candidate')fail('interest_already_decided');
+    update.sourceQuote=b.quote;
+   }
+   await verifyPrivate();
   }
   signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);
   db.transaction(()=>{
@@ -152,6 +162,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   if(p.paused)return 'paused';if(j.status!=='waiting')return j.status;
   if(clock()>=j.expiresAt)return 'expired';if(j.dueAt>clock())return 'not_due';
   if(j.confirmed===false)return 'needs_confirmation';
+  if(j.companionProposal)return p.localActivities?'local_practice':'activities_disabled';
   if(p.style==='quiet'&&j.kind!=='promise')return 'quiet_style';if(quiet(p))return 'quiet_hours';
   const start=day(clock())*86400000-p.utcOffsetMinutes*60000;
   if(db.prepare('SELECT COUNT(*) AS n FROM agency_preparations WHERE at>=? AND at<?').get(start,start+86400000).n>=p.dailyLimit)return 'daily_limit';
@@ -170,7 +181,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
  async function context(c='local'){
   const requested=channel(c),bound=binding(requested);c=bound.stateChannel;db.prepare('INSERT OR IGNORE INTO agency_channels(id) VALUES(?)').run(c);const p=settings(),actionRevision=revision(c),events=await moodEvents(c,p),mood=projectMood(events,p,clock()),sourceIds=new Set(mood.sourceIds);
   const goals=[];let before=Number.MAX_SAFE_INTEGER;
-  while(!p.paused&&goals.length<5){const rows=db.prepare("SELECT rowid,data FROM agency_intents WHERE channel=? AND rowid<? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.status') IN ('waiting','ready') AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.topicHoldUntil'),0)<=? ORDER BY rowid DESC LIMIT 32").all(c,before,clock(),clock());if(!rows.length)break;
+  while(!p.paused&&goals.length<5){const rows=db.prepare("SELECT rowid,data FROM agency_intents WHERE channel=? AND rowid<? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.companionProposal') IS NOT 1 AND json_extract(data,'$.status') IN ('waiting','ready') AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.topicHoldUntil'),0)<=? ORDER BY rowid DESC LIMIT 32").all(c,before,clock(),clock());if(!rows.length)break;
    for(const row of rows){before=row.rowid;const j=JSON.parse(row.data);if(!await usable(j))continue;for(const id of j.sourceIds)sourceIds.add(id);goals.push({id:j.id,kind:j.kind,title:j.title,note:j.note,dueAt:j.dueAt,expiresAt:j.expiresAt,status:j.status,origin:j.origin,topicRevision:j.topicRevision??0});if(goals.length===5)break;}if(rows.length<32)break;
   }
   const grown=await interests.active(c);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
@@ -179,6 +190,22 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   return {...body,stateRevision:hash(body)};
  }
  const alreadyShared=id=>!!db.prepare('SELECT 1 FROM agency_chat_shares WHERE intent_id=?').get(id);
+ async function finishPrivatePractice({channel:c,id,note},verifyPrivate){
+  const stateChannel=resolve(c),r=db.prepare('SELECT data FROM agency_intents WHERE channel=? AND id=?').get(stateChannel,text(id,100));
+  if(!r)fail('activity_missing');
+  const j=JSON.parse(r.data),answer=text(note,1200);
+  if(!j.companionProposal||j.originChannel!==c||!j.confirmed||j.bindingHash!==hash(binding(c))||
+     !settings().localActivities||settings().paused||!await usable(j))fail('activity_unavailable');
+  await verifyPrivate();
+  if(j.worksheet&&j.status==='completed'){
+   if(j.worksheet.note!==answer)fail('activity_conflict');
+   return j.worksheet;
+  }
+  if(j.status!=='waiting'||j.dueAt>clock()||j.expiresAt<=clock()||j.topicHoldUntil>clock())fail('activity_unavailable');
+  j.worksheet={note:answer,quote:j.sourceQuote,at:clock()};j.status='completed';
+  db.transaction(()=>{put(j);bump(stateChannel);})();
+  return j.worksheet;
+ }
  async function chatShare(view,claim,readings=[]){
   const c=view.channel,p=settings(),at=clock();
   const none=reason=>({reason,offer:null});
@@ -246,7 +273,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    db.transaction(()=>applyReminderDecision(j,decision))();
    return {id:j.id,status:j.status};
   }
-  if(b.action==='confirm'){if(j.kind!=='promise')fail('agency_invalid');j.confirmed=true;}
+  if(b.action==='confirm'){if(j.kind!=='promise'&&!j.companionProposal)fail('agency_invalid');j.confirmed=true;}
   else if(b.action==='snooze'){if(![30,120,480,1440].includes(b.minutes))fail('agency_invalid');adjustTopic(j,'later',clock(),b.minutes);}
   else if(b.action==='hold')adjustTopic(j,'change',clock());
   else if(b.action==='resume'){
@@ -308,7 +335,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   }
   await activities.tick();
   const p=settings();if(p.paused||quiet(p))return;
-  const rows=db.prepare("SELECT data FROM agency_intents AS i WHERE json_extract(data,'$.status')='waiting' AND json_extract(data,'$.dueAt')<=? AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.considerAfter'),0)<=? AND json_extract(data,'$.confirmed') IS NOT 0 AND (?!='quiet' OR json_extract(data,'$.kind')='promise') AND NOT EXISTS(SELECT 1 FROM agency_preparations AS q WHERE q.channel=i.channel AND q.at>?) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 100").all(clock(),clock(),clock(),p.style,clock()-p.cooldownMinutes*60000);
+  const rows=db.prepare("SELECT data FROM agency_intents AS i WHERE json_extract(data,'$.status')='waiting' AND json_extract(data,'$.dueAt')<=? AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.considerAfter'),0)<=? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.companionProposal') IS NOT 1 AND (?!='quiet' OR json_extract(data,'$.kind')='promise') AND NOT EXISTS(SELECT 1 FROM agency_preparations AS q WHERE q.channel=i.channel AND q.at>?) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 100").all(clock(),clock(),clock(),p.style,clock()-p.cooldownMinutes*60000);
   const groups=new Map();
   for(const row of rows){const j=JSON.parse(row.data);if(gate(j,p)!=='eligible')continue;if(!await usable(j)){j.status='source_unavailable';db.transaction(()=>{put(j);bump(j.channel);})();continue;}if(!groups.has(j.channel))groups.set(j.channel,[]);groups.get(j.channel).push(j);}
   // Select within a conversation; do not let another channel's mood or private
@@ -319,6 +346,6 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   }
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
- activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
+ finishPrivatePractice:serial(finishPrivatePractice),activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
  alreadyShared,directReminder:serial(directReminder),chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

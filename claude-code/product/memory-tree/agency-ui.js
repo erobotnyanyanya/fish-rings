@@ -30,7 +30,7 @@ if(!window.fishNavigate)window.addEventListener('hashchange',()=>{
  $('agencyTitle').scrollIntoView({block:'nearest'});
 });
 let workspace=params.get('workspace')==='example'?'example':'own',channel=params.get('channel')||'local',state,busy=false;
-const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动，稍后再考虑',needs_confirmation:'模型认为有一项约定，等你核对',eligible:'可以准备',waiting:'等一会儿',ready:'草稿已准备 · 尚未发送',not_due:'还没到时间',quiet_hours:'等安静时段结束',quiet_style:'安静陪伴中，先保留',paused:'主动已暂停',daily_limit:'今日已达到上限',cooldown:'先留一点间隔',expired:'已过期，可重新安排',dismissed:'这次先不聊',completed:'已标记完成',cancelled:'已取消',source_unavailable:'依据已变化'};
+const reasons={on_hold:'这件事先放一放',motivation_deferred:'暂缓主动，稍后再考虑',local_practice:'可在主人私聊完成书面练习',needs_confirmation:'模型认为有一项约定，等你核对',eligible:'可以准备',waiting:'等一会儿',ready:'草稿已准备 · 尚未发送',not_due:'还没到时间',quiet_hours:'等安静时段结束',quiet_style:'安静陪伴中，先保留',paused:'主动已暂停',daily_limit:'今日已达到上限',cooldown:'先留一点间隔',expired:'已过期，可重新安排',dismissed:'这次先不聊',completed:'已标记完成',cancelled:'已取消',source_unavailable:'依据已变化'};
 const origins={owner:'你手动设置',model:'模型判断',rehearsal:'本地演练'};
 const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 async function api(path,body={}){const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace,channel})}),v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成，请刷新后重试。');return v;}
@@ -44,7 +44,7 @@ async function act(fn){
  finally{busy=false;controls.forEach(control=>control.disabled=false);}
 }
 function action(label,fn){const b=el('button',label);b.onclick=()=>act(fn);return b;}
-async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
+async function inspect(type,id){const r=await api('agency/inspect',{type,id}),d=$('detail');d.replaceChildren(el('h2','这次变化的依据'));d.classList.remove('hidden');if(r.contentUnavailable)d.append(el('p','依据已经更正或不可用，旧正文不再显示；原始证据保留。'));else{d.append(el('p',r.item.note||'安排状态由你改变。'));if(r.item.worksheet)d.append(el('h3','完成的一次练习'),el('p',r.item.worksheet.note),el('blockquote',r.item.worksheet.quote));for(const o of r.sources){const p=el('p',o.text);p.className='source';d.append(p);}if(!r.sources.length)d.append(el('p','这是手动设置，没有把它伪装成某段旧经历。'));}d.append(action('收起',()=>d.classList.add('hidden')));d.scrollIntoView({block:'nearest',behavior:'instant'});}
 async function change(j,kind,minutes){await api('agency/change',{id:j.id,action:kind,minutes});await refresh();$('status').textContent='安排已更新，旧记录仍保留。';}
 function render(){
  const v=state.observedMood??state.view,p=state.settings;$('mood').textContent=v.mood;$('moodNote').textContent=v.basis.length?'此刻反应：'+(v.emotion??v.mood)+'。延续的心情平复得更慢；两者都可核对来处。':'尚无这段对话的心情记录。没有依据时保持平静。';
@@ -55,7 +55,7 @@ function render(){
  $('activity').textContent=p.paused?'已暂停':({lively:'活泼主动',natural:'自然主动',quiet:'安静陪伴'})[p.style];$('pause').textContent=p.paused?'恢复主动':'暂停主动';$('pause').setAttribute('aria-pressed',String(p.paused));
  $('intents').replaceChildren();for(const j of state.intents){const row=el('article');row.className='agency-entry';row.append(el('h3',j.contentUnavailable?'依据已不可用的安排':j.title),el('small',j.contentUnavailable?'旧正文已隐藏':(reasons[j.reason]||j.reason)+' · '+time(j.dueAt)));
   if(!j.contentUnavailable){row.append(el('p',j.note));if(j.selection)row.append(el('p',(j.selection.decision==='defer'?'为什么暂缓：':'为什么先准备它：')+j.selection.reasons.join('；')));if(j.status==='ready'&&j.draft)row.append(el('pre',j.draft));const actions=el('div');actions.className='agency-actions';actions.append(action('看依据',()=>inspect('intent',j.id)));
-   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action('确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||r.reason;}));if(j.status==='on_hold'||j.topicHoldUntil>Date.now())actions.append(action('继续聊这件事',()=>change(j,'resume')));else actions.append(action('先换个话题',()=>change(j,'hold')));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
+   if(!['dismissed','completed','cancelled'].includes(j.status)){if(j.reason==='needs_confirmation')actions.append(action(j.companionProposal?'确认这项安排':'确认这项约定',()=>change(j,'confirm')));if(['eligible','motivation_deferred'].includes(j.reason))actions.append(action('现在准备草稿',async()=>{const r=await api('agency/prepare',{id:j.id});await refresh();$('status').textContent=reasons[r.reason]||r.reason;}));if(j.status==='on_hold'||j.topicHoldUntil>Date.now())actions.append(action('继续聊这件事',()=>change(j,'resume')));else actions.append(action('先换个话题',()=>change(j,'hold')));actions.append(action('晚两小时',()=>change(j,'snooze',120)),action('这次先不聊',()=>change(j,'dismiss')),action('标记已完成',()=>change(j,'complete')));}row.append(actions);
   }$('intents').append(row);
  }if(!state.intents.length){$('intents').append(el('p','还没有挂念的事。可以记下一项约定或兴趣，模型之后提出的想法也会留在这里。'));}
  $('own').setAttribute('aria-pressed',String(workspace==='own'));$('example').setAttribute('aria-pressed',String(workspace==='example'));$('exampleNotice').classList.toggle('hidden',workspace!=='example');
@@ -106,7 +106,7 @@ async function loadJournal(more=false){
  if(!r.routeReady)hint.textContent+=' 请在下方选择模型并保存。';
  for(const p of r.items){
   const read=el('span',p.read?'已阅读':'未阅读');
-  const item=el('p');item.append(action(time(p.at)+' · '+p.feeling+' · '+p.wish,()=>showHandwritten(p,read,false)),' ',read);
+  const item=el('p');item.append(action(time(p.at)+' · '+(p.authored?'伙伴亲笔':'轮后评估')+' · '+p.feeling+' · '+p.wish,()=>showHandwritten(p,read,false)),' ',read);
   list.append(item);
  }
  if(!more&&!r.items.length)list.append(el('p','还没有写下的手记。'));

@@ -6,6 +6,10 @@ export const companionOperations=Object.freeze({
  interests:'兴趣目录',
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
+ 'diary-write':'根据这段主人私聊的原话亲笔写一篇手记，自选分享范围',
+ 'interest-suggest':'提出有私聊原话依据的兴趣候选，留给主人决定',
+ 'plan-suggest':'提出本地活动安排，留给主人确认',
+ 'practice-note':'完成已确认的一次书面练习，记下自己的结果和原话依据',
  plans:'主动安排',
  explore:'探索建议',
  read:'开始公开阅读',
@@ -17,7 +21,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard){
+export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -49,10 +53,33 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const list=await journal.list(channel,input.before);
   if(!list.enabled)return {开启:false,提示:'主人可在鱼的日记开启这段私聊。'};
   const shareable=list.items.filter(i=>i.wish==='愿意分享');
-  if(!id)return {开启:true,待评估:list.pending,本页可分享:shareable.map(i=>({id:i.id,时间:i.at,感受:i.feeling})),更早游标:list.next??null};
+  if(!id){
+   const basis=await journal.writingBasis(channel);
+   return {开启:true,待评估:list.pending,本页可分享:shareable.map(i=>({id:i.id,时间:i.at,感受:i.feeling,来源:i.authored?'伙伴亲笔':'轮后评估'})),
+    写作依据:basis?{id:basis.id,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,更早游标:list.next??null};
+  }
   const page=await journal.page(channel,id,false);
   if(page.warning)return {可分享:false};
   return {可分享:true,正文:page.body,原话:page.quote,更正:page.correction};
+ }
+ if(action==='diary-write'){
+  const page=await journal.writePage(channel,input,guard);
+  return {id:page.id,状态:'已写入鱼的日记',来源:'伙伴亲笔',分享意愿:page.wish};
+ }
+ if(action==='interest-suggest'||action==='plan-suggest'){
+  const basis=typeof id==='string'&&id&&await journal.writingBasis(channel,id);
+  if(!basis||typeof input.quote!=='string'||input.quote.trim().length<2||input.quote.length>360||
+     !basis.dialogue.some(line=>line.text.includes(input.quote)))throw Error('journal_source_unavailable');
+  const {title,note,quote}=input;
+  if(typeof title!=='string'||!title.trim()||title.length>100||typeof note!=='string'||!note.trim()||note.length>400)throw Error('qq_companion_invalid_proposal');
+  await guard();
+  const bound=await agency.binding(channel);
+  const operationId='qq-proposal-'+createHash('sha256').update(JSON.stringify([channel,id,action,action==='interest-suggest'?key:title])).digest('hex');
+  const proposal={channel,expectedBinding:bound.hash,operationId,sourceIds:[basis.source],quote};
+  if(action==='interest-suggest')proposal.interestUpdates=[{key,title,note,signal:'spark',confidence:'medium'}];
+  else proposal.initiative={kind:'explore',title,note,delayMinutes:0};
+  const result=await agency.acceptModel(proposal,{signal,verifyPrivate,deferActivities:true});
+  return action==='interest-suggest'?{key,状态:'兴趣候选，待主人采用'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
  }
  if(action==='interests'){
   const page=await agency.interestPage({channel,before:input.before??null});
@@ -60,7 +87,16 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
  }
  if(action==='plans'){
   const view=await agency.context(channel),page=await agency.activityPage({channel});
-  return {暂停:view.paused,我的安排:view.goals,本地活动:page.items.filter(x=>!x.contentUnavailable).map(j=>({id:j.id,题目:j.plan.title,状态:j.status,条件:j.reason,版本:j.revision}))};
+  const pending=await agency.page({channel,type:'intent',limit:100});
+  const proposals=pending.items.filter(i=>i.companionProposal&&i.originChannel===channel);
+  const cards=items=>items.map(i=>({id:i.id,题目:i.title,说明:i.note,原话:i.sourceQuote}));
+  return {暂停:view.paused,我的安排:view.goals,待确认安排:cards(proposals.filter(i=>i.confirmed===false&&i.status==='waiting'&&i.expiresAt>Date.now())),
+   一次练习:cards(proposals.filter(i=>i.reason==='local_practice')),已完成练习:proposals.filter(i=>i.worksheet).map(i=>({id:i.id,题目:i.title,结果:i.worksheet.note})),
+   本地活动:page.items.filter(x=>!x.contentUnavailable).map(j=>({id:j.id,题目:j.plan.title,状态:j.status,条件:j.reason,版本:j.revision}))};
+ }
+ if(action==='practice-note'){
+  const result=await agency.finishPrivatePractice({channel,id,note:input.note},verifyPrivate);
+  return {id,状态:'已完成一次书面练习',结果:result.note,依据:result.quote};
  }
  if(action==='interest'){
   const detail=await agency.interestInspect({channel,key});

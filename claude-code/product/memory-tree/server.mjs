@@ -1005,7 +1005,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     };
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
-   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard);
+   const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
+   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){

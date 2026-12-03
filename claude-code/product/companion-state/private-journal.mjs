@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
@@ -7,7 +7,7 @@ import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
 
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
-import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
+import {feelings,wishes,instructions,journalInstructions,parseAppraisal,quoteOptions} from '../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js';
 
 function earlierDay(at,now){
   const days=calendarDay(now)-calendarDay(at);
@@ -20,6 +20,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     CREATE TABLE IF NOT EXISTS journal_turns(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source TEXT NOT NULL,prior TEXT,opened TEXT,at INTEGER NOT NULL,data TEXT NOT NULL,read_at INTEGER,offered_to TEXT);
     CREATE INDEX IF NOT EXISTS journal_opened ON journal_turns(opened);
     CREATE INDEX IF NOT EXISTS journal_by_scope ON journal_turns(scope,at DESC);
+    CREATE TABLE IF NOT EXISTS journal_authored_pages(id TEXT PRIMARY KEY,scope TEXT NOT NULL,anchor_id TEXT NOT NULL,at INTEGER NOT NULL,page TEXT NOT NULL,read_at INTEGER);
+    CREATE INDEX IF NOT EXISTS journal_authored_by_scope ON journal_authored_pages(scope,at DESC);
+    CREATE VIEW IF NOT EXISTS journal_page_index AS
+      SELECT id,scope,id AS anchor_id,at,read_at,0 AS authored,rowid AS seq,json_extract(data,'$.page') AS page
+        FROM journal_turns WHERE json_type(data,'$.page')='object'
+      UNION ALL SELECT id,scope,anchor_id,at,read_at,1,rowid,page FROM journal_authored_pages;
     CREATE TABLE IF NOT EXISTS journal_queue(id TEXT PRIMARY KEY,scope TEXT NOT NULL,channel TEXT NOT NULL,epoch TEXT NOT NULL,at INTEGER NOT NULL,retry INTEGER NOT NULL DEFAULT 0);
   `);
   const tokens=new Map(), inFlight=new Map();
@@ -291,28 +297,53 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     try{await processing;}finally{inFlight.delete(s);}
   }
 
+  async function writingBasis(c,id){
+    const s=await scope(c),cfg=s&&setting(s);
+    if(!cfg?.enabled)return null;
+    const anchor=id?row(id):last(s);
+    if(!anchor||anchor.scope!==s||!await valid(anchor,s))return null;
+    const input=await turn(anchor.id);
+    if(input?.channel!==c||input.source!==anchor.source||!Array.isArray(input.dialogue))return null;
+    if(!await valid(anchor,s)||await scope(c)!==s||setting(s)?.epoch!==cfg.epoch)return null;
+    return {id:anchor.id,source:anchor.source,scope:s,epoch:cfg.epoch,dialogue:input.dialogue};
+  }
+  async function writePage(c,{id,body,quote,feeling='日常',wish='想自己留着'},guard){
+    if(typeof id!=='string'||!id||typeof body!=='string'||!body.trim()||body.length>1400||
+      typeof quote!=='string'||quote.trim().length<2||quote.length>360||!feelings.includes(feeling)||!wishes.includes(wish))throw Error('journal_invalid_page');
+    const basis=await writingBasis(c,id);
+    if(!basis||!basis.dialogue.some(line=>line.text.includes(quote)))throw Error('journal_source_unavailable');
+    const page=JSON.stringify({body:body.trim(),quote,feeling,wish});
+    const pageId='self-'+createHash('sha256').update(JSON.stringify([basis.scope,id,page])).digest('hex');
+    await guard();
+    if(setting(basis.scope)?.epoch!==basis.epoch)throw Error('journal_scope');
+    db.prepare('INSERT OR IGNORE INTO journal_authored_pages(id,scope,anchor_id,at,page) VALUES(?,?,?,?,?)').run(pageId,basis.scope,id,clock(),page);
+    return {id:pageId,wish,feeling};
+  }
+  const indexedPage=id=>db.prepare('SELECT * FROM journal_page_index WHERE id=?').get(id);
+  const latestPage=s=>db.prepare('SELECT * FROM journal_page_index WHERE scope=? ORDER BY at DESC,authored DESC,seq DESC LIMIT 1').get(s);
   async function list(c,beforeId){
     const s=await scope(c);
     if(!s)return {available:false,items:[]};
-    const boundary=beforeId&&db.prepare('SELECT rowid AS n FROM journal_turns WHERE id=? AND scope=?').get(beforeId,s);
-    const rows=db.prepare("SELECT * FROM journal_turns WHERE scope=? AND rowid<? AND json_type(data,'$.page')='object' ORDER BY rowid DESC LIMIT 21").all(s,boundary?.n??Number.MAX_SAFE_INTEGER);
+    const boundary=beforeId&&indexedPage(beforeId);
+    const rows=boundary?.scope===s?
+      db.prepare('SELECT * FROM journal_page_index WHERE scope=? AND (at,authored,seq)<(?,?,?) ORDER BY at DESC,authored DESC,seq DESC LIMIT 21').all(s,boundary.at,boundary.authored,boundary.seq):
+      db.prepare('SELECT * FROM journal_page_index WHERE scope=? ORDER BY at DESC,authored DESC,seq DESC LIMIT 21').all(s);
     const items=[];
     for(const r of rows.slice(0,20)){
-      if(!await valid(r,s))continue;
-      const {feeling,wish}=JSON.parse(r.data).page;
-      items.push({id:r.id,at:r.at,feeling,wish,read:r.read_at!==null});
+      if(!await valid(row(r.anchor_id),s))continue;
+      const {feeling,wish}=JSON.parse(r.page);
+      items.push({id:r.id,at:r.at,feeling,wish,authored:Boolean(r.authored),read:r.read_at!==null});
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
     return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
-    const s=await scope(c),r=row(id);
-    if(!s||!r||!await valid(r,s)||await scope(c)!==s)throw Error('journal_scope');
-    const p=JSON.parse(r.data).page;
-    if(!p)throw Error('journal_scope');
+    const s=await scope(c),entry=indexedPage(id),r=entry&&row(entry.anchor_id);
+    if(!s||entry?.scope!==s||!await valid(r,s)||await scope(c)!==s)throw Error('journal_scope');
+    const p=JSON.parse(entry.page);
     if(p.wish!=='愿意分享'&&confirmed!==true)return {warning:true,wish:p.wish};
-    const correction=await photoRevision?.({channel:c,sourceId:r.source,at:r.at,body:p.body});
+    const correction=await photoRevision?.({channel:c,sourceId:r.source,at:entry.at,body:p.body});
     if(photoRevision&&(!await valid(r,s)||await scope(c)!==s))throw Error('journal_scope');
     for(const [key,t] of tokens)if(t.until<=clock())tokens.delete(key);
     if(tokens.size>=256)tokens.delete(tokens.keys().next().value);
@@ -321,12 +352,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     return {body:p.body,quote:p.quote??null,ticket,...(correction?{correction}:{})};
   }
   async function shown(c,id,ticket){
-    const s=await scope(c),t=tokens.get(ticket),r=row(id);
-    if(!s||!t||t.s!==s||t.id!==id||t.until<=clock()||!r||!await valid(r,s)||await scope(c)!==s)throw Error('journal_scope');
-    db.prepare('UPDATE journal_turns SET read_at=COALESCE(read_at,?) WHERE id=? AND scope=?').run(clock(),id,s);
+    const s=await scope(c),t=tokens.get(ticket),entry=indexedPage(id);
+    if(!s||!t||t.s!==s||t.id!==id||t.until<=clock()||entry?.scope!==s||!await valid(row(entry.anchor_id),s)||await scope(c)!==s)throw Error('journal_scope');
+    const table=entry.authored?'journal_authored_pages':'journal_turns';
+    db.prepare('UPDATE '+table+' SET read_at=COALESCE(read_at,?) WHERE id=? AND scope=?').run(clock(),id,s);
     return {read:true};
   }
-  const latestPage=s=>db.prepare("SELECT * FROM journal_turns WHERE scope=? AND json_type(data,'$.page')='object' ORDER BY at DESC,rowid DESC LIMIT 1").get(s);
   async function expression(c,opportunity,preview=false,query=''){
     const s=await scope(c),cfg=s&&setting(s);
     if(!cfg?.enabled)return null;
@@ -345,7 +376,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     let pageBoundary;
     if(/(?:刚写|刚才写|最新|最近写|上一[页篇]|上次写)[^。！？\n]{0,8}(?:日记|手记)/u.test(query)){
       const p=latestPage(s);
-      if(p&&await valid(p,s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.data).page.wish};
+      if(p&&await valid(row(p.anchor_id),s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.page).wish};
     }
     return {phase:result.phase,effect:result.feelingNow,...(result.feelingBalance&&{balance:result.feelingBalance.focus}),contact,longMood:result.longMood?.state??null,words,...(pageBoundary?{pageBoundary}:{}),evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
@@ -365,7 +396,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     for(const id of view.evidence)if(!await valid(row(id),s))throw Error('journal_scope');
     if(view.pageBoundary){
       const p=latestPage(s);
-      if(!p||p.id!==view.pageBoundary.id||!await valid(p,s)||JSON.parse(p.data).page.wish!==view.pageBoundary.wish)throw Error('journal_scope');
+      if(!p||p.id!==view.pageBoundary.id||!await valid(row(p.anchor_id),s)||JSON.parse(p.page).wish!==view.pageBoundary.wish)throw Error('journal_scope');
     }
     if(await scope(c)!==s||!setting(s)?.enabled)throw Error('journal_scope');
   }
@@ -396,5 +427,5 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const s=await scope(c), cfg=s&&setting(s);
     return cfg?.enabled?cfg.epoch:null;
   }
-  return {enabledEpoch,configure,enqueue,assess,list,page,shown,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
+  return {enabledEpoch,configure,enqueue,assess,list,page,shown,writingBasis,writePage,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
 }

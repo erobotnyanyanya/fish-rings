@@ -16,6 +16,22 @@ function fixture(db=new Database(':memory:')){
 }
 const result=(phase,feelingNow,page=null,notice=null)=>({phase,feelingNow,page,notice});
 const day=(body,feeling)=>({body,feeling,wish:'绝密',quote:'合成对话。'});
+test('亲笔手记保留原评估，尊重分享范围、来源撤回和重复保存',async t=>{
+ const f=fixture();t.after(()=>f.db.close());const {j}=f;
+ await j.configure('owner',true);await f.event('first',result('平常','平稳',day('我有自己的想法。','日常')));
+ const input={id:'first',body:'我想继续想一会儿。',quote:'合成对话。'};
+ const saved=await j.writePage('owner',input,async()=>{});
+ assert.equal((await j.writePage('owner',input,async()=>{})).id,saved.id);
+ assert.deepEqual((await j.list('owner')).items.map(i=>i.authored),[true,false]);
+ assert.equal((await j.page('owner',saved.id,false)).warning,true);
+ const own=await j.page('owner',saved.id,true);assert.equal(own.body,input.body);
+ await j.shown('owner',saved.id,own.ticket);
+ assert.deepEqual((await j.list('owner')).items.map(i=>i.read),[true,false]);
+ assert.equal((await j.expression('owner',null,true,'刚写的日记')).pageBoundary.id,saved.id);
+ await assert.rejects(j.writePage('owner',{...input,body:'中断时不写'},()=>{throw Error('remapped');}),/remapped/);
+ f.stopped.add('source-first');assert.deepEqual((await j.list('owner')).items,[]);
+ await assert.rejects(j.page('owner',saved.id,true),/journal_scope/);
+});
 for(const [subject,body,feeling,phase,effect,decision,words] of [
  ['受伤','排练时又有人拿我的失误取笑。我想先自己待一会儿。','伤心','想独处','明显低落','想聊聊','那篇我想自己留着。你为什么打开了？'],
  ['惊喜','给你的贝壳风铃今天装好了，想在生日那天送你。','开心','平常','明显愉快','想聊聊','被你发现啦。要听它响一声吗？'],
