@@ -99,6 +99,8 @@ test('内容能选定答话时直接找作者，指代不清时保留提问；�
   const e=read(scene(q));assert.deepEqual(e.slots,['seen']);assert.equal(e.seen.id,'u1');
   assert.ok(roleClaim('记得是主人说的。','seen',e));
   assert.ok(roleClaim('当时说看到的是你。','seen',e));
+  assert.ok(roleClaim('回头想想，表示自己看到了的是主人。','seen',e));
+  assert.equal(roleClaim('回头想想，表示自己看到了的是小鲸鱼。','seen',e),false);
   assert.equal(roleClaim('当时看到的人是你。','seen',e),false);
   for(const wrong of ['我当时说我已经看到了。','你说我看到了。','你亲眼看到了。','你后来才说你看到了。','你看到了铜管风铃。'])assert.equal(roleClaim(wrong,'seen',e),false,wrong);
  }

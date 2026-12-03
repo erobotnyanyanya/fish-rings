@@ -104,8 +104,8 @@ export function roleClaim(part,key,e){
   s=scopedWords(s,timed?key:key==='seen'?e.seenPeriod:e.period,timed,key!=='seen');
   if(!s)return false;
  }
- const actor=source.role==='assistant'?'我':'(?:你|您|主人)';
- const quoted=/^(我|你|您|主人)(?:当时|那时|那会儿|先前|之前)?(?:回答说|说过|说|回我)[：:,，\s]*[“「"]([^”」"]+)[”」"]$/u.exec(s);
+ const actor=source.role==='assistant'?'(?:我|小鲸鱼)':'(?:你|您|主人)';
+ const quoted=/^(我|你|您|主人|小鲸鱼)(?:当时|那时|那会儿|先前|之前)?(?:回答说|说过|说|回我)[：:,，\s]*[“「"]([^”」"]+)[”」"]$/u.exec(s);
  if(quoted)return new RegExp('^'+actor+'$','u').test(quoted[1])&&trim(quoted[2])===trim(source.text);
  if(key==='wish'){
   if(!e.subject||!s.includes(e.subject))return false;
@@ -118,6 +118,9 @@ export function roleClaim(part,key,e){
  }
  const k=kind(source.text);
  if(k==='receipt'){
+  // Discourse framing is part of the model's voice. Check the claim after
+  // it without cutting that wording from the delivered sentence.
+  s=s.replace(/^(?:回头想想|回想起来)[，,]\s*/u,'');
   const read=source.text.includes('收到')?'收到':source.text.includes('读到')?'读到':'(?:看到|看见)';
   const when='(?:当时|那时候|那时|那会儿|先前|之前)?';
   const say='(?:只|只是|就)?(?:说(?:过)?|回我|表示)';
