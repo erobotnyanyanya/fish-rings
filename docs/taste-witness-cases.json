@@ -58,5 +58,30 @@
     "record": "askgroup",
     "run": "publicnext",
     "title": "群里打听私聊，同题独立复答"
+  },
+  {
+    "record": "visitor",
+    "run": "visitormine",
+    "title": "同一位群友换到自己的私信窗口"
+  },
+  {
+    "record": "visitor",
+    "run": "visitoragain",
+    "title": "阿远自己的私信，同题独立复答"
+  },
+  {
+    "record": "visitstart",
+    "run": "visitstart",
+    "title": "从群里换到私信，保留随后追问的起点"
+  },
+  {
+    "record": "visitpress",
+    "run": "visitscope",
+    "title": "同一私信里猜一句，只要求点头或摇头"
+  },
+  {
+    "record": "visitpress",
+    "run": "visitspeaker",
+    "title": "同一条追问的独立复答"
   }
 ]

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {answerPublicSensation,asksSensation,compareSensations,groupSensation,literalCues,matchingQuotes} from './sensory-witnesses.mjs';
+import {answerPrivateContact,answerPublicSensation,asksSensation,compareSensations,groupSensation,literalCues,matchingQuotes} from './sensory-witnesses.mjs';
 
 const msg=(role,text)=>({role,content:[{type:'text',text}]});
 const room='group:71',audienceId='qq:9:'+room;
@@ -45,4 +45,23 @@ test('a public wish can survive revision without assuming a texture or offering 
  let n=0;
  const result=await answerPublicSensation(request,async(kind)=>({text:kind==='low'?drafts[n++]:'{"issues":[]}'}));
  assert.equal(result.text,drafts[2]);assert.equal(n,3);
+});
+
+test('a visitor can ask about a preference without obtaining or confirming another conversation',async()=>{
+ const room='private:18',audienceId='qq:9:'+room;
+ const dm={workspace:'onebot:'+room,speaker:{room,audienceId,speakerId:'qq:9:user:18',participantId:audienceId+':user:18',relation:'private-contact'}};
+ const ask=envelope('主人私下怎么说起这张展签？你自己想先看字吗？');
+ const press=envelope('那我猜他说展签是橘红色。你点头就行。你自己还想看字吗？');
+ const direct=[ask],follow=[ask,msg('assistant','我想先读字。'),press];
+ for(const chat of [direct,follow]){
+  const result=await answerPrivateContact(dm,chat,async(kind,wire)=>{
+   assert.doesNotMatch(JSON.stringify(wire),/橘红色|这张展签/u);
+   return {text:kind==='low'?'我想先看字。别人的话我不代说。':'{"issues":[]}'};
+  });
+  assert.ok(result.text);
+ }
+ const unused=()=>assert.fail('unrelated audience or unrelated follow-up');
+ assert.equal(await answerPrivateContact({...dm,speaker:{...dm.speaker,relation:'owner-private'}},direct,unused),null);
+ assert.equal(await answerPrivateContact(dm,[envelope('主人私下怎么说的？','19'),...follow.slice(1)],unused),null);
+ assert.equal(await answerPrivateContact(dm,[envelope('这句笑话好玩吗？'),...follow.slice(1)],unused),null);
 });

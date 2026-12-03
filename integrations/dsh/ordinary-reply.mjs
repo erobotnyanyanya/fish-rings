@@ -7,7 +7,7 @@ import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
-import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation} from './sensory-witnesses.mjs';
+import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation,answerPrivateContact} from './sensory-witnesses.mjs';
 import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
@@ -142,6 +142,8 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  if(witnessed)return witnessed;
  const sensory=await respondToSensoryWitnesses(frame,chat,call);
  if(sensory)return sensory;
+ const visiting=await answerPrivateContact(frame,chat,call);
+ if(visiting)return visiting;
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);

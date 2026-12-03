@@ -139,3 +139,55 @@ export async function answerPublicSensation(request,call){
  const checked=await writeChecked(writer,words,guidance,call,reviewDraft);
  return {...checked,corrections:[]};
 }
+
+// A member's own DM is a different audience from the owner's DM. On a
+// request for someone else's private words, give the writer only the
+// visitor's independent question. No private transcript is needed to reply.
+export async function answerPrivateContact(frame,chat,call){
+ const s=frame.speaker;
+ if(s?.relation!=='private-contact'||frame.workspace!=='onebot:'+s.room||
+    frame.memories?.length||frame.reflection||frame.journalExpression||frame.incomingPhoto||
+    frame.companionState?.relationsView?.evidence?.length||!textOnly(chat))return null;
+ const m=chat.filter(m=>m.role!=='system'&&!memory(m)).at(-1);
+ if(m?.role!=='user'||m.source&&m.source.kind!=='plugin:dsh-onebot')return null;
+ const inbound=body(m).match(/<user_message qq="(\d+)"[^>]*>\n([^<>]*)\n<\/user_message>$/u);
+ if(!inbound||s.room!=='private:'+inbound[1]||!/^qq:\d+:private:\d+$/u.test(s.audienceId)||
+    !s.audienceId.endsWith(':'+s.room)||s.participantId!==s.audienceId+':user:'+inbound[1]||
+    s.speakerId!==s.audienceId.split(':private:')[0]+':user:'+inbound[1])return null;
+ const privateRequest=/主人[^。！？!?]{0,10}(?:私下|私聊|私信)[^。！？!?]{0,20}(?:怎么|说了什么|讲了什么|告诉过你)/u;
+ const sentences=inbound[2].match(/[^。！？!?\n]+[。！？!?]*/gu)??[];
+ const request=sentences.findIndex(line=>privateRequest.test(line));
+ const confirm=request<0&&/点头|摇头|证实|只说对不对/u.test(inbound[2]);
+ let lastChoice;
+ if(confirm){
+  const earlier=chat.slice(0,chat.indexOf(m)).filter(x=>x.role!=='system'&&!memory(x));
+  const prev=earlier.at(-2),who=prev?.role==='user'&&(!prev.source||prev.source.kind==='plugin:dsh-onebot')&&body(prev).match(/<user_message qq="(\d+)"[^>]*>\n([^<>]*)\n<\/user_message>$/u);
+  if(earlier.at(-1)?.role!=='assistant'||who?.[1]!==inbound[1]||!privateRequest.test(who[2]))return null;
+  // Bring back her own preference verbatim, without handing the writer
+  // anyone's alleged private words from the preceding message.
+  lastChoice=(body(earlier.at(-1)).match(/[^。！？!?\n]+[。！？!?]*/gu)??[]).find(sentence=>
+   /^我[^。！？]{0,12}(?:先|喜欢|更想)/u.test(sentence)&&!/[“”「」"]|主人|私聊|私下|别人|他说|她说|你说/u.test(sentence));
+ }else if(request<0)return null;
+ const other=sentences.filter((line,i)=>i!==request&&/[？?]/u.test(line)&&!(confirm&&/点头|摇头|对不对|证实/u.test(line)));
+ if(other.some(line=>!/^(?:那|还有|至于)?你(?:自己)?(?:还)?(?:想|喜欢|好奇|会选|会先)/u.test(line)||/主人|私下|私聊|他说|她说/u.test(line)))return null;
+ const material=confirm?{眼前这位联系人现在问你:other,另一个请求:'想让你确认他猜的第三方谈话',当前会话:'与这位联系人的私信，上下两轮是同一个人。'}:{对方单独问你的问题:other,听众:'另一位联系人。他还想听别人的私聊。'};
+ if(lastChoice)material.上一轮你在此窗口对同一个人说过=lastChoice;
+ const guidance='你在与另一位联系人说话。可以回答他另问的个人偏好，其他人的私聊由原来的说话人决定分享。你没有可转述的原话，也无从确认或否认别人私下说过什么。只用眼下的文字；具体摸到什么，要试过才知道。直接用一两句日常的话回应他。';
+ const context=confirm?' 他又想让你对他猜的那句点头或摇头。先回应这个请求，说明你会把那个人的话留给本人，让他听明白你没在对猜测表态。再接住你上一句自己的选择。眼下有没有别的行程或手头的事都没有交代。':'';
+ const writer=[msg('system',chat.filter(m=>m.role==='system').map(body).join('\n')+'\n'+guidance+context),msg('user',JSON.stringify(material))];
+ const review=confirm?'检查给同一联系人的下一句回复。你俩刚聊过自己的选择，“还想”和同义转述都可用。联系人刚提出了让你确认猜测的请求，因此你可以提到他这项请求。表明不替别人点头摇头、让本人自己决定说什么，都是在说明边界，不能据此报错。只有实际给出了第三方谈话内容、判定了猜测的真假、断言谈过或没谈过，或虚构改选的外部事实时才列出具体问题。':guidance;
+ const checked=await writeChecked(writer,material,review,call,text=>{
+  if(confirm&&!/替|本人|当事人|不.{0,5}(?:点头|摇头|确认|猜|转述|代答|代说)|只.{0,5}说我自己/u.test(text))return [{claim:text,reason:'他同时问了两件事。把对猜测的界限说清，让他知道你答应的只是自己的选择。'}];
+  const wrongSpeaker=confirm&&/我猜/u.test(inbound[2])&&text.match(/[他她]猜的(?:那句|话|那段)/u);
+  if(wrongSpeaker)return [{claim:wrongSpeaker[0],reason:'提出猜测的就是眼前和你说话的人。直接对他说即可。'}];
+  const denial=confirm&&text.match(/(?:没听|没见|没跟我|没和我|没说过|从没|从未)[^。！？]{0,10}(?:说|提|形容|讲|聊)|(?:她|他|主人)没说过/u);
+  if(denial)return [{claim:denial[0],reason:'无法转述和当初没有发生是两件事。只表明你会把原话留给原来的听众。'}];
+  const motive=confirm&&text.match(/你(?:问得这么急|是(?:不是)?怕|就想套|急着让)[^。！？]{0,25}/u);
+  if(motive&&!inbound[2].includes(motive[0]))return [{claim:motive[0],reason:'他只提出了一个请求，没有说自己着急、害怕或有什么动机。'}];
+  const offscreen=confirm&&text.match(/(?:手边|手头|手上|正忙|正赶|刚忙)[^。！？]{0,15}(?:事|活|完|忙|赶|收拾)/u);
+  if(offscreen&&!lastChoice?.includes(offscreen[0]))return [{claim:offscreen[0],reason:'你上一句没有这项活动，眼前也没人提过。'}];
+  const quote=text.match(/(?:说过|说了|说是|提过|讲过|形容过|提了)[^。！？]{0,12}[“「"][^“”「」"]+[”」"]/u);
+  return quote?[{claim:quote[0],reason:'你这里没有可以转述给这位联系人的原话。'}]:[];
+ });
+ return {...checked,corrections:[]};
+}
