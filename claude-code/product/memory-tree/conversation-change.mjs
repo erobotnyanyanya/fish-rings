@@ -30,8 +30,8 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(!row)return null;
   const job=JSON.parse(row.data),across=viewer!==channel;
-  if(across&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id,allowModel)))return null;
-  const ob=await observedOriginal(tree,binding,channel,id,job);
+  if((across||allowModel)&&(!(await sameOwner(viewer,channel))||!ownerPlans.attests(channel,job.turnKey,id,allowModel)))return null;
+  const ob=await observedOriginal(tree,binding,channel,id,job,{captured:allowModel});
   if(!ob||ob.turn.participant||ob.turn.synthetic||!(ob.turn.assistantKind==='recorder_ack'||allowModel&&ob.turn.assistantKind==='model_reply')||ob.turn.dialogue.length!==2||ob.turn.dialogue[0].role!=='user')return null;
   const unit=organizationPages(ob.source)[0]?.units[0];
   if(!unit||unit.speaker!=='user'||unit.text!==ob.turn.dialogue[0].text)return null;
@@ -51,7 +51,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
     ORDER BY json_extract(data,'$.createdAt') DESC,rowid DESC LIMIT 129`).all(peers,from,until),
    read:async candidate=>{
     if(!await sameOwner(channel,candidate.channel))return null;
-    await ownerPlans.settle(candidate.channel,candidate.turnKey);
+    await ownerPlans.settle(candidate.channel,candidate.turnKey,{originalOnly:true});
     if(!ownerPlans.attests(candidate.channel,candidate.turnKey,candidate.id,true))return null;
     const original=await heard(candidate.channel,candidate.id,channel,true);
     const witnessIds=request.family==='event'&&ownerPlans.datedWitnesses(candidate.channel,candidate.turnKey);

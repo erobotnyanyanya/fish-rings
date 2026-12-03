@@ -653,6 +653,11 @@ test('同库聊天用完最后一格仍留下原话，轮后评估在补足名�
   assert.equal(latest(o).status,'recorded');
   const [job]=await o.waitEvaluations({sessionId:current.sessionId});
   assert.equal(job.status,'budget_wait');assert.ok(job.sourceId);
+  const quote='去溪边野餐',saved=await o.momentSave({id:latest(o).id,quote});
+  assert.equal(saved.title,quote);assert.equal(saved.owner.sourceId,job.sourceId);
+  const fresh=await o.start({workspace:'own'});
+  const checkedSource=await o.momentSource({sessionId:fresh.sessionId,id:saved.id,speaker:'owner'});
+  assert.equal(checkedSource.quote,quote);assert.equal(checkedSource.sourceId,job.sourceId);
   assert.equal((await state()).used,1);
   await set(3);
   const end=Date.now()+30000;let usage;
@@ -1170,6 +1175,10 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   share='我这次可以听一下，先不约以后。';willing=false;
   const declinedTradition=await invoke('tradition-action',{sessionId:after,id:blank.id,action:'start',activity:'听新歌'});
   assert.equal(declinedTradition.tradition.state,'declined');assert.equal(declinedTradition.tradition.choice.quote,share);
+  const quiet=await invoke('moment-save',{id:receipt.id,quote:'我还想试试另一盏。'});
+  share=null;willing=true;
+  const accepted=await invoke('tradition-action',{sessionId:after,id:quiet.id,action:'start',activity:'周末修灯'});
+  assert.equal(accepted.tradition.state,'active');assert.equal(accepted.tradition.choice.quote,null);
   await send(ctx.agents.get(after),'今天想交换歌吗？');
   assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
   const {sessionId:demo}=await ordinary.start({workspace:'example'});

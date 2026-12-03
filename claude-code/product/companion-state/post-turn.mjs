@@ -64,10 +64,25 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(j.repairBaseId&&!await repairFor(j.channel,j.repairBaseId))throw Error('source_unavailable');
  }
  async function call(args,signal){let timer,abort;const stop=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('evaluation_timeout')),timeoutMs);abort=()=>reject(Error('evaluation_cancelled'));signal.addEventListener('abort',abort,{once:true});if(signal.aborted)abort();});try{return await Promise.race([Promise.resolve().then(()=>evaluate(args,signal)),stop]);}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}}
+ async function archiveDialogue(j){
+  const text=JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,...(j.input.participant?{participant:j.input.participant}:{}),assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt});
+  const {eventId}=await sources.appendOriginal(text,'post-turn-'+j.id,true);
+  // The evaluator and the transcript reader may reach the same idempotent append.
+  // Update just the reference so a later evaluation or cancellation keeps its state.
+  db.prepare("UPDATE companion_evaluations SET data=json_set(data,'$.sourceId',?) WHERE id=?").run(eventId,j.id);
+  return eventId;
+ }
+ async function ordinarySource(id){
+  const j=get(id);
+  if(j.mode==='qq-owner-model'||j.input.participant||j.input.synthetic||j.input.rehearsal!=='none')return null;
+  if(j.sourceId)return j.sourceId;
+  if(j.status!=='queued'||(await agency.binding(j.channel)).hash!==j.bindingHash)return null;
+  return archiveDialogue(j);
+ }
  async function execute(id,controller){let j=get(id),ticket;const signal=controller.signal;
   try{
    signal.throwIfAborted();await guard(j);
-   if(!j.sourceId){const r=await sources.appendOriginal(JSON.stringify({format:'dsh-observed-turn-v1',channel:j.channel,turnKey:j.turnKey,dialogue:j.input.dialogue,...(j.input.participant?{participant:j.input.participant}:{}),assistantKind:j.input.assistantKind,synthetic:j.input.synthetic,capturedAt:j.createdAt}),'post-turn-'+j.id,true);j.sourceId=r.eventId;save(j);}
+   if(!j.sourceId)j.sourceId=await archiveDialogue(j);
    await guard(j);signal.throwIfAborted();
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
@@ -138,5 +153,5 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,tick,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ return {submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }
