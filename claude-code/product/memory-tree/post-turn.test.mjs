@@ -18,6 +18,25 @@ const result=text=>({text:JSON.stringify(text),simulated:true,dispatched:false,u
 const turnInterest=(key='photography',signal='continue',confidence='medium')=>({key,title:'摄影方向',signal,confidence,note:'有来源的演练观察'});
 const register=(a,c,extra={})=>a.registerChannel({channel:c,audience:{kind:'private',key:'owner'},identityKey:'same-identity',...extra});
 
+test('上一轮还在评估时，可以保存下一轮的聊天原话，重试也只存一份',async t=>{
+ let begin,release;
+ const started=new Promise(resolve=>{begin=resolve;});
+ const blocked=new Promise(resolve=>{release=resolve;});
+ const x=fixture(t,async()=>{begin();await blocked;return result(answer({affect:null}));});
+ const first=await x.flow.submit(await x.input('A','first','none','model_reply'));
+ await started;
+ try{
+  const next=await x.flow.submit(await x.input('A','next','none','recorder_ack'));
+  const [left,right]=await Promise.all([x.flow.ordinarySource(next.id),x.flow.ordinarySource(next.id)]);
+  assert.ok(left);assert.equal(left,right);
+  const pending=await x.flow.inspect(next.id);
+  assert.equal(pending.status,'queued');assert.equal(pending.sourceId,left);
+  assert.deepEqual(JSON.parse(x.records.get(left).text).dialogue,pending.input.dialogue);
+  release();await x.flow.wait(first.id);
+  assert.equal((await x.flow.wait(next.id)).sourceId,left);assert.equal(x.records.size,2);
+ }finally{release();}
+});
+
 test('evaluation rejects observed string strength and mismatched mixed feelings without coercion',()=>{
  const input={dialogue:[{ref:'U0',role:'user',text:'一起观察光线吧。'},{ref:'A0',role:'assistant',text:'我想试试，也感到轻快。'}],assistantKind:'model_reply',synthetic:true};
  const base=answer({affect:{...answer().affect,kind:'mixed',components:['curiosity','joy'],strength:2}});
@@ -49,7 +68,7 @@ test('主人交代的原话可在另一轮评估尚未结束时落盘，重取�
   const turn=await x.input('A','permission','none','recorder_ack');
   turn.input.dialogue[0].text='阿远私信问起，就把这句告诉他。';
   const second=await x.flow.submit(turn);
-  const [a,b]=await Promise.all([x.flow.captureSource(second.id),x.flow.captureSource(second.id)]);
+  const [a,b]=await Promise.all([x.flow.ordinarySource(second.id,{ownerQuote:true}),x.flow.ordinarySource(second.id,{ownerQuote:true})]);
   assert.equal(a,b);
   const original=JSON.parse(x.records.get(a).text);
   assert.equal(original.dialogue[0].text,turn.input.dialogue[0].text);

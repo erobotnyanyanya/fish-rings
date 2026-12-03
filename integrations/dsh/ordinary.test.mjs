@@ -653,6 +653,11 @@ test('同库聊天用完最后一格仍留下原话，轮后评估在补足名�
   assert.equal(latest(o).status,'recorded');
   const [job]=await o.waitEvaluations({sessionId:current.sessionId});
   assert.equal(job.status,'budget_wait');assert.ok(job.sourceId);
+  const quote='去溪边野餐',saved=await o.momentSave({id:latest(o).id,quote});
+  assert.equal(saved.title,quote);assert.equal(saved.owner.sourceId,job.sourceId);
+  const fresh=await o.start({workspace:'own'});
+  const checkedSource=await o.momentSource({sessionId:fresh.sessionId,id:saved.id,speaker:'owner'});
+  assert.equal(checkedSource.quote,quote);assert.equal(checkedSource.sourceId,job.sourceId);
   assert.equal((await state()).used,1);
   await set(3);
   const end=Date.now()+30000;let usage;
@@ -1012,12 +1017,17 @@ test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口�
    if(event.type==='assistant/message')replies.set(session.id,event.data.message.content.map(block=>block.text).join(''));
   });
   const {sessionId:original}=await ordinary.start({workspace:'own'});
-  async function turn(channel,line){
+  async function turn(channel,line,originalOnly=false){
+   if(originalOnly){
+    const {used}=await plugin.app.invoke('/api/library/work-state',{});
+    await plugin.app.invoke('/api/library/work-budget',{limit:used+1});
+   }
    const agent=ctx.agents.get(channel);
    await send(agent,line);
    const receipt=latest(ordinary);
    assert.equal(receipt.status,'recorded',receipt.error);
    const [job]=await ordinary.waitEvaluations({sessionId:channel});
+   if(originalOnly)assert.equal(job.status,'budget_wait');
    return {receipt,job,reply:replies.get(channel)};
   }
   const day16=await turn(original,first);
@@ -1039,14 +1049,16 @@ test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口�
   const insufficient=await turn(unresolved,ask);
   assert.match(insufficient.reply,/拿不准/u);
   t.mock.timers.setTime(Date.parse('2026-11-17T12:00:00+08:00'));
-  const revised=await turn(original,correction);
+  const revised=await turn(original,correction,true);
   assert.match(revised.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
   t.mock.timers.setTime(Date.parse('2026-11-18T12:00:00+08:00'));
   const {sessionId:reopened}=await ordinary.start({workspace:'own'});
-  const recalled=await turn(reopened,ask);
+  const recalled=await turn(reopened,ask,true);
   assert.match(recalled.reply,/2026-11-16拍的是渡轮，2026-11-17拍的是红色拖船/u);
   assert.deepEqual(recalled.receipt.ownerTimeline.items.map(item=>item.quote),[first,second,correction]);
   assert.equal(new Set(recalled.receipt.ownerTimeline.items.map(item=>item.sourceId)).size,3);
+  const clicked=await plugin.app.invoke('/api/ordinary/dated-source',{id:recalled.receipt.id,sourceId:revised.job.sourceId});
+  assert.equal(clicked.quote,correction);
   assert.ok(!JSON.stringify(recalled).includes(priorBody));
   assert.deepEqual(await page(original,false),{warning:true,wish:'绝密'});
   await assert.rejects(page(reopened,true),/journal_scope/);
@@ -1063,6 +1075,7 @@ test('普通记录器按发言当天解析拍照纠正，隔天用另一窗口�
   assert.deepEqual(opened.items[0].sources.map(source=>source.quote),[first,second,correction]);
   assert.ok(!JSON.stringify(opened).includes(priorBody));
   assert.deepEqual(await history({workspace:'example'}),{items:[]});
+  await plugin.app.invoke('/api/library/work-budget',{limit:null});
   await ordinary.setEnabled({sessionId:original,enabled:false});
   const {sessionId:afterPause}=await ordinary.start({workspace:'own'});
   const unavailable=await turn(afterPause,ask);
@@ -1170,6 +1183,10 @@ test('修亮旧灯可从聊天选一句共同纪念，隔日重开，伙伴能�
   share='我这次可以听一下，先不约以后。';willing=false;
   const declinedTradition=await invoke('tradition-action',{sessionId:after,id:blank.id,action:'start',activity:'听新歌'});
   assert.equal(declinedTradition.tradition.state,'declined');assert.equal(declinedTradition.tradition.choice.quote,share);
+  const quiet=await invoke('moment-save',{id:receipt.id,quote:'我还想试试另一盏。'});
+  share=null;willing=true;
+  const accepted=await invoke('tradition-action',{sessionId:after,id:quiet.id,action:'start',activity:'周末修灯'});
+  assert.equal(accepted.tradition.state,'active');assert.equal(accepted.tradition.choice.quote,null);
   await send(ctx.agents.get(after),'今天想交换歌吗？');
   assert.equal(latest(ordinary).traditionCue.activity,'交换歌');
   const {sessionId:demo}=await ordinary.start({workspace:'example'});

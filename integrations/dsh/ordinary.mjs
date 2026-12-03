@@ -62,11 +62,14 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  db.exec("CREATE INDEX IF NOT EXISTS ordinary_floor_by_chat ON receipts(session_id,json_extract(data,'$.timing.binding'),seq DESC) WHERE status='recorded' AND json_extract(data,'$.timing.fresh')=1");
  const lastFloor=db.prepare("SELECT json_extract(data,'$.timing.floor') AS floor FROM receipts WHERE session_id=? AND json_extract(data,'$.timing.binding')=? AND status='recorded' AND json_extract(data,'$.timing.fresh')=1 ORDER BY seq DESC LIMIT 1");
  const ownerPlans=ownerPlanHistory(db,ownerPlanLine);
- ownerPlans.settle=async(channel,key)=>{
+ ownerPlans.settle=async(channel,key,{originalOnly=false}={})=>{
   await deliveries.get(key);
   const row=db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(key,channel);
   const t=row&&JSON.parse(row.data);
-  if(t?.workspace==='own'&&t.jobId&&ownerPlans.active(channel))await app.waitOrdinaryEvaluation('own',t.jobId);
+  if(t?.workspace==='own'&&t.jobId&&ownerPlans.active(channel)){
+   if(!originalOnly)await app.waitOrdinaryEvaluation('own',t.jobId);
+   else if(ownerPlans.attests(channel,key,t.jobId,true))await app.ordinarySource(t.jobId);
+  }
  };
  function stopUsingSources(ids){
   if(!ids.length)return;
@@ -96,11 +99,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const sessionOptions=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
  const deliveries=new Map(),quoteWrites=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
- async function awaitCapture(row,forQuote=false){
+ async function awaitCapture(row,{originalOnly=false,forQuote=false}={}){
   if(!row)return null;
   let turn=JSON.parse(row.data);
   if(turn.status==='pending'){await deliver(turn);turn=JSON.parse(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=?').get(turn.id).data);}
-  if(turn.jobId)turn.sourceId=forQuote&&app.quoteSource?await app.quoteSource(turn.workspace,turn.jobId):(await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId))?.sourceId;
+  if(turn.jobId){
+   if(forQuote&&app.quoteSource)turn.sourceId=await app.quoteSource(turn.workspace,turn.jobId);
+   else if(!originalOnly)turn.sourceId=(await app.waitOrdinaryEvaluation(turn.workspace,turn.jobId))?.sourceId;
+   else if(ownerPlans.attests(turn.sessionId,turn.id,turn.jobId,true))turn.sourceId=await app.ordinarySource(turn.jobId);
+  }
   return turn;
  }
  function deliver(t){
@@ -317,7 +324,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       if(prior&&prior.turn+1===turn&&prior.owner===(frame.speaker?.participantId??'local-owner')&&prior.binding===frame.companionState?.agency.bindingRevision&&
          last?.id===prior.message&&sha(text(last))===prior.hash&&
          (instruction.kind==='choose'||reply&&prior.replyHash===sha(text(reply)))){
-       const t=await awaitCapture(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(prior.id,agent.id),true);
+       const t=await awaitCapture(db.prepare('SELECT data FROM ordinary_completed_turns WHERE id=? AND session_id=?').get(prior.id,agent.id),{forQuote:true});
        if(t?.sourceId&&t.status==='accepted')frame.quoteParent=t.sourceId;
       }
       frame.quoteAdvice=await app.quoteAdvice(frame.workspace,owner,agent.id,input,frame.quoteParent);
@@ -706,8 +713,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    const receipt=inspect({id}),channel=receipt.sessionId;
    if(receipt.status!=='recorded'||!receipt.enabled||receipt.workspace!=='own'||receipt.rehearsal!=='none'||!ownerPlans.active(channel))throw Error('source_unavailable');
    const row=db.prepare("SELECT data FROM ordinary_completed_turns WHERE session_id=? AND substr(id,-length(?))=? LIMIT 1").get(channel,id,id);
-   const turn=await awaitCapture(row);
-   if(!turn?.jobId||!ownerPlans.attests(channel,turn.id,turn.jobId,true))throw Error('source_unavailable');
+   const turn=await awaitCapture(row,{originalOnly:true});
+   if(!turn?.sourceId||!ownerPlans.attests(channel,turn.id,turn.jobId,true))throw Error('source_unavailable');
    return app.conversationChange('own','momentSave',{channel,job:turn.jobId,title,quote});
   }
   async function momentList({sessionId,id}){
@@ -750,13 +757,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     const receipt=JSON.parse(row.data),channel=receipt.sessionId;
     if(receipt.workspace!=='own'||!ownerPlans.active(channel))continue;
     const original=db.prepare("SELECT data FROM ordinary_completed_turns WHERE session_id=? AND substr(id,-length(?))=? LIMIT 1").get(channel,receipt.id,receipt.id);
-    const turn=await awaitCapture(original);
-    if(!turn?.jobId||!ownerPlans.attests(channel,turn.id,turn.jobId,true))continue;
-    const job=await app.waitOrdinaryEvaluation('own',turn.jobId);
-    if(!job.sourceId)continue;
+    const turn=await awaitCapture(original,{originalOnly:true});
+    if(!turn?.sourceId||!ownerPlans.attests(channel,turn.id,turn.jobId,true))continue;
     const event=receipt.ownerTimeline.family==='event';
     const line=turn.request.input.dialogue[0].text;
-    const result=await app.conversationChange('own','datedRecall',{channel,line:event?line:'前天和昨天分别拍了什么？',at:receipt.observedAt+86400000,correctionSource:job.sourceId,review:event});
+    const result=await app.conversationChange('own','datedRecall',{channel,line:event?line:'前天和昨天分别拍了什么？',at:receipt.observedAt+86400000,correctionSource:turn.sourceId,review:event});
     if(result?.items.length!==3||result.items.at(-1).quote!==turn.request.input.dialogue[0].text)continue;
     if(!result.items.every((item,i)=>i===2||item.sourceId===receipt.ownerTimeline.items[i].sourceId))continue;
     items.push({id:receipt.id,publishedAt:receipt.observedAt,title:event?'核对两天的先后顺序':'核对两天的拍照日期',reply:event?line:result.reply,...(id||journalSource?{sources:result.items}:{})});
