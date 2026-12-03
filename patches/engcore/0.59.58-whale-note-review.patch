@@ -1,0 +1,410 @@
+From e4e81e709b4b3471287fbbfa5c4e9cbfc6066639 Mon Sep 17 00:00:00 2001
+From: fish-rings local build <local-build@localhost>
+Date: Fri, 4 Dec 2026 03:56:48 +0900
+Subject: [PATCH] =?UTF-8?q?=E5=9C=A8=E6=95=B4=E7=90=86=E8=AE=B0=E5=BF=86?=
+ =?UTF-8?q?=E9=87=8C=E6=9F=A5=E7=9C=8B=E5=B0=8F=E9=B2=B8=E9=B1=BC=E7=9A=84?=
+ =?UTF-8?q?=E9=9A=8F=E6=89=8B=E8=AE=B0=EF=BC=8C=E4=B8=80=E9=94=AE=E4=BF=9D?=
+ =?UTF-8?q?=E7=95=99=E5=8E=9F=E6=96=87=E5=92=8C=E5=87=BA=E5=A4=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../product/memory-tree/maintenance-ui.js     | 49 +++++++++++-
+ .../product/memory-tree/maintenance.html      |  8 +-
+ .../product/memory-tree/memory-garden.css     | 13 ++++
+ .../product/memory-tree/qq-note-review.mjs    | 74 +++++++++++++++++++
+ .../memory-tree/qq-note-review.test.mjs       | 50 +++++++++++++
+ claude-code/product/memory-tree/qq-notes.mjs  |  4 +-
+ claude-code/product/memory-tree/server.mjs    |  9 ++-
+ .../product/memory-tree/workbench.html        |  2 +-
+ docs/MEMORY-MANAGEMENT.md                     |  2 +
+ integrations/dsh-plugin/index.mjs             |  4 +-
+ integrations/dsh/qq-owner-recall.mjs          |  4 +-
+ 11 files changed, 210 insertions(+), 9 deletions(-)
+ create mode 100644 claude-code/product/memory-tree/qq-note-review.mjs
+ create mode 100644 claude-code/product/memory-tree/qq-note-review.test.mjs
+
+diff --git a/claude-code/product/memory-tree/maintenance-ui.js b/claude-code/product/memory-tree/maintenance-ui.js
+index 48542da..156195e 100644
+--- a/claude-code/product/memory-tree/maintenance-ui.js
++++ b/claude-code/product/memory-tree/maintenance-ui.js
+@@ -9,8 +9,9 @@ function availability(){document.querySelectorAll('button,input,select,textarea'
+ async function action(fn){if(busy)return;busy=true;availability();$('status').textContent='正在处理…';try{await fn();}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;availability();}}
+ function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);location.hash=tab;}
+ async function openTab(tab){activate(tab);if(tab==='files'||tab==='imagine'){clearComparison();await files(false);}if(tab==='context')await sessions();}
++function showPendingCount(){$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';}
+ function renderSources(){originResult.replaceChildren();const list=$('sources');list.replaceChildren();for(const s of state.originals.slice(0,sourceLimit)){const label=node('label',undefined,'source-option');const c=document.createElement('input');c.type='checkbox';c.value=s.eventId;c.disabled=s.corrected||s.organizable===false;const text=node('span');text.append(node('small',s.organizable===false?'伙伴档案：请到身份页修改':s.corrected?'已更正，不能当作新依据':s.organized?'已整理，可再次核对':'待整理'),node('span',s.displayText??s.text,'source-text'));label.append(c,text);list.append(label);}
+- $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';
++ $('moreSources').classList.toggle('hidden',state.originals.length<=sourceLimit);showPendingCount();
+  $('probeSource').replaceChildren(new Option('检查能否找到这条记忆',''));for(const s of state.originals)$('probeSource').append(new Option((s.suggestedText??s.displayText??s.text).slice(0,80),s.eventId));}
+ function renderJobs(){$('jobs').replaceChildren();for(const j of state.jobs){const b=node('button',`${new Date(j.createdAt).toLocaleString()} · ${({prepared:'待整理',previewed:'待确认',publishing:'发布待确认',published:'已发布'})[j.status]}`,'history-item');b.onclick=()=>action(async()=>{job=await api('manage/inspect',{id:j.id});renderJob();$('status').textContent=job.status==='published'?`已发布为第 ${job.publication.generation} 版。`:'已载入，核对后可继续。';});$('jobs').append(b);}}
+ function invalidatePreview(){job.status='prepared';delete job.previewHash;delete job.duplicates;for(const tag of $('candidates').querySelectorAll('[data-duplicate]'))tag.remove();$('preview').classList.add('hidden');availability();}
+@@ -43,7 +44,49 @@ function renderJob(){
+  }
+  if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。原话出处已检查，请核对草稿有没有记对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，可以移除，也可以保留。`:'');}
+ }
+-async function refresh(){state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
++let notePages=[null],nextNotePage=null;
++async function showWhaleNotes(){
++ const list=$('whaleNoteList'),own=workspace==='own';
++ $('whaleNotes').classList.toggle('hidden',!own);
++ list.replaceChildren();
++ $('newerWhaleNotes').classList.toggle('hidden',notePages.length<2);
++ $('olderWhaleNotes').classList.add('hidden');
++ nextNotePage=null;
++ if(!own)return;
++ const before=notePages.at(-1);
++ let result;
++ try{result=await api('manage/companion-notes',before===null?{}:{before});}
++ catch(e){list.append(node('p','随手记暂时没能读出来，可以点「刷新随手记」重试。','muted'));return false;}
++ for(const item of result.items){
++  const row=node('article',undefined,'whale-note');
++  const time=node('time',new Date(item.at).toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'}),'muted');
++  time.dateTime=new Date(item.at).toISOString();
++  const words=node('p',item.text,'whale-note-words');
++  const keep=item.joined?node('strong','已加入记忆树','chip'):node('button','加入记忆树','primary');
++  if(!item.joined)keep.onclick=()=>action(async()=>{
++   await api('manage/keep-companion-note',{sourceId:item.id,confirm:true});
++   const source=state?.originals.find(o=>o.eventId===item.id);
++   if(source&&!source.organized){
++    source.organized=true;state.pending--;state.reminder=state.settings.remind&&state.pending>=state.settings.threshold;
++    const check=[...$('sources').querySelectorAll('input')].find(c=>c.value===item.id);
++    if(check)check.closest('label').querySelector('small').textContent='已整理，可再次核对';
++    showPendingCount();
++   }
++   const saved=node('strong','已加入记忆树','chip');
++   saved.tabIndex=-1;keep.replaceWith(saved);saved.focus({preventScroll:true});
++   $('status').textContent='这条随手记已加入记忆树，可以按「伙伴随手记」找回。';
++  });
++  row.append(time,words,keep);list.append(row);
++ }
++ if(!result.items.length)list.append(node('p','这里还没有可查看的随手记。','muted'));
++ nextNotePage=result.next;
++ $('olderWhaleNotes').classList.toggle('hidden',nextNotePage===null);
++ return true;
++}
++$('reloadWhaleNotes').onclick=()=>action(async()=>{notePages=[null];$('status').textContent=await showWhaleNotes()?'随手记已刷新。':'随手记读取失败，请重试。';});
++$('olderWhaleNotes').onclick=()=>action(async()=>{notePages.push(nextNotePage);$('status').textContent=await showWhaleNotes()?'已显示更早的随手记。':'随手记读取失败，请重试。';});
++$('newerWhaleNotes').onclick=()=>action(async()=>{notePages.pop();$('status').textContent=await showWhaleNotes()?'已返回上一页随手记。':'随手记读取失败，请重试。';});
++async function refresh(){await showWhaleNotes();state=await api('manage/state');renderSources();renderJobs();$('remind').checked=state.settings.remind;$('threshold').value=state.settings.threshold;$('modules').replaceChildren();for(const m of state.modules){const r=node('div',undefined,'module-row');r.append(node('strong',m.name),node('span',m.status,'chip'),node('p',m.detail,'muted'));$('modules').append(r);}$('commands').replaceChildren();for(const c of state.commands){const b=node('button',c.command);b.title=c.label;b.onclick=()=>action(()=>command(c.command));$('commands').append(b);}}
+ async function files(rebuild){const r=await api('manage/files',{rebuild});$('fileStatus').textContent=r.recompiled?'目录已重建。原话、已发布记忆及版本均未改动。':r.cache==='current'?'目录校验记录与当前版本一致。':'显示当前可读目录；可点击“重建目录”记录校验结果。';catalog=r;$('directoryText').textContent=r.markdown;$('fileRows').replaceChildren();const groups=new Map();
+  for(const n of r.nodes){
+   if(!groups.has(n.section))groups.set(n.section,[]);
+@@ -117,7 +160,7 @@ for(const id of ['compareLeft','compareRight','dreamCondition','compareQuote','c
+ async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 预览聊天内容试一轮',''));compact=null;$('compactResult').replaceChildren();}
+ async function command(value){const r=await api('manage/command',{command:value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=r.label+'。请在页面核对后操作。';}
+ for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>action(async()=>{await openTab(b.dataset.tab);$('status').textContent='';});
+-for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
++for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;notePages=[null];window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
+ const selected=()=>[...document.querySelectorAll('#sources input:checked')].map(x=>x.value);
+ $('selectPending').onclick=()=>{let count=0;document.querySelectorAll('#sources input').forEach(c=>{const s=state.originals.find(s=>s.eventId===c.value);c.checked=!s.organized&&!s.corrected&&count++<20;});};
+ $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};$('refresh').onclick=()=>action(async()=>{await refresh();$('status').textContent='原话列表已刷新。';});
+diff --git a/claude-code/product/memory-tree/maintenance.html b/claude-code/product/memory-tree/maintenance.html
+index a3c5df3..a148ed1 100644
+--- a/claude-code/product/memory-tree/maintenance.html
++++ b/claude-code/product/memory-tree/maintenance.html
+@@ -3,7 +3,13 @@
+ <main class="main"><header class="top"><div><h1>整理记忆</h1><p class="muted">选择经历，核对理解，再让它成为一条记忆。</p></div><div class="workspace" aria-label="选择资料库"><button id="own" aria-pressed="true">我的记忆</button><button id="example" aria-pressed="false">先看示例</button></div></header>
+ <div id="exampleNotice" class="notice hidden">独立示例库：人物和看海计划都是虚构的。这里的操作不会写进你的记忆。</div><div id="status" class="status" role="status" aria-live="polite"></div>
+ <nav class="manage-tabs" aria-label="记忆管理功能"><button data-tab="organize" aria-pressed="true">整理经历</button><button data-tab="doctor" aria-pressed="false">检查记忆</button><button data-tab="files" aria-pressed="false">记忆目录</button><button data-tab="imagine" aria-pressed="false">对照与试想</button><button data-tab="context" aria-pressed="false">对话窗口</button><button data-tab="settings" aria-pressed="false">提醒与功能</button></nav>
+-<section id="organize" class="manage-section"><ol class="organize-steps" aria-label="整理流程"><li>选择原话</li><li>对照原话检查草稿</li><li>确认后收入记忆树</li></ol><div class="manage-columns"><div class="panel source-panel"><h2>从哪些经历开始</h2><p id="pending" class="muted"></p><div class="inline-actions"><button id="selectPending">勾选待整理的原话</button><button id="refresh">刷新</button><a href="/workbench">记录一段新原话</a><a href="/workbench#quoteOrganizer">整理主人的转述许可</a></div><div id="sources" class="source-picker"></div><button id="moreSources" class="hidden">继续显示</button><label for="mode">这次怎样整理</label><select id="mode"><option value="excerpt">保留原话，整理标题和主题</option><option value="interpretation">写下我的理解，逐条核对依据</option></select><p class="muted">你可以自己整理。自动整理出的草稿也会放在这里，确认后才加入记忆树。</p><button id="prepare" class="primary">生成记忆草稿</button></div>
++<section id="organize" class="manage-section">
++<section id="whaleNotes" class="panel whale-notes" aria-labelledby="whaleNotesTitle">
++ <div class="whale-notes-head"><div><h2 id="whaleNotesTitle">小鲸鱼的随手记</h2><p class="muted">她在主人私聊里写下的原文。想留下哪条，就把那条加入记忆树。</p></div><button id="reloadWhaleNotes">刷新随手记</button></div>
++ <div id="whaleNoteList"></div>
++ <div class="inline-actions"><button id="newerWhaleNotes" class="hidden">上一页随手记</button><button id="olderWhaleNotes" class="hidden">更早的随手记</button></div>
++</section>
++<ol class="organize-steps" aria-label="整理流程"><li>选择原话</li><li>对照原话检查草稿</li><li>确认后收入记忆树</li></ol><div class="manage-columns"><div class="panel source-panel"><h2>从哪些经历开始</h2><p id="pending" class="muted"></p><div class="inline-actions"><button id="selectPending">勾选待整理的原话</button><button id="refresh">刷新</button><a href="/workbench">记录一段新原话</a><a href="/workbench#quoteOrganizer">整理主人的转述许可</a></div><div id="sources" class="source-picker"></div><button id="moreSources" class="hidden">继续显示</button><label for="mode">这次怎样整理</label><select id="mode"><option value="excerpt">保留原话，整理标题和主题</option><option value="interpretation">写下我的理解，逐条核对依据</option></select><p class="muted">你可以自己整理。自动整理出的草稿也会放在这里，确认后才加入记忆树。</p><button id="prepare" class="primary">生成记忆草稿</button></div>
+ <div class="panel review-panel"><h2>准备记住什么</h2><div id="proposalReview" class="proposal-review"></div><p id="candidateHint" tabindex="-1" class="muted">选择左边的原话后，内容会出现在这里。原话始终保留。</p><div id="candidates"></div><div id="preview" class="notice hidden"></div><div class="inline-actions publish-actions"><button id="publish" class="primary" disabled>确认加入记忆树</button><button id="review" disabled>先检查来源和重复项</button></div><h3 class="section-gap">最近的整理任务</h3><div id="jobs"></div></div></div></section>
+ <section id="doctor" class="manage-section hidden"><div class="panel"><h2>看看记忆是否还能找回来</h2><p>检查目录、来源、更正和重复。也可以选一段已保存原话，用你自己的问法检查能不能找到。</p><div class="field-row"><div><label for="probeQuery">我会怎样找这件事（可选）</label><input id="probeQuery" maxlength="200" placeholder="例如：周日去哪里"></div><div><label for="probeSource">我期望找到的原话</label><select id="probeSource"><option value="">检查能否找到这条记忆</option></select></div></div><label for="probeQuote">要核对的引文（可选）</label><input id="probeQuote" maxlength="600" placeholder="从回复中复制一句想核实的话"><p class="muted">分别检查字面命中和近义检索排名。选好来源后，可核对一句话究竟出自原文，还是只出现在整理稿。</p><button id="doctorRun" class="primary">开始检查</button><div id="doctorResult" class="section-gap"></div><fieldset><legend>核对引文的说话人和日期</legend><p>选上面的原话，粘贴要查的一句。这里的日期指这段对话记录的那天。</p><label for="claimRole">这句话算谁说的</label><select id="claimRole"><option value="">帮我找说话人</option><option value="user">对话者</option><option value="assistant">伙伴</option></select><label for="claimDay">印象中的聊天日期（北京时间，可留空）</label><input id="claimDay" type="date"><button type="button" id="checkOrigin">核对说话人和日期</button><div id="originResult" aria-live="polite"></div></fieldset></div></section>
+ <section id="files" class="manage-section hidden"><div class="panel"><div class="receipt-head"><h2>当前记忆目录</h2><button id="recompile">重建目录</button></div><p class="muted">目录可以重建，原话和已发布记忆仍由原来的底座保存。</p><p id="fileStatus"></p><div id="fileRows"></div><details><summary>查看记忆目录原文</summary><pre id="directoryText"></pre></details></div></section>
+diff --git a/claude-code/product/memory-tree/memory-garden.css b/claude-code/product/memory-tree/memory-garden.css
+index 0df9249..89c9f92 100644
+--- a/claude-code/product/memory-tree/memory-garden.css
++++ b/claude-code/product/memory-tree/memory-garden.css
+@@ -773,3 +773,16 @@ html:has(>.garden[data-fish-hosted]) { scrollbar-gutter:stable; }
+ .archive-time { margin:0;color:var(--muted);font-size:.83rem;font-variant-numeric:tabular-nums; }
+ .archive-original pre { white-space:pre-wrap;overflow-wrap:anywhere; }
+ .archive-reading-quote:has(details[open]) > blockquote { display:none; }
++
++.garden.manage-page .whale-notes {margin-block:0 1.3rem;padding:clamp(16px,2vw,28px)}
++.whale-notes-head,.whale-note {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:1rem}
++.whale-notes #whaleNoteList {max-height:clamp(16rem,42vh,30rem);overflow-y:auto}
++.whale-notes-head h2,.whale-notes-head p {margin:0 0 .45rem}
++.whale-note {padding-block:.85rem;border-top:1px solid var(--line,#425477);row-gap:.3rem}
++.whale-note time {font-size:.8rem}
++.whale-note .whale-note-words {grid-column:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;max-inline-size:72ch}
++.whale-note :is(button,strong) {grid-column:2;grid-row:1 / span 2;align-self:center}
++@media (max-width:600px){
++ .whale-notes-head,.whale-note {grid-template-columns:minmax(0,1fr);row-gap:.55rem}
++ .whale-notes-head button,.whale-note :is(button,strong) {grid-column:1;grid-row:auto;justify-self:start}
++}
+diff --git a/claude-code/product/memory-tree/qq-note-review.mjs b/claude-code/product/memory-tree/qq-note-review.mjs
+new file mode 100644
+index 0000000..beeb13e
+--- /dev/null
++++ b/claude-code/product/memory-tree/qq-note-review.mjs
+@@ -0,0 +1,74 @@
++import {createHash} from 'node:crypto';
++
++const pageSize=5;
++const pathFor=id=>'companion-notes/'+createHash('sha256').update(id).digest('hex')+'.md';
++
++export function createQqNoteReview(tree,db,scope){
++ const page=db.prepare('SELECT rowid AS seq,source_id AS id,recorded_at AS at FROM qq_note_sources WHERE owner_scope=? AND rowid<? ORDER BY rowid DESC LIMIT 24');
++ const owned=db.prepare('SELECT 1 FROM qq_note_sources WHERE source_id=? AND owner_scope=?');
++
++ // Include exact copies previously saved via the ordinary editor.
++ function publishedNotes(publication){
++  const paths=new Map(),copies=new Map();
++  const nodes=publication?tree.manifest(publication,{allFiles:false}).nodes:[];
++  for(const n of nodes){
++   paths.set(n.path,n.sourceIds);
++   if(n.sourceIds.length!==1)continue;
++   const [id]=n.sourceIds;
++   if(!copies.has(id))copies.set(id,new Set());
++   copies.get(id).add(n.text);
++  }
++  return {paths,copies};
++ }
++ function joined(index,id,body){
++  return index.paths.get(pathFor(id))?.includes(id)||index.copies.get(id)?.has(body)||false;
++ }
++
++ async function list(before=Number.MAX_SAFE_INTEGER){
++  if(!Number.isSafeInteger(before)||before<1)throw Error('invalid_input');
++  if(!scope)return {items:[],next:null};
++  return tree.run(async()=>{
++   const current=tree.latest(),published=publishedNotes(current);
++   const head=await tree.head(),{readHandle}=await tree.pin(),items=[];
++   let cursor=before,more=false;
++   while(!more){
++    const rows=page.all(scope,cursor);
++    for(const row of rows){
++     cursor=row.seq;
++     let original;
++     try{[original]=await tree.sources([row.id],readHandle);}
++     catch(e){if(e.message==='source_unavailable')continue;throw e;}
++     if(original.effective?.corrected||original.speaker!=='qq-companion')continue;
++     if(items.length===pageSize){more=true;break;}
++     const text=Buffer.from(original.payload.bytesBase64,'base64').toString('utf8');
++     items.push({...row,text,joined:joined(published,row.id,text)});
++    }
++    if(rows.length<24)break;
++   }
++   if(await tree.head()!==head)throw Error('request_stale');
++   return {items,next:more?items.at(-1).seq:null};
++  });
++ }
++
++ async function accept({sourceId,confirm}){
++  if(confirm!==true)throw Error('maintenance_confirmation');
++  if(typeof sourceId!=='string'||!scope||!owned.get(sourceId,scope))throw Error('source_unavailable');
++  const source=await tree.original(sourceId);
++  if(source.corrected)throw Error('source_corrected_needs_revision');
++  const base=await tree.run(()=>{
++   const current=tree.latest(),published=publishedNotes(current);
++   const already=joined(published,sourceId,source.text);
++   if(!already&&published.paths.has(pathFor(sourceId)))throw Error('publication_conflict');
++   return {snapshotId:current?.snapshot_id??null,generation:current?.generation??0,joined:already};
++  });
++  if(base.joined)return {joined:true,repeated:true};
++  const title=Array.from(source.text.split(/\r?\n/u)[0]).slice(0,42).join('');
++  const node={path:pathFor(sourceId),title,text:source.text,sourceIds:[sourceId],topic:'伙伴随手记',
++   provenance:{kind:'companion_note',name:'小鲸鱼的随手记',speaker:'qq-companion',scope:'owner',audience:'owner-private',transformation:'主人选入记忆树，保留小鲸鱼写下的原文'}};
++  const draft=await tree.draftEntry(node,base.snapshotId);
++  const review=await tree.review(draft.candidateId);
++  await tree.publish(review.reviewId,base.generation,{action:'entry',taskId:node.path});
++  return {joined:true,repeated:false};
++ }
++ return {list,accept};
++}
+diff --git a/claude-code/product/memory-tree/qq-note-review.test.mjs b/claude-code/product/memory-tree/qq-note-review.test.mjs
+new file mode 100644
+index 0000000..d57df86
+--- /dev/null
++++ b/claude-code/product/memory-tree/qq-note-review.test.mjs
+@@ -0,0 +1,50 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {mkdirSync,mkdtempSync} from 'node:fs';
++import {join} from 'node:path';
++import {RUNS} from './index.mjs';
++import {startWorkbench} from './server.mjs';
++import {qqNoteOwnerScope} from './qq-notes.mjs';
++
++test('owner reviews her companion’s saved words offline, keeps only the selected note and can retry after reopening',async t=>{
++ mkdirSync(RUNS,{recursive:true});
++ const home=mkdtempSync(join(RUNS,'review-qq-notes-')),scope=qqNoteOwnerScope('12345');
++ const options={root:join(home,'owner'),dataHome:home,noteOwnerScope:scope,listen:false};
++ let app=await startWorkbench(options);
++ t.after(()=>app.close());
++ const api=(path,body={})=>app.invoke('/api/'+path,{workspace:'own',...body});
++ const add=id=>api('manage/keep-companion-note',{sourceId:id,confirm:true});
++ const list=(fields={})=>api('manage/companion-notes',fields);
++ await app.bindQqOwner('owner');
++ const write=(body,owner=scope)=>app.qqCompanion('owner',{action:'note-write',body},async()=>true,new AbortController().signal,{scope:owner,callId:crypto.randomUUID()});
++ const hidden=await write('另一个绑定账号的合成想法。',qqNoteOwnerScope('67890'));
++ const first=await write('我猜那只白鹭在等退潮。\n也可能只是在歇脚。');
++ const outdated=await write('合成旧观察。');
++ for(const body of ['记得听雨','下次看潮位','想再去河边','带上画本','沿堤慢走'])await write(body);
++ await api('correct',{originalId:outdated.id,text:'合成更正。',operationId:crypto.randomUUID()});
++ await app.bindQqOwner(null);
++ const p=await list();assert.equal(p.items.length,5);
++ const older=await list({before:p.next});assert.deepEqual(older.items.map(n=>n.id),[first.id]);assert.equal(older.next,null);
++ assert.deepEqual((await list({workspace:'example'})).items,[]);
++ assert.deepEqual((await list({scope:qqNoteOwnerScope('67890')})).items.map(n=>n.id),p.items.map(n=>n.id));
++ await assert.rejects(add(hidden.id),/source_unavailable/);
++ await assert.rejects(add(outdated.id),/source_corrected/);
++ await assert.rejects(api('manage/keep-companion-note',{sourceId:first.id,confirm:true,workspace:'example'}));
++ await assert.rejects(api('manage/keep-companion-note',{sourceId:first.id}));
++ assert.equal((await api('state')).current,null);
++
++ const raw=await api('original',{text:'另外一条正在编辑的手动草稿',operationId:crypto.randomUUID()});
++ const draft=await api('draft',{title:'手动草稿',text:'原来写到这里。',sourceIds:[raw.eventId],baseSnapshotId:null});
++ const results=await Promise.all([add(first.id),add(first.id)]);
++ assert.deepEqual(results.map(r=>r.repeated),[false,true]);
++ await app.close();app=await startWorkbench(options);
++ const state=await api('state');
++ assert.equal(state.current.generation,1);
++ assert.equal(state.draft?.candidateId??null,draft.candidateId);
++ const [entry]=state.entries;assert.equal(state.entries.length,1);
++ assert.equal(entry.body,first.正文);assert.equal(entry.provenance.speaker,'qq-companion');
++ assert.deepEqual(entry.originals.map(o=>o.eventId),[first.id]);
++ assert.equal((await add(first.id)).repeated,true);
++ assert.equal((await list({before:p.next})).items[0].joined,true);
++ assert.ok((await list()).items.every(n=>!n.joined));
++});
+diff --git a/claude-code/product/memory-tree/qq-notes.mjs b/claude-code/product/memory-tree/qq-notes.mjs
+index d6f6f0e..878a484 100644
+--- a/claude-code/product/memory-tree/qq-notes.mjs
++++ b/claude-code/product/memory-tree/qq-notes.mjs
+@@ -1,5 +1,7 @@
+ import {createHash} from 'node:crypto';
+ 
++export const qqNoteOwnerScope=ownerQQ=>createHash('sha256').update('private:'+ownerQQ).digest('hex');
++
+ export function createQqNotes(tree,db,originalTopics){
+  db.exec(`CREATE TABLE IF NOT EXISTS qq_note_sources(
+   source_id TEXT PRIMARY KEY, owner_scope TEXT NOT NULL, channel TEXT NOT NULL, recorded_at INTEGER NOT NULL);
+@@ -40,7 +42,7 @@ export function createQqNotes(tree,db,originalTopics){
+   }
+   if(await tree.head()!==head)throw Error('request_stale');
+   await guard();
+-  return {状态:'未发布的私聊随手记',出处:'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
++  return {状态:'主人私聊的随手记',出处:'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
+  }
+  return {act};
+ }
+diff --git a/claude-code/product/memory-tree/server.mjs b/claude-code/product/memory-tree/server.mjs
+index 1413e09..5195eb2 100644
+--- a/claude-code/product/memory-tree/server.mjs
++++ b/claude-code/product/memory-tree/server.mjs
+@@ -53,6 +53,7 @@ import {createPrivateTrial} from './qq-private-trial.mjs';
+ import {createTopicSummaries} from './topic-summaries.mjs';
+ import {createTopicDocuments} from './topic-documents.mjs';
+ import {createDocumentRefinement} from './document-refinement.mjs';
++import {createQqNoteReview} from './qq-note-review.mjs';
+ import {createQqNotes} from './qq-notes.mjs';
+ import {createQqInterestQuestions} from './qq-interest-questions.mjs';
+ import {createOriginalTopics} from './original-topics.mjs';
+@@ -166,7 +167,7 @@ function readVisualAsset(name){
+  });
+ }
+ 
+-async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
++async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,noteOwnerScope=null,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
+  let ordinary,externalSave;const activeChats=new Set(),momentInvites=new Map();
+  mkdirSync(dataHome,{recursive:true});
+  const tree=existsSync(join(root,'prototype.json'))?await MemoryTree.open(root,{dataHome}):await MemoryTree.create(root,{dataHome});
+@@ -323,6 +324,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
+  const documentRefinement=createDocumentRefinement(tree,db,topicDocuments,{learning,link:configuredLink,workspace:()=>managedDocuments});
+  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
+  const qqNotes=createQqNotes(tree,db,originalTopics);
++ const noteReview=createQqNoteReview(tree,db,noteOwnerScope);
+  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
+  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
+  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
+@@ -821,6 +823,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
+    case '/api/talk/link-prepare':return cognitionLink.prepare(b);
+    case '/api/talk/link-models':return cognitionLink.models();
+    case '/api/talk/link-choose':return cognitionLink.choose(b);
++   case '/api/manage/companion-notes':
++    return b.workspace==='own'?noteReview.list(b.before):{items:[],next:null};
++   case '/api/manage/keep-companion-note':
++    if(b.workspace!=='own')throw Error('source_unavailable');
++    return noteReview.accept(b);
+    case '/api/manage/state':return (await maintenanceFor(b)).state();
+    case '/api/manage/prepare':return (await maintenanceFor(b)).prepare(b);
+    case '/api/manage/inspect':return (await maintenanceFor(b)).inspect(b.id);
+diff --git a/claude-code/product/memory-tree/workbench.html b/claude-code/product/memory-tree/workbench.html
+index ad7c00c..14570ed 100644
+--- a/claude-code/product/memory-tree/workbench.html
++++ b/claude-code/product/memory-tree/workbench.html
+@@ -93,7 +93,7 @@ function count(){$('selectedCount').textContent=selected.size?'已选择 '+selec
+ function renderOriginals(){const box=$('originals');box.replaceChildren();for(const r of state.originals.items){const row=el('article',undefined,'record'),label=el('label'),c=document.createElement('input');c.type='checkbox';c.checked=selected.has(r.eventId);c.disabled=r.corrected;c.dataset.unavailable=String(r.corrected);c.setAttribute('aria-label','选作来源：'+r.text.slice(0,30));c.addEventListener('change',()=>{c.checked?selected.add(r.eventId):selected.delete(r.eventId);count();changed();});label.append(c,el('span',r.text,'raw'));row.append(label);if(r.corrected)row.append(el('small','已更正，原话保留，请使用更正后的来源。'));else{const b=el('button','补充更正','secondary small');b.addEventListener('click',()=>{correcting=r.eventId;$('correctionBox').hidden=false;$('correctionTarget').textContent='原话：'+r.text;$('correctionText').focus();});row.append(b);}box.append(row);}if(!state.originals.items.length)box.append(el('p','保存第一条原话后，它会出现在这里。','empty'));$('more').hidden=!state.originals.next;count();}
+ function edit(n){if(dirty&&!confirm('放下尚未保存的编辑，载入这条记忆？'))return;editingPath=n.path;editorBase=n.snapshotId;expectedDraftId=state.draft?.candidateId??null;selected=new Set(n.originals.filter(x=>!x.corrected).map(x=>x.eventId));for(const o of n.originals)if(!state.originals.items.some(x=>x.eventId===o.eventId))state.originals.items.push(o);$('draftTitle').value=n.title;$('draftText').value=n.body??'';$('draftTopic').value=n.topic??'未分类';$('editorHeading').textContent='修订这条记忆';dirty=true;$('writing').open=true;renderOriginals();buttons();$('draftTitle').focus();notice(n.status==='needs_revision'?'请勾选更正后的来源，填写新的理解，再确认加入记忆树。':'已载入编辑。修改主题或内容后，确认即可加入记忆树。');}
+ function renderTopics(){const box=$('topics');box.replaceChildren();const options=[{path:'',label:'全部主题',count:browseResult.visibleTotal,depth:1},...browseResult.topics];for(const t of options){const b=el('button',t.label+' · '+t.count,'topic depth'+t.depth+(activeTopic===t.path?' active':''));b.setAttribute('aria-label',(t.path||'全部主题')+'，'+t.count+' 条');b.setAttribute('aria-pressed',String(activeTopic===t.path));b.addEventListener('click',()=>task(async()=>{activeTopic=t.path;await browse();}));box.append(b);}const suggestions=$('topicSuggestions');suggestions.replaceChildren();for(const t of browseResult.topics){const o=el('option');o.value=t.path;suggestions.append(o);}}
+-async function openMemory(path){const box=$('memoryDetails');box.hidden=false;box.replaceChildren(el('p','正在核对原话…'));try{const n=await api('memory',{viewId:browseView,path});box.replaceChildren();if(n.status!=='ready'&&n.status!=='needs_revision'){box.append(el('p',n.message??'这条记忆目前无法读取，请刷新后重试。'));return;}box.append(el('p',n.topic,'topic-label'),el('h3',n.title),el('p',n.body??n.message,'body'));if(n.provenance)box.append(el('p','导入来源：'+n.provenance.name+' · 第 '+n.provenance.startLine+'–'+n.provenance.endLine+' 行；'+n.provenance.transformation+'。导入资料不自动等于已核事实。','muted'));box.append(el('h3','当时的完整原话'));for(const o of n.originals){const q=el('blockquote',o.text,'source-body');box.append(q);if(o.corrected)box.append(el('small','这段原话后来已更正，仍按保存时的内容展示。'));}const editButton=el('button',n.status==='needs_revision'?'根据更正修订':'编辑内容或分类','secondary');if(n.identityProfile){editButton.textContent='去修改伙伴档案';editButton.addEventListener('click',()=>{$('initFlow').open=true;$('init-name').focus();});}else editButton.addEventListener('click',()=>edit(n));box.append(editButton);box.scrollIntoView({block:'nearest',behavior:'smooth'});}catch(e){box.replaceChildren(el('p','未能取得当前原话。请刷新后重试。'));throw e;}}
++async function openMemory(path){const box=$('memoryDetails');box.hidden=false;box.replaceChildren(el('p','正在核对原话…'));try{const n=await api('memory',{viewId:browseView,path});box.replaceChildren();if(n.status!=='ready'&&n.status!=='needs_revision'){box.append(el('p',n.message??'这条记忆目前无法读取，请刷新后重试。'));return;}box.append(el('p',n.topic,'topic-label'),el('h3',n.title),el('p',n.body??n.message,'body'));if(n.provenance?.kind==='companion_note')box.append(el('p','来源：小鲸鱼在主人私聊里写的随手记。','muted'));else if(n.provenance)box.append(el('p','导入来源：'+n.provenance.name+' · 第 '+n.provenance.startLine+'–'+n.provenance.endLine+' 行；'+n.provenance.transformation+'。导入资料不自动等于已核事实。','muted'));box.append(el('h3','当时的完整原话'));for(const o of n.originals){const q=el('blockquote',o.text,'source-body');box.append(q);if(o.corrected)box.append(el('small','这段原话后来已更正，仍按保存时的内容展示。'));}const editButton=el('button',n.status==='needs_revision'?'根据更正修订':'编辑内容或分类','secondary');if(n.identityProfile){editButton.textContent='去修改伙伴档案';editButton.addEventListener('click',()=>{$('initFlow').open=true;$('init-name').focus();});}else editButton.addEventListener('click',()=>edit(n));box.append(editButton);box.scrollIntoView({block:'nearest',behavior:'smooth'});}catch(e){box.replaceChildren(el('p','未能取得当前原话。请刷新后重试。'));throw e;}}
+ function renderMemories(){const box=$('memories');box.replaceChildren();$('version').textContent=browseResult.generation?'正在浏览 · 第 '+browseResult.generation+' 版':'尚未发布';$('resultCount').textContent=(activeTopic||'全部主题')+' · '+browseResult.total+' 条'+(activeQuery?'，关键词：'+activeQuery:'')+(browseResult.total?' · 显示 '+(browseResult.offset+1)+'–'+(browseResult.offset+browseResult.items.length):'');
+ for(const n of browseResult.items){const row=el('article',undefined,'leaf'+(n.status==='needs_revision'?' warn':''));row.append(el('p',n.topic+(n.status==='needs_revision'?' · 待修订':''),'topic-label'),el('h3',n.title),el('p',n.preview,'body'));for(const m of n.matches.slice(0,3)){const label={title:'标题',body:'记忆内容',topic:'主题',original:'原话'}[m.field];row.append(el('p','命中'+label+'：'+m.excerpt,'match'));}const b=el('button','打开记忆与原话','secondary');b.setAttribute('aria-label','打开记忆与原话：'+n.title);b.addEventListener('click',()=>task(()=>openMemory(n.path)));row.append(b);box.append(row);}if(!browseResult.items.length)box.append(el('p',browseResult.visibleTotal?'当前筛选下没有找到记忆。可清空筛选或换个词；这不代表原话没有保存。':'这里还没有可显示的已发布记忆。可展开下方“保存原话或整理记忆”。','empty'));$('moreMemories').hidden=browseResult.nextOffset===null;$('firstPage').hidden=browseResult.offset===0;}
+ async function browse(reset=false,offset=0){const previous=browseView;if(reset)browseView=null;$('memoryDetails').hidden=true;$('memoryDetails').replaceChildren();try{browseResult=await api('browse',{viewId:browseView,releaseViewId:reset?previous:null,query:activeQuery,topic:activeTopic,includeOriginals:activeOriginals,offset,limit:20});browseView=browseResult.viewId;renderTopics();renderMemories();}catch(e){$('memories').replaceChildren();$('topics').replaceChildren();$('resultCount').textContent='本次读取未完成，请刷新重试。';throw e;}}
+diff --git a/docs/MEMORY-MANAGEMENT.md b/docs/MEMORY-MANAGEMENT.md
+index 1a036ac..b6222a4 100644
+--- a/docs/MEMORY-MANAGEMENT.md
++++ b/docs/MEMORY-MANAGEMENT.md
+@@ -2,6 +2,8 @@
+ 
+ 双击“打开鱼的年轮”，选择 **记忆管理**。可以先切到独立示例库试操作，自己的资料不会混进去。
+ 
++在「整理记忆 → 整理经历」顶部能看到「小鲸鱼的随手记」。这里按时间列出她在主人私聊写的原文。点一条旁边的「加入记忆树」，即可保留这条记忆和它的出处。
++
+ 1. **整理经历**　勾选原话，点「生成记忆草稿」。看过标题、正文和引用后，点「确认加入记忆树」，页面会自动核对来源。遇到完全重复的记忆，可以改写、移除，也可以明确选择保留。
+ 2. **检查记忆**：运行基础体检；也可写一个查询，手动选定“应该找到的原话”做回放。结果区分找到了、原话仍在但检索没有命中、已更正。没找到不等于没保存。
+ 3. **记忆目录**：查看当前可读 Markdown 目录。“重建目录”刷新目录校验记录，不修改内容，不升级模型或人设。
+diff --git a/integrations/dsh-plugin/index.mjs b/integrations/dsh-plugin/index.mjs
+index f84ef77..5567b18 100644
+--- a/integrations/dsh-plugin/index.mjs
++++ b/integrations/dsh-plugin/index.mjs
+@@ -5,6 +5,7 @@ import {libraryRegister} from './libraries.mjs';
+ import {existsSync} from 'node:fs';
+ import {homedir} from 'node:os';
+ import {join,resolve} from 'node:path';
++import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
+ import {startWorkbench} from '../../claude-code/product/memory-tree/server.mjs';
+ import {startBridge} from '../dsh-cognition-plugin/index.mjs';
+ import {embeddedPage} from './page.mjs';
+@@ -29,7 +30,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
+   await resumeErasure(home);
+   registry.collectStops(home);
+   const stoppedSources=registry.stops();
+-  const next=await startWorkbench({accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
++  const noteOwnerScope=qqOwnerRecall?.ownerQQ?qqNoteOwnerScope(qqOwnerRecall.ownerQQ):null;
++  const next=await startWorkbench({noteOwnerScope,accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
+   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
+  }
+  async function stopStore(holdLease=false){
+diff --git a/integrations/dsh/qq-owner-recall.mjs b/integrations/dsh/qq-owner-recall.mjs
+index ab542e4..7d5ab67 100644
+--- a/integrations/dsh/qq-owner-recall.mjs
++++ b/integrations/dsh/qq-owner-recall.mjs
+@@ -6,6 +6,8 @@ import {companionOperations} from '../../claude-code/product/memory-tree/qq-comp
+ import {createUserMessage} from '@deepseek-ai/dsh-llm';
+ import {defineTool} from '@deepseek-ai/dsh-tools';
+ 
++import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
++
+ export const QQ_RECALL_TOOL='fish_rings_qq_recall';
+ 
+ export function installQqOwnerRecall(ctx,config,getApp){
+@@ -13,7 +15,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
+  const {bridgeHome,ownerQQ}=config;
+  if(typeof bridgeHome!=='string'||!isAbsolute(bridgeHome)||typeof ownerQQ!=='string'||!/^[1-9]\d{4,14}$/.test(ownerQQ))throw Error('qq_recall_config');
+  const state=join(bridgeHome,'state','sessions.json'),owner='private:'+ownerQQ;
+- const noteScope=createHash('sha256').update(owner).digest('hex');
++ const noteScope=qqNoteOwnerScope(ownerQQ);
+  async function mappings(){
+   // Disk state is the bridge's own session mapping. Never accept a room,
+   // sender, or audience label from the model, prompt text, or tool arguments.
