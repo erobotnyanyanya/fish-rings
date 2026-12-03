@@ -7,7 +7,7 @@ import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
-import {asksTasteBasis,checkTasteReply,checkTasteUpdate,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
+import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -196,11 +196,18 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
   if((basis||update)&&decisionDialogue.slice(0,-1).some(l=>l.role==='assistant')){
    const msg=(role,text)=>({role,content:[{type:'text',text}]});
    const identity=chat.filter(m=>m.role==='system').map(m=>m.content.map(b=>b.text).join('\n')).join('\n');
-   const guide=update?'对方刚说了自己实际试出来的结果，又问你现在怎么选。顺着眼前的话接，分清以前猜过的、现在听对方说的和自己亲手试过的。回看你上句打算先挑什么。这次如果还是先挑它，吸引你的理由可以有变化。如果想先挑另一件，再按你自己的理由说改选。用一两句平常私下说的话。':
+   const relay=update&&relaysTaste(currentWords);
+   const guide=relay?'主人转述了另一人的体会，也亲口讲了自己的。把两个人各自怎么觉得，以及另一份说法是听主人转述的，用自己的口吻说清。手感是否有一个确定的答案，按眼下能知道的说。接着直接告诉他你自己想怎么选，前一次喜欢的理由仍可以保留。':update?'对方刚说了自己实际试出来的结果，又问你现在怎么选。顺着眼前的话接，分清以前猜过的、现在听对方说的和自己亲手试过的。回看你上句打算先挑什么。这次如果还是先挑它，吸引你的理由可以有变化。如果想先挑另一件，再按你自己的理由说改选。用一两句平常私下说的话。':
     '对方正在追问你刚才的说法从哪来。只依据这段私聊。先指出具体是谁说过什么，再说清自己加进去的想象或判断。以前的措辞说重了可以自然地改口。对方若问你自己的选择，挑眼前真实给过的一个具体选项，说你自己喜欢它的地方。一个人的愿望、两人商量的安排、明确提出的要求各自照原话说。像平常私下接话一样，一两句就好。';
-   const request=[msg('system',identity+'\n'+guide),
+   const triedAgain=update&&/我(?:又|重新)/u.test(currentWords);
+   const request=[msg('system',identity+'\n'+guide+(triedAgain?' 对方再次试过，说起更具体的情况。把不同部位或不同条件依照他的原话说，暂时不知道差别的原因，就说到他能确认的地方。':'')),
     ...decisionDialogue.slice(-12).map(l=>msg(l.role,l.text))];
-   const check=async draft=>[...tasteQuoteIssues(decisionDialogue,draft),...await checkTaste(draft)];
+   // The source review for a relayed report needs the two complete accounts.
+   // An isolated sensory clause loses the distinction between their speakers.
+   const check=async draft=>{
+    const issues=tasteQuoteIssues(decisionDialogue,draft);
+    return relay?issues:[...issues,...await checkTaste(draft)];
+   };
    const verify=update?checkTasteUpdate:checkTasteReply;
    const answer=await verify(request,await call('low',request),call,check);
    const refs=answer.withheld?[]:await decisionSources(decisionDialogue,answer.text,read,true,update);

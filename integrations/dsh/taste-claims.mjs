@@ -6,16 +6,22 @@ const body=m=>m.content.map(b=>b.text).join('\n');
 const message=(role,text)=>({role,content:[{type:'text',text}]});
 export const asksTasteBasis=line=>typeof line==='string'&&/(?:哪句话|从哪.{0,3}(?:听|看)出来|怎么知道|怎么会觉得|凭什么说)/u.test(line)&&
  /(?:想|喜欢|先翻|先听|手感|摸起来|闻起来)/u.test(line);
-const tried=/我(?:刚|亲手|亲自)[^。！？]{0,18}(?:摸|闻|尝|听了|试了)/u;
-export const updatesTaste=line=>typeof line==='string'&&tried.test(line)&&/挑哪|选哪|怎么选|还想/u.test(line);
+const tried=/我(?:刚|又|重新|亲手|亲自)[^。！？]{0,18}(?:摸|闻|尝|听了|试了)/u;
+export const relaysTaste=line=>typeof line==='string'&&/(?:跟我说|告诉我)[^。！？]{0,30}(?:摸|闻|尝|听)/u.test(line)&&
+ /(?:^|[。！？])我(?:自己)?(?:摸|闻|尝|听)(?:着|到|起来)/u.test(line);
+export const updatesTaste=line=>typeof line==='string'&&(tried.test(line)||relaysTaste(line))&&/挑哪|选哪|怎么选|还想/u.test(line);
 
 // Keep the incoming account available independently of the reasons the model
 // elects to cite. Questions and guesses by the assistant are not reports.
 export function tasteReports(line){
  if(line?.role!=='user'||!line.sourceId||!updatesTaste(line.text))return [];
- const sentence=[...line.text.matchAll(/[^。！？!?\n]+[。！？!?]*/gu)].find(([s])=>
-  tried.test(s)&&!/[？?“「"]|如果|假如|假设|要是/u.test(s));
- return sentence?[{speaker:'主人',role:'user',sourceId:line.sourceId,quote:sentence[0],offset:sentence.index}]:[];
+ const relayed=relaysTaste(line.text);
+ return [...line.text.matchAll(/[^。！？!?\n]+[。！？!?]*/gu)].flatMap(match=>{
+  const s=match[0];
+  if(/[？?“「"]|如果|假如|假设|要是/u.test(s))return [];
+  if(!tried.test(s)&&!(relayed&&/(?:跟我说|告诉我)|^我(?:自己)?(?:摸|闻|尝|听)/u.test(s)))return [];
+  return [{speaker:'主人',role:'user',sourceId:line.sourceId,quote:s,offset:match.index}];
+ });
 }
 const senses=/手感|摸|触感|柔软|发硬|软|光滑|粗糙|闻|香味|气味|墨味|油墨|出声/u;
 const certain=/(?:一定|肯定|必定|准是)[^，。！？]{0,18}(?:摸|软|硬|滑|糙|香|气味|有味|没味)/u;
@@ -29,6 +35,9 @@ const control=/(?:没人|谁来|你(?:在|要|来)?|有人)(?:再)?(?:管|催|�
 export function privateTasteGuide(frame){
  if(frame.workspace!=='own'||frame.speaker||frame.journalExpression||frame.reflection||frame.incomingPhoto||frame.companionState?.relationsView?.evidence?.length)return '';
  const question=frame.currentDialogue?.at(-1)?.text??'';
+ if(/(?:跟我说|告诉我|听.{1,8}说)/u.test(question)&&/手感|触感|气味/u.test(question)){
+  return '对方同时讲了自己的体验和别人告诉他的体验。想起谁怎么说，就把说法连回那个人，别人那份是听眼前的人转述的。两种说法可以并存。若问的是你自己的选择，也说说你在意什么。';
+ }
  if(frame.choiceTiming||/哪句话.{0,10}(?:这样想|这么想)|先别放外音/u.test(question)){
   return '分开说自己想做什么、愿意为对方做什么、对方实际提出了什么请求。以前一起挑是怎样商量的，就按双方原话说。当事人确认某件事真的做了，只能确认他说到的细节。曾经提议的动作和想象的情景不能算作回忆。若只要求某一种做法，时间和范围也照原话。说明自己的感受时，可以保留不同喜好。';
  }
@@ -78,9 +87,10 @@ export async function tasteClaimIssues(frame,chat,draft,read){
    (!allSound.test(text)||!/外音|外放|扬声器|喇叭/u.test(check.quote)||allSound.test(check.quote))&&
    (!behalf||src.who==='主人'&&/替你|帮你|为你|为了你|给你/u.test(check.quote))&&
    (!social||/不许|不准|不让|不要|不能|不可以|别|只准|要求|命令|必须|禁止|催|逼|管|盯/u.test(check.quote));
-  const retract=/说得(?:太满|太重|不准|过了)|说重|说满|收回|不该|改口|猜.{0,3}(?:偏|错)|没(?:真|亲手)?摸过/u.test(text);
-  const imagined=/猜|想象|可能|也许|或许|大概|说不准|不知道|不清楚|没闻|闻不出|想知道|想闻|好奇|会不会|是不是|像是|仿佛|要是|如果/u.test(text);
-  if(grounded||check?.kind==='主观'&&(retract||!behalf&&!certain.test(text)&&(social?/不[是想]|不觉得|好像|我怕|担心|如果|假如/u.test(text):imagined)))return [];
+  const retract=/说得(?:太满|太重|太肯定|不准|过了)|说重|说满|收回|不该|改口|猜.{0,3}(?:偏|错)|没(?:真|亲手)?摸过/u.test(text);
+  const imagined=/猜|想象|可能|也许|或许|大概|说不准|说不上来|不替.{0,4}定|没法.{0,12}说成|不知道|不清楚|没闻|闻不出|想知道|想闻|想亲手|亲手摸摸看|好奇|会不会|是不是|像是|仿佛|要是|如果/u.test(text);
+  const reportedWish=/(?:你刚说|听你说|照你说)[^。！？]{1,55}我(?:还|更)?想先/u.test(text);
+  if(grounded||check?.kind==='主观'&&(retract||!behalf&&!certain.test(text)&&(social?/不[是想]|不觉得|好像|我怕|担心|如果|假如/u.test(text):imagined||reportedWish)))return [];
   return [{claim:text,reason:behalf?'对方做了什么可以照说。把对方动手的动机留给他自己说。':social?'按主人亲口说的来处和范围转述他的意愿。自己愿意迁就或想选别的都可以，只说自己为什么选。':
    '只把本人实际试过或明确转述过的质感当事实。可以留下心里的画面，把还不知道的部分说成猜想，保留原来吸引自己的具体细节。'}];
  });
@@ -106,7 +116,14 @@ export function tasteQuoteIssues(lines,draft){
 
 export async function checkTasteUpdate(chat,answer,call,check){
  const lines=chat.filter(m=>m.role!=='system').map(m=>({谁:m.role==='user'?'主人':'小鲸鱼',原话:body(m)}));
+ const relay=relaysTaste(lines.at(-1)?.原话);
+ const perspective='对方刚亲口说了自己的体验，又转述了别人的体验。核对两份说法各自归给谁，别把转述当作小鲸鱼亲耳听那人说，也别替所有人定下一个客观结果。小鲸鱼本人的愿望或不确定可以照说。';
  const review=draft=>[message('system','核对听到新消息后的这条答复。物件有什么标记、字迹、气味，谁试过或为什么去试，须能回到原话；写成“想看看某个已有的标记是什么样”也要先有人说过这个标记存在。真正开放的疑问、类比和明确想象都可以。对比小鲸鱼上回和眼下打算先选的东西，分清改的是理由还是先后次序。喜欢什么由她自己选。只输出 {"issues":[]}；有问题时给 {"issues":[{"claim":"草稿中连续原文","reason":"具体指出哪里缺少哪一条依据"}]}。'),message('user',JSON.stringify({原话:lines,草稿:draft}))];
  const revise=(issues,draft)=>[...chat,message('user','只修正下面没有对上原话的细节，留下有来处的理由和自己的选择。直接接刚才那句话。\n'+JSON.stringify({草稿:draft,需改:issues}))];
- return checkSourcedDraft(chat,answer,call,review,revise,check);
+ const reviewAccounts=draft=>{
+  const messages=review(draft);
+  messages[0].content[0].text+=' '+perspective;
+  return messages;
+ };
+ return checkSourcedDraft(chat,answer,call,relay?reviewAccounts:review,revise,check);
 }

@@ -22,6 +22,7 @@ test('a first-hand report can be attributed to the person who actually tried it'
  assert.equal((await review('你说很软。',chat,'手感如何？',report('有据',1,'很软'))).length,1);
  assert.equal((await review('它被保存得这么硬实。',chat,'手感如何？',report('主观'))).length,1);
  assert.equal((await review('那就算摸过了。',chat,'手感如何？',report('有据',1,'我刚摸过'))).length,1);
+ assert.deepEqual(await review('整页到底什么手感，我不替你定。',chat,'手感如何？',report('主观')),[]);
 });
 
 test('a wish for quiet, a limited request and a retraction each keep their scope',async()=>{
@@ -68,4 +69,9 @@ test('the incoming sensory account has its own source even when the writer choos
  assert.deepEqual(tasteReports({...line,text:'我刚闻过吗？你还想挑哪样？'}),[]);
  assert.deepEqual(tasteReports({...line,text:'假如我刚闻出甜味。你还想挑哪样？'}),[]);
  assert.deepEqual(tasteReports({...line,text:'小汐说“我刚闻过，是甜的”。你还想挑哪样？'}),[]);
+ assert.equal(tasteReports({...line,text:'我又摸了摸同一页，纸边是软的，中间挺硬。你还想先翻它吗？'})[0].quote,'我又摸了摸同一页，纸边是软的，中间挺硬。');
+ const report='阿远刚跟我说，他摸着软。我自己摸着硬。你还想先挑哪样？';
+ const refs=tasteReports({...line,text:report});
+ assert.deepEqual(refs.map(r=>[r.speaker,r.quote,report.slice(r.offset,r.offset+r.quote.length)]),
+  [['主人','阿远刚跟我说，他摸着软。','阿远刚跟我说，他摸着软。'],['主人','我自己摸着硬。','我自己摸着硬。']]);
 });

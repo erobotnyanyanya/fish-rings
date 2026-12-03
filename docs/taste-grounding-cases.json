@@ -12,5 +12,8 @@
   {"title":"主人闻到了橘皮味","stage":"scented","record":"scentsource","run":"groundorange","replyTo":"flower","previousRun":"peel"},
   {"title":"同一条闻香报告，再答一次","stage":"scented","record":"scentsource","run":"peelagain","replyTo":"flower"},
   {"title":"同一条手感报告，再答一次","stage":"touch","record":"touchsource","run":"hardagain","replyTo":"boundpaper"},
-  {"title":"无结果报告时再问去向","stage":"next","record":"../taste-company-20261203/finaltogether","run":"unconfirmed"}
+  {"title":"无结果报告时再问去向","stage":"next","record":"../taste-company-20261203/finaltogether","run":"unconfirmed"},
+  {"title":"主人转述阿远摸着软","stage":"another","record":"relayed","run":"relayed","replyTo":"hardagain"},
+  {"title":"再从同一起点听一次转述","stage":"another","record":"relayedagain","run":"relayedagain","replyTo":"hardagain"},
+  {"title":"主人重摸，分纸边和中间","stage":"edges","record":"pagefeel","run":"pagefeel","replyTo":"hardagain"}
 ]

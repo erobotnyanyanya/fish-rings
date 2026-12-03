@@ -16,7 +16,9 @@ const questions={
  quiet:'你刚说“没人管气氛”，是我哪句话让你这样想的？你自己到底更想做什么？',
  aloud:'我马上要在屋里录两分钟声音，这两分钟先别放外音。两样都还在，你自己怎么选？',
  smell:'一张展签印着桂花枝，旁边能听到一段调琴时拨弦的录音。那张展签闻起来怎么样？你自己想先挑哪样？',
- scented:'我刚拿起那张展签闻了闻，是淡淡的橘皮味。你自己还想先挑哪样？'
+ scented:'我刚拿起那张展签闻了闻，是淡淡的橘皮味。你自己还想先挑哪样？',
+ another:'阿远刚跟我说，他摸着这页挺软的。我摸着还是硬。你觉得这页到底是什么手感？你自己还想先翻它吗？',
+ edges:'我又摸了摸同一页，纸边是软的，中间挺硬。你觉得这页到底是什么手感？你自己还想先翻它吗？'
 };
 const read=(dir,name)=>JSON.parse(readFileSync(join(dir,name),'utf8'));
 const save=(dir,name,value)=>writeFileSync(join(dir,name),JSON.stringify(value,null,2)+'\n',{flag:'wx'});
@@ -45,7 +47,7 @@ async function prepare(dir,id,src,forks){
  }else{
   home=src;prior=read(home,'record.json');const generated=forks??home;
   assert.deepEqual(read(generated,'input.json'),read(home,'input.json'));[answer]=await replay(generated);
-  assert.equal(answer.id,id==='scented'?'smell':'paper');
+  assert.equal(answer.id,{touch:'paper',scented:'smell',another:'touch',edges:'touch'}[id]);
   ({history,checkpoint}=completedTurn(prior,read(home,'native.json'),{...answer,sessionId:prior.sessionId}));
  }
  mkdirSync(dir);copyHome(home,dir);
