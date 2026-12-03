@@ -65,6 +65,7 @@ function clauses(text){
    continue;
   }
   if('“「"'.includes(c)){close={'“':'”','「':'」','"':'"'}[c];continue;}
+  if(/[，,]/u.test(c)&&/^(?:当时|那时|那会儿)$/u.test(text.slice(start,i).trim()))continue;
   if(/[。！？!?\n；;]/u.test(c)||/[，,]/u.test(c)&&/^(?:因为|所以|这[样让]|(?:而|但|然后)?(?:我|你|主人|对方)(?:当时|那时|就|说|回|答|只|讲|想|希望|会|没|觉得))/u.test(text.slice(i+1))){
    if(text.slice(start,i+1).trim())parts.push(text.slice(start,i+1).trim());
    start=i+1;
