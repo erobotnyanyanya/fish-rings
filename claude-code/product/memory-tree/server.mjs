@@ -292,8 +292,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
   mood:async c=>(await agency.context(c)).mood,
-  turn:async id=>{
-   const j=await postTurn.wait(id);
+  turn:async (id,forWriting=false)=>{
+   const j=forWriting?await postTurn.diaryTurn(id):await postTurn.wait(id);
    if(j.contentUnavailable||['failed','cancelled'].includes(j.status))return null;
    if(!['completed','no_change'].includes(j.status))return {pending:true};
    const dialogue=j.input.dialogue.filter(m=>m.role==='user'||j.input.assistantKind!=='recorder_ack').map(m=>({role:m.role,text:m.text}));
@@ -782,6 +782,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/agency/offer':return (await agencyFor(b)).offer(b);
    case '/api/agency/prepare':return (await agencyFor(b)).prepare(b.id,b.channel??'local');
    case '/api/agency/change':return (await agencyFor(b)).change(b);
+   case '/api/agency/read-practice-page':{
+    const guard=async()=>{
+     if(b.workspace==='example'||!b.channel||b.channel!==qqOwnerSession)throw Error('qq_companion_scope');
+    };
+    await guard();
+    const page=await agency.readPrivatePractice({channel:b.channel,id:b.id},readExternal,guard,AbortSignal.timeout(25000));
+    await guard();return {title:page.title,url:page.url};
+   }
    case '/api/work/state':return (await workFor(b)).state();
    case '/api/work/settings':return (await workFor(b)).configure(b);
    case '/api/work/enqueue':return (await workFor(b)).enqueue(b);
@@ -1006,7 +1014,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){

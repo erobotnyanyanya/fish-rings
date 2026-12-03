@@ -7,6 +7,7 @@ import {createContinuity} from './continuity.mjs';
 import {createInterests,interestUpdates} from './interests.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {createActivities} from './activities.mjs';
+import {publicURL} from '../memory-tree/public-reader.mjs';
 import {moodKinds as kinds,moodLabels as labels,moodDefaults,moodPolicy,moodDetails,moodEligible,projectMood} from './affect.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -126,6 +127,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   if(b.initiative&&(!Number.isInteger(b.initiative.delayMinutes)||b.initiative.delayMinutes<0||b.initiative.delayMinutes>10080))fail('agency_invalid');
   const j=b.initiative?intentInput({...b.initiative,channel:b.channel,sourceIds:b.sourceIds,dueAt:observedAt+b.initiative.delayMinutes*60000},b.simulated?'rehearsal':'model'):null;
   if(verifyPrivate&&j){j.confirmed=false;j.companionProposal=true;j.sourceQuote=b.quote;j.bindingHash=b.expectedBinding;}
+  if(verifyPrivate&&j&&b.readingUrl)j.proposedUrl=publicURL(b.readingUrl).href;
   if(!b.sourceIds?.length)fail('agency_invalid');await verifiedSources(refs(b.sourceIds));
   signal?.throwIfAborted();checkBinding(b.channel,b.expectedBinding);const result={eventId:e?.id??null,intentId:j?.id??null};
   const feedback=b.topicResponse;
@@ -190,20 +192,46 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   return {...body,stateRevision:hash(body)};
  }
  const alreadyShared=id=>!!db.prepare('SELECT 1 FROM agency_chat_shares WHERE intent_id=?').get(id);
- async function finishPrivatePractice({channel:c,id,note},verifyPrivate){
+ async function privatePractice(c,id,verifyPrivate){
   const stateChannel=resolve(c),r=db.prepare('SELECT data FROM agency_intents WHERE channel=? AND id=?').get(stateChannel,text(id,100));
   if(!r)fail('activity_missing');
-  const j=JSON.parse(r.data),answer=text(note,1200);
+  const j=JSON.parse(r.data);
   if(!j.companionProposal||j.originChannel!==c||!j.confirmed||j.bindingHash!==hash(binding(c))||
      !settings().localActivities||settings().paused||!await usable(j))fail('activity_unavailable');
   await verifyPrivate();
+  return j;
+ }
+ function requireDuePractice(j){
+  if(j.status!=='waiting'||j.dueAt>clock()||j.expiresAt<=clock()||j.topicHoldUntil>clock())fail('activity_unavailable');
+ }
+ const captureReading=serial(async(c,id,url,page,guard)=>{
+  const j=await privatePractice(c,id,guard);
+  requireDuePractice(j);
+  if(j.readingUrl!==url)fail('activity_unavailable');
+  if(!j.readingPage){j.readingPage=page;db.transaction(()=>{put(j);bump(j.channel);})();}
+  return j.readingPage;
+ });
+ async function readPrivatePractice({channel:c,id,url},reader,guard,signal){
+  const j=await privatePractice(c,id,guard);
+  requireDuePractice(j);
+  if(!j.readingUrl||url&&publicURL(url).href!==j.readingUrl)fail('activity_reading_scope');
+  if(j.readingPage)return j.readingPage;
+  const page=await reader(j.readingUrl,{signal,allowedOrigins:[new URL(j.readingUrl).origin]});
+  signal.throwIfAborted();
+  if(!page.text?.trim())fail('trial_empty');
+  return captureReading(c,id,j.readingUrl,{url:page.url,title:page.title,text:page.text.slice(0,6000),retrievedAt:page.retrievedAt,scope:page.scope},guard);
+ }
+ async function finishPrivatePractice({channel:c,id,note,quote},verifyPrivate){
+  const j=await privatePractice(c,id,verifyPrivate),answer=text(note,1200);
   if(j.worksheet&&j.status==='completed'){
-   if(j.worksheet.note!==answer)fail('activity_conflict');
+   if(j.worksheet.note!==answer||j.readingUrl&&j.worksheet.reading?.quote!==quote)fail('activity_conflict');
    return j.worksheet;
   }
-  if(j.status!=='waiting'||j.dueAt>clock()||j.expiresAt<=clock()||j.topicHoldUntil>clock())fail('activity_unavailable');
+  requireDuePractice(j);
+  if(j.readingUrl&&(!j.readingPage||typeof quote!=='string'||quote.trim().length<4||quote.length>360||!j.readingPage.text.includes(quote)))fail('activity_reading_evidence');
   j.worksheet={note:answer,quote:j.sourceQuote,at:clock()};j.status='completed';
-  db.transaction(()=>{put(j);bump(stateChannel);})();
+  if(j.readingUrl)j.worksheet.reading={url:j.readingPage.url,title:j.readingPage.title,retrievedAt:j.readingPage.retrievedAt,quote};
+  db.transaction(()=>{put(j);bump(j.channel);})();
   return j.worksheet;
  }
  async function chatShare(view,claim,readings=[]){
@@ -273,7 +301,15 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    db.transaction(()=>applyReminderDecision(j,decision))();
    return {id:j.id,status:j.status};
   }
-  if(b.action==='confirm'){if(j.kind!=='promise'&&!j.companionProposal)fail('agency_invalid');j.confirmed=true;}
+  if(b.action==='confirm'){
+   if(j.kind!=='promise'&&!j.companionProposal)fail('agency_invalid');
+   if(b.readingUrl!==undefined){
+    const url=publicURL(b.readingUrl).href;
+    if(!j.companionProposal||j.originChannel!==b.channel||j.bindingHash!==hash(binding(b.channel))||j.confirmed&&url!==j.readingUrl)fail('activity_reading_scope');
+    j.readingUrl=url;
+   }
+   j.confirmed=true;
+  }
   else if(b.action==='snooze'){if(![30,120,480,1440].includes(b.minutes))fail('agency_invalid');adjustTopic(j,'later',clock(),b.minutes);}
   else if(b.action==='hold')adjustTopic(j,'change',clock());
   else if(b.action==='resume'){
@@ -346,6 +382,6 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   }
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),
- finishPrivatePractice:serial(finishPrivatePractice),activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
+ readPrivatePractice,finishPrivatePractice:serial(finishPrivatePractice),activityBook:serial(b=>activities.book(b)),activitySchedule:serial(b=>activities.calendar(channel(b.channel))),activityScheduleHistory:serial(b=>activities.scheduleHistory(channel(b.channel),b.id)),activityChoose:serial(b=>activities.choose(channel(b.channel))),activityPage:serial(b=>activities.list(channel(b.channel),b)),activityInspect:serial(b=>activities.inspect(b)),activityStart:serial(b=>activities.start(b)),activityCancel:serial(b=>activities.cancel(b)),activityFeedback:serial(async b=>{const r=await activities.feedback(b);const item=await activities.inspect(b);if(item.job)await proposeActivities(b.channel,item.job.interestKey);return r;}),activityWait:id=>activities.wait(id),
  alreadyShared,directReminder:serial(directReminder),chatShare:serial(chatShare),reconcileActivities:serial(proposeActivities),context:serial(context),validate:serial(validate),applied:op=>!!db.prepare('SELECT 1 FROM agency_operations WHERE id=?').get(op),inspect:serial(inspect),configure:serial(configure),record:serial(record),offer:serial(offer),acceptModel:serial(acceptModel),prepare:serial(prepare),change:serial(change),state:serial(state),page:serial(page),tick:serial(tick),async close(){closed=true;await tail;await activities.close();}};
 }

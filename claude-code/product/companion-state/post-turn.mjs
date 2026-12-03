@@ -131,6 +131,17 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  }
  async function inspect(id){const j=get(id),ledger=attempts(id);try{await guard(j);}catch{return {id,channel:j.channel,status:j.status,error:j.error,contentUnavailable:true,attempts:ledger.map(a=>({id:a.id,status:a.status,inputSha256:a.inputSha256})),notice:'绑定或依据已变化，旧内容不展示；原始证据保留。'};}return {...j,attempts:ledger,automaticPublish:false,automaticSend:false};}
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}
+ function privateQuoteCandidates(channel,query,before){
+  const end=before?db.prepare("SELECT rowid AS seq FROM companion_evaluations WHERE id=? AND json_extract(data,'$.channel')=?").get(before,channel)?.seq:Number.MAX_SAFE_INTEGER;
+  if(!end)return {ids:[],next:null};
+  const rows=db.prepare(`SELECT id FROM companion_evaluations
+    WHERE json_extract(data,'$.channel')=? AND rowid<? AND json_extract(data,'$.mode')='qq-owner-model'
+    AND json_extract(data,'$.status') IN ('completed','no_change')
+    AND EXISTS(SELECT 1 FROM json_each(data,'$.input.dialogue') line
+      WHERE instr(lower(json_extract(line.value,'$.text')),lower(?))>0)
+    ORDER BY rowid DESC LIMIT 9`).all(channel,end,query);
+  return {ids:rows.slice(0,8).map(row=>row.id),next:rows.length>8?rows[7].id:null};
+ }
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status))throw Error('evaluation_retry_invalid');await guard(j);j.status='queued';save(j);launch(j);return {id,status:j.status};}
  function cancel(id){const j=get(id);if(['completed','no_change','cancelled'].includes(j.status))return {id,status:j.status};running.get(id)?.controller.abort();j.status='cancelled';save(j);return {id,status:j.status};}
  async function supportFor(channel,id){
@@ -142,6 +153,6 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   try{await guard(job);}catch{return null;}
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
- async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,tick,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {channel:j.channel,sourceId:j.sourceId,status:j.status,input:j.input,result:j.result,effects:j.effects};}
+ return {submit,tick,inspect,diaryTurn,supportFor,repairFor,repairHistory,list,privateQuoteCandidates,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

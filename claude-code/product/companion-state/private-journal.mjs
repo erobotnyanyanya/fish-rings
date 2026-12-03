@@ -302,7 +302,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     if(!cfg?.enabled)return null;
     const anchor=id?row(id):last(s);
     if(!anchor||anchor.scope!==s||!await valid(anchor,s))return null;
-    const input=await turn(anchor.id);
+    const input=await turn(anchor.id,true);
     if(input?.channel!==c||input.source!==anchor.source||!Array.isArray(input.dialogue))return null;
     if(!await valid(anchor,s)||await scope(c)!==s||setting(s)?.epoch!==cfg.epoch)return null;
     return {id:anchor.id,source:anchor.source,scope:s,epoch:cfg.epoch,dialogue:input.dialogue};

@@ -21,7 +21,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -50,13 +50,36 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
    近期可核私聊:exchange.slice(-6).map(m=>({说话方:m.role==='assistant'?'我':'主人',原话:m.text.slice(0,460),时间:m.when})),回顾说明:reflectionGuide};
  }
  if(action==='diary'){
+  if(input.query!==undefined){
+   const query=typeof input.query==='string'?input.query.trim():'';
+   if(id||!query||query.length>120)throw Error('journal_invalid_query');
+   const epoch=await journal.enabledEpoch(channel);
+   if(!epoch)return {开启:false};
+   const page=postTurn.privateQuoteCandidates(channel,query,input.before);
+   const matches=[];
+   for(const turnId of page.ids){
+    const basis=await journal.writingBasis(channel,turnId);
+    if(!basis||basis.epoch!==epoch)continue;
+    const lines=[];
+    for(const line of basis.dialogue){
+     const index=line.text.toLowerCase().indexOf(query.toLowerCase());
+     if(index<0)continue;
+     const start=Math.max(0,index-100);
+     lines.push({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(start,start+520)});
+    }
+    if(lines.length)matches.push({id:basis.id,原话:lines.slice(0,4)});
+   }
+   await guard();
+   if(await journal.enabledEpoch(channel)!==epoch)throw Error('journal_scope');
+   return {开启:true,历史写作依据:matches,更早游标:page.next};
+  }
   const list=await journal.list(channel,input.before);
   if(!list.enabled)return {开启:false,提示:'主人可在鱼的日记开启这段私聊。'};
   const shareable=list.items.filter(i=>i.wish==='愿意分享');
   if(!id){
    const basis=await journal.writingBasis(channel);
    return {开启:true,待评估:list.pending,本页可分享:shareable.map(i=>({id:i.id,时间:i.at,感受:i.feeling,来源:i.authored?'伙伴亲笔':'轮后评估'})),
-    写作依据:basis?{id:basis.id,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,更早游标:list.next??null};
+    写作依据:basis?{id:basis.id,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,查早先原话:'用 diary 的 query 搜索这段主人私聊里的关键词，可用查到的 id 和逐字原话提兴趣或活动。',更早游标:list.next??null};
   }
   const page=await journal.page(channel,id,false);
   if(page.warning)return {可分享:false};
@@ -77,7 +100,10 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const operationId='qq-proposal-'+createHash('sha256').update(JSON.stringify([channel,id,action,action==='interest-suggest'?key:title])).digest('hex');
   const proposal={channel,expectedBinding:bound.hash,operationId,sourceIds:[basis.source],quote};
   if(action==='interest-suggest')proposal.interestUpdates=[{key,title,note,signal:'spark',confidence:'medium'}];
-  else proposal.initiative={kind:'explore',title,note,delayMinutes:0};
+  else {
+   proposal.initiative={kind:'explore',title,note,delayMinutes:0};
+   if(url)proposal.readingUrl=url;
+  }
   const result=await agency.acceptModel(proposal,{signal,verifyPrivate,deferActivities:true});
   return action==='interest-suggest'?{key,状态:'兴趣候选，待主人采用'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
  }
@@ -89,14 +115,14 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
   const view=await agency.context(channel),page=await agency.activityPage({channel});
   const pending=await agency.page({channel,type:'intent',limit:100});
   const proposals=pending.items.filter(i=>i.companionProposal&&i.originChannel===channel);
-  const cards=items=>items.map(i=>({id:i.id,题目:i.title,说明:i.note,原话:i.sourceQuote}));
+  const cards=items=>items.map(i=>({id:i.id,题目:i.title,说明:i.note,原话:i.sourceQuote,...(i.readingUrl?{已授权试读:i.readingUrl}:i.proposedUrl?{拟读网页:i.proposedUrl}:{})}));
   return {暂停:view.paused,我的安排:view.goals,待确认安排:cards(proposals.filter(i=>i.confirmed===false&&i.status==='waiting'&&i.expiresAt>Date.now())),
-   一次练习:cards(proposals.filter(i=>i.reason==='local_practice')),已完成练习:proposals.filter(i=>i.worksheet).map(i=>({id:i.id,题目:i.title,结果:i.worksheet.note})),
+   一次练习:cards(proposals.filter(i=>i.reason==='local_practice')),已完成练习:proposals.filter(i=>i.worksheet).map(i=>({id:i.id,题目:i.title,结果:i.worksheet.note,...(i.worksheet.reading&&{网页出处:i.worksheet.reading})})),
    本地活动:page.items.filter(x=>!x.contentUnavailable).map(j=>({id:j.id,题目:j.plan.title,状态:j.status,条件:j.reason,版本:j.revision}))};
  }
  if(action==='practice-note'){
-  const result=await agency.finishPrivatePractice({channel,id,note:input.note},verifyPrivate);
-  return {id,状态:'已完成一次书面练习',结果:result.note,依据:result.quote};
+  const result=await agency.finishPrivatePractice({channel,id,note:input.note,quote:input.quote},verifyPrivate);
+  return {id,状态:'已完成一次书面练习',结果:result.note,依据:result.quote,...(result.reading&&{网页出处:result.reading})};
  }
  if(action==='interest'){
   const detail=await agency.interestInspect({channel,key});
@@ -114,6 +140,10 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
  await guard();
  if(action==='follow')return exploration.acceptSuggestion({channel,id,confirm:true});
  if(action==='read'){
+  if(id){
+   const page=await agency.readPrivatePractice({channel,id,url},readExternal,verifyPrivate,signal);
+   return {id,标题:page.title,网址:page.url,网页原文:page.text,读取时间:page.retrievedAt,范围:page.scope};
+  }
   if(typeof key!=='string'||typeof url!=='string'||url.length>2048)throw Error('explore_invalid');
   const operationId='qq-read-'+createHash('sha256').update(JSON.stringify([channel,key,url])).digest('hex');
   const job=await exploration.enqueue({channel,key,urls:[url],operationId});

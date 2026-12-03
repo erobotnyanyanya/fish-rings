@@ -54,6 +54,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
   description:'主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。即使清单为空，也可用 interest-suggest 提兴趣候选、plan-suggest 提活动安排，留给主人决定。这三项使用 diary 给出的依据 id 和逐字 quote。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。只报告工具实际返回的结果。',
   parameters:{
    action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
+   query:{type:'string',description:'diary 用关键词找以前的主人私聊原话。提兴趣或活动时，最近的依据不够就先用它查旧对话，可直接用返回的依据 id 和逐字 quote。'},
    question:{type:'string',description:'trial-card 用一个自己想核对的问题。'},
    quote:{type:'string',description:'写手记或提议时取 diary 写作依据中一段连续原话。trial-card 用所读网页的原话。'},
    note:{type:'string',description:'提议的理由，或试读后的观察。'},
@@ -63,7 +64,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    title:{type:'string',description:'你提出的兴趣或活动的标题。'},
    key:{type:'string',description:'新兴趣自拟稳定的小写英文 key，可含数字、连字符。查询或阅读用已有 key。'},
    id:{type:'string',description:'写手记、提兴趣或安排用 diary 返回的写作依据 id。其他操作使用相应手记、建议、任务、活动或试读编号。'},
-   url:{type:'string',description:'read 用公开资料网址，trial-read 用本次授权的候选网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
+   url:{type:'string',description:'plan-suggest 可附拟读的公开网页。主人确认网址后，plans 会显示“已授权试读”。用 read 带安排 id 读取该页，practice-note 用同一 id、网页逐字 quote 和自己的结果 note 完成。常规 read 用已采用兴趣的 key 和网址，trial-read 用试读候选网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
    revision:{type:'integer',description:'practice 用 plans 返回的活动版本。'}
   },
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
