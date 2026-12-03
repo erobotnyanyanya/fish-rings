@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue} from './journal-dialogue.mjs';
+import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
-import {conversationGestureProblem,datedActivityProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
-import {onlyIdentifiesView} from './programme-evidence.mjs';
+import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
+import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
 
@@ -246,10 +246,12 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           return (await reviewMemory((await reviewSpeech(text)).text)).text;
         }
         const olderWitnesses=[];
-        if(readDialogue&&[result.page?.body,...Object.values(result.continuity??{})].some(recallsDatedCamera)){
+        const accounts=[result.page?.body,...Object.values(result.continuity??{})];
+        const sequence=accounts.some(mentionsPhotoSequence);
+        if(readDialogue&&(sequence||accounts.some(recallsDatedCamera))){
           for(const day of history){
             const ago=(Date.parse(moodDay)-Date.parse(day.day))/86400000;
-            if(ago<1||ago>3)continue;
+            if(ago<1||(!sequence&&ago>3))continue;
             for(const activity of day.activityReadings??[]){
               const ref=activity.action?.source;
               if(ref?.role!=='user'||turns.some(t=>t.id===ref.turn))continue;
@@ -266,7 +268,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         if(readDialogue&&result.continuity){
           for(const key of ['weighingOnMe','helps']){
             result.continuity[key]=await privateText(result.continuity[key]);
-            if(await physicalPresenceProblem(result.continuity[key],datedDialogue,readWords)||
+            const entry=await programmeEntryProblem(result.continuity[key],datedDialogue,(prompt,input)=>
+              readJournalJson(readWords,[['system',prompt],['user',JSON.stringify(input)]].map(([role,text])=>({role,content:[{type:'text',text}]}))));
+            if(entry||await physicalPresenceProblem(result.continuity[key],datedDialogue,readWords)||
               await datedActivityProblem(result.continuity[key],datedDialogue,readWords,olderWitnesses)||
               await conversationGestureProblem(result.continuity[key],datedDialogue,readWords))result.continuity[key]=null;
           }

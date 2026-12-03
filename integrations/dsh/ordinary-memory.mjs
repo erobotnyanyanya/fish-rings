@@ -52,7 +52,7 @@ export async function prepareReplyContext(frame,read){
   frame.programmeReportOnly=reports.length>0&&!visits.length;
   frame.programmeFollowUp=!reports.length&&!visits.length;
   const news=reports.length?'主人本轮告知的排期原话：'+JSON.stringify(reports.map(s=>s.q))+'。可以直接说消息出自主人的话。':'主人在这轮没有公布新的排期结果。重提旧事时按原来的时间说，直接聊今天的感受也可以。';
-  const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。被问到这一次是谁看了，按原话交代。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
+  const observation=visits.length?'主人亲眼所见的原话：'+JSON.stringify(visits.map(s=>s.q))+'。分别说清谁告诉你、谁看见你去看。事情的先后只用主人明确说过的顺序。看了多久、如何找名字都不用补。':'是否亲自去过现场没有目击；肯定和否定都留白。';
   const entry=reports.length&&!reportsEntries(reports)?'这次原话只确认贴出，今天单上的片名和场次都没有交代。说到撤档可用先前的日期。':'';
   frame.programmeSource=news+observation+entry;
   const extra='\n这次谈到的节目单消息和亲历。'+frame.programmeSource;
@@ -82,7 +82,17 @@ async function retainFeelingAnswer(corrections,source,read){
      const issue=c.待核原句??c.草稿所述;
      return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
    });
-   const choices=drafts.flatMap((qs,i)=>qs.filter(q=>eligible(q,i)).map(text=>({draft:i+1,text})));
+   const choices=[];
+   const seen=new Set();
+   function offer(text,i){
+     if(text&&!seen.has(text)&&eligible(text,i)){
+       seen.add(text);
+       choices.push({draft:i+1,text});
+     }
+   }
+   // Two attempts can contain the same safe sentence. Give that sentence
+   // one reference so an out-of-range selection cannot name its duplicate.
+   drafts.forEach((qs,i)=>qs.forEach(q=>offer(q,i)));
    // The owner sometimes asks an open question and both drafts mix an
    // invented scene with a complete, independently intelligible feeling.
    // Keep the model's own words and review the selected answer again.
@@ -92,7 +102,7 @@ async function retainFeelingAnswer(corrections,source,read){
      for(const [i,c] of corrections.entries()){
        for(const part of c.draft.split(/[，,；;。！？!?\n]/u)){
          const q=part.trim();
-         if(directFeeling.test(q)&&eligible(q,i))choices.push({draft:i+1,text:q});
+         if(directFeeling.test(q))offer(q,i);
        }
      }
    }
@@ -154,6 +164,14 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const source=[...previous,...current].slice(-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const corrections=[];
+ const recallingMoment=/这几天[^。！？]*哪(?:一)?刻/u.test(current.at(-1)?.text??'');
+ const options=recallingMoment?previous.flatMap(l=>{
+   if(l.role!=='assistant')return [];
+   const age=l.when==='昨天发言'?'昨天':/^(\d+天前)发言$/u.exec(l.when)?.[1];
+   if(!age)return [];
+   return (l.text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(s=>({when:age,quote:s.trim()}))
+     .filter(o=>o.quote&&!/[“”「」]/u.test(o.quote));
+ }):[];
  const reviewMemory=rememberedFeelingReviewer([...previous,...current],read);
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
@@ -163,7 +181,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
      retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
-   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动'||c.核实项==='现场与交流')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点|些)?什么|什么感[觉受]/u.test(current.at(-1)?.text??'')){
+   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动'||c.核实项==='现场与交流')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点|些)?什么|什么感[觉受]|哪(?:一)?刻[^。！？]{0,24}想(?:跟我|和我|对我)?(?:说|聊)/u.test(current.at(-1)?.text??'')){
      retained=await retainFeelingAnswer(corrections,source,read);
    }
    if(!retained)break;
@@ -214,7 +232,21 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
    }
   }else conflicts.push({复核:'本次读数不完整'});
 
-  if(!conflicts.length)return {...answer,corrections};
+  if(!conflicts.length){
+    if(options.length){
+      // For a request to recall a specific moment, keep a fresh, standalone
+      // feeling or intention. A retelling that cannot be aligned to the old
+      // words goes back to the model for a dated quotation below.
+      const present=answer.text.trim().split(/[，,；;。！？!?\n]+/u).filter(Boolean).every(part=>
+        /^(?:以后|今后|下次)(?:我)?(?:还|也|自己)*(?:想|愿意|打算)|^(?:我)?(?:现在|此刻|眼下)(?:我)?(?:心里|有点|挺|觉得|想)|^(?:我)?(?:说不清|记不清|拿不准)/u.test(part)&&
+        !/昨天|前天|那[次刻时]|当时|的时候|刚才|已经|拍完|看见|看了|看到|站着/u.test(part));
+      if(!present&&!options.some(o=>answer.text.trim()===o.when+'我说过：“'+o.quote+'”')){
+        corrections.push({draft:answer.text,conflicts:[{核实项:'回顾的具体时刻',原因:'把回忆的那部分对回本人当日的发言'}]});
+        break;
+      }
+    }
+    return {...answer,corrections};
+  }
   corrections.push({draft:answer.text,conflicts});
 
   if(attempt<2&&!frame.lastNight&&conflicts.some(c=>c.核实项==='问候与聊法')){
@@ -233,7 +265,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
    messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-    {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。如果提起以前的行动，只按那次的日期和双方当时讲的原因来讲。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
+    {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。此前发言里的“今天”是说话的那一天。回顾拍摄时，先选一条有时点的公开原话，然后用自己的话回答。可以只说那天拍了什么、当时怎么说、此刻有什么感受。具体怎样动手，要有那次的依据。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
    continue;
   }
   if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
@@ -246,6 +278,14 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
    {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。谈节目单时分别说消息来自谁、谁亲自去看了。由主人告诉你的事可以直接这样说；是否到过现场另找目击。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次节目单消息:frame.programmeSource,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
+ }
+ // The date and the words must come from the same public turn.
+ if(options.length){
+   const prompt='主人想听你回想这几天的一刻。选一句你自己已经公开说过、现在还愿意提的话，用“昨天我说过”或对应的数字加“天前我说过”开头，随后冒号和中文双引号，完整引用所选原句。原句里的“今天”属于那一天。只发这一句。也可以返回空串。';
+   const answer=await call('low',[{role:'system',content:[{type:'text',text:prompt}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({主人的问题:current.at(-1).text,自己当时说过的原话:options})}]}]);
+   const quoted=/^(昨天|\d+天前)我说过[：:]\s*“([^”]+)”[。！]?$/u.exec(answer.text.trim());
+   if(quoted&&options.some(o=>o.when===quoted[1]&&o.quote===quoted[2]))return {...answer,text:answer.text.trim(),corrections};
  }
  return {text:'',withheld:true,corrections};
 }

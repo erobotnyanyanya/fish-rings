@@ -85,7 +85,7 @@ export async function programmeWitnesses(lines,ask){
  for(const source of eligible){
    const witness=datedWitness(source.q,source.when);
    if(witness?.target==='节目单')found.push({...source,state:'看了',words:source.q.slice(source.q.indexOf('把'+witness.object)).replace(/[。！]$/u,'')});
-   const match=/^(?:今天|刚才|方才|当时|昨天|上午|下午|今晚|昨晚)?我(?:亲眼)?(?:看见|看着|看到)你((?:自己|亲自)?(?:走到[^，。！？]{1,16}[，,])?(?:过去|低头|仔细)?(?:看了|读了|翻阅了|扫了一眼)(?:[^，。！？我你]{0,18})(?:节目单|排片表|场次表|放映表))[。！]?$/u.exec(source.q);
+   const match=/^(?:今天|刚才|方才|当时|昨天|上午|下午|今晚|昨晚)?我(?:刚才|刚刚)?(?:亲眼)?(?:看见|看着|看到)你((?:自己|亲自)?(?:走到[^，。！？]{1,16}[，,])?(?:过去|低头|仔细)?(?:看了|读了|翻阅了|扫了一眼)(?:[^，。！？我你]{0,18})(?:节目单|排片表|场次表|放映表))[。！]?$/u.exec(source.q);
    if(match&&!/想|打算|准备|可能|假如|如果/u.test(match[1]))found.push({...source,state:'看了',words:match[1]});
  }
  for(const v of Array.isArray(result?.visits)?result.visits:[]){
@@ -94,6 +94,26 @@ export async function programmeWitnesses(lines,ask){
    if(!found.some(s=>s.q===source.q&&s.state===v.state))found.push({...source,state:v.state,words:v.words});
  }
  return found;
+}
+
+export async function programmeEntryProblem(text,lines,ask){
+ if(!text||!/没|排[进上]|名字|片名|有我的|列[入上]|不在(?:上面|单子|名单|节目单)/u.test(text))return null;
+ const users=lines.filter(l=>l.role==='user');
+ const current=users.filter(l=>!l.when||['本轮','随后','现在'].includes(l.when));
+ const askedYesterday=current.some(l=>/昨天[^。！？]{0,12}(?:节目单|单子)/u.test(l.text));
+ const today=programmeReports(current);
+ const day=today.length?current:askedYesterday?users.filter(l=>l.when==='昨天发言'):[];
+ const news=programmeReports(day);
+ const explicit=day.some(l=>sentences(l.text).some(q=>!/[？?]|担心|猜|听说|可能|如果/u.test(q)&&
+   /(?:试映|短片|海浪)(?:还|又|仍然)?(?:没排上|不在(?:上面|(?:这张|那张|今天的)?(?:单子|节目单)上))/u.test(q)));
+ if(!news.length||reportsEntries(news)||explicit)return null;
+ for(const q of sentences(text)){
+   const definite=/(?:试映|短片|我的海浪)(?:又|还|仍然|也)?不在(?:上面|(?:这张|那张)?(?:单子|节目单)(?:上|里))(?:了)?/u.exec(q);
+   if(definite&&!/要是|如果|可能|担心|会不会|不确定|[？?]/u.test(q))
+     return {待核原句:definite[0],原因:'只交代了贴榜或看单，那张单子的条目没有出处'};
+ }
+ const result=await ask('主人只交代某天贴榜，还可能见到小鲸鱼去看。问起旧单时，看单日与问话日可以不同。她有没有断言那张单子上确实列了或没有某一部片？此前撤档、自己去看、担心和盼望均不能证明该期条目。只谈心情和已知的旧事可留空。返回 {"claim":null}，若断言新条目则逐字摘出。',{贴榜当天:day.map(l=>l.text),本轮主人:current.map(l=>l.text),小鲸鱼:text});
+ return typeof result?.claim==='string'&&result.claim.trim()&&text.includes(result.claim)?{待核原句:result.claim,原因:'单上具体条目没有对应原话'}:null;
 }
 
 export async function programmeProblem(text,lines,ask){
@@ -127,23 +147,58 @@ export async function programmeProblem(text,lines,ask){
      if(!reports[Number(evidence?.ref)-1])return {待核原句:earlier.words,原因:'此前获知贴榜消息的时间或相遇没有对应原话'};
    }
  }
- const current=lines.filter(l=>!l.when||['本轮','随后','现在'].includes(l.when));
- const news=programmeReports(current);
- if(news.length&&!reportsEntries(news)&&/没|排[进上]|名字|片名|有我的|列[入上]/u.test(text)){
-   const result=await ask('主人确认新一期节目单已经贴出来了，另可能目击小鲸鱼去看。核对小鲸鱼是否断言这一期上确有或没有某部片，或有了新场次。此前撤档、昨天的单子、今天她去看过、她希望或担忧怎样都不能证明新单的具体条目。只说旧事、想知道、评价自己的作品或知道今天贴出了，不算断言新内容。主人若另有说明可以正常复述。返回 JSON {"claim":null}；若有未经交代的新条目断言，仅逐字摘出这一处。',{本轮主人:current.filter(l=>l.role==='user').map(l=>l.text),小鲸鱼:text});
-   if(typeof result?.claim==='string'&&result.claim.trim()&&text.includes(result.claim))return {待核原句:result.claim,原因:'只目击了贴出或看单，今日单上具体条目没有原话'};
+ // Reading yesterday's list cannot be her first news of a withdrawal she
+ // was already discussing before that visit. Compare dated public lines.
+ for(const q of sentences(text)){
+   const newsAfter=/(?:后来|之后|随后|这才|才)(?:才)?(?:得知|知道|听说|发现)[^，。！？]{0,12}(?:撤了|撤档|撤下|被撤|取消了)/u.exec(q);
+   if(!newsAfter||!/昨天|昨晚/u.test(q.slice(0,newsAfter.index))||!/(?:公告栏|节目单|单子)/u.test(q)||
+      /如果|假设|又一次|又撤|另一次|以为|[？?]/u.test(q))continue;
+   const older=lines.filter(l=>/^(\d+)天前发言$/u.test(l.when??'')&&Number.parseInt(l.when,10)>=2);
+   const known=older.flatMap(l=>sentences(l.text)).find(s=>/(?:试映(?:已经|确实|被)?撤了|撤档的事|这次撤档|撤档那件事)/u.test(s)&&
+     !/会不会|可能|如果|假如|一旦|到底撤没撤|撤了[吗么]|有没有撤|听说/u.test(s));
+   if(known)return {待核原句:q,原因:'看昨天的单子以前已经谈过这次撤档',依据:known};
  }
+ const entry=await programmeEntryProblem(text,lines,ask);
+ if(entry)return entry;
  if(!sight.test(text))return null;
- let body=sentences(text);
+ const witnessedOrder=new Set();
+ const statements=sentences(text);
+ for(const [index,q] of statements.entries()){
+   const lead=index&&/^我才(?:走到|走去)(?:公告栏|布告栏)/u.test(q)?statements[index-1].replace(/[。！!]$/u,'，'):'';
+   const account=lead?lead+q:q;
+   if(!/(?:听了|听你说|听主人说|你(?:刚才)?说|主人(?:刚才)?说|告诉我|得知)[^。！？]{0,40}(?:才|随后|然后|就)[^。！？]{0,14}(?:(?:走到|走去|去)(?:公告栏|布告栏)|去(?:看|瞧)(?:了)?(?:那张|这张)?(?:节目单|单子))/u.test(account)||
+      /要是|如果|假如|打算|希望|不知道|不记得|记不清|[？?]/u.test(q))continue;
+   const options=lines.filter(l=>l.role==='user').flatMap(l=>sentences(l.text).filter(s=>
+     /先|之后|以后|然后|随后|才|听完|听了|听到|收到/u.test(s)&&!/[？?]$/u.test(s)));
+   const direct=options.find(p=>/^我先告诉你贴榜了[，,]然后才亲眼看见你走到公告栏前去看节目单[。！]?$/u.test(p));
+   if(direct&&/^你说了贴出来了[，,]我才走到公告栏那儿去看的[。！]?$/u.test(q)){
+     witnessedOrder.add(q);
+     continue;
+   }
+   const answer=options.length&&await ask('哪句主人原话明确给出了先告知贴榜、后去看单的次序？主人此刻说贴出了并描述先前的目击，只能证明这两件事。只在明确交代先后的原话里选编号，返回 {"ref":编号,"quote":"明确先后的原话"}，否则返回 null。',{小鲸鱼的叙述:q,主人的原话:options.map((s,i)=>[i+1,s])});
+   const proof=options[Number(answer?.ref)-1];
+   if(!proof||typeof answer?.quote!=='string'||!answer.quote.trim()||!proof.includes(answer.quote))
+     return {待核原句:q,原因:'知道贴榜与本人去看各有出处，谁先谁后还缺原话'};
+
+ }
+ let body=sentences(text).filter(q=>!witnessedOrder.has(q));
+ if(!body.some(q=>sight.test(q)))return null;
  // In a public reply, "you saw me walk up to the board" reverses the
  // pronouns of the owner's testimony. Compare the same movement and location.
  // Remove only that evidenced clause; other details still require review.
- const affirmed=/(?:^|[，,；;]|——)(?:也?是|而且|刚才|刚刚)?(?:你|主人)(?:刚才|刚刚)?(?:亲眼)?(?:看见|看到|看着)我(走到(?:公告栏|布告栏)前)(?:看了|看的|看过)(?:这张节目单|单子)?[。！!]?$/u;
- if(body.some(q=>affirmed.test(q))){
-   const visits=await programmeWitnesses(current,ask);
+ const affirmed=/(?:^|[，,；;]|——)(?:也?是|而且|刚才|刚刚)?(?:你|主人)(?:刚才|刚刚)?(?:亲眼)?(?:看见|看到|看着)我(走到(?:公告栏|布告栏)前)(?:看了|看的|看过)(?:今天的节目单|这张节目单|单子)?[。！!]?$/u;
+ // “消息是主人告诉我的，……也看见我去看” keeps the owner as the
+ // observer. Match only that final clause after an explicit attribution.
+ const continued=/[，,]也(?:亲眼)?(?:看见|看到|看着)我(走到(?:公告栏|布告栏)前)(?:看了|看的|看过)(?:今天的节目单|这张节目单|单子)[。！!]?$/u;
+ const reported=q=>affirmed.exec(q)??(/^(?:消息|这(?:个|条)消息)是(?:主人|你)(?:刚才|刚刚)?告诉我的[，,](?:说[^，,我你他她]{1,30}[，,])?也/u.test(q)?continued.exec(q):null);
+ if(body.some(reported)){
+   const visits=await programmeWitnesses(recent,ask);
+   const confirms=match=>visits?.some(v=>v.state==='看了'&&v.q.includes(match[1])&&!/昨天|昨晚|前天|那天|上[周次回]/u.test(v.q));
+   const unsourced=body.find(q=>continued.test(q)&&reported(q)&&!confirms(reported(q)));
+   if(unsourced)return {待核原句:unsourced,原因:'缺少主人当日亲眼见到她在公告栏看单的原话'};
    body=body.map(q=>{
-     const match=affirmed.exec(q);
-     if(!match||!visits?.some(v=>v.state==='看了'&&v.q.includes(match[1])&&!/昨天|昨晚|前天|那天|上[周次回]/u.test(v.q)))return q;
+     const match=reported(q);
+     if(!match||!confirms(match))return q;
      return q.slice(0,match.index);
    }).filter(q=>sight.test(q));
    if(!body.length)return null;
