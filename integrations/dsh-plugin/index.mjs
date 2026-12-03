@@ -97,7 +97,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
       try{
        if(path==='/api/ordinary/state'||path==='/api/agency/state'||path.startsWith('/api/journal/'))await qqRecall?.sync();
        if(path==='/api/library/locations')value=registry.state();
-       else if(path==='/api/library/qq-owner-companion-check'&&qqRecall)value=await qqRecall.checkCompanion(signal);
+       else if(path==='/api/library/qq-owner-companion-check'&&qqRecall)value=await qqRecall.checkCompanion(signal,body.checkDates===true);
         else if(path==='/api/library/qq-owner-recall-check'&&qqRecall)value=await qqRecall.check(body.query,signal);
        else{value=await app.invoke(path,body);if(path==='/api/library/restore')value={...value,libraryId:registry.record(value)};}
       }finally{inflight--;}

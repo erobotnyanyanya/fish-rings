@@ -190,7 +190,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
  });
  const heartbeat=setInterval(()=>{void sync().catch(()=>{});},2000);
  heartbeat.unref();
- async function checkCompanion(signal){
+ async function checkCompanion(signal,checkDates=false){
   const room=await sync(),agent=room&&ctx.agents.get(room);
   if(!agent||!await allowed(room))throw Error('qq_companion_owner_inactive');
   const name='fish_rings_qq_companion',exec={agent,signal,name,id:'fish-rings-owner-state-check'};
@@ -200,13 +200,21 @@ export function installQqOwnerRecall(ctx,config,getApp){
    if(!registered||ctx.tools.checkGuards(exec)!==undefined)throw Error('qq_companion_not_admitted');
    const status=JSON.parse(await registered.execute({action:'status'},exec));
    const self=JSON.parse(await registered.execute({action:'self'},exec));
+   let dated;
+   if(checkDates){
+    const answer=JSON.parse(await registered.execute({action:'self',query:'昨天和前天分别是什么心情？'},exec));
+    dated={available:answer.可核对,days:(answer.指定日期??[]).map(day=>({
+     daysAgo:day.天前,visibleLines:day.当日公开发言.length,
+     speakersLabeled:day.当日公开发言.every(line=>['主人','小鲸鱼'].includes(line.谁)&&typeof line.原话==='string')
+    }))};
+   }
    const groups=(await mappings()).filter(([room])=>room.startsWith('group:'));
    let denied=0;
    for(const [,id] of groups){
     try{await companion.execute({action:'status'},{agent:{id},signal});}
     catch(error){if(error.message!=='qq_recall_audience_denied')throw error;denied++;}
    }
-   return {ownerAdmitted:true,groups:groups.length,groupsDenied:denied,status,confirmedIdentity:!!self.主人确认的初始身份};
+   return {ownerAdmitted:true,groups:groups.length,groupsDenied:denied,status,confirmedIdentity:!!self.主人确认的初始身份,...(dated&&{dated})};
   }finally{set.dispose();}
  }
  return {sync,checkCompanion,dispose(){closed=true;clearTurns();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
