@@ -7,7 +7,8 @@ function availability(){document.querySelectorAll('button,input,select,textarea'
  $('publish').textContent=job?.status==='previewed'&&job.duplicates?.length?'保留重复项并加入记忆树':'确认加入记忆树';
  if(job?.status==='publishing')document.querySelectorAll('#candidates input,#candidates textarea,#candidates button').forEach(e=>e.disabled=true);$('compactApply').disabled=busy||!compact;$('compactPreview').disabled=busy||!$('compactSession').value;}
 async function action(fn){if(busy)return;busy=true;availability();$('status').textContent='正在处理…';try{await fn();}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;availability();}}
-function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);location.hash=tab;}
+let activeTab;
+function activate(tab){for(const b of document.querySelectorAll('[data-tab]'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));for(const p of document.querySelectorAll('.manage-section'))p.classList.toggle('hidden',p.id!==tab);activeTab=tab;}
 async function openTab(tab){activate(tab);if(tab==='files'||tab==='imagine'){clearComparison();await files(false);}if(tab==='context')await sessions();}
 function showPendingCount(){$('pending').textContent=state.originals.length?`${state.pending} 条待整理；当前载入 ${state.originals.length} 条可读原话${state.complete?'':'，尚未读完整个档案'}。${state.reminder?'已经达到你设置的提醒数量。':''}`:'还没有原话。可以先记录一段，或切到“先看示例”。';}
 function renderSources(){originResult.replaceChildren();const list=$('sources');list.replaceChildren();for(const s of state.originals.slice(0,sourceLimit)){const label=node('label',undefined,'source-option');const c=document.createElement('input');c.type='checkbox';c.value=s.eventId;c.disabled=s.corrected||s.organizable===false;const text=node('span');text.append(node('small',s.organizable===false?'伙伴档案：请到身份页修改':s.corrected?'已更正，不能当作新依据':s.organized?'已整理，可再次核对':'待整理'),node('span',s.displayText??s.text,'source-text'));label.append(c,text);list.append(label);}
@@ -17,7 +18,7 @@ function renderJobs(){$('jobs').replaceChildren();for(const j of state.jobs){con
 function invalidatePreview(){job.status='prepared';delete job.previewHash;delete job.duplicates;for(const tag of $('candidates').querySelectorAll('[data-duplicate]'))tag.remove();$('preview').classList.add('hidden');availability();}
 function renderJob(){
  const list=$('candidates'),review=$('proposalReview');list.replaceChildren();review.replaceChildren();$('preview').classList.add('hidden');
- if(!job||job.status==='published'){$('candidateHint').textContent=job?'这次整理已经发布，原话和旧版本都保留。':'先在左边选原话，再点「生成记忆草稿」。你可以改好内容后再加入记忆树。';return;}
+ if(!job||job.status==='published'){$('candidateHint').textContent=job?'这次整理已经发布，原话和旧版本都保留。':'选好原话，点「生成记忆草稿」。';return;}
  const r=job.organization?.review;
  if(r){
   review.append(node('p','引用已逐字核对，含义仍待你判断。','review-lead'));
@@ -26,7 +27,7 @@ function renderJob(){
   if(r.questions.length){review.append(node('h3','还没弄清楚的事'));const ul=node('ul');for(const q of r.questions)ul.append(node('li',q));review.append(ul);}
   if(r.held.length){const d=node('details'),s=node('summary',`${r.held.length} 条临时感受暂不收入长期记忆`);d.append(s);for(const c of r.held)d.append(node('p',c.text,'prose'));review.append(d);}
  }
- $('candidateHint').textContent=job.nodes.length?`${job.nodes.length} 条候选。核对人物、时间与原话；不合适的可以移除，原件不会被删除。`:'目前没有待发布候选。原话仍保留，可以重新准备整理。';
+ $('candidateHint').textContent=job.nodes.length?`${job.nodes.length} 条草稿。请核对人物和时间；移除草稿会保留原话。`:'这份草稿是空的，可以重新选择原话。';
  for(const [index,n]of job.nodes.entries()){
   const box=node('article',undefined,'candidate-edit'),head=node('div',undefined,'candidate-head');
   head.append(node('h3',`候选 ${index+1}`));
@@ -159,8 +160,18 @@ $('tryDream').onclick=()=>action(()=>comparison(true));
 for(const id of ['compareLeft','compareRight','dreamCondition','compareQuote','compareRole'])$(id).oninput=()=>$('compareResult').replaceChildren();
 async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 预览聊天内容试一轮',''));compact=null;$('compactResult').replaceChildren();}
 async function command(value){const r=await api('manage/command',{command:value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=r.label+'。请在页面核对后操作。';}
-for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>action(async()=>{await openTab(b.dataset.tab);$('status').textContent='';});
-for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;notePages=[null];window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(location.hash.slice(1)||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
+for(const button of document.querySelectorAll('[data-tab]'))button.onclick=()=>action(async()=>{
+ const tab=button.dataset.tab;
+ if(!window.fishNavigate&&location.hash!=='#'+tab)history.pushState(null,'','#'+tab);
+ await openTab(tab);
+ $('status').textContent='';
+});
+if(!window.fishNavigate)window.addEventListener('hashchange',()=>{
+ const tab=location.hash.slice(1);
+ const known=[...document.querySelectorAll('[data-tab]')].some(button=>button.dataset.tab===tab);
+ action(()=>openTab(known?tab:'organize'));
+});
+for(const w of ['own','example'])$(w).onclick=()=>action(async()=>{clearComparison();workspace=w;notePages=[null];window.FishWorkspace?.set(w);job=null;compact=null;sourceLimit=50;renderJob();$('doctorResult').replaceChildren();$('compactResult').replaceChildren();$('exampleNotice').classList.toggle('hidden',w!=='example');$('own').setAttribute('aria-pressed',String(w==='own'));$('example').setAttribute('aria-pressed',String(w==='example'));await refresh();await openTab(activeTab||'organize');$('status').textContent=w==='example'?'已切到独立示例库。':'已切到你的记忆库。';});
 const selected=()=>[...document.querySelectorAll('#sources input:checked')].map(x=>x.value);
 $('selectPending').onclick=()=>{let count=0;document.querySelectorAll('#sources input').forEach(c=>{const s=state.originals.find(s=>s.eventId===c.value);c.checked=!s.organized&&!s.corrected&&count++<20;});};
 $('moreSources').onclick=()=>{sourceLimit+=50;renderSources();};$('refresh').onclick=()=>action(async()=>{await refresh();$('status').textContent='原话列表已刷新。';});

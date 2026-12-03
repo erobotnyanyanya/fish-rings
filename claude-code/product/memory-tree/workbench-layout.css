@@ -7,6 +7,7 @@
 .workbench-page .topic-nav{display:grid;gap:6px}.workbench-page .topic{text-align:left;background:transparent;border-color:transparent}
 .workbench-page .panel,.offline-page .panel{margin-bottom:24px}
 .workbench-page .record,.workbench-page .leaf,.workbench-page .match{padding:18px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.workbench-page #originals {max-block-size:min(42vh,28rem);overflow:auto;padding-inline:5px;scrollbar-gutter:stable}
 .workbench-page .record label,.workbench-page .checkline{display:flex;align-items:start;gap:12px}
 .workbench-page input[type=checkbox]{width:20px;min-height:20px;flex:none;accent-color:var(--mint)}
 .workbench-page .raw,.offline-page .raw,.workbench-page .source-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85}
@@ -18,7 +19,7 @@
 .workbench-page #notice:empty,.offline-page .notice:empty{display:none}
 .workbench-page #notice:not(:empty){padding:12px 16px;background:var(--soft);margin-bottom:20px;border-radius:8px}
 .workbench-page #notice.error,.offline-page .notice.error{color:var(--warning-text);background:var(--warning-bg)}
-.workbench-page .writing{margin-top:28px}.workbench-page .step{color:var(--muted);font-size:13px;margin-bottom:8px}
+.workbench-page .writing{margin:0 0 24px}.workbench-page .step{color:var(--muted);font-size:13px;margin-bottom:8px}
 .workbench-page .main>footer,.offline-page .main>footer{padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.8}
 .workbench-page[data-fish-hosted] #closeWorkbench{display:none}
 .init-page .intro,.init-page .read-area,.init-page #writing,.init-page .archive-sources{display:none}

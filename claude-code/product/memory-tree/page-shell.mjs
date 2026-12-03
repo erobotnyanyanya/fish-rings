@@ -23,6 +23,6 @@ export function pageShell(html,route){
  html=html.replace(/<aside class="rail">[\s\S]*?<\/aside>/,rail);
  html=html.replace('鱼的年轮</a>','鱼的年轮 <small class="plugin-version">v'+pluginVersion+'</small></a>')
   .replace('<small id="results">','<small class="graph-version" aria-label="插件版本">v'+pluginVersion+'</small><small id="results">');
- if(route==='/init')html=html.replace('class="garden workbench-page"','class="garden workbench-page init-page"').replace('<title>鱼的年轮 · 记录原话</title>','<title>鱼的年轮 · 伙伴档案</title>').replace('<h1>记录原话</h1>','<h1>伙伴档案</h1>').replace('原话逐字保留，整理后的记忆由你确认。','告诉小鲸鱼怎么称呼她，以及你希望你们怎样相处。').replace('<details id="initFlow"','<details id="initFlow" open');
+ if(route==='/init')html=html.replace('class="garden workbench-page"','class="garden workbench-page init-page"').replace('<title>鱼的年轮 · 记录原话</title>','<title>鱼的年轮 · 伙伴档案</title>').replace('<h1>记录原话</h1>','<h1>伙伴档案</h1>').replace('<details id="initFlow"','<details id="initFlow" open');
  return html.replace(/<script\b/, '<script nonce="__TOKEN__" src="/workspace-ui.js"></script><script');
 }
