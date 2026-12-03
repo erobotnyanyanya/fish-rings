@@ -4,6 +4,7 @@ import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
+import {listeningNights} from './listening-nights.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
 
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
@@ -102,7 +103,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   // sentences about these exchanges need to survive intervening turns.
   async function olderSpeech(start,now,c,s){
     const groups=[];
-    for(let r=start;r&&r.scope===s&&calendarDay(now)-calendarDay(r.at)<=1;r=r.prior?row(r.prior):null){
+    for(let r=start;r&&r.scope===s&&calendarDay(now)-calendarDay(r.at)<=2;r=r.prior?row(r.prior):null){
       if(!await available(r.source))break;
       let input;
       try{input=await turn(r.id);}catch(e){if(e.message!=='evaluation_missing')throw e;}
@@ -167,6 +168,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           currentMood:await mood(c),previousPhase:prior?.phase??'平常',
           previousFeeling:prior?.feelingNow??null,previousOwnerQuote:prior?.page?.quote??null,
           hoursSincePrevious:previous?Math.max(0,Math.round((job.at-previous.at)/360000)/10):null,
+          previousContinuityDay:previous?dayLabel(calendarDay(previous.at)):null,
           previousContinuity:prior?.continuity??null,recentDays:recentDays(previous,job.at),
           openedPage:opened?JSON.parse(opened.data).page:null,
         };
@@ -217,7 +219,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const dateGuide=readDialogue?' 旧概括里“今晚”属于 previousContinuityDay。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'';
+        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
@@ -242,8 +245,11 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const publicWords=[...recentSpeech,...datedDialogue];
         const reviewSpeech=speechReviewer(publicWords,readWords);
         const reviewMemory=rememberedFeelingReviewer(publicWords,readWords);
+        const nights=listeningNights(publicWords,readWords);
+        const yesterday=calendarDay(job.at)-1;
+        const gapYesterday=!context.recentDays.some(d=>calendarDay(Date.parse(d.at))===yesterday);
         async function privateText(text){
-          return (await reviewMemory((await reviewSpeech(text)).text)).text;
+          return (await reviewMemory((await reviewSpeech(await nights.review(text,{gapYesterday}))).text)).text;
         }
         const olderWitnesses=[];
         const accounts=[result.page?.body,...Object.values(result.continuity??{})];

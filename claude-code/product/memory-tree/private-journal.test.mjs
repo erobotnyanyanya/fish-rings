@@ -2,6 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {privateJournal} from '../companion-state/private-journal.mjs';
+import {citedListeningWords} from '../companion-state/listening-nights.mjs';
+
+test('引语里的今晚沿用原发言日期，并且核对实际说话的人',()=>{
+ const facts=[{daysAgo:2,kind:'offer',quote:'我愿意听你慢慢讲。'},
+   {daysAgo:2,kind:'relief',quote:'今晚我心里舒服了一点。'}];
+ assert.equal(citedListeningWords('前晚你说过“我愿意听你慢慢讲”。',facts),'前晚你说过那句话。');
+ assert.equal(citedListeningWords('也是前晚，我说了“今晚我心里舒服了一点”。',facts),'也是前晚，我说了那句话。');
+ for(const unsupported of ['今晚你说过“我愿意听你慢慢讲”。','前晚我说过“我愿意听你慢慢讲”。','前晚你说过“我愿意听你慢慢讲，不着急”。'])
+   assert.equal(citedListeningWords(unsupported,facts),unsupported);
+});
 
 function fixture(db=new Database(':memory:')){
  const replies=[],inputs=[],stopped=new Set();

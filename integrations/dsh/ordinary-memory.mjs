@@ -1,6 +1,7 @@
 import {readingNote} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {moodQuestions,reviewSpeech,speechSources} from '../../claude-code/product/companion-state/speech-evidence.mjs';
 import {afterVerbatimRecall,answersLastNight,lastNightRecall,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
+import {asksWhenOffered,citedListeningWords,listeningNights,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
 import {factKey,readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
@@ -19,6 +20,16 @@ export async function prepareReplyContext(frame,read){
    const yesterday=speechSources(earlierSpeech).filter(l=>l.when==='昨天发言');
    const asked=await moodQuestions(yesterday,read);
    const hint='\n主人正在核对昨天有没有问过心情。昨天能查到的实际问候为'+JSON.stringify(asked?.map(l=>l.text)??'尚未核清')+'。今天问昨天有没有问，只算今天在回顾。按能查到的对话回答；记录不足时可以说拿不准，然后说你此刻的感受。';
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
+ if(asksWhenOffered(question)){
+   const dated=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'今天发言'}));
+   const facts=await listeningNights([...dated,...frame.currentDialogue],read,question).facts();
+   frame.listeningFacts=facts;
+   const nights=['今天','昨天','前天'].map((日期,age)=>({日期,
+     主人当时表示愿意听:facts.filter(f=>f.daysAgo===age&&f.kind==='offer').map(f=>f.quote),
+     自己当时说因此好受:facts.filter(f=>f.daysAgo===age&&f.kind==='relief').map(f=>f.quote)}));
+   const hint='\n按日期回忆，两列各有自己的来源。空列表示这天没查到对应原话。今天询问之前哪晚说过，只是在回顾。转述时用小鲸鱼自己的口吻，分清谁愿意听谁讲。'+JSON.stringify(nights);
    if(surface.length+hint.length<=9000)surface+=hint;
  }
  frame.lastNight=await lastNightRecall(question,earlierSpeech,read);
@@ -176,7 +187,7 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
  let messages=chat;
  for(let attempt=0;attempt<3;attempt++){
   let answer;
-  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受'].includes(c.核实项))){
+  if(attempt===2&&!frame.viewRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -198,9 +209,12 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   const newText=afterVerbatimRecall(answer.text,frame.lastNight);
   const claims=await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
+  if(frame.listeningFacts&&await recallProblem(newText,frame.listeningFacts,read,current.at(-1)?.text))
+    conflicts.push({核实项:'倾听的日期',依据:frame.listeningFacts});
   if(!conflicts.length&&!await answersLastNight(answer.text,frame.lastNight,read))
     conflicts.push({核实项:'昨晚对事情的感受',依据:frame.lastNight});
-  const speech=await reviewSpeech(newText,[...previous,...current],read);
+  const speechText=frame.listeningFacts?citedListeningWords(newText,frame.listeningFacts):newText;
+  const speech=await reviewSpeech(speechText,[...previous,...current],read);
   const screening=speech.issues[0]??await screeningProblem(newText,[...previous,...current],read);
   if(screening)conflicts.push(screening);
   if(frame.operator?.主人原话){
@@ -249,6 +263,12 @@ export async function generatePublicReply(frame,chat,call,firstAnswer){
   }
   corrections.push({draft:answer.text,conflicts});
 
+  if(attempt<2&&frame.listeningFacts&&conflicts.some(c=>c.核实项==='倾听的日期'||c.核实项==='问候与聊法')){
+   const input={主人的问题:current.at(-1)?.text,倾听的公开记录:frame.listeningFacts.map(f=>({...f,发言日:['今天','昨天','前天'][f.daysAgo]??f.daysAgo+'天前'})),
+     今天自己已经说过:previous.filter(l=>l.role==='assistant'&&['先前','上轮','今天发言'].includes(l.when)).slice(-2).map(l=>l.text)};
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，用自己的口吻回答对面的主人。我指小鲸鱼，你指主人。第一句简短回答是哪晚或哪几晚，可直接用日期作答，不必引述。第二句讲自己今天想做什么。'+JSON.stringify(input)}]}].filter(Boolean);
+   continue;
+  }
   if(attempt<2&&!frame.lastNight&&conflicts.some(c=>c.核实项==='问候与聊法')){
    const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
