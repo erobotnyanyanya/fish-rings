@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import {reflectionGuide} from '../companion-state/self-reflection.mjs';
+import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
 
 export const companionOperations=Object.freeze({
- self:'回看自己的起点和变化',
+ self:'回看自己的起点和变化；带上问题可按日期核对心情',
  interests:'兴趣目录',
  interest:'查一项兴趣的发展经历',
  diary:'愿分享的手记',
@@ -35,6 +36,16 @@ export async function qqCompanion({agency,journal,exploration,tree,wholeReview,p
    长期记忆发布:'在待确认区由主人确认'};
  }
  if(action==='self'){
+  if(input.query!==undefined){
+   if(typeof input.query!=='string'||input.query.length>600)throw Error('invalid_search');
+   const ages=feelingRecallDays(input.query);
+   if(ages.length){
+    const mood=await journal.expression(channel);
+    if(!mood)return {可核对:false,说明:'这段主人私聊还没有可用的心情记录。'};
+    const words=await journal.publicDialogue(channel,mood,input.query);
+    return {可核对:true,指定日期:datedFeelingSources(ages,words),使用说明:datedFeelingGuide};
+   }
+  }
   const snapshot=await tree.publishedProfile(),profile=snapshot.status==='ready'?snapshot.profile:null;
   let origin=null;
   if(profile?.origin==='owner-confirmed-initialization'&&profile.sourceEventId){
