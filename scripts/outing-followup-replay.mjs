@@ -78,8 +78,13 @@ export async function record(dir,id,words,prior,checkpoint,continued){
  }finally{clearInterval(timer);await plugin?.close();await ctx.fiber.dispose();mock.timers.reset();}
 }
 export async function replay(dir){
- const rows=json(dir,'answers.json'),{cases}=json(dir,'input.json'),done=json(dir,'low-moved.json');
- assert.ok(done.ok);assert.equal(done.count,rows.reduce((n,r)=>n+r.calls.length,0));assert.deepEqual(rows.map(r=>r.id),cases.map(c=>c.id));
+ const rows=json(dir,'answers.json'),{phase,cases}=json(dir,'input.json'),done=json(dir,'low-moved.json');
+ assert.ok(done.ok);assert.deepEqual(rows.map(r=>r.id),cases.map(c=>c.id));
+ let reused=0;
+ if(phase==='review-existing-draft')for(const [i,c] of cases.entries()){
+  assert.deepEqual(rows[i].calls.slice(0,c.reusePrefix.length),c.reusePrefix);reused+=c.reusePrefix.length;
+ }
+ assert.equal(done.count,rows.reduce((n,r)=>n+r.calls.length,0)-reused);
  const verified=[];
  for(const [i,c] of cases.entries()){
   const r=rows[i];let n=0;
@@ -88,7 +93,7 @@ export async function replay(dir){
   });
   assert.equal(n,r.calls.length);assert.equal(answer.text,r.text);assert.ok(!answer.withheld&&answer.text.trim());
   assert.deepEqual(r.consultedMemories,answer.consultedMemories);
-  if(r.decisionSources)assert.deepEqual(r.decisionSources,answer.decisionSources);
+  if(r.decisionSources||answer.decisionSources)assert.deepEqual(r.decisionSources,answer.decisionSources);
   if(r.choiceReports||answer.choiceReports)assert.deepEqual(r.choiceReports,answer.choiceReports);
   if(r.outingEvidence||answer.outingEvidence)assert.deepEqual(r.outingEvidence,answer.outingEvidence);
   if(r.reflectionSources||answer.reflectionSources)assert.deepEqual(r.reflectionSources,answer.reflectionSources);

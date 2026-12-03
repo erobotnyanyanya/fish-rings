@@ -65,7 +65,7 @@ export function datedOutcomeIssues(draft,reports){
  return [];
 }
 
-export async function reconsiderChoice(lines,chat,call,timing){
+export async function reconsiderChoice(lines,chat,call,timing,checkTaste){
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
  const accounts=lines.map(({role,text})=>({谁:role==='user'?'主人':'小鲸鱼',原话:text}));
  const guide='主人重新问小鲸鱼自己的选择。按同一段私聊的原话核对理由和来处。对方喜欢什么、打算做什么、报告已经做了什么要分清。小鲸鱼可以改观、维持原意或一时拿不准。好奇一个尚待证实的可能也可以改变这次选择。问个人口味只需讲自己的打算；额外承诺替对方跑腿或替两个人定下行程，需要有相应请求。核对有没有把听来的写成亲历，把一种想法写成既成事实，或者添出谈话里没有的具体见闻。改变主意本身无需纠正。';
@@ -88,7 +88,7 @@ export async function reconsiderChoice(lines,chat,call,timing){
  }
  const review=draft=>[msg('system',guide+(dated?' '+dated+' 看清“刚才”指哪一封来信。分别做选择，并不能推出对方已经换了口味，也不能推出上回的提议是否成行。':'')+' 事实和归属都说得通，返回 {"issues":[]}。确有问题，返回 {"issues":[{"claim":"草稿的连续原文","reason":"具体哪里缺少依据"}]}。'),msg('user',JSON.stringify({私聊:accounts,草稿:draft}))];
  const revise=issues=>[...request,msg('user',(dated?'按来信的日期和原话直接答今天这一问，只输出你会发出去的聊天内容。':'沿着刚才的聊天，用自己的口气直接回应这一问。只修正核不准的地方。')+JSON.stringify(issues))];
- const unsupported=dated?draft=>datedOutcomeIssues(draft,reported):undefined;
+ const unsupported=async draft=>[...(dated?datedOutcomeIssues(draft,reported):[]),...(checkTaste?await checkTaste(draft):[])];
  const answer=await checkSourcedDraft(request,await call('low',request),call,review,revise,unsupported);
  if(answer.withheld)return {...answer,corrections:[]};
  const sources=await decisionSources(lines,answer.text,async wire=>(await call('dialogue',wire)).text,Boolean(dated));
@@ -116,12 +116,12 @@ function parse(raw){
 
 // The caller supplies only turns the current speaker may read. The model picks
 // references; every displayed quotation comes directly from the selected turn.
-export async function decisionSources(dialogue,reply,read,datedChoice=false){
+export async function decisionSources(dialogue,reply,read,datedChoice=false,tasteUpdate=false){
  const lines=dialogue.filter(line=>['user','assistant'].includes(line.role)&&typeof line.text==='string'&&line.text.trim()).slice(-16);
  if(!reply?.trim()||!lines.length)return [];
  const prompt='回读刚才的实际答复。哪些原话能具体说明答复里的判断或改变？只选与答复直接相关的发言，也可以包括被明确区分开来的对方偏好。泛泛的问题不选。每项只填发言编号及这段发言中的一段连续原文，禁止改字、拼接或编造。没有依据时返回空数组。只输出 JSON，例如 {"sources":[{"id":1,"quote":"原文"}]}。';
  const msg=(role,text)=>({role,content:[{type:'text',text}]});
- if(!photoTopic(lines)){
+ if(tasteUpdate||!photoTopic(lines)){
   const candidates=choiceEvidence(lines,datedChoice);
   if(!candidates.length)return [];
   if(datedChoice){

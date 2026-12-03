@@ -7,6 +7,7 @@ import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
 import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} from './outing-outcome.mjs';
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
+import {asksTasteBasis,checkTasteReply,checkTasteUpdate,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
 // A quotation, a conditional or a second request keeps the normal conversation.
@@ -182,16 +183,34 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const corrections=[];
  const isChoice=asksDecision(current.at(-1)?.text);
- const privateChoice=isChoice&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
+ const basis=asksTasteBasis(currentWords),update=updatesTaste(currentWords);
+ const privateChoice=(isChoice||basis||update)&&frame.workspace==='own'&&!frame.speaker&&!previous.length&&frame.choiceDialogue?.at(-1)?.text===currentWords&&sameChoiceDialogue(frame.choiceDialogue,chat);
  const decisionDialogue=privateChoice?frame.choiceDialogue:[...previous,...current];
  const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
  const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
  const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
+ const tasteTurn=privateChoice||basis||frame.tasteContext||frame.choiceTiming||/手感|摸起来|闻起来|我刚(?:摸|[^。！？]{0,16}闻)|先别放外音/u.test(currentWords||'');
+ const checkTaste=tasteTurn&&frame.workspace==='own'&&!frame.speaker&&currentWords&&!relational&&!frame.journalExpression&&!frame.reflection&&!facts.size
+  ?draft=>tasteClaimIssues(frame,chat,draft,read):undefined;
  if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size){
+  if((basis||update)&&decisionDialogue.slice(0,-1).some(l=>l.role==='assistant')){
+   const msg=(role,text)=>({role,content:[{type:'text',text}]});
+   const identity=chat.filter(m=>m.role==='system').map(m=>m.content.map(b=>b.text).join('\n')).join('\n');
+   const guide=update?'对方刚说了自己实际试出来的结果，又问你现在怎么选。顺着眼前的话接，分清以前猜过的、现在听对方说的和自己亲手试过的。回看你上句打算先挑什么。这次如果还是先挑它，吸引你的理由可以有变化。如果想先挑另一件，再按你自己的理由说改选。用一两句平常私下说的话。':
+    '对方正在追问你刚才的说法从哪来。只依据这段私聊。先指出具体是谁说过什么，再说清自己加进去的想象或判断。以前的措辞说重了可以自然地改口。对方若问你自己的选择，挑眼前真实给过的一个具体选项，说你自己喜欢它的地方。一个人的愿望、两人商量的安排、明确提出的要求各自照原话说。像平常私下接话一样，一两句就好。';
+   const request=[msg('system',identity+'\n'+guide),
+    ...decisionDialogue.slice(-12).map(l=>msg(l.role,l.text))];
+   const check=async draft=>[...tasteQuoteIssues(decisionDialogue,draft),...await checkTaste(draft)];
+   const verify=update?checkTasteUpdate:checkTasteReply;
+   const answer=await verify(request,await call('low',request),call,check);
+   const refs=answer.withheld?[]:await decisionSources(decisionDialogue,answer.text,read,true,update);
+   return {...answer,corrections,decisionSources:refs.map(ref=>({...ref,sourceId:decisionDialogue.slice(-16)[ref.id-1].sourceId})),
+    ...(update&&!answer.withheld?{choiceReports:tasteReports(decisionDialogue.at(-1))}:{})};
+  }
   const timing=frame.choiceTiming,marker=choiceTimingText(timing);
   const dated=marker&&decisionDialogue.at(-3)?.role==='user'&&decisionDialogue.at(-3).sourceId===timing.sourceId&&
    chat.some(m=>m.role==='user'&&(!m.source||m.source.kind==='fish-rings-memory')&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.split('\n').includes(marker)));
-  if(dated||revisitsDecision(decisionDialogue))return reconsiderChoice(decisionDialogue,chat,call,dated?timing:undefined);
+  if(dated||revisitsDecision(decisionDialogue))return reconsiderChoice(decisionDialogue,chat,call,dated?timing:undefined,checkTaste);
  }
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
  const scopedTaste=frame.tasteContext&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(frame.tasteContext)));
@@ -214,11 +233,15 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    const firstGroupText=scopedTaste&&frame.workspace?.startsWith('onebot:group:')&&!frame.memories?.length&&
     !chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type==='image'))&&
     chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')).length===1;
-   answer=await checkRelationshipReply(groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste);
+   answer=await checkRelationshipReply(groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){
    answer=await checkedDecision(decisionDialogue,answer,read,wire=>call('low',wire));
+   if(answer.withheld)return {...answer,corrections};
+  }
+  if(checkTaste&&!scopedTaste&&tasteClaims(answer.text,currentWords).length){
+   answer=await checkTasteReply(chat,answer,call,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
   const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
