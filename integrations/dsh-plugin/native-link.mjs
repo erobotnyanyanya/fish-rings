@@ -30,6 +30,9 @@ export function nativeLink(db,bridge,billing=modelBilling(db)){
  db.exec('CREATE TABLE IF NOT EXISTS dsh_native_route(slot INTEGER PRIMARY KEY CHECK(slot=1),data TEXT NOT NULL)');
  const route=()=>{const row=db.prepare('SELECT data FROM dsh_native_route WHERE slot=1').get();return row?JSON.parse(row.data):null;};
  const state=()=>({prepared:true,integration:'dsh-native',route:route()});
+ async function callForSession(a,signal){
+  return paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]},signal,true);
+ }
  return {state,prepare:state,models:()=>bridge.models(),
   async reviewModels(){
    const {routes}=await bridge.models();
@@ -47,6 +50,7 @@ export function nativeLink(db,bridge,billing=modelBilling(db)){
    const reasoningEffort=a.route?.reasoningEffort??(a.effort==='journal'?(selected.reasoningEffort??'high'):a.effort);
    return paid({attemptId:a.id,receiptKey:a.receiptKey,provider,model,reasoningEffort,maxTokens:a.maxTokens??8192,messages:a.wire.messages,tools:[]},signal,false,a.route?undefined:selected);
   },
+  callForSession,
   async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');
    return paid({attemptId:a.id,...a.route,maxTokens:1024,messages:a.wire.messages,tools:[]},signal,true,a.route);
   }

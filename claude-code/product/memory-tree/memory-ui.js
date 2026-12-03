@@ -40,7 +40,7 @@ async function eventReview(action=''){
 }
 function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','chip'),el('h2','点一条记忆，查看原话'),el('p','点图里的记忆名字，就能核对当时怎么说。','muted'));}
 async function load(){
- if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
+ if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();qqHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
  for(const e of document.querySelectorAll('button,input,select'))e.disabled=true;
  const graph=$('graph');
  graph.fishCluster?.stop();graph.fishCluster=null;
@@ -488,7 +488,59 @@ if(location.hash==="#map")setMode("graph");
 
 const datedHistory=el('section');
 ($('history').closest('.change-workspace')??$('history')).before(datedHistory);
+const qqHistory=el('section');
+datedHistory.after(qqHistory);
+const qqActions={correct:'纠正',moment:'共同纪念',question:'未来问题',revisit:'重访作答',tradition:'商量小传统',join:'参加这一次',skip:'跳过这一次',pause:'暂停小传统',resume:'继续小传统'};
+function qqSource(line){
+ const node=el('details',undefined,'source-reference');
+ node.append(el('summary',line.sender+' · '+formatTime(line.at)+' · 查看 QQ 原话'),el('blockquote',line.text,'source'),el('small','QQ 消息 '+line.messageId+' · 发言人 '+line.userId));
+ return node;
+}
+async function showQqHistory(){
+ const opened=view,space=workspace,list=el('div');
+ qqHistory.replaceChildren();
+ if(space!=='own'||historyPath)return;
+ qqHistory.append(list);
+ const valid=()=>view===opened&&workspace===space&&qqHistory.contains(list);
+ async function page(before){
+  const batch=await api('qq-keepsakes',{before});
+  if(!valid())return;
+  if(!before&&batch.items.length)list.append(el('h3','QQ 陪伴记录'));
+  for(const item of batch.items){
+   const row=el('details',undefined,'changed-memory'),body=el('div');
+   const room=item.room.replace('private:','私聊 ').replace('group:','群聊 ');
+   row.append(el('summary',qqActions[item.kind]+' · '+item.title+' · '+room),body);
+   row.ontoggle=async()=>{
+    body.replaceChildren();if(!row.open)return;
+    try{
+     const result=await api('qq-keepsakes',{id:item.id});
+     if(!valid()||!row.open)return;
+     const entry=result.items[0];
+     if(!entry){body.append(el('p','这条记录的出处暂时无法核对。'));return;}
+     for(const event of entry.events){
+      body.append(el('h4',formatTime(event.at)+' · '+qqActions[event.action]));
+      if(event.prompt)body.append(el('p',event.prompt));
+      if(['moment','question','tradition'].includes(event.action))body.append(el('p','主人选中的原话 · '+event.selected.quote));
+      if(event.action==='tradition')body.append(el('p',event.reply.willing?'小鲸鱼愿意一起做。':'小鲸鱼婉拒了。'));
+      if(event.reply)body.append(el('p',event.reply.quote?'小鲸鱼 · '+event.reply.quote:'小鲸鱼这次留空。'));
+      else if(event.replyStatus==='unavailable')body.append(el('p','主人的原话已保存，当时没能取得小鲸鱼的回应。'));
+      else if(event.action==='question')body.append(el('p','旧回答已封存，隔日作答后可查看。'));
+      for(const source of event.sources)body.append(qqSource(source));
+     }
+     for(const revision of entry.revisions)body.append(el('h4','主人后来的纠正'),qqSource(revision.original));
+    }catch{if(valid()&&row.open)body.replaceChildren(el('p','暂时没能核对，请合上后再打开。'));}
+   };
+   list.append(row);
+  }
+  if(batch.next){
+   const more=el('button','更早的 QQ 记录');list.append(more);
+   more.onclick=async()=>{more.disabled=true;try{await page(batch.next);more.remove();}catch{more.disabled=false;more.textContent='重新载入更早记录';}};
+  }
+ }
+ try{await page();}catch{if(valid())list.textContent='QQ 陪伴记录暂时无法读取。';}
+}
 async function showDatedChanges(){
+ void showQqHistory();
  const opened=view,space=workspace;
  datedHistory.replaceChildren();
  if(space!=='own'||historyPath)return;
@@ -555,10 +607,10 @@ function renderHistory(){
  $('clearHistoryDate').classList.toggle('hidden',!historyDate);$('history').replaceChildren();
  for(const h of historyRows){if(historyPath&&!h.changes.some(c=>c.path===historyPath))continue;if(historyDate&&FishHistoryCalendar.key(new Date(h.publishedAt))!==historyDate)continue;const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.generation=h.generation;b.setAttribute('aria-current',String(b.dataset.generation===current));b.append(el('span',h.changes.map(c=>c.title).slice(0,2).join('、')+(h.changes.length>2?' 等':'')),el('small',formatTime(h.publishedAt)),el('small',(h.commit?h.commit.slice(0,8)+' · ':'')+h.changes.length+' 个文件'));b.onclick=()=>showChange(h);$('history').append(b);}
  datedHistory.hidden=!!historyPath;
+ qqHistory.hidden=!!historyPath;
  $('olderHistory').classList.toggle('hidden',historyNext===null);$('historyStatus').textContent=($('history').children.length || (!datedHistory.hidden && datedHistory.children.length))?'':historyDate?'这一天尚无符合筛选的可读变化。':'这一批没有符合筛选的可读变化，可继续载入更早记录。';
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
 
 $('completeActivity').onclick=async()=>{if(historyBusy||busy)return;reader('history');renderHistory();const key=view?.viewId;if(!key)return;$('completeActivity').disabled=true;try{if(!historyLoaded)await showHistory();for(let i=0;i<20&&historyNext!==null&&view?.viewId===key;i++){const before=historyNext;await showHistory(true);if(historyNext===before)break;}}finally{$('completeActivity').disabled=false;}if(view?.viewId===key)$('historyStatus').textContent=historyNext===null?'已载入这个浏览版本的全部可读变化。':'本次最多补入 60 个版本；可以继续补全，已读部分保留。';};
-
 load();

@@ -1,0 +1,151 @@
+import {createHash} from 'node:crypto';
+import {calendarDay} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
+
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const roots=['correct','moment','question','tradition'];
+const changes=['revisit','join','skip','pause','resume'];
+const fail=code=>{throw Error(code);};
+const key=(scope,id)=>hash(['qq-companionship',scope,id]);
+function field(value,limit){
+ if(typeof value!=='string'||!value.trim()||value.length>limit)fail('qq_keepsake_input');
+ return value.trim();
+}
+
+export function createQqKeepsakes(db,tree,invite){
+ db.exec(`CREATE TABLE IF NOT EXISTS qq_companionship_events(
+  id TEXT PRIMARY KEY,scope TEXT NOT NULL,topic TEXT NOT NULL,action TEXT NOT NULL,
+  at INTEGER NOT NULL,sources TEXT NOT NULL,data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS qq_companionship_topic ON qq_companionship_events(topic,at);
+  CREATE INDEX IF NOT EXISTS qq_companionship_room ON qq_companionship_events(scope,at);`);
+ const byId=db.prepare('SELECT * FROM qq_companionship_events WHERE id=?');
+ const turns=db.prepare('SELECT * FROM qq_companionship_events WHERE topic=? AND scope=? ORDER BY rowid');
+ const queue=new Map();
+ async function sources(row){
+  const lines=[];
+  for(const id of JSON.parse(row.sources)){
+   try{
+    const original=await tree.original(id);
+    if(original.corrected)return null;
+    const line=JSON.parse(original.text);
+    if(line.format!=='qq-companionship-message-v1'||line.scope!==row.scope)return null;
+    lines.push({sourceId:id,room:line.room,messageId:line.messageId,userId:line.userId,sender:line.sender,text:line.text,at:line.at});
+   }catch(e){if(e.message==='source_unavailable')return null;throw e;}
+  }
+  return lines;
+ }
+ async function detail(row){
+  if(!row||row.topic!==row.id)return null;
+  const events=[];
+  for(const e of turns.all(row.id,row.scope)){
+   const evidence=await sources(e);if(!evidence)return null;
+   events.push({action:e.action,at:e.at,...JSON.parse(e.data),sources:evidence});
+  }
+  const first=events[0],latest=events.at(-1);
+  const current=events.find(e=>e.action==='revisit');
+  let state;
+  if(row.action==='tradition'){
+   state=first.reply.willing?'active':'declined';
+   for(const e of events){if(e.action==='pause')state='paused';if(e.action==='resume')state='active';}
+  }
+  // Until the dated revisit succeeds, neither browsing nor looking up a question reveals the old answer.
+  if(row.action==='question'&&!current)delete first.reply;
+  const revisions=[];
+  for(const correction of db.prepare("SELECT * FROM qq_companionship_events WHERE scope=? AND action='correct' AND json_extract(data,'$.relatedId')=? ORDER BY rowid").all(row.scope,row.id)){
+   const lines=await sources(correction);
+   if(lines)revisions.push({id:correction.id,at:correction.at,original:lines[0]});
+  }
+  return {id:row.id,kind:row.action,title:first.title,at:row.at,lastAt:latest.at,room:first.sources[0].room,state,events,revisions};
+ }
+ async function history({scope,id,query='',before}={}){
+  const limit=25;
+  if(id){
+   const row=byId.get(id);
+   const entry=row&&(!scope||scope===row.scope)&&await detail(row);
+   return {items:entry?[entry]:[]};
+  }
+  if(typeof query!=='string'||query.length>150)fail('qq_keepsake_input');
+  const end=before?db.prepare('SELECT rowid FROM qq_companionship_events WHERE id=? AND (? IS NULL OR scope=?)').get(before,scope??null,scope??null)?.rowid:Number.MAX_SAFE_INTEGER;
+  if(!end)return {items:[]};
+  const items=[],sql=db.prepare('SELECT *,rowid AS seq FROM qq_companionship_events WHERE topic=id AND rowid<? AND (? IS NULL OR scope=?) ORDER BY rowid DESC LIMIT 32');
+  let cursor=end,next;
+  while(items.length<limit){
+   const rows=sql.all(cursor,scope??null,scope??null);
+   for(const row of rows){
+    cursor=row.seq;const item=await detail(row);
+    if(!item||query&&![item.title,...item.events.flatMap(e=>e.sources.map(s=>s.text))].some(s=>s.includes(query)))continue;
+    items.push({id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state});
+    if(items.length===limit){next=row.id;break;}
+   }
+   if(rows.length<32)break;
+  }
+  return {items,next};
+ }
+ async function perform({scope,room,message,evidence,qqRoute},args,guard){
+  const {action}=args;
+  await guard();
+  if(action==='find'){const result=await history({scope,id:args.id,query:args.query,before:args.before});await guard();return result;}
+  if(!roots.includes(action)&&!changes.includes(action))fail('qq_keepsake_input');
+  const id=key(scope,message.messageId),old=byId.get(id);
+  if(old){
+   if(old.action!==action||(args.id&&args.id!==(JSON.parse(old.data).relatedId??old.topic)))fail('qq_keepsake_conflict');
+   const entry=await detail(byId.get(old.topic));if(!entry)fail('source_unavailable');
+   await guard();return {saved:true,repeated:true,entry};
+  }
+  const subject=args.id&&byId.get(args.id);
+  const prior=subject&&subject.scope===scope&&await detail(subject);
+  if(args.id&&!prior||changes.includes(action)&&!prior)fail('qq_keepsake_target');
+  if(action==='revisit'&&(prior.kind!=='question'||calendarDay(message.at)<=calendarDay(prior.at)))fail('ordinary_future_early');
+  if(action==='revisit'&&prior.events.some(e=>e.action==='revisit')){await guard();return {saved:true,repeated:true,entry:prior};}
+  if(['join','skip','pause','resume'].includes(action)&&(prior.kind!=='tradition'||prior.state!==(action==='resume'?'paused':'active')))fail('ordinary_tradition_state');
+  const primary=evidence[0]??message;
+  const quote=args.quote??primary.text;
+  if(typeof quote!=='string'||!quote.trim()||!primary.text.includes(quote))fail('qq_keepsake_quote');
+  const title=changes.includes(action)?prior.title:field(args.title??[...(action==='correct'?message.text:quote)].slice(0,40).join(''),160);
+  const data={title};
+  const basis=[message,...evidence.filter(e=>e.messageId!==message.messageId)];
+  const ids=[];
+  for(const line of basis){
+   await guard();
+   const original={format:'qq-companionship-message-v1',scope,room,...line};
+   const saved=await tree.appendOriginal(JSON.stringify(original),'qq-companionship-message-'+key(scope,line.messageId),true);
+   ids.push(saved.eventId);
+  }
+  data.selected={messageId:primary.messageId,quote};
+  if(prior&&roots.includes(action))data.relatedId=prior.id;
+  if(prior)for(const s of prior.events[0].sources)if(!ids.includes(s.sourceId))ids.push(s.sourceId);
+  const anchor=prior?.events[0].selected??data.selected;
+  if(action==='question'&&prior)data.selected=anchor;
+  const sourceLine=prior?.events[0].sources.find(s=>s.messageId===anchor.messageId);
+  const moment={title,group:room.startsWith('group:'),qqRoute,owner:{quote:anchor.quote,observedAt:sourceLine?.at??primary.at}};
+  const prompt=action==='revisit'?prior.events[0].prompt:args.prompt;
+  if(action==='question'||action==='revisit'){
+   data.prompt=field(prompt??message.text,200);
+   data.reply=await invite(moment,{kind:'question',prompt:data.prompt,at:message.at});
+   if(!data.reply.quote)fail('ordinary_moment_reply');
+  }else if(action==='tradition'){
+   data.activity=field(args.activity??title,80);
+   data.reply=await invite(moment,{kind:'tradition',prompt:data.activity});
+  }else if(action==='moment'){
+   try{data.reply=await invite({...moment,invitation:message.text,owner:{quote,observedAt:primary.at}});}
+   catch(error){
+    if(!['ordinary_moment_reply','link_route_missing','link_route_changed'].includes(error.message))throw error;
+    data.replyStatus='unavailable';
+   }
+  }
+  await guard();
+  if(prior&&!await detail(subject))fail('source_unavailable');
+  const row={id,topic:changes.includes(action)?prior.id:id,scope,action,at:message.at,sources:JSON.stringify(ids),data:JSON.stringify(data)};
+  if(!await sources(row))fail('source_unavailable');
+  await guard();
+  db.prepare('INSERT INTO qq_companionship_events(id,topic,scope,action,at,sources,data) VALUES(@id,@topic,@scope,@action,@at,@sources,@data)').run(row);
+  const entry=await detail(byId.get(row.topic));if(!entry)fail('source_unavailable');
+  await guard();return {saved:true,entry};
+ }
+ function act(context,args,guard){
+  const scope=context.scope,previous=queue.get(scope)??Promise.resolve();
+  const task=previous.then(()=>perform(context,args,guard));
+  const tail=task.catch(()=>{}).finally(()=>{if(queue.get(scope)===tail)queue.delete(scope);});
+  queue.set(scope,tail);return task;
+ }
+ return {act,history,busy:()=>queue.size>0};
+}
