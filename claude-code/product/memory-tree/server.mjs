@@ -216,7 +216,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   for(const e of result.photos??[])evidence.push({sourceId:e.sourceId,quote:e.quote,topic:'本群最近一组照片',kind:e.kind,capturedAt:e.capturedAt,speaker:e.participant===speaker?'current':e.participant,...(e.name?{name:e.name}:{})});
   if(result.suggestions){
    for(const c of result.suggestions.cards)evidence.push({sourceId:c.sourceId,quote:c.proposal,capturedAt:c.at,kind:'chat-suggestion',speaker:'companion'});
-   for(const n of result.suggestions.notes)evidence.push({sourceId:n.sourceId,quote:n.quote,capturedAt:n.at,kind:'suggestion-context',speaker:'current'});
+   for(const n of result.suggestions.notes)evidence.push({sourceId:n.sourceId,quote:n.quote,capturedAt:n.at,kind:'suggestion-context',speaker:'current',...(n.afterReplySourceId?{afterReplySourceId:n.afterReplySourceId}:{})});
   }
   const relevant=evidence.length?incidents.filter(c=>matches(c.topic)):incidents;
   return relevant.length||evidence.length?{participant:participant??null,incidents:relevant,...(query||evidence.length?{query}:{}),...(evidence.length?{evidence,...(imageReceipt?{imageReceipt}:{})}:{})}:null;

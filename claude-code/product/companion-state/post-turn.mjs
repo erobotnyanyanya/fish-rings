@@ -142,12 +142,19 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
   if(input.participant!==undefined&&(typeof input.participant!=='string'||!/^qq:[1-9][0-9]{0,15}:(group|private):[1-9][0-9]{0,15}:user:[1-9][0-9]{0,15}$/.test(input.participant)))throw Error('post_turn_invalid');
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
-  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
-  const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};
+  const {activityParentHash,...turn}=normalized;
+  const j={...turn,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};
+  if(activityParentHash){
+   const row=db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(j.channel);
+   const previous=row&&JSON.parse(row.data);
+   if(previous?.bindingHash===j.bindingHash&&previous.input.participant===j.input.participant&&previous.input.assistantKind==='model_reply'&&
+      hash(previous.input.dialogue.map(m=>m.text))===activityParentHash)j.activityParentId=previous.id;
+  }
   const suggestion=suggestionExcerpt(j.input);if(suggestion)j.chatSuggestion=suggestion;
   save(j);launch(j);return {id,status:'queued'};
  }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
@@ -370,4 +371,36 @@ test('聊天建议从自己的原话直接取回，重试、旧库和失效来�
  assert.deepEqual(await cards('B'),[]);
  x.records.get(card.sourceId).corrected=true;
  assert.deepEqual(await cards(),[]);
+});
+
+test('省略书签名称的选择结果只接在已核对的上一轮实答后，来源更正后收起',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null})));await register(x.agency,'A');
+ const question='上次那件事怎么样了？';
+ const proposal='我想试试把书签上的记号挑出最像自己的那一笔。';
+ const promise='我们约好一起从书签上的记号挑出最像你的一笔。';
+ const reply='我们约好一起看书签上的记号，挑出最像我的那一笔。';
+ const report='那晚我们最后挑的是那道向左折回去的短线';
+ const hash=createHash('sha256').update(JSON.stringify([question,reply])).digest('hex');
+ async function turn(key,user,assistant,kind,parent){
+  x.advance(1000);
+  const b=await x.input('A',key,'none',kind);
+  b.input.dialogue=[{role:'user',text:user},{role:'assistant',text:assistant}];
+  if(parent)b.activityParentHash=parent;
+  return x.flow.wait((await x.flow.submit(b)).id);
+ }
+ const notes=async()=>(await relationshipCases(x.db,x.agency,x.sources,'A',undefined,question)).suggestions.notes;
+ await turn('idea','想试什么？',proposal,'model_reply');
+ await turn('promise',promise,'收到','recorder_ack');
+ const first=await turn('reply',question,reply,'model_reply');
+ await turn('no-link',report,'收到','recorder_ack');
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
+ await turn('different','还有别的事吗？','我们说好交换。','model_reply');
+ await turn('wrong-link',report,'收到','recorder_ack',hash);
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
+ const linked=await turn('repeat',question,reply,'model_reply');
+ await turn('result',report,'收到','recorder_ack',hash);
+ const before=await notes();assert.deepEqual(before.map(n=>n.quote),[promise,report]);
+ assert.equal(before[1].afterReplySourceId,linked.sourceId);assert.notEqual(first.sourceId,linked.sourceId);
+ x.records.get(linked.sourceId).corrected=true;
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
 });

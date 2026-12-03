@@ -35,3 +35,8 @@ export function indexChatSuggestions(db){
  })();
 }
 export const asksSuggestionProgress=q=>/^(?:还记得[，, ]*)?(?:上次|上回|之前|昨天|前天)?(?:说的|提的|聊的)?(?:那件事|那回事|那个(?:打算|想法|建议)|想试的那件事)(?:后来|现在)?(?:怎么样了|怎样了|有进展吗|进展如何|做了吗)[？?。！!\s]*$/u.test(q.trim());
+
+export function selectionResult(words){
+ if(typeof words!=='string'||/[？?“”「」<>]|如果|可能|不确定|记不清/u.test(words))return null;
+ return /^(?:那晚|那天|那回|那次|昨晚|后来)?(?:我们|咱们|咱俩)最(?:后|终)(挑|选)(?:中|出)?的(?:就是|是).+/u.exec(words)?.[1]??null;
+}

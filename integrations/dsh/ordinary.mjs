@@ -1,5 +1,6 @@
 import {calendarDay} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {quoteInstruction} from '../../claude-code/product/memory-tree/quote-memory.mjs';
+import {selectionResult} from '../../claude-code/product/companion-state/chat-suggestions.mjs';
 import {hasPersonalObservation} from '../../claude-code/product/companion-state/relationship-cases.mjs';
 import {datedRequest} from '../../claude-code/product/memory-tree/dated-recall.mjs';
 import {asksWhichTradition,clarifyTraditionLookback,matchesTraditionLookback,traditionLookback,traditionQuoteQuestion,traditionRecountPhrase,traditionTopic} from '../../claude-code/product/memory-tree/shared-moments.mjs';
@@ -172,7 +173,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   return nodes.length;
  }
  // A live session object distinguishes reopened histories and forks even if numbering repeats.
- const priorQuoteTurn=new WeakMap();
+ const priorQuoteTurn=new WeakMap(),activityReports=new WeakSet();
  const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
  const disposers=[];
  try{
@@ -210,12 +211,18 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     trial.followUp={turn:frame.turn+1,firstId:captured.userMessageId,reply:dialogue[1].text,receipt:frame.id};
     trial.used=false;
    }
+   let activityParentHash;
+   if(activityReports.has(frame)&&dialogue.length===2&&frame.rehearsal==='none'&&captured.userMessageId===frame.userIds.at(-1)){
+    const history=session.deriveMessages(),index=history.findLastIndex(m=>m.id===captured.userMessageId);
+    const pair=index>0?history.slice(0,index).filter(m=>isHuman(m)||m.role==='assistant').slice(-2):[];
+    if(pair.length===2&&isHuman(pair[0])&&pair[1].role==='assistant')activityParentHash=sha(pair.map(text));
+   }
    const assistantKind=frame.generated?'model_reply':frame.rehearsal==='none'?'recorder_ack':'synthetic_reply';
    if(frame.rehearsal==='none'&&dialogue.filter(m=>m.role==='user').length===1&&captured.userMessageId===frame.userIds.at(-1)&&
       (frame.speaker?.relation==='owner-private'||frame.workspace==='own'&&!channelBinding)){
     priorQuoteTurn.set(session,{id,turn:frame.turn,message:captured.userMessageId,hash:sha(dialogue.find(m=>m.role==='user').text),replyHash:sha(dialogue.findLast(m=>m.role==='assistant').text),binding:bindingHash,owner:frame.speaker?.participantId??'local-owner'});
    }
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -256,6 +263,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     }
     const localReading=!channelBinding&&['own','example'].includes(binding.workspace);
     const input=human.length?(channel?.query??text(human.at(-1))):'';
+    if((frame.speaker?.relation==='owner-private'||localReading&&binding.workspace==='own')&&selectionResult(input))activityReports.add(frame);
     if(human.length===1&&!channel?.image&&groupOutingReport(frame,input))frame.groupOutingReport=input;
     // An uncaptioned image can answer the immediately preceding photo question
     // in this room. Keep the user's message empty; reuse the query only for recall.

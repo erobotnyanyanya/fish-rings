@@ -1386,3 +1386,17 @@ test('重提一件明确的约定时，从小鲸鱼的视角回答并在约定�
  const reply='你想一起挑最像你的那一个。';
  assert.equal((await checkRelationshipReply([],{text:reply},async()=>({text:'{"issues":[]}'}),false,false,null,theirs)).text,reply);
 });
+
+test('主人告诉小鲸鱼结果后，完整的归属和结果可以直接收尾',async()=>{
+ const evidence=[
+  {kind:'chat-suggestion',speaker:'companion',quote:'想挑出最像自己的一笔。'},
+  {kind:'suggestion-context',speaker:'current',quote:'我们约好一起挑最像你的一笔。'},
+  {kind:'suggestion-context',speaker:'current',afterReplySourceId:'checked',quote:'那晚我们最后挑的是那道向左折回去的短线'}
+ ];
+ const finished='我们约好挑最像我的那一笔。后来你告诉我，挑的是那道向左折回去的短线。';
+ const tail='想到这儿就忍不住笑一下。';
+ const check=draft=>checkRelationshipReply([],{text:draft},async kind=>({text:kind==='low'?finished:'{"issues":[]}'}),false,false,null,evidence);
+ const corrected=await check(finished+tail);
+ assert.equal(corrected.text,finished);assert.ok(corrected.relationshipEdits[0].issues.some(i=>i.claim===tail));
+ assert.deepEqual((await check(finished)).relationshipEdits,[]);
+});
