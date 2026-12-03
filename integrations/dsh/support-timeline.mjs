@@ -1,5 +1,6 @@
 import {asksSupportExchange,clauses,combine,visible} from './support-exchange.mjs';
 import {permissionClaim,permissionEvidence,permissionFallback,permissionRepair,permissionSlots} from './support-permission.mjs';
+import {selectedSubject,subjectRecord} from './support-subject.mjs';
 
 const firstTime=/头一句|第一句|起初|当初|最初|最早|一开始|刚开始|最先/u;
 const laterTime=/后来|之后|随后|后面|再提起|隔了.{0,5}(?:阵|轮|会)|过了.{0,5}(?:阵|轮|会)/u;
@@ -48,7 +49,8 @@ export function supportTimeline(frame,chat){
  // exchange but does not itself supply evidence of agreement to listen.
  if(permission.length&&!starts.length){
   for(let i=1;i<rows.length;i++){
-   if(rows[i]?.role==='user'&&/^我看到了[。！!]?$/u.test(rows[i].text)&&rows[i-1]?.role==='assistant'){
+   if(rows[i]?.role==='user'&&rows[i-1]?.role==='assistant'&&
+    (/^我看到了[。！!]?$/u.test(rows[i].text)||selectedSubject(rows[i])?.directOffer&&!starts.length)){
     starts.push({i:i-1,context:rows.slice(Math.max(0,i-4),i).map(r=>r?.text??'').join('\n')});
    }
   }
@@ -115,6 +117,18 @@ function supported(text,key,evidence){
   default:return false;
  }
 }
+function answerPieces(text,evidence){
+ const pieces=oneClaim(text,'state' in evidence);
+ // A whale can acknowledge the invitation and express uncertainty in two
+ // short sentences. Keep them together when they form one supported answer.
+ if(evidence.state==='open'&&evidence.subjectSlots?.includes('now')&&!evidence.subjects.now){
+  for(let i=1;i<pieces.length;i++){
+   const pair=pieces[i-1]+pieces[i];
+   if(permissionClaim(pair,'now',evidence)){pieces.splice(i-1,2,pair);break;}
+  }
+ }
+ return pieces;
+}
 function fallback(key,evidence){
  if(key==='past'||key==='now')return permissionFallback(key,evidence);
  const src=evidence[key]?.text;
@@ -124,9 +138,9 @@ function fallback(key,evidence){
 }
 export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=false){
  const {slots}=evidence;
- const sources=Object.fromEntries(slots.map(key=>[label[key],evidence[key]?.text??null]));
- const draft=firstAnswer??await call('low',[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,主人原话:sources,后来是否接回原话题:evidence.link}))]);
- const pieces=oneClaim(draft.text,'state' in evidence),kept=new Set(),parts=[],audit={};
+ const sources=Object.fromEntries(slots.map(key=>[label[key],evidence.subjectSlots?.includes(key)?subjectRecord(key,evidence):evidence[key]?.text??null]));
+ const draft=firstAnswer??await call('low',[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,对话依据:sources,后来是否接回原话题:evidence.link}))]);
+ const pieces=answerPieces(draft.text,evidence),kept=new Set(),parts=[],audit={};
  for(const key of slots){
   const src=evidence[key],unlinked=key==='later'&&evidence.link==='unspecified';
   const keep=src&&!unlinked&&pieces.findIndex((p,i)=>!kept.has(i)&&supported(p,key,evidence));
@@ -137,24 +151,26 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
    const who='你是小鲸鱼，正在回复发送原话的人。照下面的口吻，用第二人称转述他当时说的意思。只写一句中文私信。';
    const request='state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
    const repair=await call('low',request);
-   const edits=oneClaim(repair.text,'state' in evidence);
+   const edits=answerPieces(repair.text,evidence);
    const valid=edits.find(p=>supported(p,key,evidence));
    if(valid){
     audit[key]={origin:'rewritten',text:valid};parts.push(valid);continue;
    }
   }
   const text=fallback(key,evidence);
-  const origin=!src?'uncertain':key==='now'?'state-fallback':unlinked?'unlinked-quote':'source-quote';
+  const origin=!src?'uncertain':evidence.subjectSlots?.includes(key)?'evidence-summary':key==='now'?'state-fallback':unlinked?'unlinked-quote':'source-quote';
   audit[key]={origin,text};parts.push(text);
  }
  let text=combine(parts);
  if(kept.size===pieces.length&&slots.every(key=>audit[key].origin==='retained'))text=draft.text;
  const latest=readAgain();
  if(JSON.stringify(latest)!==JSON.stringify(evidence)){
-  if(!updated&&evidence.state==='open'&&latest?.state==='paused'&&latest.question===evidence.question&&
-     JSON.stringify(latest.past)===JSON.stringify(evidence.past)){
+  const topicChanged=latest?.state==='open'&&JSON.stringify(latest.subjects?.now)!==JSON.stringify(evidence.subjects?.now);
+  if(!updated&&evidence.state==='open'&&(latest?.state==='paused'||topicChanged)&&latest.question===evidence.question&&
+     JSON.stringify([latest.past,latest.subjects?.past])===JSON.stringify([evidence.past,evidence.subjects?.past])){
    const revised=await writeTimeline(latest,call,{text},readAgain,true);
-   return {...revised,supportTimeline:{...revised.supportTimeline,beforePause:{draft:draft.text,discarded:text}}};
+   const prior=topicChanged?'beforeTopicChange':'beforePause';
+   return {...revised,supportTimeline:{...revised.supportTimeline,[prior]:{draft:draft.text,discarded:text}}};
   }
   return {text:'',withheld:true,corrections:[],supportTimeline:{stale:true}};
  }

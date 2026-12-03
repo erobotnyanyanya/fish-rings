@@ -1,19 +1,19 @@
+import {asksSubject,leavesFocus,selectedSubject,subjectClaim,subjectFallback,subjectRecord} from './support-subject.mjs';
 // A past offer and the present turn have different witnesses. Keep the
 // original offer even after the owner closes or reopens the conversation.
 const pastCue=/当时|当初|先前|之前|那时|那会儿|曾经|记得/u;
-const pastAct=/答应过|(?:答应|同意).{0,6}听|说过.{0,6}(?:愿意|能|可以|肯)听/u;
+const pastAct=/答应过|(?:答应|同意).{0,6}听|说(?:过)?.{0,6}(?:愿意|能|可以|肯)听/u;
 const nowCue=/现在|此刻|这会儿|眼下/u;
 const goOn=/(?:接着|继续|往下|再往下)(?:[讲说聊]|把话)|还可以讲|还能讲/u;
 export function permissionSlots(q){
  q=q.replace(/^[^，,。？?]{1,32}(?:那会儿|那阵子|那回|那次|那天)[，,]\s*/u,'');
- const past=pastCue.test(q)&&pastAct.test(q)&&/(?:我|主人)/u.test(q);
+ const past=pastCue.test(q)&&pastAct.test(q)&&/(?:我|主人)/u.test(q)&&!/(?:你|小鲸鱼)(?:当时|先前|之前)?(?:答应|同意)听我/u.test(q);
  const now=nowCue.test(q)&&goOn.test(q)&&/能|可不可以|可以|要不要|适合/u.test(q);
  return [...(past?['past']:[]),...(now?['now']:[])];
 }
 const clean=s=>s.trim().replace(/[。！!，,；;]+$/u,'');
 const stop=/^(?:(?:好|嗯|那)[，,])?(?:我们|咱们)?(?:现在|今天|这会儿)?(?:先不[说聊讲](?:了)?|先别(?:接着|继续)?[聊讲说](?:了)?|先停(?:一下|在这儿|在这里)?|先(?:说|聊)到这[里儿]?)(?:吧|了)?$/u;
 const start=/^(?:(?:好|行|嗯)[，,])?(?:我(?:现在|这会儿)?(?:可以|愿意|能)听(?:你(?:说|讲)(?:了)?)?|(?:你|我们)?(?:现在|可以)?(?:接着|继续|往下)(?:说|讲|聊)(?:吧|好了)?|我听着[，,]你(?:接着|继续)(?:说|讲))$/u;
-const another=/换个?话题|换件事|另(?:一件|外一件)|放首歌|听音乐/u;
 const indirect=/[？?“”「」『』"]|(?:她|他|别人|你)(?:说|问|觉得)|如果|假如|要是|是不是|没说|不是说|可能|也许|说不定/u;
 const laterDay=/^(?:隔天了|过了一夜|第二天了|今天是新的一天)[。！]?$/u;
 function act(text,topic){
@@ -35,34 +35,52 @@ function returnsTo(s,topic,context){
  return !!name&&context.includes(name);
 }
 export function permissionEvidence(question,slots,rows,selected,topic,starts){
- const out={question,slots,topic:topic??null,past:null,now:null,state:'unknown'};
+ const subjectSlots=question.split(/[，,。？?；;]/u).filter(asksSubject).flatMap(permissionSlots);
+ const out={question,slots,topic:topic??null,past:null,now:null,state:'unknown',subjectSlots,subjects:{}};
  if(!selected)return out;
  const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown',pastEnded=false;
+ let focus=selectedSubject(rows[i]),pastSubject=null,currentSubject=null,boundary=null,afterPause=false;
  for(let j=i+1;j<rows.length;j++){
   const r=rows[j],prev=rows[j-1];
-  if(!r||another.test(r.text)||laterDay.test(r.text)||starts.has(j)){
-   linked=false;otherSubject=true;state='unknown';latest=null;continue;
+  if(!r||laterDay.test(r.text)||starts.has(j)){
+   linked=false;otherSubject=true;state='unknown';latest=null;focus=null;currentSubject=null;boundary=null;pastEnded=true;afterPause=false;continue;
   }
+  const selection=selectedSubject(r);
+  if(leavesFocus(r.text)||focus&&selection&&focus.name!==selection.name)pastEnded=true;
+  if(leavesFocus(r.text)||selection&&state==='open'&&selection.name!==currentSubject?.name){
+   linked=false;otherSubject=true;focus=null;currentSubject=null;boundary=r;
+   if(state!=='paused'){state='unknown';latest=null;}
+  }
+  if(selection){focus=selection;boundary=null;}
   if(r.role==='assistant'&&linked&&/^我(?:已经)?(?:说|讲)完了[。！!]?$/u.test(r.text)){
-   linked=false;pastEnded=true;state='unknown';latest=null;continue;
+   linked=false;pastEnded=true;state='unknown';latest=null;focus=null;currentSubject=null;boundary=null;afterPause=false;continue;
   }
   if(r.role!=='user')continue;
   const named=!!topic&&r.text.includes(topic);
-  const action=act(r.text,topic);
+  const action=selection?.directOffer?'open':act(r.text,topic??selection?.name);
   if(!action)continue;
-  const same=j===i+1||named||linked||!otherSubject&&action==='paused'||prev?.role==='assistant'&&returnsTo(prev.text,topic,context);
+  const same=j===i+1||named||linked||!!focus||afterPause&&!topic||!otherSubject&&action==='paused'||prev?.role==='assistant'&&returnsTo(prev.text,topic,context);
   if(!same)continue;
   // An explicit pause can follow a read receipt even without any offer.
-  if(!ever&&!pastEnded&&action==='open')ever=r;
-  if(action==='paused')pastEnded=true;
+  if(!ever&&!pastEnded&&action==='open'){ever=r;pastSubject=focus;}
+  if(action==='paused'){pastEnded=true;afterPause=true;focus=null;boundary=null;}
+  currentSubject=action==='open'?focus:null;
   linked=true;otherSubject=false;latest=r;state=action;
  }
- if(slots.includes('past'))out.past=ever;
- if(slots.includes('now')){out.now=latest;out.state=state;}
+ if(slots.includes('past')){out.past=ever;out.subjects.past=pastSubject;}
+ if(slots.includes('now')){
+  if(topic&&state==='open'&&pastEnded&&currentSubject?.name!==topic)return out;
+  out.now=latest;out.state=state;out.subjects.now=currentSubject;
+  if(state==='open'&&!currentSubject&&boundary)out.unresolvedFocus=boundary;
+ }
  return out;
 }
 const historyTime=/当时|当初|先前|之前|那时|那会儿|曾经|后来|答应过|同意过|说过/u;
 export function permissionClaim(part,key,e){
+ if(e.subjectSlots?.includes(key)){
+  const ok=subjectClaim(part,key,e);
+  if(ok!==null)return ok;
+ }
  let s=clean(part);
  if(key==='past'){
   if(!e.past||!historyTime.test(s))return false;
@@ -82,12 +100,28 @@ export function permissionClaim(part,key,e){
    /^(?:(?:好的|好|嗯|行)[，,])?我(?:就|将|会)(?:接着|继续)(?:说|讲)(?:这件事)?$/u.test(s);
 }
 export function permissionFallback(key,e){
+ if(e.subjectSlots?.includes(key)){
+  const answer=subjectFallback(key,e);
+  if(answer)return answer;
+  if(key==='past'&&e.past)return '你当时答应听了，具体是哪件事我记不准。';
+ }
  if(key==='past')return e.past?'你当时说过：“'+e.past.text+'”':'你那时有没有答应听，我记不准。';
  return {paused:'那我先不往下讲了。',open:'我现在可以接着讲。',unknown:'我拿不准现在还能不能接着讲。'}[e.state];
 }
 export function permissionRepair(key,e){
  const line=(role,text)=>({role,content:[{type:'text',text}]});
  const past=key==='past';
+ if(e.subjectSlots?.includes(key)&&(past||e.state!=='paused')){
+  const task=past?'听的人是主人，讲的人是你。用“你当时”开头，告诉主人他答应听你讲哪件事。':
+   e.subjects.now?'你自己是讲的人。用“我现在”开头，告诉主人你可以继续讲哪一件。':
+   '你听到主人让你继续讲了，具体指哪件还没听明白。向主人表达这两层意思。';
+  const example=past?['我之前说愿意听你聊邮筒。那会儿我答应听什么？','你那时答应听我讲邮筒的事。']:
+   e.subjects.now?['刚说回邮筒，我说你可以往下说。你能继续讲什么？','我现在能继续说邮筒的事。']:
+   ['先前提过几篇文章，我只说你接着读。你听清是哪一篇了吗？','你让我接着读了，我没听准你指的是哪一篇。'];
+  return [line('system','你是小鲸鱼，正在回主人私信。'+task+'用自己的一句话直接回答。'),
+   line('user',example[0]),line('assistant',example[1]),
+   line('user',subjectRecord(key,e)+'\n'+(past?'那时我答应听你讲什么？':'眼下你能继续讲什么？'))];
+ }
  return [line('system',past?'你是小鲸鱼，正面对说原话的人。照例子把主人的意思换成第二人称，用你当时开头，只写一句。':'你是小鲸鱼。只回答自己眼下能不能继续说，不展开故事。用自然的第一人称回答。'),
   line('user',past?'我当时说“我可以等。”你记得我怎么说吗？':'我刚说“先别翻书了”。你现在还能继续翻吗？'),
   line('assistant',past?'你当时说你愿意等。':'那我先不翻了。'),
