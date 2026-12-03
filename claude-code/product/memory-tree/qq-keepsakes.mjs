@@ -66,7 +66,7 @@ export function createQqKeepsakes(db,tree,invite){
   const selectedSource=source&&{role:source.userId===first.sources[0].userId?'主人':'群友',sender:source.sender,messageId:source.messageId,date:source.date,quote:first.selected.quote};
   return {id:row.id,kind:row.action,title:first.title,at:row.at,lastAt:latest.at,room:first.sources[0].room,state,events,revisions,selectedSource};
  }
- async function history({scope,id,query='',before}={}){
+ async function history({scope,id,query='',before,compareReplies=false}={}){
   const limit=25;
   if(id){
    const row=byId.get(id);
@@ -84,13 +84,17 @@ export function createQqKeepsakes(db,tree,invite){
     cursor=row.seq;const item=await detail(row);
     if(!item)continue;
     // detail has already checked the current sources and hidden any sealed answer.
-    const matchedReplies=query?item.events.filter(e=>e.reply?.quote?.includes(query)).map(e=>({
+    const replies=query?item.events.filter(e=>e.reply?.quote).map(e=>({
      speaker:'小鲸鱼',action:e.action,date:e.date,at:e.at,quote:e.reply.quote
     })):[];
+    const matchedReplies=replies.filter(reply=>reply.quote.includes(query));
     if(query&&!matchedReplies.length&&!item.title.includes(query)&&!item.events.some(e=>e.sources.some(s=>s.text.includes(query))))continue;
     const summary={id:item.id,title:item.title,kind:item.kind,at:item.at,room:item.room,state:item.state};
     if(matchedReplies.length||(query&&item.selectedSource?.quote.includes(query)))summary.selectedSource=item.selectedSource;
     if(matchedReplies.length)summary.matchedReplies=matchedReplies;
+    if(compareReplies&&item.kind==='question'&&matchedReplies.length&&matchedReplies.length<replies.length){
+     summary.relatedReplies=replies.filter(reply=>!matchedReplies.includes(reply));
+    }
     items.push(summary);
     if(items.length===limit){next=row.id;break;}
    }
@@ -101,7 +105,11 @@ export function createQqKeepsakes(db,tree,invite){
  async function perform({scope,room,message,evidence,qqRoute},args,guard){
   const {action}=args;
   await guard();
-  if(action==='find'){const result=await history({scope,id:args.id,query:args.query,before:args.before});await guard();return result;}
+  if(action==='find'){
+   const compareReplies=/刚才|刚刚|现在|这次/u.test(message.text)&&/那天|当时|昨天|前天|上次|以前|原话/u.test(message.text);
+   const result=await history({scope,id:args.id,query:args.query,before:args.before,compareReplies});
+   await guard();return result;
+  }
   if(!roots.includes(action)&&!changes.includes(action))fail('qq_keepsake_input');
   const id=key(scope,message.messageId),old=byId.get(id);
   if(old){
