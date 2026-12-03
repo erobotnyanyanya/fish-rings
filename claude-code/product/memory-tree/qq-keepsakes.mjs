@@ -13,9 +13,9 @@ function field(value,limit){
 
 function originalQuestion(request,selected,prompt){
  const line=[request,selected].find(s=>typeof prompt==='string'&&prompt.trim()&&s.text.includes(prompt));
- if(line)return {messageId:line.messageId,quote:prompt};
- const source=[request,selected].find(s=>/[？?]\s*$/u.test(s.text))??request;
- const quote=source.text.match(/[：:]\s*([^：:]+[？?])\s*$/u)?.[1]??source.text;
+ if(line&&prompt!==line.text)return {messageId:line.messageId,quote:prompt};
+ const source=line??[request,selected].find(s=>/[？?]\s*$/u.test(s.text))??request;
+ const quote=source.text.match(/(?:留.{0,12}(?:问题|题)|以后.{0,8}(?:问|答))[^：:？?]{0,8}[：:]\s*(.+[？?])\s*$/u)?.[1]??source.text;
  return {messageId:source.messageId,quote};
 }
 

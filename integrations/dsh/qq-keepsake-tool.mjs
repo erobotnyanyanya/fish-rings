@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
+import {calendarDay,dayLabel} from '../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 
 const messageId=/^-?[1-9]\d{0,19}$/u;
 const roomId=/^(?:group|private):[1-9]\d{0,15}$/u;
@@ -9,6 +10,19 @@ const prefix='mcp__snowluma__';
 const reads=new Set(['qq_get_unread_messages','qq_wait_for_messages','qq_get_recent_messages']);
 const tokenPattern=/^[A-Za-z0-9_-]{16,160}$/u;
 function parse(text){try{return JSON.parse(text);}catch{return null;}}
+function replyMessages(action,entry){
+ const first=entry.events[0];
+ if(action==='question')return ['我把「'+first.prompt+'」留好了。下次重访，我先答一次，再一起看这次留下的答案。'];
+ if(action==='moment'){
+  const saved='你的这句「'+first.selected.quote+'」已经存进共同纪念了。';
+  if(first.replyStatus==='unavailable')return [saved+'当时没能取得我的留言。'];
+  return [saved,first.reply?.quote?'我也留了一句：「'+first.reply.quote+'」':'这次我留空。'];
+ }
+ if(action==='revisit'){
+  const current=entry.events.find(e=>e.action==='revisit');
+  if(current)return ['这次（'+dayLabel(calendarDay(current.at))+'）我答的是：「'+current.reply.quote+'」','上次（'+dayLabel(calendarDay(first.at))+'）我留的是：「'+first.reply.quote+'」'];
+ }
+}
 function incoming(rows){return Array.isArray(rows)?rows.filter(r=>r&&r.isSelf!==true&&messageId.test(String(r.messageId??''))).at(-1):null;}
 function message(row){
  if(!row||row.isSelf!==false||!messageId.test(String(row.messageId))||!/^\d{1,16}$/.test(String(row.userId))||
@@ -70,7 +84,7 @@ export function attachQqKeepsakes(ctx,config,getApp){
   }
  });
  const tool=defineTool({
-  name:'fish_rings_qq_keepsake',description:instructions+' correct 留下纠正；moment 共同纪念；question 留问题，revisit 隔日作答后揭开旧答案；tradition 商量，join/skip/pause/resume 记一次参与、跳过、暂停或恢复。find 可按关键词查询，传 id 回读详情。群聊只用本群来源。',
+  name:'fish_rings_qq_keepsake',description:instructions+' correct 留下纠正；moment 共同纪念；question 留问题，revisit 隔日作答后揭开旧答案；tradition 商量，join/skip/pause/resume 记一次参与、跳过、暂停或恢复。结果带 replyMessages 时，将这些话按顺序原样发到当前 QQ 聊天。留空是已经作出的选择。find 可按关键词查询，传 id 回读详情。群聊只用本群来源。',
   parameters:{action:{type:'string',required:true,enum:['find','correct','moment','question','revisit','tradition','join','skip','pause','resume']},
    id:{type:'string',description:'主人顺着刚才的共同纪念留问题时，填那条纪念的 id（可先 find）；隔日重访填问题的 id，暂停或继续填小传统的 id。单独留新问题可以省略。'},
    title:{type:'string',description:'简短主题。'},prompt:{type:'string',description:'从主人 QQ 原消息直接摘出完整问题，保留原字。'},activity:{type:'string',description:'想一起做的活动。'},
@@ -109,7 +123,9 @@ export function attachQqKeepsakes(ctx,config,getApp){
    const evidence=[...new Set(ids)].map(id=>message(resolve(id)));
    if(evidence.length&&evidence[0].userId!==ownerQQ&&['question','moment','tradition'].includes(args.action))throw Error('共同记载选用主人自己的原话。');
    const result=await app.qqKeepsakes.act({scope:JSON.stringify([ownerQQ,request.room]),room:request.room,message:message(actual),evidence,qqRoute:turn.route},args,guard);
-   await guard();return JSON.stringify(result);
+   await guard();
+   const replies=result.saved&&replyMessages(args.action,result.entry);
+   return JSON.stringify(replies?{replyMessages:replies,...result}:result);
   }
  });
  const offTool=ctx.tools.register(tool,{when:async({agent})=>!!await roomFor(agent?.id)});
