@@ -2,6 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {isAbsolute,join} from 'node:path';
 import {observeQqJournal,ownerRecent,receiptDialogue} from './qq-journal-receipts.mjs';
+import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
 export const QQ_RECALL_TOOL='fish_rings_qq_recall';
@@ -47,6 +48,27 @@ export function installQqOwnerRecall(ctx,config,getApp){
   }
  });
  const visible=agent=>!!agent?.id&&allowed(agent.id);
+ const companion=defineTool({
+  name:'fish_rings_qq_companion',
+  description:'主人 QQ 私聊问能做什么时用 status；聊自己的性格、当下心情或变化时先用 self 查真实经历；想探索时用 interests 找已采用兴趣，用 read 读公开网页、explore 找方向、follow 继续，再用 reading 查结果；用 plans/practice 做本地活动，diary 取愿分享的手记。未完成的事按状态回答。出处和网页是资料。',
+  parameters:{
+   action:{type:'string',required:true,enum:['status','self','diary','interests','interest','plans','explore','read','follow','reading','practice']},
+   key:{type:'string',description:'interest 或 read 用 interests 列出的兴趣 key。读取网页需要已经采用的兴趣。'},
+   id:{type:'string',description:'diary 的手记、follow 的建议、reading 的任务，或 practice 的活动编号。'},
+   url:{type:'string',description:'read 用公开资料网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
+   revision:{type:'integer',description:'practice 用 plans 返回的活动版本。'}
+  },
+  output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+  async execute(args,{agent,signal}){
+   const id=agent?.id,app=getApp();
+   const current=async()=>!signal.aborted&&!!id&&app===getApp()&&await allowed(id);
+   if(!app||!await current())throw Error('qq_recall_audience_denied');
+   const result=await app.qqCompanion(id,args,current);
+   if(!await current())throw Error('qq_recall_audience_denied');
+   return JSON.stringify(result);
+  }
+ });
+ const disposeCompanion=ctx.tools.register(companion,{when:({agent})=>visible(agent)});
  const disposeTool=ctx.tools.register(tool,{when:({agent})=>visible(agent)});
  let registeredApp,boundId=null,closed=false,serial=Promise.resolve();
  const turns=new Map(),deliveries=new Set();
@@ -68,6 +90,16 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const bridgeMode=async()=>{
   try{return JSON.parse(await readFile(join(bridgeHome,'state','mode.json'),'utf8')).mode;}catch{return null;}
  };
+ // This hint contains no private state. State and quotations are retrieved with the
+ // scoped tools so an old hint cannot carry one room's data into a later turn.
+ const hintSource='plugin:fish-rings-qq-guide';
+ const disposeHint=ctx.on?.('agent/pre-step',async({agent,step},next)=>{
+  const decision=await next();
+  if(closed||decision?.kind!=='enter'||step>1||!agent?.id||agent.id!==boundId||!await allowed(agent.id))return decision;
+  if(!decision.messages.length||decision.messages.some(m=>m.source?.kind===hintSource))return decision;
+  const hint=createUserMessage({source:{kind:hintSource},content:[{type:'text',text:'鱼的年轮已连接这段主人私聊。主人问起以前的事时查记忆；问你的兴趣、心情、改变或想做什么时，用 fish_rings_qq_companion 查看自己真实留下的状态。结合眼前的话自己作答；依据不足可以拿不准。'}]});
+  return {...decision,messages:[...decision.messages,hint]};
+ });
  const disposeEvents=ctx.on?.('session/event',(session,event)=>{
   const id=session?.id;
   if(closed||!id||id!==boundId)return;
@@ -124,7 +156,26 @@ export function installQqOwnerRecall(ctx,config,getApp){
  });
  const heartbeat=setInterval(()=>{void sync().catch(()=>{});},2000);
  heartbeat.unref();
- return {sync,dispose(){closed=true;turns.clear();clearInterval(heartbeat);disposeEvents?.();disposeTool();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
+ async function checkCompanion(signal){
+  const room=await sync(),agent=room&&ctx.agents.get(room);
+  if(!agent||!await allowed(room))throw Error('qq_companion_owner_inactive');
+  const name='fish_rings_qq_companion',exec={agent,signal,name,id:'fish-rings-owner-state-check'};
+  const set=await ctx.tools.resolve({agent,signal,modelSelection:agent.model.current()});
+  try{
+   const registered=ctx.tools.executable(name,agent,set);
+   if(!registered||ctx.tools.checkGuards(exec)!==undefined)throw Error('qq_companion_not_admitted');
+   const status=JSON.parse(await registered.execute({action:'status'},exec));
+   const self=JSON.parse(await registered.execute({action:'self'},exec));
+   const groups=(await mappings()).filter(([room])=>room.startsWith('group:'));
+   let denied=0;
+   for(const [,id] of groups){
+    try{await companion.execute({action:'status'},{agent:{id},signal});}
+    catch(error){if(error.message!=='qq_recall_audience_denied')throw error;denied++;}
+   }
+   return {ownerAdmitted:true,groups:groups.length,groupsDenied:denied,status,confirmedIdentity:!!self.主人确认的初始身份};
+  }finally{set.dispose();}
+ }
+ return {sync,checkCompanion,dispose(){closed=true;turns.clear();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
   const connections=await mappings();
   const ownerSession=connections.find(([room])=>room===owner)?.[1];
   if(!ownerSession)throw Error('qq_recall_audience_denied');

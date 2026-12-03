@@ -10,6 +10,7 @@ import {clipActionQueue} from './clip-action.mjs';
 import {accountReading} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {relationshipCases} from '../companion-state/relationship-cases.mjs';
+import {qqCompanion} from './qq-companion.mjs';
 import {asksAboutSelf} from '../companion-state/self-reflection.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {createServer} from 'node:http';
@@ -180,7 +181,19 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const qqIdentity='qq-owner-production';
  const diaryEnabled=(c,w)=>!c.startsWith('fish-rings-')||ordinary?.diaryEnabled(c,w)===true;
  const agency=createAgency(tree,db,{scheduler,reminderRegister,diaryEnabled:c=>diaryEnabled(c,'own')});let exampleAgency;
- const postTurn=createPostTurn({db,sources:tree,agency,scheduler});let examplePostTurn;
+ const ownerEvaluator={
+  async allowed(channel,epoch){return qqOwnerSession===channel&&!!epoch&&await journal.enabledEpoch(channel)===epoch;},
+  async call({request,id,channel,epoch},signal){
+   const selected=configuredLink.state().route;
+   if(!selected||selected.provider==='fish-rings-local-recorder'||!await this.allowed(channel,epoch))throw Error('qq_evaluation_disabled');
+   const messages=request.messages.map(m=>({role:m.role,content:[{type:'text',text:m.content}]}));
+   const receipt=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',wire:{messages}},
+    AbortSignal.any([signal,AbortSignal.timeout(90000)]));
+   if(!receipt?.ok||receipt.route?.provider!==selected.provider||receipt.route?.model!==selected.model||!receipt.text?.trim())throw Error('evaluation_transport');
+   return {simulated:false,dispatched:true,text:receipt.text,route:receipt.route,usage:receipt.usage};
+  }
+ };
+ const postTurn=createPostTurn({db,sources:tree,agency,scheduler,ownerEvaluator});let examplePostTurn;
  async function activeRepair(workspace,channel,id=null){
   if(!diaryEnabled(channel,workspace))return null;
   const repair=await (await postTurnFor({workspace})).repairFor(channel,id);
@@ -673,7 +686,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/activity/start':return (await agencyFor(b)).activityStart(b);
    case '/api/activity/cancel':return (await agencyFor(b)).activityCancel(b);
    case '/api/activity/feedback':return (await agencyFor(b)).activityFeedback(b);
-   case '/api/evaluation/state':return {jobs:(await postTurnFor(b)).list(b.channel??'local'),offlineOnly:true};
+   case '/api/evaluation/state':return {jobs:(await postTurnFor(b)).list(b.channel??'local'),offlineOnly:b.workspace==='example'||!qqOwnerSession||b.channel!==qqOwnerSession};
    case '/api/evaluation/inspect':return (await postTurnFor(b)).inspect(b.id);
    case '/api/evaluation/retry':return (await postTurnFor(b)).retry(b.id);
    case '/api/evaluation/cancel':return (await postTurnFor(b)).cancel(b.id);
@@ -972,11 +985,16 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    qqOwnerSession=session;
   },
   qqJournalEpoch(channel){return qqOwnerSession===channel?journal.enabledEpoch(channel):null;},
+  async qqCompanion(channel,input,current){
+   const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
+   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn},channel,input,guard);
+   await guard();return result;
+  },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
    if(qqOwnerSession!==channel||!await current()||!(await journal.list(channel)).enabled)return;
-   const binding=await agency.binding(channel);
-   if(binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
-   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}});
+   const binding=await agency.binding(channel),epoch=await journal.enabledEpoch(channel);
+   if(!epoch||binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
+   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch);
    if(await current())await journal.enqueue(channel,job.id);
   },
   async recallImportedOwner(query){
