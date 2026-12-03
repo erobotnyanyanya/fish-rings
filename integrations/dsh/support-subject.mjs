@@ -1,7 +1,7 @@
 // Record the actual selection utterance alongside the owner's invitation.
 // Mentioning a noun in an event or in a later question is not a selection.
 const ownerFocus=/^(?:(?:我们|咱们)?(?:还是|先)?(?:说回|回到|讲讲|说说|聊聊)|(?:我们|咱们)(?:先|还是)[说讲聊]|换个话题[，,](?:说说|讲讲|聊聊)|我想再听)(.+?)$/u;
-const whaleFocus=/^(?:我想说回|我(?:还想|想)(?:跟你|和你)?(?:先[讲说聊]|回到|改讲|改说|聊聊|说说|讲讲|[聊讲说]))(.+?)$/u;
+const whaleFocus=/^(?:我想说回|我(?:还想|想)(?:跟你|和你)?(?:(?:先|接着|继续)[讲说聊]|回到|改讲|改说|聊聊|说说|讲讲|[聊讲说]))(.+?)$/u;
 const namedOffer=/^我(?:现在|这会儿)?(?:愿意|可以|能)听你(?:讲|说)(.+?)$/u;
 const noFocus=/[？?“”「」『』"]|也许|可能|如果|假如|说不定|要不要|但是|不过|只要|等到|晚点|晚些|改天|明天再|以后再|不是现在|才行/u;
 const nonName=/[^\p{L}\p{N}·]|^(?:那|这|刚才|刚刚|什么|哪|下去|完了|不是|完再)|那件|这件|两件|两段|那段|这一段|都|或者|还是|以及|还有|的话|你|我|咱|先不|算了/u;
