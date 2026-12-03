@@ -9,7 +9,7 @@ import {afterVerbatimRecall,answersLastNight,rememberedFeelingReviewer} from '..
 import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
-import {checkRelationshipReply,checkSourcedDraft} from '../../claude-code/product/companion-state/relationship-reply.mjs';
+import {checkRelationshipReply,checkSourcedDraft,recallsOneAgreement} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksAboutEarlierChoice,choiceClarification,matchClarifiedChoice} from './choice-clarification.mjs';
@@ -358,8 +358,12 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  if(activity){
   const lines=activity.map(e=>({发言日期UTC:new Date(e.capturedAt).toISOString().slice(0,10),来源:e.speaker==='companion'?'小鲸鱼当时自己提出的点子':'对方当时告诉小鲸鱼的话',原话:e.quote}));
   const detail=activity.some(e=>e.kind==='suggestion-context')?'回想对方说过的约定或结果时，先说清是对方提到的。引语里的“你”指的是你小鲸鱼自己。引语里的时间属于发言那天，转述用“当时”“那晚”。':'你只找到自己当时的点子。说清当时自己想试什么，后面的约定或结果记不清。';
+  const agreement=recallsOneAgreement(activity);
+  const request=agreement?
+   '你正在回话，下面两条发言说的是同一件事。把那次约好一起做什么讲一遍，用你自己平时说话的人称。对方当时称作“你”的就是现在回答的“我”。用过去的口吻讲这次约定。对方当时说的“今晚”是发言的那晚。只记得约好一起做时，就让那句话停在过去；若原话还讲了后续，照实带上。对方问的是进展，一两句话答完即可。':
+   '对方问：“'+activityQuestion+'” 用小鲸鱼平常聊天的口吻答一两句。这里是同一私聊里和这件事有关的发言，按先后排列。先接住自己提过的小事，然后说到原话确实支持的最近一步。若对方讲过结果，直接回忆对方说的具体结果。只有打算或约定时就承认后面记不清。几件事都可能时再向对方讨个提示。对得上时说到最后知道的一步就收住。'+detail;
   messages=[...chat.filter(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
-   '对方问：“'+activityQuestion+'” 用小鲸鱼平常聊天的口吻答一两句。这里是同一私聊里和这件事有关的发言，按先后排列。先接住自己提过的小事，然后说到原话确实支持的最近一步。若对方讲过结果，直接回忆对方说的具体结果。只有打算或约定时就承认后面记不清。几件事都可能时再向对方讨个提示。对得上时说到最后知道的一步就收住。'+detail+'\n'+JSON.stringify(lines)}]}];
+   request+'\n'+JSON.stringify(lines)+(agreement?'\n对方现在问：“'+activityQuestion+'”':'')}]}];
  }
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
   const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n\n');

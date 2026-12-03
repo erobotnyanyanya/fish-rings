@@ -1,12 +1,23 @@
 const message=(role,text)=>({role,content:[{type:'text',text}]});
 
+// A single proposal followed by the other speaker's explicit agreement.
+export function recallsOneAgreement(evidence){
+ return Array.isArray(evidence)&&evidence.length===2&&evidence[0].kind==='chat-suggestion'&&
+  evidence[1].kind==='suggestion-context'&&!/[？?]|不过|但是|如果|也许|另(?:一|外)|记不清|不确定/u.test(evidence[1].quote)&&
+  /^(?:我们|咱们|咱俩)(?:当时|那时|那天)?(?:约好|说好)/u.test(evidence[1].quote);
+}
+
 // This reader receives only the visible material for the outgoing reply.
 // A missing next step can never establish whether something happened off-screen.
 export async function checkRelationshipReply(chat,answer,call,photoExchange=false,tasteExchange=false,checkTaste,activityProgress=false){
  const photoCheck=photoExchange?'谈连拍时，核对哪位本人指了哪张、意愿有多强。转述本人态度时须保留“不太”“暂时”等限定，转述成没有限定的“不想发”就该改。小鲸鱼自己选择先不发是合理的。当事人刚指明不太想公开某一张，这次就先放着；若草稿还让提问者去找本人再要一次同意，请去掉这句。对另一张，说明自己没听到许可、建议先询问这位当事人是合理的。“还得问本人”只说明有这一步，并没有承诺本人点头即可公开，无须要求草稿列举所有入镜者。只有明确说一个人就能代表所有人决定公开才需改正。':'';
  const tasteCheck=tasteExchange==='group-text-only'?'此处只有群友发来的一条文字。留意草稿是否凭空写了自己亲眼看到的东西，或默认私下真的有过某个安排。群友打趣时预设的事还没有得到证实。可以接梗，讲自己的喜好，也可以只说私聊留在私聊。':
   tasteExchange?'区分这次问的选项和过去的打算。具体的所见所闻、物件外观、对方试过两件东西、实际行程和一贯的口味，都要有对应的可见依据。玩笑或提问也可能预设了往事。比喻、愿望和本人眼下的好奇可以照说。':'';
- const review=draft=>activityProgress?[
+ const agreement=recallsOneAgreement(activityProgress);
+ const review=draft=>agreement?[
+  message('system','核对一次私聊的简短回话。已知第一条是小鲸鱼当时主动提出的想法，第二条是对方当时亲口告诉小鲸鱼的约定。现在发言的人是小鲸鱼，她在和同一个人回忆。约定原话里的“今晚”属于说话的那晚。若没有后续结果，只能讲当时约好了什么；说现在还要一起去、等对方来或事情一直没做都多了一步。检查草稿有没有换了做事的人、换了约定内容、编造结果，或者答完还追问对方要提示或交代结果。双方约好了一起做什么，草稿可以用“咱们”来讲。比较的是同一个人时，小鲸鱼提议里的“自己”、对方称呼小鲸鱼的“你”、小鲸鱼此刻说的“我”都指她本人，词面不同正是间接转述的正常用法。按语义核对。写对了返回 {"issues":[]}。确有错误则返回 {"issues":[{"claim":"草稿里的连续原文","reason":"错在何处"}]}。'),
+  message('user',JSON.stringify({小鲸鱼提出的想法:activityProgress[0].quote,对方告诉小鲸鱼的约定:activityProgress[1].quote,小鲸鱼现在的回话:draft}))
+ ]:activityProgress?[
   message('system','你在核对一次私聊中的活动进展。下面是从本次聊天原话中取得的发言，标注了谁在说话。逐项看草稿有没有说错是谁提议、是谁说约好、是谁说做过，或凭空加了结果、地点、动作。直接引语应逐字一致，间接转述可换人称。主人说的“你”指小鲸鱼。小鲸鱼可以承认自己记不清后续，可以复述主人亲口说的约定或结果。记录里的缺口只能支持记不清，不能断定事情没发生。回答要接住发言里的具体小事。提到结果后额外评价物品像对方、像谁的作品或仿佛眼前看到了，要有相应依据；记得对方描述过物品并不等于见过。若完全答了别的话题、把已经给出的结果说成记不清、或者遗漏这次问的进展，摘出不合题的原句并指出应接哪一条原话。如果草稿与这些发言相容，返回 {"issues":[]}。否则返回 {"issues":[{"claim":"草稿中的原文","reason":"具体哪一条与哪句发言不符"}]}。'),
   message('user',JSON.stringify({发言:activityProgress.map(e=>({发言人:e.speaker==='companion'?'小鲸鱼':'主人或正在说话的对方',原话:e.quote})),草稿:draft}))
  ]:[
@@ -34,6 +45,17 @@ export async function checkRelationshipReply(chat,answer,call,photoExchange=fals
   if(words.some(line=>/像你(?:自己)?的?(?:那|这|一)/u.test(line))&&!words.some(line=>/像我(?:自己)?的?(?:那|这|一)/u.test(line))){
    const aside=draft.match(/(?:看起来|还真|倒是|果然|确实|真的)(?:还|真|是|很|挺)?像你[^。！？!?]{0,16}/u)?.[0];
    if(aside)issues.push({claim:aside,reason:'对方比较的是小鲸鱼自己。这里又说起像对方，缺少了解对方作品的依据。如果结果已经答完，删去这个额外比较即可。'});
+  }
+  if(agreement){
+   const own=activityProgress[0].quote,other=words[0];
+   if(/像(?:我|自己)/u.test(own)&&/像你/u.test(other)&&!/像我/u.test(other)){
+    const flipped=draft.match(/最像你(?:自己)?的?(?:那|这|一)[^，。！？?；;\n]{0,12}/u)?.[0];
+    if(flipped)issues.push({claim:flipped,reason:'主人原话里的“你”指当时听他说话的小鲸鱼。用小鲸鱼自己的第一人称讲约定，比较对象只讲一次。'});
+   }
+   const carry=draft.match(/(?:就|还|一直)?(?:在这[儿里]?)?等你(?:来|过来|跟我|一起)|(?:今晚|今夜)(?:要|再|还|咱们|我们)?一起/u)?.[0];
+   if(carry)issues.push({claim:carry,reason:'这是在转述早先的约定。原话里的时间按当时来讲，约好过也不能推出现在还等对方赴约。'});
+   const chase=draft.match(/(?:给我(?:个|点|一点)提示|你(?:那边)?还(?:有印象|记得)吗|(?:后来|那晚)(?:是|到底|有没有|真的)[^。！？?\n]{0,30}[？?])/u)?.[0];
+   if(chase)issues.push({claim:chase,reason:'已经对上这件事和当时的约定。说到自己记得的那一步就收住。'});
   }
   const newDate=draft.match(/(?:今晚|明晚|今夜|今天|明天)(?:还|要不要|继续|照旧)[^。！？?]{0,16}[？?]/u)?.[0];
   if(newDate)issues.push({claim:newDate,reason:'眼前是在回顾进展，这句把以前的时间当作了眼前的约定。保留当时说过的事即可。'});

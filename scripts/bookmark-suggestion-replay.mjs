@@ -68,7 +68,33 @@ async function prepare(){
  }
  mkdirSync(join(root,'model'));save(join(root,'model','input.json'),{phase:'recall',cases:inputs});
 }
-if(mode==='prepare')await prepare();
+async function prepareAgreement(){
+ const original=join(prior,'agreed'),data=join(root,'agreed');
+ mkdirSync(data);
+ for(const name of ['library-owner','bridge-promise','bridge-next','promise','next','check.json'])cpSync(join(original,name),join(data,name),{recursive:true});
+ const proof=json(join(data,'check.json')),promise=await verifySource(data,'promise'),next=await verifySource(data,'next');
+ assert.deepEqual(proof.followups,[promise]);assert.equal(promise.words,agreed);
+ assert.deepEqual(next,proof.query);assert.equal(next.words,question);assert.equal(proof.now-proof.then,86400000);
+ const c=json(join(data,'next','input.json')).cases[0];
+ assert.equal(c.frame.companionState.relationsView.query,question);
+ assert.deepEqual(c.frame.companionState.relationsView.evidence.map(e=>[e.sourceId,e.quote]),[[proof.card.sourceId,proof.card.proposal],[promise.sourceId,promise.words]]);
+ assert.ok(!JSON.stringify(c).includes(outcome));
+ mkdirSync(join(root,'model'));save(join(root,'model/input.json'),{phase:'recall',cases:[{...c,id:'agreed'}]});
+}
+async function verifyAgreement(){
+ const rows=await replay(join(root,'model'));assert.deepEqual(rows.map(r=>r.id),['agreed']);
+ const data=join(root,'agreed'),proof=json(join(data,'check.json')),promise=await verifySource(data,'promise');
+ assert.deepEqual(proof.followups,[promise]);assert.equal(promise.words,agreed);assert.equal((await verifySource(data,'next')).words,question);
+ assert.deepEqual(await state(data,proof.query.session),proof.after);
+ const {text}=rows[0];assert.match(text,/约|说好/u);assert.match(text,/书签|小记号/u);
+ assert.match(text,/(?:像|接近)(?:我(?:自己)?|自己)/u);
+ assert.doesNotMatch(text,/最像你|[？?]|给我.{0,3}提示|今晚|今夜|等你|向左折回|挑出来了|各挑一张/u);
+ const file=join(root,'约定与实答.json'),entry={promise,query:proof.query,suggestion:proof.card,reply:rows[0]};
+ if(existsSync(file))assert.deepEqual(json(file),JSON.parse(JSON.stringify(entry)));else save(file,entry);
+}
+if(mode==='prepare-agreement')await prepareAgreement();
+else if(mode==='verify-agreement')await verifyAgreement();
+else if(mode==='prepare')await prepare();
 else if(mode==='verify'){
  const rows=await replay(join(root,'model'));assert.deepEqual(rows.map(r=>r.id),cases);
  const actual=json(join(root,'model','answers.json'));
@@ -102,4 +128,4 @@ else if(mode==='verify'){
  }
  const path=join(root,'逐条实答.json');
  if(existsSync(path))assert.deepEqual(json(path),JSON.parse(JSON.stringify(verified)));else save(path,verified);
-}else throw Error('expected prepare or verify');
+}else throw Error('expected prepare, verify, prepare-agreement or verify-agreement');
