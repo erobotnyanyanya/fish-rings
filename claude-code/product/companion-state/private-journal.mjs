@@ -229,6 +229,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           contextText=JSON.stringify(context);
         }
         const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
+        const pageGuide=' 手记给谁看由 wish 表示。只说想把心事留给自己，陪伴意愿仍可留空，phase 也不由此转为想独处。她若另外说想暂时一个人待着，保留那句意愿。';
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
@@ -237,7 +238,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
         const recallGuide=recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'';
         const quoteGuide=context.ownerQuotes.length?'':' 本轮没有主人引文可选。若想写手记，直接写自己的感受，省略 quoteRef 和 quote。';
-        const messages=[{role:'system',content:[{type:'text',text:guide+quoteGuide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
+        const messages=[{role:'system',content:[{type:'text',text:guide+pageGuide+quoteGuide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,

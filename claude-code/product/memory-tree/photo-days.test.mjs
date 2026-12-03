@@ -44,6 +44,14 @@ test('同一份今天感受可以两样都有而没有比较，旧日比较不�
   assert.equal(issue,page);
 });
 
+test('只说昨天那张时，拿提到的对象核对照片',()=>{
+  const question='今天再想起昨天那张渔船，你心里怎么样？';
+  const answer={when:'本轮',role:'assistant',text:'我现在心里还是有点难受。'};
+  const ctx=photoDayContext(question,[yesterday,{when:'本轮',role:'user',text:question},answer]);
+  assert.deepEqual(ctx.words.slice(-2).map(l=>l.原话),[question,answer.text]);
+  assert.equal(photoDayContext('今天再想起昨天那张车票，你心里怎么样？',[yesterday]),null);
+});
+
 test('两次有据的拍摄能并排回忆，对调日期仍需按对应船的目击复核',async()=>{
   const witnesses=[{...yesterday,when:'2天前发言'},{...repeat,when:'昨天发言'}];
   const read=async wire=>{

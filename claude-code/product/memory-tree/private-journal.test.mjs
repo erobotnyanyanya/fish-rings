@@ -173,6 +173,7 @@ test('自动日记可以直接写自己的心事，愿不愿意给人看和是�
    async wire=>JSON.stringify(JSON.parse(wire[1].content[0].text).待核句?
      {choice:1,quote:text}:{act:'自己待一会',ref:'S1'}));
  assert.equal(await wish('我想把这点开心悄悄写给自己留着。'),null);
+ assert.equal(await wish('这点难受我想留给自己。'),null);
  assert.equal((await wish('我想自己待一会儿。')).kind,'想自己待着');
  const input={channel:'owner',source:'s',dialogue:[{role:'assistant',text:own}]};
  let page={body:own,feeling:'五味杂陈',wish:'想自己留着'};

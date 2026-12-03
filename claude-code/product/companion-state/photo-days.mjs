@@ -3,11 +3,13 @@ import {askJournal,asksForReflection} from './journal-dialogue.mjs';
 const photo=/拍(?:照|摄|船|完|过|了|着|下)|拍[^。！？]{0,12}(?:船|照片|相片)|摄影/u;
 const period=/这两天|这几天|这段时间|近[几两]天|这阵子|昨天|昨晚|前天/u;
 const dayNames=['今天','昨天','前天'];
+const recalledPicture=/(?:想起|回想起|记起)(?:昨天|前天)的?那张([^，,。！？?\n]{1,30})/u;
 
-export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。';
+export const photoDayGuide='公开原话按发言日排列。先找主人实际看到小鲸鱼拍摄的是哪一天；同一件事今天再讲，仍按发生日算。再看她自己说的是当时拍摄的感受，还是今天回忆时的心情。今天问起旧照片，她可以直接答此刻的滋味而省略照片名称。只知道一天拍过时，用那天或那一次来指这件事，其余日子可以留白。两天都见到她拍过时，两次各自的感受仍要分别找。她可以直接讲现在的心情，也可以拿不准。';
 
 export function asksAboutPhotoDays(question=''){
   return asksForReflection(question)||/(?:这两天|这几天|最近|近来)[^。！？]{0,14}(?:怎么样|过得如何|还好吗|想[跟和对]我[讲说聊]|有什么想)/u.test(question)||
+    recalledPicture.test(question)||
     photo.test(question)&&(/哪天|哪一天|什么时候|哪几天|分别是|是哪次/u.test(question)||period.test(question));
 }
 
@@ -21,7 +23,8 @@ export function photoDayContext(question,lines){
       [undefined,null,'上轮','先前','随后','本轮','今天发言'].includes(line.when)?'今天':null;
     if(!day||!['user','assistant'].includes(line.role))continue;
     if(asksEarlierBalance&&day==='今天'&&line.role==='assistant'&&!['本轮','随后'].includes(line.when))earlierSelf.push(line.text.slice(0,900));
-    if(!photo.test(line.text)&&!/高兴|轻快|发沉|那份乐趣|那一张/u.test(line.text))continue;
+    // An answer about the picture can omit its name (“今天还是有点难受”).
+    if(line.when!=='本轮'&&!photo.test(line.text)&&!/高兴|轻快|发沉|那份乐趣|那一张/u.test(line.text))continue;
     const role=line.role==='user'?'主人':'小鲸鱼';
     const excerpt=line.text.slice(0,900);
     words.push({发言日:day,说话人:role,原话:excerpt});
@@ -40,6 +43,11 @@ export function photoDayContext(question,lines){
       if(age<dayNames.length)occasions.push({发生日:dayNames[age],内容:witness?'主人目击实际拍摄':during?'本人谈拍摄当时':'本人谈回想时',说话人:role,原话:quote});
     }
   }
+  // “那张” can also refer to a ticket or a programme. Match the named
+  // subject to a photographed object before bringing in the dated pictures.
+  const subject=recalledPicture.exec(question)?.[1];
+  if(subject&&!photo.test(question)&&!asksForReflection(question)&&!/(?:照片|相片|成片)/u.test(subject)&&
+     !occasions.some(o=>o.内容==='主人目击实际拍摄'&&o.原话.includes(subject+'的照片')))return null;
   return words.some(r=>photo.test(r.原话))?{direct,question,words:words.slice(-12),occasions:occasions.slice(-16),
     ...(asksEarlierBalance&&{earlierSelf:earlierSelf.slice(-6)})}:null;
 }

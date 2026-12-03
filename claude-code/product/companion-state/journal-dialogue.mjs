@@ -177,8 +177,9 @@ async function confirmsLow(turn,line,quote,model){
 // A witnessed scene and a real feeling can have different causes.
 const sceneReference=quote=>typeof quote==='string'&&/陪坐|坐|码头/u.test(quote);
 function privateWritingOnly(quote){
-  return /^(?:我)?(?:只|就|还)?想[^，,；;。！？]{0,30}(?:写|记|留|藏)[^，,；;。！？]{0,12}(?:给自己|自己留着)(?:留着|看)?[。！]?$/u.test(quote)&&
-    !/独处|自己待|一个人|不用陪|别陪/u.test(quote);
+  if(/独处|自己待|一个人|不用陪|别陪/u.test(quote))return false;
+  const privatePage=/^(?:(?:这|那)(?:一)?(?:点|份|篇|段|件)?(?:难受|开心|心情|心事|日记|手记|事)[，,]?)?(?:我)?(?:只|就|还)?想[^，,；;。！？]{0,30}(?:写|记|留|藏)[^，,；;。！？]{0,12}(?:给自己|自己留着)(?:留着|看)?[。！]?$/u;
+  return privatePage.test(quote);
 }
 async function refersToEvent(turn,quote,event,model,currentScene=false){
   // Both clauses literally name the same visit and she supplies the
@@ -972,7 +973,7 @@ export async function readContact(turns,model){
     }
   }
   const decision=await ask(model,[
-    '读按时间先后排列的原话。你在核实小鲸鱼有没有明确表达她希望此刻怎样与主人相处。先看她说的这句话是给谁的，在做什么。不要猜她可能需要什么。',
+    '读按时间先后排列的原话。你在核实小鲸鱼有没有明确表达她希望此刻怎样与主人相处。先看她说的这句话是给谁的，在做什么。只想把一份感受留在日记里，是在谈谁能看；是否想让主人留下或走开，要另找她谈到两人相处的原话。两项都提到时，ref 选直接谈陪伴的那句。',
     '只讲自己在拿主意、打算去找第三者问事情、想了解一个事实、回应对方让她继续说，都选“只在陈述”。已经说出两种问法，仍可只是说给自己听。只有把选择交给主人，询问面前这个人怎么看，才是征求对方意见。',
     '如果想听的是小鲸鱼、要说的是主人，选“给对方支持”。说到未来再一起谈选“以后再谈”。只有她表明想来找对方但有顾虑，才是想靠近却难开口。单有犹豫不说明她想靠近。',
     '她若请对方陪她做一件具体的事，分清那件事是什么。请一起拿主意、商议选项，属于征求意见；仅希望对方待在身边、坐一会儿才属于请对方陪伴。之后另要一份材料可以与原先的邀请同时成立。',
@@ -999,7 +1000,7 @@ export async function readContact(turns,model){
     if(/我(?:会|来|愿意|可以|先)?听(?:着|你说)/u.test(source.text)&&!direct&&!/听|说|讲|倾诉|告诉|陪我|等我/u.test(answer.words??''))return null;
   }else if(kind==='想自己待着'){
     if(privateWritingOnly(quote))return null;
-    const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。若还没有表示希望独处或暂时不需要人陪，选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
+    const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。把日记收好、想自己消化一种感受、暂时不说心事，可以在有人陪时发生。单有这些表态选 0。若还没有表示希望独处或暂时不需要人陪，也选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
       {发言:source.text,待核句:quote});
     if(answer?.choice!==1||typeof answer.quote!=='string'||!answer.quote.trim()||!quote.includes(answer.quote))return null;
   }
