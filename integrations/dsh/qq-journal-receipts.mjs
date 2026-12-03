@@ -19,10 +19,17 @@ function remember(turn,rows,owner){
   if(id){turn.ids.add(id);if(turn.ids.size>100)turn.ids.delete(turn.ids.values().next().value);}
  }
 }
+export function belongsToQqTurn(turn,event){
+ // DSH emits user/message on the session without a turn number, between
+ // turn/start and the following tool calls. Tool receipts always carry a turn.
+ return event.data?.turn===turn.turn||
+  (event.type==='user/message'&&event.data?.turn===undefined);
+}
 export function observeQqJournal(turn,event,owner){
  const data=event.data,room='private:'+owner;
- if(data.turn!==turn.turn)return null;
+ if(!belongsToQqTurn(turn,event))return null;
  if(event.type==='user/message'){
+  if(!['user','plugin:dsh-onebot','plugin:dsh-qq-link'].includes(data.source?.kind))return null;
   for(const block of data.content??[]){
    if(block.type!=='text'||typeof block.text!=='string'||!['【唤醒】','【回复检查】','【主动机会】'].some(tag=>block.text.includes(tag+room+'\n')))continue;
    const packet=block.text.split('\n【本次消息快照】\n')[1]?.split('\n',1)[0];

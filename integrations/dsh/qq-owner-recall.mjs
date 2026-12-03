@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {isAbsolute,join} from 'node:path';
-import {observeQqJournal,ownerRecent,receiptDialogue} from './qq-journal-receipts.mjs';
+import {belongsToQqTurn,observeQqJournal,ownerRecent,receiptDialogue} from './qq-journal-receipts.mjs';
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
@@ -72,6 +72,10 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const disposeTool=ctx.tools.register(tool,{when:({agent})=>visible(agent)});
  let registeredApp,boundId=null,closed=false,serial=Promise.resolve();
  const turns=new Map(),deliveries=new Set();
+ function clearTurns(){
+  for(const current of turns.values())clearTimeout(current.receiptTimer);
+  turns.clear();
+ }
  let boundSince=Date.now();
  function sync(){
   const current=serial.then(async()=>{
@@ -80,7 +84,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    const next=id&&rooms.filter(([,session])=>session===id).length===1?id:null;
    if(!app)return null;
    if(app!==registeredApp||next!==boundId){
-    await app.bindQqOwner?.(next);turns.clear();registeredApp=app;boundId=next;boundSince=Date.now();
+    await app.bindQqOwner?.(next);clearTurns();registeredApp=app;boundId=next;boundSince=Date.now();
    }
    return next;
   });
@@ -104,21 +108,25 @@ export function installQqOwnerRecall(ctx,config,getApp){
   const id=session?.id;
   if(closed||!id||id!==boundId)return;
   if(event.type==='turn/start'){
+   turns.get(id)?.flush?.();
    const app=getApp();
    const scope=Promise.all([allowed(id),app?.qqJournalEpoch?.(id),bridgeMode()]).catch(()=>[]);
    turns.set(id,{app,turn:event.data.turn,observedAt:Date.now(),scope,ids:new Set(),calls:new Map(),dialogue:[],messageIds:[]});
    return;
   }
   const current=turns.get(id);
-  if(!current||event.data?.turn!==current.turn)return;
+  if(!current||!belongsToQqTurn(current,event))return;
   const same=async epoch=>!!epoch&&!closed&&boundId===id&&current.app===getApp()&&await allowed(id)&&
    await current.app?.qqJournalEpoch?.(id)===epoch;
   function deliver(fn){
    const task=fn();
    deliveries.add(task);void task.catch(()=>{}).finally(()=>deliveries.delete(task));
   }
-  const receipt=observeQqJournal(current,event,ownerQQ);
-  if(receipt){
+  function flushReceipts(){
+   clearTimeout(current.receiptTimer);
+   const receipt=current.pending;
+   if(!receipt)return;
+   current.pending=null;
    deliver(async()=>{
     const [valid,epoch,mode]=await current.scope;
     if(current.operator||!valid||mode!=='reserved2'||!await same(epoch))return;
@@ -129,8 +137,24 @@ export function installQqOwnerRecall(ctx,config,getApp){
     const turnKey='qq-owner:'+createHash('sha256').update(JSON.stringify([id,receipt.callId,turn.observedAt])).digest('hex');
     await current.app.recordQqOwnerTurn(id,{turnKey,...turn},()=>same(epoch));
    });
+  }
+  const receipt=observeQqJournal(current,event,ownerQQ);
+  if(receipt){
+   if(current.pending&&JSON.stringify(current.pending.ids)!==JSON.stringify(receipt.ids))flushReceipts();
+   if(!current.pending)current.pending=receipt;
+   else current.pending.items.push(...receipt.items);
+   // QQ often sends one reply as multiple bubbles. Match the complete ordered
+   // block against bridge receipts once, before entering the next long wait.
+   if(current.pending.items.length>11){current.pending=null;current.overflow=true;}
+   clearTimeout(current.receiptTimer);
+   if(!current.overflow){
+    current.flush=flushReceipts;
+    current.receiptTimer=setTimeout(flushReceipts,10000);
+    current.receiptTimer.unref();
+   }else current.pending=null;
    return;
   }
+  if(event.type==='tool/call'&&event.data.name==='mcp__snowluma__qq_wait_for_messages')flushReceipts();
   const user=event.type==='user/message';
   if(user||event.type==='assistant/message'&&!event.data.interrupted){
    const message=user?event.data:event.data.message;
@@ -145,6 +169,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    return;
   }
   if(event.type!=='turn/end')return;
+  flushReceipts();
   turns.delete(id);
   if(event.data.reason?.kind!=='completed'||current.operator||current.overflow||!current.messageIds.length||!current.dialogue.some(m=>m.role==='assistant'))return;
   deliver(async()=>{
@@ -175,7 +200,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    return {ownerAdmitted:true,groups:groups.length,groupsDenied:denied,status,confirmedIdentity:!!self.主人确认的初始身份};
   }finally{set.dispose();}
  }
- return {sync,checkCompanion,dispose(){closed=true;turns.clear();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
+ return {sync,checkCompanion,dispose(){closed=true;clearTurns();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
   const connections=await mappings();
   const ownerSession=connections.find(([room])=>room===owner)?.[1];
   if(!ownerSession)throw Error('qq_recall_audience_denied');
