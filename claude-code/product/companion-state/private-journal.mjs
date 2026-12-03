@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
+import {askJournal,checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
@@ -15,6 +15,19 @@ import {instructions,journalInstructions,parseAppraisal,quoteOptions} from '../.
 function earlierDay(at,now){
   const days=calendarDay(now)-calendarDay(at);
   return days>0?(days===1?'昨天发言':days+'天前发言'):null;
+}
+
+// A questionable recollection can share a page with an independent wish.
+// Select only whole sentences already written, and check the shorter page again.
+export async function ownJournalSentences(body,dialogue,read){
+  const own=dialogue.filter(l=>l.role==='assistant').map(l=>l.text);
+  if(!own.some(s=>/日记|手记|记一笔|自己收着/u.test(s)))return null;
+  const sentences=body.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+  if(sentences.length<2)return null;
+  const result=await askJournal(read,'这页手记有经过尚未核清。只选她原本就写下、离开其余句子仍独立成立的当下自述。逐句核对这轮她自己说出的感受、想怎样保存或分享这页、想怎样相处。整句意思都须有据。若含往事、他人承诺或行动、依赖前句才能理解、后来被否定或删去上下文会改变意思，跳过。不要重写。输出 {"keep":[{"id":手记句号编号,"quote":"能够支持整句的本人发言原文"}]}，没有可保留的句子时给空数组。',{本人发言:own,手记原句:sentences.map((s,i)=>[i+1,s])});
+  if(!Array.isArray(result?.keep))return null;
+  const retained=sentences.filter((_,i)=>result.keep.some(k=>k?.id===i+1&&typeof k.quote==='string'&&k.quote.trim()&&own.some(line=>line.includes(k.quote))));
+  return retained.length&&retained.length<sentences.length?retained.join(''):null;
 }
 
 export function privateJournal(db,{binding,available,turn,mood,model,readDialogue=false,routeReady,clock=Date.now}){
@@ -229,7 +242,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           contextText=JSON.stringify(context);
         }
         const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
-        const pageGuide=' 手记给谁看由 wish 表示。只说想把心事留给自己，陪伴意愿仍可留空，phase 也不由此转为想独处。她若另外说想暂时一个人待着，保留那句意愿。';
+        const pageGuide=' 手记给谁看由 wish 表示。只说想自己收着时，陪伴意愿可以留空，phase 也不由此转为想独处。她可以想把这页自己收着，同时开口请人陪；也可以愿意给对方看，同时想暂时独处。按她分别表达的意愿写。若只说到发出邀请，就记她想要什么、问了什么；把主人的答复和后来实际发生的事留到有各自原话时再写。';
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
@@ -310,12 +323,21 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           }
         }
         if(readDialogue&&result.page){
-          const body=await privateText(result.page.body);
-          if(body)result.page.body=body;
-          if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
+          async function reviewedPage(draft){
+            const body=await privateText(draft);
+            if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
             !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
-            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
+            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))return null;
+            return body;
+          }
+          let body=await reviewedPage(result.page.body);
+          if(!body){
+            const own=await ownJournalSentences(result.page.body,turns[0].dialogue,readWords);
+            if(own)body=await reviewedPage(own);
+          }
+          if(body)result.page.body=body;
+          else result.page=null;
         }
         if(!await current()){forget();continue;}
         db.transaction(()=>{

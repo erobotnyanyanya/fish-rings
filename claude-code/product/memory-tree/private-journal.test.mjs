@@ -1243,6 +1243,31 @@ test('又问心情须有两次不同的主人发言，询问昨天是否问过�
  }
 });
 
+test('私记可以留下想有人陪的心情，主人是否答应要对回主人的话',async()=>{
+ const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
+ const request={role:'assistant',text:'这篇我想自己收着，你可以陪我坐一会儿吗？'};
+ const feeling='这点难受我还是想记下来。',accepted='主人愿意陪我坐一会儿，我便开口问了。';
+ const wrongSpeaker=()=>JSON.stringify({reported:true,ref:1,words:'陪我坐一会儿'});
+ assert.equal((await reviewSpeech(feeling+accepted,[request],wrongSpeaker)).text,feeling);
+ const hope='要是主人愿意陪我坐一会儿就好了。';
+ assert.equal((await reviewSpeech(hope,[request],()=>JSON.stringify({reported:false}))).text,hope);
+ const reply={role:'user',text:'好啊，我愿意陪你。'};
+ const right='主人答应陪我了。';
+ assert.equal((await reviewSpeech(right,[request,reply],()=>JSON.stringify({reported:true,ref:2,words:'我愿意陪你'}))).text,right);
+});
+
+test('手记中的回忆无法核实，单独留下本人有据的原句，保留原序',async()=>{
+ const {ownJournalSentences}=await import('../companion-state/private-journal.mjs');
+ const own='我想在日记里记一笔。这篇我想自己收着，你可以陪我坐一会儿吗？';
+ const lines=[{role:'user',text:'我愿意陪你。'},{role:'assistant',text:own}];
+ const page='我把拍船的日期记混了。我想把这点难受记下来。我也想请他陪我坐一会儿。';
+ const select=keep=>()=>JSON.stringify({keep});
+ assert.equal(await ownJournalSentences(page,lines,select([{id:3,quote:'你可以陪我坐一会儿吗'},{id:2,quote:'我想在日记里记一笔'}])),
+   '我想把这点难受记下来。我也想请他陪我坐一会儿。');
+ assert.equal(await ownJournalSentences(page,lines,select([{id:3,quote:'我愿意陪你。'}])),null);
+ assert.equal(await ownJournalSentences('我有点难受。',lines,()=>assert.fail()),null);
+});
+
 test('私下概括中愿意听和缓给建议各自需要那个说话人的原句',async()=>{
  const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
  const text='主人说愿意听我随便说说，不用急着出主意。';
