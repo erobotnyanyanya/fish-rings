@@ -39,7 +39,7 @@ export function permissionEvidence(question,slots,rows,selected,topic,starts){
  const out={question,slots,topic:topic??null,past:null,now:null,state:'unknown',subjectSlots,subjects:{}};
  if(!selected)return out;
  const {i,context}=selected;let linked=false,otherSubject=false,ever=null,latest=null,state='unknown',pastEnded=false;
- let focus=selectedSubject(rows[i]),pastSubject=null,currentSubject=null,boundary=null,afterPause=false;
+ let focus=selectedSubject(rows[i]),pastSubject=null,currentSubject=null,boundary=null,afterPause=false,paired=false;
  for(let j=i+1;j<rows.length;j++){
   const r=rows[j],prev=rows[j-1];
   if(!r||laterDay.test(r.text)||starts.has(j)){
@@ -62,12 +62,15 @@ export function permissionEvidence(question,slots,rows,selected,topic,starts){
   const same=j===i+1||named||linked||!!focus||afterPause&&!topic||!otherSubject&&action==='paused'||prev?.role==='assistant'&&returnsTo(prev.text,topic,context);
   if(!same)continue;
   // An explicit pause can follow a read receipt even without any offer.
-  if(!ever&&!pastEnded&&action==='open'){ever=r;pastSubject=focus;}
+  if(!ever&&!pastEnded&&action==='open'){
+   ever=r;pastSubject=focus;
+   paired=prev?.role==='assistant'&&focus?.source===prev&&/我(?:还)?想/u.test(prev.text)&&/^我(?:现在|这会儿)?(?:可以|愿意|能)听[。！!]?$/u.test(r.text);
+  }
   if(action==='paused'){pastEnded=true;afterPause=true;focus=null;boundary=null;}
   currentSubject=action==='open'?focus:null;
   linked=true;otherSubject=false;latest=r;state=action;
  }
- if(slots.includes('past')){out.past=ever;out.subjects.past=pastSubject;}
+ if(slots.includes('past')){out.past=ever;out.subjects.past=pastSubject;if(paired)out.pairedPast=true;}
  if(slots.includes('now')){
   if(topic&&state==='open'&&pastEnded&&currentSubject?.name!==topic)return out;
   out.now=latest;out.state=state;out.subjects.now=currentSubject;

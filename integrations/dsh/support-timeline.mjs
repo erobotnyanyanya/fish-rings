@@ -1,6 +1,7 @@
 import {asksSupportExchange,clauses,combine,visible} from './support-exchange.mjs';
 import {permissionClaim,permissionEvidence,permissionFallback,permissionRepair,permissionSlots} from './support-permission.mjs';
 import {selectedSubject,subjectRecord} from './support-subject.mjs';
+import {jointRolePrompt,roleClaim,roleEvidence,roleFallback,rolePieces,roleRepair,roleSlots,writePairedHistory} from './support-roles.mjs';
 
 const firstTime=/头一句|第一句|起初|当初|最初|最早|一开始|刚开始|最先/u;
 const laterTime=/后来|之后|随后|后面|再提起|隔了.{0,5}(?:阵|轮|会)|过了.{0,5}(?:阵|轮|会)/u;
@@ -32,11 +33,13 @@ const quoteTopic=q=>q.match(/^(?:说起|回到|提到|说到|关于)?([^，,。�
 export function supportTimeline(frame,chat){
  const current=frame.currentDialogue?.length===1&&frame.currentDialogue[0];
  if(frame.workspace!=='own'||frame.speaker||current?.role!=='user')return null;
- const question=current.text,permission=permissionSlots(question),slots=permission.length?permission:timeSlots(question);
- if(!slots.length||!permission.length&&asksSupportExchange(question))return null;
+ const question=current.text,roles=roleSlots(question),permission=permissionSlots(question),slots=permission.length?permission:timeSlots(question);
+ if(!roles.length&&(!slots.length||!permission.length&&asksSupportExchange(question)))return null;
  const rows=chat.filter(m=>m.source?.kind!=='fish-rings-memory'&&!(m.role==='system'&&m.source?.kind==='system-prompt')).map(visible);
  if(rows.at(-1)?.role!=='user'||rows.pop().text!==question)return null;
  const topic=quoteTopic(question);
+ if(roles.length&&!permission.includes('now'))return roleEvidence(question,roles,rows,/那(?:会儿|一回|阵子|次|回|天)[，,]/u.test(question)?topic:null,
+  q=>roleSlots(q).length||permissionSlots(q).length||timeSlots(q).length||asksSupportExchange(q));
  const starts=[];
  for(let i=1;i<rows.length;i++){
   const fish=rows[i],before=rows[i-1];
@@ -103,6 +106,7 @@ function oneClaim(s,permission){
  return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest)||permission&&(/^(?:但是|可是|不过|所以|但|可)?(?:现在|眼下|这会儿|我先|那我)/u.test(rest)||/^(?:当然)?(?:能|可以|不能|不行)[。！!]?$/u.test(rest)));
 }
 function supported(text,key,evidence){
+ if(key==='wish'||key==='listener')return roleClaim(text,key,evidence);
  if(key==='past'||key==='now')return permissionClaim(text,key,evidence);
  const source=evidence[key]?.text,explicit=timeOf(text);
  if(!source||explicit&&explicit!==key)return false;
@@ -129,6 +133,7 @@ function supported(text,key,evidence){
  }
 }
 function answerPieces(text,evidence){
+ if('wish' in evidence)return rolePieces(text);
  const pieces=oneClaim(text,'state' in evidence);
  // A whale can acknowledge the invitation and express uncertainty in two
  // short sentences. Keep them together when they form one supported answer.
@@ -141,6 +146,7 @@ function answerPieces(text,evidence){
  return pieces;
 }
 function fallback(key,evidence){
+ if(key==='wish'||key==='listener')return roleFallback(key,evidence);
  if(key==='past'||key==='now')return permissionFallback(key,evidence);
  const src=evidence[key]?.text;
  if(!src)return key==='later'?'后来你有没有答应听这件事，我拿不准。':'你第一句怎么回的，我记不准。';
@@ -150,7 +156,7 @@ function fallback(key,evidence){
 export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=false){
  const {slots}=evidence;
  const sources=Object.fromEntries(slots.map(key=>[label[key],evidence.subjectSlots?.includes(key)?subjectRecord(key,evidence):evidence[key]?.text??null]));
- const draft=firstAnswer??await call('low',[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,对话依据:sources,后来是否接回原话题:evidence.link}))]);
+ const draft=firstAnswer??await call('low','wish' in evidence?jointRolePrompt(evidence):[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,对话依据:sources,后来是否接回原话题:evidence.link}))]);
  const pieces=answerPieces(draft.text,evidence),kept=new Set(),parts=[],audit={};
  for(const key of slots){
   const src=evidence[key],unlinked=key==='later'&&evidence.link==='unspecified';
@@ -158,9 +164,13 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
   if(typeof keep==='number'&&keep>=0){
    kept.add(keep);audit[key]={origin:'retained',text:pieces[keep]};parts.push(pieces[keep]);continue;
   }
+  if(key==='past'&&evidence.pairedPast&&evidence.subjectSlots.includes(key)){
+   const result=await writePairedHistory(evidence,pieces,call,p=>permissionClaim(p,key,evidence));
+   audit[key]=result;parts.push(result.text);continue;
+  }
   if(src&&!unlinked){
    const who='你是小鲸鱼，正在回复发送原话的人。照下面的口吻，用第二人称转述他当时说的意思。只写一句中文私信。';
-   const request='state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
+   const request='wish' in evidence?roleRepair(key,evidence):'state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
    const repair=await call('low',request);
    const edits=answerPieces(repair.text,evidence);
    const valid=edits.find(p=>supported(p,key,evidence));
