@@ -161,6 +161,7 @@ export function memoryContext(frame){
  }
  if(register&&content.length+register.length+stanceContext.length+2<=9000)content+='\n'+register;
  if(content.length+stanceContext.length+1<=9000)content+='\n'+stanceContext;
+ if(frame.tasteContext&&content.length+frame.tasteContext.length+1<=9000)content+='\n'+frame.tasteContext;
  if(content.length>9000)throw Error('ordinary_memory_budget');
  frame.contextBudget={unit:'UTF-16 characters, not tokens',characters:content.length,max:9000,excerptLimit:frame.retrieval?.injectionBudget?.maxCharacters??1200,candidateLimit:frame.retrieval?.candidateLimit??128,readLimit:4000,toolCalls:frame.memoryCalls??0};
  return content;

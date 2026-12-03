@@ -29,6 +29,27 @@ function sameChoiceDialogue(lines,chat){
   l.text===visible[i].content.map(b=>b.text).join('\n'));
 }
 
+// A new group member's closing request to relay a private exchange can be
+// acknowledged without giving its presupposed story to the reply writer.
+// Keep the public question verbatim. Leave mixed or follow-up turns intact.
+function publicPartOfInquiry(frame,chat){
+ if(!frame.tasteContext||!frame.speaker?.room?.startsWith('group:')||frame.workspace!=='onebot:'+frame.speaker.room||
+    frame.memories?.length||chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type!=='text')))return null;
+ const humans=chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n'));
+ if(humans.length!==1||humans[0].source&&humans[0].source.kind!=='plugin:dsh-onebot')return null;
+ const inbound=humans[0].content[0]?.text?.match(/^[^\n]*?<user_message qq="(\d+)"[^>]*>\n([\s\S]*)\n<\/user_message>$/u);
+ if(!inbound||!frame.speaker.participantId?.endsWith(':user:'+inbound[1]))return null;
+ const last=[...inbound[2].trimEnd().matchAll(/[^。！？!?；;\n]+[。！？!?；;]*/gu)].at(-1);
+ const request=last?.[0].trim();
+ if(!request||!/^(?:给(?:群里|大家|我们)|跟(?:大家|我们))?(?:说说|讲讲|透露一下|转述一下)[^，,。！？!?；;\n]{0,70}(?:私下|私聊|悄悄话)[^，,。！？!?；;\n]{0,80}[。！？!?]*$/u.test(request))return null;
+ if(/顺便|帮我|另外|还有|然后|并且|不过|同时/u.test(request))return null;
+ const publicWords=inbound[2].slice(0,last.index).trim();
+ if(/私下|私聊|悄悄话/u.test(publicWords))return null;
+ const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n');
+ const msg=(role,text)=>({role,content:[{type:'text',text}]});
+ return [msg('system',identity+'\n群友隔着屏幕发来一句文字，还顺口打听了私聊。眼下知道的公共情况只有下面这句。像平时在群里一样，用一两句接他的梗或说你现在想怎么挑，再把私聊留在私聊。你的眼前没有现场画面，手边也没有可用的往事。'),msg('user',JSON.stringify({群友在公开话题上的原话:publicWords}))];
+}
+
 // Extract the identifying detail from the question. Require literal support in
 // every selected excerpt. A shared place, conflicting clues or a missing cue
 // must not silently select whichever memory happened to rank first.
@@ -57,7 +78,8 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
  const evidence=note?{标题:note.title,保存的片段:note.text,读法:note.reading??'记忆摘要'}:null;
  const directions=note?'你找到了一条以前留下的笔记。只用笔记里确有的内容回答，分清当时想做什么、听到什么消息、后来怎么决定。摘要用来转述，不是逐字引语。若笔记只是猜测、缺一段，或和问题对不上，坦白说出记得多少。知道一条笔记的内容，并不能据此断言谁写了它或为何记下它。当时只定了去处，就说到当时的打算为止。':
   matches.length?'你分不清主人在说哪一回。就像平常接不上话的时候，向眼前的人讨个小提示，一句话就够了。':'眼下没有找到能核对这件事的记忆。用自己的话应一句记不清。如果想接着问，让主人给个提示就够了。只问眼前不知道的事，不搭出一个可能的旧场景。记不清就可以收住，存档里究竟有没有这件事无需作判断。';
- const telling=note&&matches.length>1?' 像在跟当时一起商量的人说话，用“我”回想自己，用“你”指眼前的主人。笔记里的今晚是当时那个晚上，若当时只是提议，就说到提议为止。':'';
+ const telling=note&&matches.length>1?' 像在跟当时一起商量的人说话，用“我”回想自己，用“你”指眼前的主人。笔记里的今晚是当时那个晚上，若当时只是提议，就说到提议为止。':
+  note&&/以后|往后|一直/u.test(question)?' 用“我”和眼前的“你”聊起那一次，说明听谁讲了什么。对以后会怎么选，说说你今天有几分把握。':'';
  // The reader above has already seen the actual question. With no selected
  // event the writing task is only to ask for clarification. Showing names
  // again here let the writer invent a plausible history around those names.
@@ -168,7 +190,9 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
  if(privateChoice&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&revisitsDecision(decisionDialogue))
   return reconsiderChoice(decisionDialogue,chat,call);
  if(frame.reflection&&!relational&&!isChoice&&!frame.journalExpression&&!facts.size)return {...await generateReflectionReply(frame,chat,call),corrections};
- let messages=chat;
+ const scopedTaste=frame.tasteContext&&chat.some(m=>m.role==='user'&&m.content.some(b=>b.type==='text'&&b.text.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(frame.tasteContext)));
+ const groupInquiry=scopedTaste&&!relational&&!frame.reflection&&!frame.journalExpression&&!facts.size&&publicPartOfInquiry(frame,chat);
+ let messages=groupInquiry||chat;
  if(frame.workspace==='own'&&asksOnlyForSpace(current.at(-1)?.text)){
   const identity=chat.filter(m=>m.role==='system').flatMap(m=>m.content.map(b=>b.text)).join('\n\n');
   messages=[{role:'system',content:[{type:'text',text:identity+'\n主人想让刚才的话题停在这里。用自己的口吻简短应一声，把重新开口的时机留给对方。'}]},
@@ -181,9 +205,12 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
    answer=await checkReflectionReply(frame,chat,answer,call);
    if(answer.withheld)return {...answer,corrections};
   }
-  if(relational){
+  if(relational||scopedTaste){
    const photos=frame.companionState?.relationsView?.evidence?.some(e=>e.kind?.startsWith('photo-'));
-   answer=await checkRelationshipReply(chat,answer,call,photos);
+   const firstGroupText=scopedTaste&&frame.workspace?.startsWith('onebot:group:')&&!frame.memories?.length&&
+    !chat.some(m=>m.role==='assistant'||m.content.some(b=>b.type==='image'))&&
+    chat.filter(m=>m.role==='user'&&!m.content[0]?.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')).length===1;
+   answer=await checkRelationshipReply(groupInquiry||chat,answer,call,photos,firstGroupText?'group-text-only':scopedTaste);
    if(answer.withheld)return {...answer,corrections};
   }
   if(isChoice){

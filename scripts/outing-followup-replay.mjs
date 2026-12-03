@@ -67,6 +67,7 @@ export async function record(dir,id,words,prior,checkpoint,continued){
    // the observed speakers. Database paths and administrative state stay local.
    const {workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker}=r;
    const frame={workspace,sessionId,currentDialogue,reflection,reflectionDialogue,publicDialogue,journalExpression,speaker,memories};
+   if(r.tasteContext)frame.tasteContext=r.tasteContext;
    if(r.choiceDialogue)frame.choiceDialogue=r.choiceDialogue;
    frame.companionState={relationsView:r.companionState?.relationsView};
    assert.deepEqual(currentDialogue,[{role:'user',text:words}]);

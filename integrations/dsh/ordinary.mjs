@@ -19,7 +19,7 @@ import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
-import {asksDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
+import {asksDecision,tasteContext} from '../../claude-code/product/companion-state/decision-sources.mjs';
 export const RECORDER='fish-rings-local-recorder',MODEL='inspect-only';
 export const MEMORY_SOURCE='fish-rings-memory';
 const RETIRED_SOURCE='fish-rings-memory-retired';
@@ -339,6 +339,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(localReading&&frame.workspace==='own'&&frame.currentDialogue?.length===1){
      const accounts=privateOutingContext(frame,()=>[...agent.session.deriveMessages(),...human]);if(accounts)frame.outingAccounts=accounts;
     }
+    const taste=human.length===1&&tasteContext(frame,input);
+    if(taste)frame.tasteContext=taste;
     const contextText=await prepareReplyContext(frame);
     signal.throwIfAborted();frames.set(agent.id,frame);save(frame,'prepared');
     const context=createUserMessage({source:{kind:MEMORY_SOURCE,form:'recall',sessionId:agent.id,receiptId:frame.id},content:[{type:'text',text:contextText}]});

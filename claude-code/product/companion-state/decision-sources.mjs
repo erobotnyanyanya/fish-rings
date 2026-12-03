@@ -3,6 +3,20 @@ import {checkSourcedDraft} from './relationship-reply.mjs';
 const photoTopic=lines=>lines.some(l=>/照片|相片|合照|相册|公开|哪张|那张|这张/u.test(l.text));
 export const asksDecision=line=>/(?:喜欢|偏爱|中意|会选|会公开|想公开|会留)哪|为什么(?:改|选)|怎么选|更想(?:先)?去(?:哪家|哪儿|哪里)/u.test(line??'');
 
+export function tasteContext(frame,line){
+ if(frame.incomingPhoto||typeof line!=='string')return '';
+ if(frame.workspace==='onebot:'+frame.speaker?.room&&frame.speaker?.room?.startsWith('group:')&&
+    /私下|私聊|悄悄话/u.test(line)&&/说说|讲讲|怎么|聊了什么|告诉|透露|说过/u.test(line)){
+  return '群友在问私下的事。接住眼前这个人说的公共话题，可以说自己此刻会怎样挑，私聊留给原来的听众。群友问题里的前提只是对方的说法。只凭眼前这一句，不能回忆自己去过哪里、看见什么或是谁劝了谁。';
+ }
+ if(frame.workspace==='own'&&!frame.speaker&&frame.turn===1&&frame.memories?.some(m=>m.sourceIds?.length)&&
+    !/(?:本来|原本|最初)[^。！？?]{0,40}(?:改|换|变)/u.test(line)&&
+    /(?:想|选|喜欢|中意|挑|偏爱|先)[^。！？?]{0,18}哪(?:个|件|样|本|段|种|家|边|一)/u.test(line)){
+  return '眼前有新的选项。按照提问给的细节和自己今天的眼光挑，也可以拿不准。以前想去某处，只说明当时的打算；是否去了、谁亲手试过都需要另外的根据。一次选择说不到一直如此。';
+ }
+ return '';
+}
+
 // A new account arrived between two choice questions in this conversation.
 // The current decision may differ from the last one without retracting it.
 export function revisitsDecision(lines){
