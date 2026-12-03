@@ -11,6 +11,14 @@ function field(value,limit){
  return value.trim();
 }
 
+function originalQuestion(request,selected,prompt){
+ const line=[request,selected].find(s=>typeof prompt==='string'&&prompt.trim()&&s.text.includes(prompt));
+ if(line)return {messageId:line.messageId,quote:prompt};
+ const source=[request,selected].find(s=>/[？?]\s*$/u.test(s.text))??request;
+ const quote=source.text.match(/[：:]\s*([^：:]+[？?])\s*$/u)?.[1]??source.text;
+ return {messageId:source.messageId,quote};
+}
+
 export function createQqKeepsakes(db,tree,invite){
  db.exec(`CREATE TABLE IF NOT EXISTS qq_companionship_events(
   id TEXT PRIMARY KEY,scope TEXT NOT NULL,topic TEXT NOT NULL,action TEXT NOT NULL,
@@ -91,13 +99,18 @@ export function createQqKeepsakes(db,tree,invite){
    const entry=await detail(byId.get(old.topic));if(!entry)fail('source_unavailable');
    await guard();return {saved:true,repeated:true,entry};
   }
-  const subject=args.id&&byId.get(args.id);
+  const primary=evidence[0]??message;
+  let subject=args.id&&byId.get(args.id);
+  if(!subject&&!args.id&&action==='question'&&primary.messageId!==message.messageId){
+   const matches=db.prepare("SELECT * FROM qq_companionship_events WHERE scope=? AND action='moment' AND json_extract(data,'$.selected.messageId')=?").all(scope,primary.messageId);
+   const sameQuote=matches.filter(row=>!args.quote||JSON.parse(row.data).selected.quote===args.quote);
+   if(sameQuote.length===1&&await sources(sameQuote[0]))subject=sameQuote[0];
+  }
   const prior=subject&&subject.scope===scope&&await detail(subject);
   if(args.id&&!prior||changes.includes(action)&&!prior)fail('qq_keepsake_target');
   if(action==='revisit'&&(prior.kind!=='question'||calendarDay(message.at)<=calendarDay(prior.at)))fail('ordinary_future_early');
   if(action==='revisit'&&prior.events.some(e=>e.action==='revisit')){await guard();return {saved:true,repeated:true,entry:prior};}
   if(['join','skip','pause','resume'].includes(action)&&(prior.kind!=='tradition'||prior.state!==(action==='resume'?'paused':'active')))fail('ordinary_tradition_state');
-  const primary=evidence[0]??message;
   const quote=args.quote??primary.text;
   if(typeof quote!=='string'||!quote.trim()||!primary.text.includes(quote))fail('qq_keepsake_quote');
   const title=changes.includes(action)?prior.title:field(args.title??[...(action==='correct'?message.text:quote)].slice(0,40).join(''),160);
@@ -117,9 +130,9 @@ export function createQqKeepsakes(db,tree,invite){
   if(action==='question'&&prior)data.selected=anchor;
   const sourceLine=prior?.events[0].sources.find(s=>s.messageId===anchor.messageId);
   const moment={title,group:room.startsWith('group:'),qqRoute,owner:{quote:anchor.quote,observedAt:sourceLine?.at??primary.at}};
-  const prompt=action==='revisit'?prior.events[0].prompt:args.prompt;
   if(action==='question'||action==='revisit'){
-   data.prompt=field(prompt??message.text,200);
+   if(action==='question')data.promptSource=originalQuestion(message,primary,args.prompt);
+   data.prompt=field(action==='question'?data.promptSource.quote:prior.events[0].prompt,200);
    data.reply=await invite(moment,{kind:'question',prompt:data.prompt,at:message.at});
    if(!data.reply.quote)fail('ordinary_moment_reply');
   }else if(action==='tradition'){

@@ -72,8 +72,8 @@ export function attachQqKeepsakes(ctx,config,getApp){
  const tool=defineTool({
   name:'fish_rings_qq_keepsake',description:instructions+' correct 留下纠正；moment 共同纪念；question 留问题，revisit 隔日作答后揭开旧答案；tradition 商量，join/skip/pause/resume 记一次参与、跳过、暂停或恢复。find 可按关键词查询，传 id 回读详情。群聊只用本群来源。',
   parameters:{action:{type:'string',required:true,enum:['find','correct','moment','question','revisit','tradition','join','skip','pause','resume']},
-   id:{type:'string',description:'所指的旧条目编号，重访或修改状态时使用。'},
-   title:{type:'string',description:'简短主题。'},prompt:{type:'string',description:'以后再答的问题。'},activity:{type:'string',description:'想一起做的活动。'},
+   id:{type:'string',description:'主人顺着刚才的共同纪念留问题时，填那条纪念的 id（可先 find）；隔日重访填问题的 id，暂停或继续填小传统的 id。单独留新问题可以省略。'},
+   title:{type:'string',description:'简短主题。'},prompt:{type:'string',description:'从主人 QQ 原消息直接摘出完整问题，保留原字。'},activity:{type:'string',description:'想一起做的活动。'},
    sourceIds:{type:'string',description:'逗号分隔的本聊天原消息 messageId，第一条是选中原话，后面可列纠正依据。省略时用主人当时这条 QQ 消息。'},
    quote:{type:'string',description:'从第一条原消息选中的连续原话。'},query:{type:'string',description:'查本聊天的标题或原句关键词。'},before:{type:'string',description:'find 上一页的 next。'}},
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
