@@ -22,6 +22,7 @@ import {pathToFileURL} from 'node:url';
 import Database from 'better-sqlite3';
 import {MemoryTree,RUNS} from './index.mjs';
 import {normalizeTopic,browseEntries} from './retrieval.mjs';
+import {createQuoteMemory} from './quote-memory.mjs';
 import {createInitializer} from './initialization.mjs';
 import {createOfflineRecorder} from './dsh-offline.mjs';
 import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
@@ -172,7 +173,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  db.exec('CREATE TABLE IF NOT EXISTS draft_pointer(slot INTEGER PRIMARY KEY CHECK(slot=1), data TEXT NOT NULL)');
  const getDraft=()=>{const r=db.prepare('SELECT data FROM draft_pointer WHERE slot=1').get();return r?JSON.parse(r.data):null;};
  const setDraft=d=>db.prepare('INSERT INTO draft_pointer VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(JSON.stringify(d));
-
+ const quotes=createQuoteMemory(tree,db);
  const offline=createOfflineRecorder(tree,db);let example;
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const scheduler=sharedWork(db,()=>activeChats.size>0);
@@ -912,6 +913,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return {...await tree.browse(handle,b),viewId:handle};
    }
    case '/api/memory':{await expireViews();const handle=viewId(b.viewId);return {path:id(b.path),...await tree.read(handle,b.path)};}
+   case '/api/quote-memory/list':return {items:b.workspace&&b.workspace!=='own'?[]:await quotes.list()};
+   case '/api/quote-memory/discard':if(b.workspace&&b.workspace!=='own')throw Error('invalid_input');return quotes.discard(b.id);
    case '/api/originals/page':return tree.originalPage(b.next);
    case '/api/original':{
     const sourceTopic=normalizeTopic(b.sourceTopic);
@@ -1098,6 +1101,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    return service[method](request);
   },
   async registerOrdinary(workspace,b){return (await agencyFor({workspace})).registerChannel(b);},
+  async rememberQuote(workspace,speaker,source){if(workspace==='own')await quotes.remember(speaker,source);},
+  async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b);
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);

@@ -46,9 +46,19 @@ export async function startOneBotLab(ctx,{dataHome,channels,ownerUserIds=[],admi
   catch(e){db.prepare('UPDATE outbox SET status=? WHERE id=?').run('unknown',id);throw Error('onebot_delivery_unknown',{cause:e});}
  };
  const appFor=workspace=>{const app=channels.get(workspace.replace(/^onebot:/,''));if(!app)throw Error('onebot_audience_denied');return app;};
- const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','recordOrdinaryTurn','waitOrdinaryEvaluation']){
+ const scoped={};for(const method of ['memoryMaterial','validateMemory','companionContext','validateCompanion','registerOrdinary','rememberQuote','recordOrdinaryTurn','waitOrdinaryEvaluation']){
   if([...channels.values()].every(app=>typeof app[method]==='function'))scoped[method]=(workspace,...args)=>appFor(workspace)[method]('own',...args);
  }
+ scoped.permittedQuote=async(workspace,speaker,query)=>{
+  if(speaker?.relation!=='private-contact'||workspace!=='onebot:'+speaker.room)return null;
+  const matches=[];
+  for(const uid of owners){
+   const room='private:'+uid,owner=channels.get(room),account=speaker.speakerId.split(':user:')[0];
+   const item=await owner?.permittedQuote?.('own',account+':'+room+':user:'+uid,speaker,query);
+   if(item)matches.push(item);
+  }
+  return matches.length===1?matches[0]:null;
+ };
  ordinary=await attachOrdinary(ctx,scoped,{dataHome,channelBinding:session=>{const chat=bridge?.chatForSession(session);if(!chat)return; if(!channels.has(chat))throw Error('onebot_audience_denied');const [kind,key]=chat.split(':');return {workspace:'onebot:'+chat,audience:{kind,key},image:images.get(chat),speaker:speakers.get(chat),query:queries.get(chat)??''};}});
  const groupIds=[...channels.keys()].filter(x=>x.startsWith('group:')).map(x=>x.split(':')[1]);
  const dmIds=[...channels.keys()].filter(x=>x.startsWith('private:')).map(x=>x.split(':')[1]);
