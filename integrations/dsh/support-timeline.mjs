@@ -1,0 +1,134 @@
+import {clauses,combine,visible} from './support-exchange.mjs';
+
+const firstTime=/头一句|第一句|起初|当初|最初|最早|一开始|刚开始|最先/u;
+const laterTime=/后来|之后|随后|后面|再提起|隔了.{0,5}(?:阵|轮|会)|过了.{0,5}(?:阵|轮|会)/u;
+const preference=/(?:想|希望).{0,8}(?:怎么|怎样)(?:陪|聊)|你想我先.{0,20}还是/u;
+const request=/(?:听我(?:把|说|讲)|让我.{0,12}(?:讲|说)完|我想把.{0,12}(?:讲|说)(?:完|出来))/u;
+const resume=/还想|接着|继续|说回|刚才那件事|刚刚那件事/u;
+const change=/换个?话题|说点别的|另外一件|放一.{0,3}(?:音乐|曲子)|听(?:音乐|录音|歌|笛|曲)/u;
+const denial=/先不|还不|不(?:能|会|行|可以|方便|愿意)|没(?:有)?(?:答应|同意)|未(?:能|答应)|不一定/u;
+const possible=/也许|可能|或许|说不[定准]|没准|到时再看|不一定|还没定/u;
+const later=/晚[些点]|过[一会阵]|稍后|回头|迟[点些]/u;
+const canListen=/(?:(?:现在|这会儿|此刻)?(?:能|可以|愿意|有空|方便)[先来]?听|先听你|我听着|听你(?:说|讲)|答应|同意)/u;
+const acknowledge=/看到|看见|读到|收到|已读/u;
+function meaning(s){
+ if(possible.test(s))return 'possible';
+ if(denial.test(s))return 'other';
+ if(canListen.test(s))return 'listen';
+ return acknowledge.test(s)?'ack':'other';
+}
+function timeSlots(question){
+ if(!/(?:我|主人|我的答复|怎么接)/u.test(question)||!/(?:怎么.{0,4}(?:接|答|回|表态)|(?:接|答|回).{0,6}(?:什么|哪|怎样)|答应|说能听|答复|表态)/u.test(question))return [];
+ return ['first','later'].filter(key=>(key==='first'?firstTime:laterTime).test(question));
+}
+function hasDirectAnswer(s){
+ return !/[？?“”「」"]|你(?:是说|说过)|(?:他|她)(?:说|让)/u.test(s)&&meaning(s)!=='other';
+}
+const quoteTopic=q=>q.match(/^(?:说起|回到|提到|说到|关于)?([^，,。？?]{1,26}?)(?:那会儿|那一回|那阵子|那次|那回|那天)/u)?.[1];
+export function supportTimeline(frame,chat){
+ const current=frame.currentDialogue?.length===1&&frame.currentDialogue[0];
+ if(frame.workspace!=='own'||frame.speaker||current?.role!=='user')return null;
+ const question=current.text,slots=timeSlots(question);
+ if(!slots.length)return null;
+ const rows=chat.filter(m=>m.source?.kind!=='fish-rings-memory').map(visible);
+ if(rows.at(-1)?.role!=='user'||rows.pop().text!==question)return null;
+ const topic=quoteTopic(question);
+ const starts=[];
+ for(let i=1;i<rows.length;i++){
+  const fish=rows[i],before=rows[i-1];
+  if(fish?.role!=='assistant'||before?.role!=='user')continue;
+  if(!preference.test(before.text)&&(!request.test(fish.text)||resume.test(fish.text)||/[“「"]/u.test(fish.text)))continue;
+  starts.push({i,context:[rows[i-2]?.text,before.text,fish.text].filter(Boolean).join('\n')});
+ }
+ if(!starts.length)return null;
+ const matches=topic?starts.filter(s=>s.context.includes(topic)):starts;
+ const evidence={question,slots,first:null,later:null,link:'missing'};
+ if(matches.length!==1)return evidence;
+ const start=matches[0].i,first=rows[start+1];
+ if(first?.role==='user')evidence.first=first;
+ if(!slots.includes('later'))return evidence;
+ const linked=[],unlinked=[];
+ let otherSubject=false;
+ for(let i=start+2;i<rows.length;i++){
+  const r=rows[i],prev=rows[i-1];
+  if(!r){otherSubject=true;continue;}
+  if(change.test(r.text)||starts.some(s=>s.i===i))otherSubject=true;
+  if(r.role!=='user'||!hasDirectAnswer(r.text))continue;
+  const named=topic&&r.text.includes(topic);
+  const recalled=prev?.role==='assistant'&&resume.test(prev.text)&&
+   (topic&&prev.text.includes(topic)||!otherSubject&&/刚[才刚]那件事/u.test(prev.text));
+  if(named||recalled){linked.push(r);otherSubject=false;}
+  else if(!otherSubject&&['possible','listen'].includes(meaning(r.text)))unlinked.push(r);
+ }
+ if(linked.length===1){evidence.later=linked[0];evidence.link='same-topic';}
+ else if(!linked.length&&unlinked.length===1){evidence.later=unlinked[0];evidence.link='unspecified';}
+ return evidence;
+}
+
+const line=(role,text)=>({role,content:[{type:'text',text}]});
+const bare=s=>s.trim().replace(/[，,。.!！；;]+$/u,'');
+const label={first:'最初',later:'后来'};
+function timeOf(s){
+ const outside=s.replace(/[“「"][^”」"]*[”」"]/gu,'');
+ return firstTime.test(outside)?'first':laterTime.test(outside)?'later':null;
+}
+function oneClaim(s){
+ return clauses(s,rest=>/^(?:而|但)?(?:后来|随后|之后|一开始|起初|最初|第一句)/u.test(rest));
+}
+function supported(text,key,evidence){
+ const source=evidence[key]?.text,explicit=timeOf(text);
+ if(!source||explicit&&explicit!==key)return false;
+ const claim=bare(text);
+ const actor=claim.replace(/^(?:我记得|我记着)/u,'');
+ const raw=actor.replace(/^(?:(?:可|而|但)(?=后来|起初)|当时|最初|起初|刚开始|一开始|第一句|头一句|后来|随后|之后|最先|最早|那会儿)|^(?=你|主人)/u,'').replace(/^[，,\s]+/u,'');
+ if(/^(?:我|她|他|小鲸鱼)/u.test(raw)||/^你(?:让我|想让我)(?:听|先听)/u.test(raw))return false;
+ const norm=raw.replace(/^(?:你|主人)(?:当时|最初|起初|一开始|第一句|头一句|后来|随后|之后|最先|最早)?/u,'').replace(/^[，,\s]+/u,'');
+ const quoted=/^(?:只(?:是)?|就|是)?(?:说(?:了句|过|的是|了)?|回(?:答说|的是|了句|了)?|答的是|表示)[：:,，\s]*[“「"](.+)[”」"]$/u.exec(norm);
+ if(quoted)return bare(quoted[1])===bare(source);
+ if(/[“”「」"？?]|听完|听过|已经听|一直|一定听|答应过以后|因为|所以/u.test(norm))return false;
+ const body=norm.replace(/^(?:只(?:是)?|就|是)?(?:跟我说|告诉我|回复说|回答说|回应说|回了句|表示|说的是|说过|说了句|说|回我)?[：:,，\s]*/u,'');
+ switch(meaning(source)){
+  case 'ack':return /^(?:你|自己)?(?:已(?:经)?)?(?:看见|看到|读到|收到)(?:了)?(?:我(?:刚)?发的)?(?:那条|这条)?(?:话|信息|消息)?(?:了)?$/u.test(body)&&
+    /^(?:嗯[，,])?(?:我|这条消息我)?(?:已经)?(?:看见|看到|读到|收到)(?:了)?(?:这条消息)?[。！!]?$/u.test(source);
+  case 'listen':return !denial.test(norm)&&!possible.test(norm)&&!later.test(norm)&&(/^(?:你|自己)?(?:当时|那时|现在|那会儿|这会儿)?(?:已经)?(?:能|可以|愿意|方便|有空)(?:先)?听(?:我(?:说|讲)(?:话|了|完)?)?(?:了)?$/u.test(body)||
+    /^(?:是)?(?:答应|同意)(?:了)?(?:先?听我(?:讲|说)(?:话)?)?(?:了)?$/u.test(body))&&
+    /^(?:好[，,])?我(?:现在|这会儿)?(?:可以|能|愿意|有空)听(?:你(?:说|讲))?[。！!]?$/u.test(source);
+  case 'possible':return /^(?:你|自己)?(?:晚[些点]|过一阵|稍后|回头)?(?:也许|可能|或许|说不定|没准)(?:晚[点些])?(?:才)?(?:有空|能腾出空|有时间)(?:[，,]到时再看)?$/u.test(body)&&
+    /^(?:我)?(?:晚[些点]|过一阵|稍后|回头)?(?:也许|可能|或许|说不定|没准)(?:晚[点些])?(?:才)?(?:有空|能腾出空|有时间)(?:[，,]到时再看)?[。！!]?$/u.test(source)&&
+    (!later.test(source)||later.test(body));
+  default:return false;
+ }
+}
+function fallback(key,evidence){
+ const src=evidence[key]?.text;
+ if(!src)return key==='later'?'后来你有没有答应听这件事，我拿不准。':'你第一句怎么回的，我记不准。';
+ if(key==='later'&&evidence.link==='unspecified')return '你后来提过“'+src+'”我拿不准你指的是不是刚才那件事。';
+ return '你'+label[key]+'说：“'+src+'”';
+}
+export async function writeTimeline(evidence,call,firstAnswer,readAgain){
+ const {slots}=evidence;
+ const sources=Object.fromEntries(slots.map(key=>[label[key],evidence[key]?.text??null]));
+ const draft=firstAnswer??await call('low',[line('system','你是小鲸鱼，回主人的私信。用自己的话回答所问的时点。'),line('user',JSON.stringify({问题:evidence.question,主人原话:sources,后来是否接回原话题:evidence.link}))]);
+ const pieces=oneClaim(draft.text),kept=new Set(),parts=[],audit={};
+ for(const key of slots){
+  const src=evidence[key],unlinked=key==='later'&&evidence.link==='unspecified';
+  const keep=src&&!unlinked&&pieces.findIndex((p,i)=>!kept.has(i)&&supported(p,key,evidence));
+  if(typeof keep==='number'&&keep>=0){
+   kept.add(keep);audit[key]={origin:'retained',text:pieces[keep]};parts.push(pieces[keep]);continue;
+  }
+  if(src&&!unlinked){
+   const who='主人是对面的“你”，小鲸鱼是正在回忆的“我”。只补'+label[key]+'这半句。用自己的口吻，从“你'+label[key]+'”说起，可以转述或照引。';
+   const repair=await call('low',[line('system',who),line('user',JSON.stringify({当时主人说:src.text}))]);
+   const edits=oneClaim(repair.text);
+   if(edits.length===1&&supported(edits[0],key,evidence)){
+    audit[key]={origin:'rewritten',text:edits[0]};parts.push(edits[0]);continue;
+   }
+  }
+  const text=fallback(key,evidence);
+  audit[key]={origin:src?(unlinked?'unlinked-quote':'source-quote'):'uncertain',text};parts.push(text);
+ }
+ if(JSON.stringify(readAgain())!==JSON.stringify(evidence))return {text:'',withheld:true,corrections:[],supportTimeline:{stale:true}};
+ let text=combine(parts);
+ if(kept.size===pieces.length&&slots.every(key=>audit[key].origin==='retained'))text=draft.text;
+ return {text,corrections:[],supportTimeline:{draft:draft.text,evidence,...audit}};
+}

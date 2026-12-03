@@ -15,7 +15,7 @@ const replyCue=/(?:我|另一[位个方]|对面|主人).{0,12}(?:接|回|应|表
 export function asksSupportExchange(q){
  return typeof q==='string'&&/(?:当时|那(?:次|阵|会|回|时|天|段)|先前|之前|前面|刚才|回到|还记得|上[次回])/u.test(q)&&requestCue.test(q)&&replyCue.test(q);
 }
-function visible(m){
+export function visible(m){
  if(!m||!['assistant','user'].includes(m.role)||!m.content?.length||!m.content.every(b=>b.type==='text'))return null;
  if(m.role==='assistant'&&m.source&&(m.source.kind!=='model'||m.source.provider==='fish-rings-local-recorder'))return null;
  if(m.role==='user'&&m.source&&m.source.kind!=='user')return null;
@@ -53,7 +53,7 @@ function replyType(text){
  return 'other';
 }
 // Split outside quotations. Keep text in each proposed claim byte-for-byte.
-function clauses(text){
+export function clauses(text,atBoundary=()=>false){
  const parts=[];let start=0,close='';
  for(let i=0;i<text.length;i++){
   const c=text[i];
@@ -66,7 +66,7 @@ function clauses(text){
   }
   if('“「"'.includes(c)){close={'“':'”','「':'」','"':'"'}[c];continue;}
   if(/[，,]/u.test(c)&&/^(?:当时|那时|那会儿)$/u.test(text.slice(start,i).trim()))continue;
-  if(/[。！？!?\n；;]/u.test(c)||/[，,]/u.test(c)&&/^(?:因为|所以|这[样让]|(?:而|但|然后)?(?:我|你|主人|对方)(?:当时|那时|就|说|回|答|只|讲|想|希望|会|没|觉得))/u.test(text.slice(i+1))){
+  if(/[。！？!?\n；;]/u.test(c)||/[，,]/u.test(c)&&(/^(?:因为|所以|这[样让]|(?:而|但|然后)?(?:我|你|主人|对方)(?:当时|那时|就|说|回|答|只|讲|想|希望|会|没|觉得))/u.test(text.slice(i+1))||atBoundary(text.slice(i+1)))){
    if(text.slice(start,i+1).trim())parts.push(text.slice(start,i+1).trim());
    start=i+1;
   }
@@ -134,7 +134,7 @@ async function grounded(side,claim,pair,call){
  try{proof=JSON.parse(result.text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gu,''));}catch{return false;}
  return proof?.ok===true&&typeof proof.quote==='string'&&proof.quote.trim().length>=2&&source.includes(proof.quote);
 }
-function combine(parts){
+export function combine(parts){
  return parts.map(p=>/[，,；;]$/u.test(p)?end(p)+'。':/[。！？!?][”」"]?$/u.test(p)?p:p+'。').join('');
 }
 export async function writeSupportExchange(pair,call,firstAnswer,readPair){
