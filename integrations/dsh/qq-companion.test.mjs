@@ -82,6 +82,11 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.equal((await call('interest-suggest',propose)).key,'sky-map');
  await call('interest-suggest',propose);
  assert.equal((await call('interests')).兴趣.find(i=>i.key==='sky-map').状态,'candidate');
+ const personal=await call('interest-suggest',{key:'sky-map',title:'星图',note:'我自己还想查星点为何有大小。'});
+ const sharedKey=(await call('interests')).兴趣.filter(i=>i.key==='sky-map');
+ assert.equal(sharedKey.length,1);assert.equal(sharedKey[0].状态,'candidate');
+ assert.deepEqual(sharedKey[0].自己留下的想法,personal.自己留下的想法);
+ assert.equal((await call('interest',{key:'sky-map'})).变化.length,1);
  const plan=await call('plan-suggest',propose);
  assert.equal((await call('plan-suggest',propose)).id,plan.id);
  assert.ok((await call('plans')).待确认安排.some(p=>p.id===plan.id));

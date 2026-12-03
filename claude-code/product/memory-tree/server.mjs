@@ -53,6 +53,7 @@ import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {createQqNotes} from './qq-notes.mjs';
+import {createQqInterestQuestions} from './qq-interest-questions.mjs';
 import {createOriginalTopics} from './original-topics.mjs';
 import {createDocumentGraph} from './document-graph.mjs';
 import {createDraftTaxonomy} from './draft-taxonomy.mjs';
@@ -320,6 +321,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const documentRefinement=createDocumentRefinement(tree,db,topicDocuments,{learning,link:configuredLink,workspace:()=>managedDocuments});
  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
  const qqNotes=createQqNotes(tree,db,originalTopics);
+ const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
  const documentGraph=createDocumentGraph(managedDocuments,originalTopics,documentRefinement,wholeReview);
@@ -1022,7 +1024,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,origin},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
