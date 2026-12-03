@@ -85,3 +85,11 @@ test('不需要具体话题的是非问沿用原本行为；单问过去不取�
  const general=read(scene(undefined,undefined,undefined,'现在还能接着讲吗？'));
  assert.deepEqual(general.subjectSlots,[]);assert.ok(permissionClaim('现在可以接着讲。','now',general));
 });
+test('直接提话题也能找到相邻答应；带改天或转折的长句不能变成眼下的邀请',()=>{
+ const s=scene();s.chat.splice(0,7);
+ const e=read(s);assert.equal(e.past.id,'u4');assert.equal(e.subjects.past.source.id,'a3');
+ for(const later of ['我愿意听你讲地球仪但是晚点。','我愿意听你讲地球仪不过不是现在。']){
+  const x=read(scene('还惦记什么？','我想改讲地球仪的事。',later));
+  assert.equal(x.state,'paused');assert.equal(x.now.id,'u5');
+ }
+});

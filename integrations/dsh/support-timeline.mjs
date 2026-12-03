@@ -48,10 +48,21 @@ export function supportTimeline(frame,chat){
  // whale never used a recognisable request for support. It anchors the
  // exchange but does not itself supply evidence of agreement to listen.
  if(permission.length&&!starts.length){
+  // Prefer the historical acknowledgment. In conversations without one,
+  // a direct offer (or a bare offer answering an explicit topic) can anchor
+  // the exchange. Several candidate exchanges remain ambiguous.
   for(let i=1;i<rows.length;i++){
-   if(rows[i]?.role==='user'&&rows[i-1]?.role==='assistant'&&
-    (/^我看到了[。！!]?$/u.test(rows[i].text)||selectedSubject(rows[i])?.directOffer&&!starts.length)){
+   if(rows[i]?.role==='user'&&rows[i-1]?.role==='assistant'&&/^我看到了[。！!]?$/u.test(rows[i].text)){
     starts.push({i:i-1,context:rows.slice(Math.max(0,i-4),i).map(r=>r?.text??'').join('\n')});
+   }
+  }
+  if(!starts.length){
+   for(let i=1;i<rows.length;i++){
+    const owner=rows[i],fish=rows[i-1];
+    if(owner?.role!=='user'||fish?.role!=='assistant')continue;
+    if(selectedSubject(owner)?.directOffer||selectedSubject(fish)&&/^我(?:现在|这会儿)?(?:愿意|可以|能)听[。！!]?$/u.test(owner.text)){
+     starts.push({i:i-1,context:[fish.text,owner.text].join('\n')});
+    }
    }
   }
  }
