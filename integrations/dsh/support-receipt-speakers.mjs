@@ -89,7 +89,7 @@ function saidBy(s,row,short=false){
 }
 function wasFirst(s,row,short){
  const a=who(row),order='(?:先|首先|最先|最早|第一个)';
- return exact('(?:'+subject+'|这|那)?(?:是)?'+a+order+'(?:开口)?'+said+'(?:'+subject+')?(?:的)?|(?:是)?'+order+'说(?:过)?(?:'+subject+')?的(?:人)?(?:就)?是'+a,s)||
+ return exact('(?:'+subject+'|这|那)?(?:是)?'+a+'(?:是)?'+order+'(?:开口)?'+said+'(?:'+subject+')?(?:的)?|(?:是)?'+order+'说(?:过)?(?:'+subject+')?的(?:人)?(?:就)?是'+a,s)||
   exact('(?:是)?'+a+order+'说(?:自己|'+a+')?(?:已经)?看到了(?:的)?',s)||
   short&&exact('(?:是)?'+a+'|(?:'+subject+')?是'+a+'说的',s);
 }

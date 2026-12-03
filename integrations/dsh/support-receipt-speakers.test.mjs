@@ -111,6 +111,8 @@ test('合问时只重放原回合各一次；转述另一人说过可与首位�
  for(const swap of [false,true]){
   const simple=scene(swap,'之前那句“我看到了”，谁先说的？'),right=swap?'我':'主人';
   const draft='“我看到了”这句话，是'+right+'先说的。';assert.equal((await send(simple,draft)).text,draft);
+  const spoken=right+'是先说的。';assert.equal((await send(simple,spoken)).text,spoken);
+  const flipped=await send(simple,(swap?'主人':'我')+'是先说的。',async()=>({text:spoken}));assert.equal(flipped.text,spoken);
  }
  s.chat[3]=msg('assistant','我看到了。','ba');
  assert.equal(receiptPrompt(evidence(s)).slice(1,-1).length,2);
