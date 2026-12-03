@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {checkRelationshipReply,recallsOneAgreement} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -1364,4 +1365,24 @@ test('隔离模型复测只许新会话问一次，普通入口保留记录器�
   assert.equal(latest(o).status,'blocked');
   assert.equal(agent.session.deriveMessages().filter(m=>m.role==='assistant').length,1);
  }finally{await plugin?.close();await ctx.fiber.dispose();}
+});
+
+test('重提一件明确的约定时，从小鲸鱼的视角回答并在约定处收住',async()=>{
+ const suggestion={kind:'chat-suggestion',speaker:'companion',quote:'想选一个像自己的记号。'};
+ const promise={kind:'suggestion-context',speaker:'current',quote:'我们约好一起挑最像你的那一个。'};
+ const evidence=[suggestion,promise];
+ const old='你当时说，我们约好一起挑最像你的那一个。后来到底挑了没？给我个提示。';
+ const fixed='记得呀，我们那时说好一起挑最像我自己的那一个。后来挑了哪个我记不清了。';
+ const answer=await checkRelationshipReply([],{text:old},async kind=>({text:kind==='low'?fixed:'{"issues":[]}'}),false,false,null,evidence);
+ assert.equal(answer.text,fixed);assert.equal(answer.relationshipEdits.length,1);
+ const issues=answer.relationshipEdits[0].issues;
+ assert.ok(issues.some(i=>i.claim.includes('最像你')));assert.ok(issues.some(i=>/提示|后来/u.test(i.claim)));
+ const pending={text:'我们说好今晚一起挑最像我的那一个，我就等你来。'};
+ const dated=await checkRelationshipReply([],pending,async kind=>({text:kind==='low'?fixed:'{"issues":[]}'}),false,false,null,evidence);
+ assert.equal(dated.text,fixed);assert.ok(dated.relationshipEdits[0].issues.some(i=>i.claim==='今晚一起'||i.claim.includes('等你')));
+ assert.equal(recallsOneAgreement([suggestion,suggestion,promise]),false);
+ assert.equal(recallsOneAgreement([suggestion,{...promise,quote:'我们约好过吗？我记不清。'}]),false);
+ const theirs=[suggestion,{...promise,quote:'我们约好一起挑最像我自己的那一个。'}];
+ const reply='你想一起挑最像你的那一个。';
+ assert.equal((await checkRelationshipReply([],{text:reply},async()=>({text:'{"issues":[]}'}),false,false,null,theirs)).text,reply);
 });
