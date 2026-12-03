@@ -201,7 +201,10 @@ export async function writeTimeline(evidence,call,firstAnswer,readAgain,updated=
   }
   if(canWrite&&!unlinked){
    const who='你是小鲸鱼，正在回复发送原话的人。照下面的口吻，用第二人称转述他当时说的意思。只写一句中文私信。';
-   const request='speakers' in evidence?receiptPrompt(evidence,key):'wish' in evidence?roleRepair(key,evidence):'state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
+   // An external draft or a joint answer has not yet been written from
+   // the first turn alone. Use the indexed prompt only after that attempt.
+   const usedFirstExchange=!firstAnswer&&key==='firstSpeaker'&&slots.length===1;
+   const request='speakers' in evidence?receiptPrompt(evidence,key,undefined,usedFirstExchange):'wish' in evidence?roleRepair(key,evidence):'state' in evidence?permissionRepair(key,evidence):[line('system',who),line('user','我最初说“我带了钥匙。”你记得我当时怎么说吗？'),line('assistant','你最初说你带了钥匙。'),line('user','我'+label[key]+'说“'+src.text+'”你记得我当时怎么说吗？')];
    const repair=await call('low',request);
    const edits=answerPieces(repair.text,evidence);
    const valid=edits.find(p=>supported(p,key,evidence));

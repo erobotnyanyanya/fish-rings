@@ -79,11 +79,17 @@ test('单问先后时原回合保留两条发言的真实角色；两种顺序�
    assert.equal(turns.at(-1).role,'user');
    const initial=receiptPrompt(e);
    if(example)assert.deepEqual(initial.slice(0,-3),example);else example=initial.slice(0,-3);
-   assert.deepEqual(initial.slice(-3),messages.slice(-3));
-   assert.ok(turns[0].text.includes((swap?'2 小鲸鱼':'1 主人')+'：“我看到了。”'));
+   assert.deepEqual(initial,messages);
    return {text:who+'先说的。'};
   });
   assert.equal(called,1);assert.equal(r.text,who+'先说的。');assert.equal(r.supportTimeline.firstSpeaker.origin,'rewritten');
+  const prompts=[];
+  const second=await generatePublicReply(s.frame,s.chat,async(kind,messages)=>{
+   prompts.push(messages);return {text:(prompts.length===1?(swap?'你':'我'):who)+'先说的。'};
+  });
+  assert.equal(prompts.length,2);assert.equal(second.text,who+'先说的。');
+  assert.deepEqual(prompts[0].slice(-3),prompts[1].slice(-3));
+  assert.ok(prompts[1][0].content[0].text.includes((swap?'2 小鲸鱼':'1 主人')+'：“我看到了。”'));
  }
 });
 

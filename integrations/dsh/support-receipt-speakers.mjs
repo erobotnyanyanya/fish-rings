@@ -137,9 +137,9 @@ function firstExchangePrompt(exchange,repair){
   line('user','嗯。'),line('assistant','我扣好了。'),line('user','上面谁先说“我扣好了”？'),line('assistant','我先说的。'),
   ...turns,question];
 }
-export function receiptPrompt(e,key,row){
+export function receiptPrompt(e,key,row,usedFirstExchange=false){
  if(e.phrase)return [line('system','把下面的意思用口语说出来，只写一个简短的问句。'),line('user','我想问对方指的是哪一句话。')];
- if(e.exchanges&&(key==='firstSpeaker'||!key&&e.slots.length===1))return firstExchangePrompt(e.exchanges[0],key==='firstSpeaker');
+ if(e.exchanges&&(key==='firstSpeaker'||!key&&e.slots.length===1))return firstExchangePrompt(e.exchanges[0],usedFirstExchange);
  if(!key&&e.exchanges?.every(Boolean)){
   return [line('system','你是小鲸鱼，正在跟主人说话，用第一人称回答。按发言次序回忆。用自己的话简短回答。'),
    ...e.exchanges.flat().map(r=>line(r.role,r.text)),line('user',e.pendingQuestion??e.question)];
