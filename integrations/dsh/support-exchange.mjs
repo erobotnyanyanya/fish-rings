@@ -74,7 +74,7 @@ function clauses(text){
  return parts;
 }
 const ownerStart=/^(?:而|但|然后)?(?:当时|那时|那会儿)?(?:你|主人|对方)/u;
-const fishStart=/^(?:是|当时|那时|那会儿)?我/u;
+const fishStart=/^(?:是|(?:当时|那时|那会儿)[，,\s]*)?我/u;
 const attribution=/^(?:当时|那时)?(?:我|你|主人|对方)(?:当时|那时|那会儿)?(?:紧接着|接着|只是|只|曾经)?(?:回应说|回答说|回复说|接了一句|回了句|说的是|说过|说了句|说|回的是|回我|回了|回|问的是|问)/u;
 const bare=text=>end(text).trim();
 function hasFloor(text){
@@ -101,6 +101,12 @@ function quoteFor(side,pair){
 async function grounded(side,claim,pair,call){
  const source=pair[side];
  if(!source||!(side==='owner'?ownerStart:fishStart).test(claim))return false;
+ // Adding a recall marker to her own statement changes neither its author
+ // nor its object. This also covers wishes that never asked to be heard.
+ if(side==='fish'&&!/[？?]/u.test(source+claim)){
+  const rest=claim.replace(/^(?:当时|那时|那会儿)[，,\s]*/u,'').replace(/^我(?:当时|那时|那会儿)/u,'我');
+  if(bare(rest)===bare(source))return true;
+ }
  const attributed=attribution.exec(claim);
  if(attributed){
   const rest=claim.slice(attributed[0].length);

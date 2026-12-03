@@ -109,3 +109,13 @@ test('她间接说想找人讲时也能找到原对话，谁应过什么仍按�
   const pair=supportExchange(frame,[...chat,memory]);assert.equal(pair.owner,owner);assert.equal(pair.fish,chat[2].content[0].text);
  }
 });
+
+test('原话只加了回顾时间仍保留，想多聊一会无需改成要主人先听',async()=>{
+ const {frame,chat}=scene();chat[2]=msg('assistant','我希望能有更多的时间和你聊天。');
+ const pair=supportExchange(frame,chat);
+ for(const fish of ['当时，我希望能有更多的时间和你聊天。','我当时希望能有更多的时间和你聊天。']){
+  const text=fish+'你说：“这条我收到了。”';
+  const a=await writeSupportExchange(pair,()=>assert.fail('应当保留原句'),{text},()=>pair);
+  assert.equal(a.text,text);
+ }
+});
