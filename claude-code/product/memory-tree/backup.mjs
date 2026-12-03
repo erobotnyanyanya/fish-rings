@@ -24,6 +24,23 @@ function directories(){
  return file=>{const base=dirname(file);if(!created.has(base)){mkdirSync(base,{recursive:true});created.add(base);}};
 }
 function checkDatabase(path){const d=new Database(path,{readonly:true,fileMustExist:true});try{if(d.pragma('integrity_check',{simple:true})!=='ok')throw Error('backup_database');verifyArchivedMedia(d);}finally{d.close();}}
+function snapshotDatabase(source,destination,libraryParent){
+ // SQLite's Windows VFS also needs room for the rollback journal. Keep SQL
+ // writes out of the deep backup tree; move only a closed, verified snapshot.
+ const scratch=process.platform==='win32'?mkdtempSync(join(libraryParent,'.frb-')):null;
+ const snapshot=scratch?join(scratch,'db'):destination;
+ try{
+  const db=new Database(source,{readonly:true,fileMustExist:true});
+  try{db.prepare('VACUUM INTO ?').run(snapshot);}finally{db.close();}
+  checkDatabase(snapshot);
+  if(scratch){
+   try{renameSync(snapshot,destination);}catch(error){
+    if(error.code!=='EXDEV')throw error;
+    copyFileSync(snapshot,destination,constants.COPYFILE_EXCL);
+   }
+  }
+ }finally{if(scratch)rmSync(scratch,{recursive:true,force:true,maxRetries:3});}
+}
 export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
  dataHome=resolve(dataHome);const home=join(dirname(dataHome),'.fish-rings-backups-'+hash(dataHome).slice(0,12));mkdirSync(home,{recursive:true});
  db.exec('CREATE TABLE IF NOT EXISTS full_backups(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
@@ -84,9 +101,7 @@ export function createBackup(tree,db,{dataHome,idle=()=>true,transfer}={}){
    const sqlite=file.endsWith('.sqlite');
    if(sqlite){
     ensureDirectory(to);
-    const d=new Database(source,{readonly:true,fileMustExist:true});
-    try{d.prepare('VACUUM INTO ?').run(to);}finally{d.close();}
-    checkDatabase(to);
+    snapshotDatabase(source,to,dirname(dataHome));
    }
    const snapshot=sqlite?to:source,bytes=lstatSync(snapshot).size;
    if(previous&&previous.bytes===bytes&&fileHash(snapshot,bytes)===previous.sha256){
