@@ -78,6 +78,8 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
   $('contentLinkOption').classList.remove('hidden');$('previewLinkOption').classList.remove('hidden');
   $('linkSummary').textContent=documents.links.filter(e=>e.kind==='preview_content').length+' 条前后经过 · '+
    documents.links.filter(e=>e.kind==='preview_topic').length+' 条主题参考';
+  const cross=documents.links.filter(e=>e.kind==='archive_suggestion').reduce((n,e)=>n+e.count,0);
+  if(cross)$('linkSummary').textContent+=' · '+cross+' 条跨档案建议';
   $('results').textContent=documents.total+' 份待确认 Markdown';
   $('count').textContent=view.visibleTotal??0;$('version').textContent=view.generation??'—';
   $('empty').classList.toggle('hidden',documents.items.length>0);
@@ -383,18 +385,28 @@ async function showArchiveProof(edge){
  const p=$('detail'),ticket=++detailTicket;
  reader('detail');p.replaceChildren(el('p','正在核对两端出处…'));
  try{
-  const proof=await api('document-graph-proof',{from:edge.from,to:edge.to,...documentOptions()});
+  const proof=await api('document-graph-proof',{from:edge.from,to:edge.to,previewHash:edge.previewHash,...documentOptions()});
   if(ticket!==detailTicket)return;
-  p.replaceChildren(el('h2',proof.title??'主题参考'),el('p',proof.reason));
+  p.replaceChildren(el('h2',proof.title??'主题参考'));
+  if(proof.reason)p.append(el('p',proof.reason));
   if(proof.scopedLabel)p.prepend(el('span',proof.scopedLabel+(proof.drafted?' · 已写入草稿 · 未发布':' · 待确认'),'chip'));
   const list=el('div',undefined,'event-proof-sources');
-  for(const [i,side] of proof.sides.entries()){
+  for(const group of proof.suggestions??[proof]){
+   if(proof.suggestions){
+    const names={same_topic:'同一话题',continues:'可能的后续',rescheduled:'可能的改期',contradicts:'说法待核对'};
+    list.append(el('h3',names[group.kind]??'整理建议'),el('p',group.reason));
+   }
+   for(const [i,side] of group.sides.entries()){
    const card=el('section',undefined,'edge-side');
    if(!side.quote){card.append(el('h3',side.title),el('pre',side.text));list.append(card);continue;}
-   const label=i===0?'A 端':i===proof.sides.length-1?'B 端':'补充原话';
+   const label=i===0?'A 端':i===group.sides.length-1?'B 端':'补充原话';
    const source=el('details');
    source.append(el('summary','查看完整原话'),showArchiveOriginal(side));
-   card.append(el('h3',label),el('p',archiveTime(side.at),'archive-time'),el('blockquote',side.quote),source);list.append(card);
+   card.append(el('h3',label),el('p',archiveTime(side.at),'archive-time'),el('blockquote',side.quote),source);
+   const doc=documents.items.find(item=>item.path===side.documentId);
+   if(doc){const open=el('button','打开档案 · '+doc.title);open.onclick=()=>showArchiveFile(doc.path);card.append(open);}
+   list.append(card);
+   }
   }
   p.append(list);
   if(innerWidth<=900)p.scrollIntoView({block:'nearest'});

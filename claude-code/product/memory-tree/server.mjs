@@ -319,7 +319,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
- const documentGraph=createDocumentGraph(managedDocuments,originalTopics,documentRefinement);
+ const documentGraph=createDocumentGraph(managedDocuments,originalTopics,documentRefinement,wholeReview);
  const draftRelease=createDraftRelease(tree,{workspace:managedDocuments,refinement:documentRefinement});
  const draftTaxonomy=createDraftTaxonomy(tree,db,{learning,link:configuredLink,workspace:managedDocuments,refinement:documentRefinement});
  const intake=createLearningIntake(tree,db,{binding:channel=>agency.binding(channel),learning});

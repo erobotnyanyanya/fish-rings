@@ -214,6 +214,15 @@
 .memory-library .memory-reference.preview_content.connected { stroke-opacity:.9; }
 .memory-library .memory-reference.preview_content.selected-edge { stroke:#fff1bd;stroke-width:2.7;stroke-opacity:.9; }
 .map-settings .content-link-swatch { width:16px;border-top:2px solid #f4ce82; }
+.cluster-frame .archive-filing { stroke:#c5d9f1;stroke-opacity:.42;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none; }
+.memory-library .memory-reference.archive_source { stroke:#9ecaff;stroke-width:1.35;stroke-opacity:.6;stroke-dasharray:none; }
+.memory-library .memory-reference.archive_suggestion { stroke:#c8acff;stroke-width:1.6;stroke-opacity:.7;stroke-dasharray:3 3; }
+.cluster-frame .map-legend [data-line-kind]::before { background:none;width:14px;height:0;border:0;border-radius:0;border-top:2px solid #c5d9f1; }
+.cluster-frame .map-legend [data-line-kind="archive_suggestion"]::before { border-color:#c8acff;border-top-style:dotted; }
+.cluster-frame .map-legend [data-line-kind="archive_source"]::before { border-color:#9ecaff; }
+.cluster-frame .map-legend [data-line-kind="preview_content"]::before { border-color:#f4ce82; }
+.cluster-frame .map-legend [data-line-kind="preview_topic"]::before { border-color:#80dfde;border-top-style:dashed; }
+.plugin-version,.graph-version { font:500 12px/1.4 system-ui,sans-serif;letter-spacing:normal;color:#d4e2f5;white-space:nowrap; }
 .memory-library .viewbar .switch{flex-wrap:wrap;justify-content:flex-end}
 .archive-file-group { min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px; }
 .archive-file-row { display:block;width:100%;margin:0 0 5px;text-align:left;overflow-wrap:anywhere; }
