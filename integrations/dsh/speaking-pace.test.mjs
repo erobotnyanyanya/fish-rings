@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {generatePublicReply} from './ordinary-reply.mjs';
+import {prepareReplyContext} from './ordinary-memory.mjs';
 import {reviewSpeech, speechReviewer} from '../../claude-code/product/companion-state/speech-evidence.mjs';
 import {presentSpeakingChoice, matchesRecalledMoment, wantsExactWords} from '../../claude-code/product/companion-state/speaking-pace.mjs';
 
 const message = (role, text) => ({role, content: [{type: 'text', text}]});
 const dialogue = (role, text, when) => ({role, text, when});
 const noReading = () => assert.fail('这句话无需历史见证');
+
+test('宿主准备本轮消息时，普通接话可直接选聊法，暂缓和对方没说完时给对方留话头', async () => {
+  for (const [action, fresh, explicit] of [
+    ['respond', true, true], ['consider', true, true], ['defer', true, false],
+    ['listen', true, false], ['respond', false, false]
+  ]) {
+    const surface = await prepareReplyContext({workspace: 'own', memories: [], timing: {action, fresh},
+      currentDialogue: [dialogue('user', '我在。')]});
+    assert.equal(surface.includes('都可以直接说'), explicit);
+    assert.ok(!surface.includes('"share":'));
+  }
+});
 
 test('小鲸鱼可直接开口、请求听她说、商量、独处，或继续拿不准', async () => {
   const question = '你现在想怎么聊？';
