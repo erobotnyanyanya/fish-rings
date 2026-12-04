@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {indexChatSuggestions,suggestionExcerpt} from './chat-suggestions.mjs';
 import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from './post-turn-model.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -12,6 +13,7 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  CREATE INDEX IF NOT EXISTS companion_evaluation_channel ON companion_evaluations(json_extract(data,'$.channel'));
  CREATE INDEX IF NOT EXISTS companion_evaluation_source ON companion_evaluations(json_extract(data,'$.sourceId'));
  CREATE INDEX IF NOT EXISTS companion_evaluation_job ON companion_evaluation_attempts(job_id);`);
+ indexChatSuggestions(db);
  const get=id=>{const r=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);if(!r)throw Error('evaluation_missing');return JSON.parse(r.data);};
  const save=j=>db.prepare('INSERT INTO companion_evaluations VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,JSON.stringify(j));
  const put=a=>db.prepare('INSERT INTO companion_evaluation_attempts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id,a.jobId,JSON.stringify(a));
@@ -72,9 +74,17 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   db.prepare("UPDATE companion_evaluations SET data=json_set(data,'$.sourceId',?) WHERE id=?").run(eventId,j.id);
   return eventId;
  }
- async function ordinarySource(id){
+ async function ordinarySource(id,{fromChat=false}={}){
   const j=get(id);
-  if(j.mode==='qq-owner-model'||j.input.participant||j.input.synthetic||j.input.rehearsal!=='none')return null;
+  if(j.mode==='qq-owner-model'||j.input.synthetic||j.input.rehearsal!=='none')return null;
+  if(fromChat){
+   await guardSource(j);
+   if(j.sourceId)return j.sourceId;
+   const source=await archiveDialogue(j);
+   await guardSource(get(id));
+   return source;
+  }
+  if(j.input.participant)return null;
   if(j.sourceId)return j.sourceId;
   if(j.status!=='queued'||(await agency.binding(j.channel)).hash!==j.bindingHash)return null;
   return archiveDialogue(j);
@@ -137,12 +147,21 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
   if(input.participant!==undefined&&(typeof input.participant!=='string'||!/^qq:[1-9][0-9]{0,15}:(group|private):[1-9][0-9]{0,15}:user:[1-9][0-9]{0,15}$/.test(input.participant)))throw Error('post_turn_invalid');
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
-  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b,epoch){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
-  const j={...normalized,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,...(epoch?{mode:'qq-owner-model',epoch}:{mode:'offline'})};save(j);launch(j);return {id,status:'queued'};
+  const {activityParentHash,...turn}=normalized;
+  const j={...turn,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,...(epoch?{mode:'qq-owner-model',epoch}:{mode:'offline'})};
+  if(activityParentHash){
+   const row=db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(j.channel);
+   const previous=row&&JSON.parse(row.data);
+   if(previous?.bindingHash===j.bindingHash&&previous.input.participant===j.input.participant&&previous.input.assistantKind==='model_reply'&&
+      hash(previous.input.dialogue.map(m=>m.text))===activityParentHash)j.activityParentId=previous.id;
+  }
+  const suggestion=suggestionExcerpt(j.input);if(suggestion)j.chatSuggestion=suggestion;
+  save(j);launch(j);return {id,status:'queued'};
  }
  async function inspect(id){const j=get(id),ledger=attempts(id);try{await guard(j);}catch{return {id,channel:j.channel,status:j.status,error:j.error,contentUnavailable:true,attempts:ledger.map(a=>({id:a.id,status:a.status,inputSha256:a.inputSha256})),notice:'绑定或依据已变化，旧内容不展示；原始证据保留。'};}return {...j,attempts:ledger,automaticPublish:false,automaticSend:false};}
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}

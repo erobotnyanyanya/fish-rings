@@ -4,7 +4,7 @@ import {adjustTopic} from '../../../dist/plugin/claude-code/product/companion-st
 import {assess} from './appraisal.mjs';
 import {motives,selectIntent} from './motivation.mjs';
 import {createContinuity} from './continuity.mjs';
-import {createInterests,interestUpdates} from './interests.mjs';
+import {createInterests,interestUpdates,interestInHerWords} from './interests.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
 import {createActivities} from './activities.mjs';
 import {publicURL} from '../memory-tree/public-reader.mjs';
@@ -186,7 +186,9 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   while(!p.paused&&goals.length<5){const rows=db.prepare("SELECT rowid,data FROM agency_intents WHERE channel=? AND rowid<? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.companionProposal') IS NOT 1 AND json_extract(data,'$.status') IN ('waiting','ready') AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.topicHoldUntil'),0)<=? ORDER BY rowid DESC LIMIT 32").all(c,before,clock(),clock());if(!rows.length)break;
    for(const row of rows){before=row.rowid;const j=JSON.parse(row.data);if(!await usable(j))continue;for(const id of j.sourceIds)sourceIds.add(id);goals.push({id:j.id,kind:j.kind,title:j.title,note:j.note,dueAt:j.dueAt,expiresAt:j.expiresAt,status:j.status,origin:j.origin,topicRevision:j.topicRevision??0});if(goals.length===5)break;}if(rows.length<32)break;
   }
-  const grown=await interests.active(c);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
+  const spoken=bound.audience?.kind==='private'&&!p.paused
+   ?item=>interestInHerWords(db,tree,id=>({hash:hash(binding(id))}),requested,item):null;
+  const grown=await interests.active(c,spoken);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
   const activityView=p.paused?[]:await activities.context(requested);for(const j of activityView)for(const id of j.sourceIds)sourceIds.add(id);
   const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};

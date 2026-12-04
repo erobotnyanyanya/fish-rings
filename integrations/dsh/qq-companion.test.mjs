@@ -44,6 +44,16 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  assert.equal((await call('note-write',{body})).id,note.id);
  const latest=await call('notes',{query:'明信片'});
  assert.deepEqual(latest.条目.map(x=>x.正文),[body]);
+ const recall=await call('self',{query:'上次那张明信片，你自己喜欢什么？'});
+ assert.deepEqual(recall.自己私下记过.条目.map(x=>[x.id,x.正文]),[[note.id,body]]);
+ const idea='我下次想试试用蓝墨水画一道潮线。';
+ const written=await call('interest-suggest',{key:'ink-bookmark',title:'潮线书签',note:idea});
+ const again=await call('self',{query:'上次聊书签，你当时想试什么？'});
+ assert.ok(again.自己私下记过.条目.some(x=>x.id===written.自己留下的想法.出处&&x.正文.includes(idea)));
+ assert.deepEqual((await call('plans')).待确认安排,[]);
+
+ assert.equal((await call('self',{query:'我们关于雨伞的约定是什么？'})).自己私下记过,undefined);
+ await assert.rejects(call('self',{query:'你喜欢明信片吗？'},'group'),/denied/);
  assert.equal((await app.invoke('/api/original-topics/read',{scope:'owner',sourceId:note.id})).topic,'伙伴随手记');
  assert.equal((await app.recallImportedOwner('明信片')).matches,0);
  await assert.rejects(call('notes',{id:note.id},'group'),/denied/);
@@ -124,7 +134,7 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  const old=(await call('diary',{query:'星座'})).历史写作依据;
  assert.deepEqual(old,[{id:basis.id,原话:[{说话方:'我',文本:quote}]}]);
  assert.deepEqual((await call('diary',{query:'从未出现的内容'})).历史写作依据,[]);
- assert.equal((await call('interest-suggest',{...propose,key:'constellations',id:old[0].id})).状态,'兴趣候选，待主人采用');
+ assert.equal((await call('interest-suggest',{...propose,key:'constellations',id:old[0].id})).状态,'兴趣已记录，可从这里生成活动建议');
  const visit=await call('plan-suggest',{...propose,id:old[0].id,title:'查星图资料',url:sourceUrl});
  const confirm={channel:'owner',action:'confirm',id:visit.id};
  await assert.rejects(call('read',{id:visit.id}),/unavailable/);

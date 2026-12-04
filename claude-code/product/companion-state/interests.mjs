@@ -1,4 +1,29 @@
 import {randomUUID} from 'node:crypto';
+import {observedOriginal} from '../memory-tree/observed-original.mjs';
+
+export const ownInterestStatement=text=>typeof text==='string'&&/(?:^|[。！？!？\n]\s*)我(?:自己|倒是|个人|也|这次|还)?(?:更喜欢|喜欢|偏爱|想|好奇|对[^。！？]{1,24}(?:感兴趣|好奇))/u.test(text);
+
+// An assessment may suggest a topic from either speaker. Only a verified
+// assistant line can introduce an unadopted interest into a private reply.
+export async function interestInHerWords(db,tree,binding,channel,item){
+ const last=item.history.find(e=>e.confidence!=='low');
+ const id=last?.operationId?.match(/^post-turn:([a-f0-9]{64})$/u)?.[1];
+ if(!id||!db.prepare("SELECT 1 FROM sqlite_master WHERE name='companion_evaluations'").get())return null;
+ const row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
+ if(!row)return null;
+ const job=JSON.parse(row.data);
+ if(job.input?.assistantKind!=='model_reply'||job.input.synthetic||job.input.rehearsal!=='none'||!last.sourceIds.includes(job.sourceId))return null;
+ const original=await observedOriginal(tree,binding,channel,id,job);
+ if(!original)return null;
+ const result=db.prepare("SELECT json_extract(data,'$.raw') AS raw FROM companion_evaluation_attempts WHERE job_id=? AND json_extract(data,'$.status')='validated' ORDER BY rowid DESC LIMIT 1").get(id);
+ if(!result?.raw)return null;
+ let assessed;
+ try{assessed=JSON.parse(result.raw.trim().replace(/^\x60{3}(?:json)?\s*|\x60{3}$/giu,''));}catch{return null;}
+ const refs=assessed.interests?.find(i=>i.key===item.key)?.sourceRefs;
+ const spoken=original.turn.dialogue.find(m=>m.role==='assistant'&&refs?.includes(m.ref));
+ if(!spoken||!ownInterestStatement(spoken.text)||spoken.text.length>1400)return null;
+ return {original:spoken.text,sourceIds:[job.sourceId]};
+}
 
 const signals=['spark','continue','progress','frustration','cooling','pause','resume'];
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('interest_invalid');return x.trim();};
@@ -30,7 +55,24 @@ export function createInterests(db,{usable,clock}){
   }
   return {items,next:topics.length>limit?topics[limit-1].topic:null};
  }
- async function active(c){const items=[];let before=null;do{const page=await list(c,{before,limit:20});for(const x of page.items)if(x.affectsResponse){items.push({key:x.key,title:x.title,stage:x.stage,note:x.note,observedTurns:x.observedTurns,observedDays:x.observedDays,sourceIds:x.sourceIds,progressIsReported:true});if(items.length===5)return items;}before=page.next;}while(before);return items;}
+ async function active(c,spokenEvidence){
+  const adopted=[],emerging=[];
+  let before=null;
+  do{
+   const page=await list(c,{before,limit:20});
+   for(const x of page.items){
+    if(x.affectsResponse){
+     adopted.push({key:x.key,title:x.title,stage:x.stage,note:x.note,observedTurns:x.observedTurns,observedDays:x.observedDays,sourceIds:x.sourceIds,progressIsReported:true});
+     if(adopted.length===5)return adopted;
+    }else if(spokenEvidence&&emerging.length<5&&!x.contentUnavailable&&x.choice.status==='candidate'&&['seed','exploring','sustained'].includes(x.stage)){
+     const words=await spokenEvidence(x);
+     if(words)emerging.push({key:x.key,title:x.title,stage:x.stage,当时自己的原话:words.original,sourceIds:words.sourceIds});
+    }
+   }
+   before=page.next;
+  }while(before);
+  return [...adopted,...emerging].slice(0,5);
+ }
  async function find(c,key){return (await list(c,{limit:1},key)).items[0]??null;}
  async function change({channel,key,action,expectedRevision,originChannel}){
   if(!/^[a-z0-9][a-z0-9-]{0,59}$/.test(key??'')||!['adopt','pause','dismiss'].includes(action))throw Error('interest_invalid');

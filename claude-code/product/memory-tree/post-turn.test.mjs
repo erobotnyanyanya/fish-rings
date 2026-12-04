@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import Database from 'better-sqlite3';
 import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
+import {relationshipCases,hasPersonalObservation} from '../companion-state/relationship-cases.mjs';
 import {readDiary,turnDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
 import {parseEvaluation,evaluationRequest} from '../companion-state/post-turn-model.mjs';
 
@@ -47,6 +49,84 @@ test('evaluation rejects observed string strength and mismatched mixed feelings 
  assert.match(prompt,/JSON 整数/);assert.match(prompt,/"strength":2/);assert.doesNotMatch(prompt,/"strength":"1\|2\|3"/);
 });
 
+test('聊天里自己说过的兴趣可以影响回复，正式活动仍按原安排',async t=>{
+ const x=fixture(t,async()=>result(answer({interests:[{...turnInterest('tide','spark'),subject:'companion',sourceRefs:['A0']}]})));
+ await register(x.agency,'A');
+ const turn=await x.input('A','real-words','none','model_reply');
+ turn.input.dialogue[1].text='我喜欢潮线书签，还想看看线条。';
+ const job=await x.flow.submit(turn),end=await x.flow.wait(job.id);
+ assert.equal(end.status,'completed',end.error);
+ const view=await x.agency.context('A');
+ assert.equal(view.interests[0].当时自己的原话,turn.input.dialogue[1].text);
+ assert.equal((await x.agency.interestInspect({channel:'A',key:'tide'})).item.choice.status,'candidate');
+ assert.equal((await x.agency.activityPage({channel:'A'})).items.length,0);
+ await x.agency.interestChoice({channel:'A',key:'tide',action:'pause',expectedRevision:0});
+ assert.equal((await x.agency.context('A')).interests.length,0);
+});
+
+test('分歧原话归档即能查到，评估还在排队；已停用或换人都取不到',async t=>{
+ let entered,release;
+ const started=new Promise(r=>{entered=r;}),held=new Promise(r=>{release=r;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer());});
+ await register(x.agency,'A');
+ await x.flow.submit(await x.input('A','first'));
+ try{
+  await started;
+  const turn=await x.input('A','second','none','recorder_ack');
+  const who='qq:91:private:12:user:12',line='关于交换书签，我有点介意。';
+  turn.input.participant=who;
+  turn.input.dialogue[0].text='<user_message qq="12">\n'+line+'\n</user_message>';
+  assert.ok(hasPersonalObservation(turn.input));
+  const job=await x.flow.submit(turn),source=await x.flow.ordinarySource(job.id,{fromChat:true});
+  assert.equal((await x.flow.inspect(job.id)).attempts.length,0);
+  const lookup=p=>relationshipCases(x.db,x.agency,{original:async id=>x.records.get(id)},'A',p,'交换书签');
+  assert.equal((await lookup(who)).items[0].steps[0].quote,line);
+  assert.deepEqual((await lookup('qq:91:private:13:user:13')).items,[]);
+  const interest=await x.input('A','curious','none','model_reply');
+  interest.input.participant=who;
+  interest.input.dialogue=[{role:'user',text:'<user_message qq="12">随便聊聊吧。</user_message>'},{role:'assistant',text:'我好奇星图上的星等是怎么画的。'}];
+  assert.ok(hasPersonalObservation(interest.input));
+  const curious=await x.flow.submit(interest);
+  await x.flow.ordinarySource(curious.id,{fromChat:true});
+  assert.equal((await x.flow.inspect(curious.id)).attempts.length,0);
+  const recalled=await relationshipCases(x.db,x.agency,x.sources,'A',who,'你对星图有什么好奇的？');
+  assert.equal(recalled.preferences[0].quote,interest.input.dialogue[1].text);
+  x.records.get(source).corrected=true;
+  assert.deepEqual((await lookup(who)).items,[]);
+ }finally{release();}
+});
+
+test('还没评估也能记起小鲸鱼自己想试的事，单纯偏好或对方的愿望不能代答',async t=>{
+ let entered,release;
+ const started=new Promise(r=>{entered=r;}),held=new Promise(r=>{release=r;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer({affect:null}));});
+ await register(x.agency,'A');
+ await x.flow.submit(await x.input('A','busy'));
+ try{
+  await started;
+  const ask='上次聊书签，你当时说想试什么？';
+  const note=async(key,question,reply)=>{
+   const turn=await x.input('A',key,'none','model_reply');
+   turn.input.dialogue=[{role:'user',text:question},{role:'assistant',text:reply}];
+   if(!hasPersonalObservation(turn.input))return false;
+   const job=await x.flow.submit(turn);
+   await x.flow.ordinarySource(job.id,{fromChat:true});
+   assert.equal((await x.flow.inspect(job.id)).attempts.length,0);
+   return true;
+  };
+  assert.equal(await note('other','你记得我下次想试什么吗？','你说你想画星星。'),false);
+  assert.equal(await note('reported','你觉得阿远下次想试什么？','阿远提过想学织布。'),false);
+  assert.ok(await note('liked','说到书签呀。','我喜欢潮线那张。'));
+  const lookup=()=>relationshipCases(x.db,x.agency,x.sources,'A',undefined,ask);
+  assert.equal((await lookup()).preferences,undefined);
+  const words='下次我想试试用两种深浅的蓝画潮线。';
+  assert.ok(await note('try','今天聊点书签吧。',words));
+  assert.equal((await lookup()).preferences[0].quote,words);
+  assert.equal((await x.agency.activityPage({channel:'A'})).items.length,0);
+  assert.equal(await note('remembered',ask,words),false);
+ }finally{release();}
+});
+
 test('post-turn evaluation receives the actual pair once and the evaluator chooses affect rather than keyword logic',async t=>{
  let calls=0,request;const x=fixture(t,async(a)=>{calls++;request=a.request;return result(answer());});
  const b=await x.input(),job=await x.flow.submit(b),done=await x.flow.wait(job.id);
@@ -57,6 +137,26 @@ test('post-turn evaluation receives the actual pair once and the evaluator choos
  await assert.rejects(x.flow.submit({...b,input:{...b.input,dialogue:[{role:'user',text:'changed'},{role:'assistant',text:'changed'}]}}),/evaluation_conflict/);
 });
 
+test('主人交代的原话可在另一轮评估尚未结束时落盘，重取仍是同一份',async t=>{
+ let entered,release;
+ const started=new Promise(resolve=>{entered=resolve;});
+ const held=new Promise(resolve=>{release=resolve;});
+ const x=fixture(t,async()=>{entered();await held;return result(answer());});
+ const first=await x.flow.submit(await x.input('A','busy'));
+ try{
+  await started;
+  const turn=await x.input('A','permission','none','recorder_ack');
+  turn.input.dialogue[0].text='阿远私信问起，就把这句告诉他。';
+  const second=await x.flow.submit(turn);
+  const [a,b]=await Promise.all([x.flow.ordinarySource(second.id,{fromChat:true}),x.flow.ordinarySource(second.id,{fromChat:true})]);
+  assert.equal(a,b);
+  const original=JSON.parse(x.records.get(a).text);
+  assert.equal(original.dialogue[0].text,turn.input.dialogue[0].text);
+  assert.equal((await x.flow.inspect(second.id)).attempts.length,0);
+  release();await x.flow.wait(first.id);assert.equal((await x.flow.wait(second.id)).sourceId,a);
+  assert.equal(x.records.size,2);
+ }finally{release();}
+});
 test('transport acknowledgements cannot become feelings, new interests or fabricated experience',async t=>{
  const x=fixture(t);const j=await x.flow.submit(await x.input('A','ack','none','recorder_ack')),done=await x.flow.wait(j.id);
  assert.equal(done.status,'no_change');assert.equal((await x.agency.state('A')).history.length,0);assert.equal(done.input.dialogue.length,2);
@@ -238,4 +338,101 @@ test('an evaluator which ignores cancellation times out, preserves the attempt a
  const x=fixture(t,async()=>new Promise(()=>{}),{timeoutMs:30});const j=await x.flow.submit(await x.input());const failed=await x.flow.wait(j.id);
  assert.equal(failed.status,'failed');assert.equal(failed.error,'evaluation_timeout');assert.equal(failed.attempts[0].status,'failed');assert.equal((await x.agency.state('A')).history.length,0);
  await x.reopen(async()=>result(answer()));await x.flow.retry(j.id);const done=await x.flow.wait(j.id);assert.equal(done.status,'completed');assert.equal(done.attempts.length,2);assert.equal(x.records.size,1);
+});
+
+test('聊天建议从自己的原话直接取回，重试、旧库和失效来源按同一条记录处理',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null})));
+ await register(x.agency,'A');
+ const text='下次我想试试用蓝墨水画两条潮线。';
+ const turn=await x.input('A','ink-proposal','none','model_reply');
+ turn.input.dialogue[1].text=text;
+ const job=await x.flow.submit(turn);
+ await x.flow.wait(job.id);
+ const cards=async(channel='A')=>(await relationshipCases(x.db,x.agency,x.sources,channel,undefined,'',null,{listSuggestions:true})).suggestions?.cards??[];
+ const [card]=await cards();
+ assert.equal(card.quote,text);
+ assert.equal(card.proposal+'。',text);
+ assert.equal((await x.flow.submit(turn)).id,job.id);
+ assert.equal((await cards()).length,1);
+ x.db.prepare("UPDATE companion_evaluations SET data=json_remove(data,'$.chatSuggestion') WHERE id=?").run(job.id);
+ x.db.exec('DROP INDEX chat_activity_suggestions');
+ await x.reopen();
+ assert.deepEqual(await cards(),[card]);
+ const since=async(key,role,words)=>{
+  const item=await x.input('A',key,'none',role==='assistant'?'model_reply':'recorder_ack');
+  item.input.dialogue[role==='assistant'?1:0].text=words;
+  await x.flow.wait((await x.flow.submit(item)).id);
+ };
+ await since('quoted','assistant','你说“我想试试用蓝墨水画两条潮线”。');
+ await since('withdrawn','assistant','我想试试用蓝墨水画两条潮线，不过算了。');
+ await since('ack','user','我想试试用蓝墨水画两条潮线。');
+ assert.deepEqual(await cards(),[card]);
+ await register(x.agency,'B',{audience:{kind:'private',key:'other'}});
+ assert.deepEqual(await cards('B'),[]);
+ x.records.get(card.sourceId).corrected=true;
+ assert.deepEqual(await cards(),[]);
+});
+
+test('省略书签名称的选择结果只接在已核对的上一轮实答后，来源更正后收起',async t=>{
+ const x=fixture(t,async()=>result(answer({affect:null})));await register(x.agency,'A');
+ const question='上次那件事怎么样了？';
+ const proposal='我想试试把书签上的记号挑出最像自己的那一笔。';
+ const promise='我们约好一起从书签上的记号挑出最像你的一笔。';
+ const reply='我们约好一起看书签上的记号，挑出最像我的那一笔。';
+ const report='那晚我们最后挑的是那道向左折回去的短线';
+ const hash=createHash('sha256').update(JSON.stringify([question,reply])).digest('hex');
+ async function turn(key,user,assistant,kind,parent){
+  x.advance(1000);
+  const b=await x.input('A',key,'none',kind);
+  b.input.dialogue=[{role:'user',text:user},{role:'assistant',text:assistant}];
+  if(parent)b.activityParentHash=parent;
+  return x.flow.wait((await x.flow.submit(b)).id);
+ }
+ const notes=async()=>(await relationshipCases(x.db,x.agency,x.sources,'A',undefined,question)).suggestions.notes;
+ await turn('idea','想试什么？',proposal,'model_reply');
+ await turn('promise',promise,'收到','recorder_ack');
+ const first=await turn('reply',question,reply,'model_reply');
+ await turn('no-link',report,'收到','recorder_ack');
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
+ await turn('different','还有别的事吗？','我们说好交换。','model_reply');
+ await turn('wrong-link',report,'收到','recorder_ack',hash);
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
+ const linked=await turn('repeat',question,reply,'model_reply');
+ await turn('result',report,'收到','recorder_ack',hash);
+ const before=await notes();assert.deepEqual(before.map(n=>n.quote),[promise,report]);
+ assert.equal(before[1].afterReplySourceId,linked.sourceId);assert.notEqual(first.sourceId,linked.sourceId);
+ const recalled=reply+'后来你告诉我选中了向左折回去的短线。';
+ const parent=createHash('sha256').update(JSON.stringify([question,recalled])).digest('hex');
+ const correction='我刚翻了照片，那晚最后挑的是旁边那道浅浅的弧线，我把短线记错了。';
+ for(const [key,words] of [['wrong-object',correction.replace('把短线','把长线')],['hearsay','阿远说'+correction],['uncertain',correction.replace('最后','可能最后')]]){
+  await turn('recall-'+key,question,recalled,'model_reply');
+  await turn(key,words,'收到','recorder_ack',parent);
+  assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
+ }
+ await turn('no-parent',correction,'收到','recorder_ack');
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
+ const lastReply=await turn('recall-result',question,recalled,'model_reply');
+ await turn('correct-result',correction,'收到','recorder_ack',parent);
+ const revised=await notes();
+ assert.deepEqual(revised.map(n=>n.quote),[promise,report,correction]);
+ assert.equal(revised[2].afterReplySourceId,lastReply.sourceId);
+ assert.equal(revised[2].correctsSourceId,before[1].sourceId);
+ const askBasis=async(q,channel='A')=>(await relationshipCases(x.db,x.agency,x.sources,channel,undefined,q)).selectionBasis;
+ const why='那你上次怎么说是短线？照片你也看过吗？';
+ const basis=await askBasis(why);
+ assert.deepEqual(basis.map(e=>[e.quote,e.speaker]),[[report,'current'],[recalled,'companion'],[correction,'current']]);
+ assert.equal(basis[2].afterReplySourceId,basis[1].sourceId);assert.equal(basis[2].correctsSourceId,basis[0].sourceId);
+ assert.equal(await askBasis(why.replace('短线','虚线')),undefined);
+ assert.equal(await askBasis('照片你也看过吗？'),undefined);
+ await register(x.agency,'B',{audience:{kind:'private',key:'other'}});
+ assert.equal(await askBasis(why,'B'),undefined);
+ for(const e of [basis[0],basis[2]]){
+  x.records.get(e.sourceId).corrected=true;assert.equal(await askBasis(why),undefined);
+  x.records.get(e.sourceId).corrected=false;
+ }
+ x.records.get(lastReply.sourceId).corrected=true;
+ assert.equal(await askBasis(why),undefined);
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise,report]);
+ x.records.get(linked.sourceId).corrected=true;
+ assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
 });
