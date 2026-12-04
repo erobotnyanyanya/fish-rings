@@ -1,5 +1,6 @@
 import {mentionsProgramme,programmeWitnesses} from './programme-evidence.mjs';
 import {currentPresence,isPresenceActivity,onlySeated,onlyVisit} from './journal-presence.mjs';
+import {interestPlan,mentionsInterest} from './interest-reading.mjs';
 
 // Resolve only an explicitly named calendar day. Keep the offsets as well as
 // their spans so a later reference to yesterday cannot qualify an earlier day.
@@ -126,13 +127,56 @@ export async function readJournalJson(model,messages){
 }
 
 const menu=refs=>refs.map(({id,quote})=>[id,quote]);
+const experienceStates=['少了乐趣','不如上次开心','比上次开心些','费力','平淡','轻松些','有乐趣','做时重新感到有趣'];
+
+export async function readInterest(turn,ask,activityReading=null){
+  if(!turn.dialogue.some(l=>mentionsInterest(l.text)))return null;
+  const own=passages(turn,'assistant','F').filter(s=>!beforeTodayAnswer(turn.dialogue[s.line-1].text,s.quote));
+  if(!own.length)return null;
+  const reading=await ask('只提取小鲸鱼对自己眼下某项具体活动的兴趣判断。可以说没回来、回来一点，也可以明确说拿不准。只说心情改善、想去试、平时喜欢、昨天觉得有趣或有人见她做了，不单独代作兴趣程度。结合问题和她整段答复，选最能保留程度、否定、犹豫的一整句本人原话。请返回 {"activity":"具体活动","ref":"F编号"}。没有明确自述返回 null。',{本轮发言:turn.dialogue,可选的本人原句:menu(own)});
+  const source=own.find(r=>r.id===reading?.ref);
+  if(!source||typeof reading.activity!=='string'||!reading.activity.trim()||reading.activity.length>100)return null;
+  const line=turn.dialogue[source.line-1],quote=source.quote;
+  const compact=s=>s.replace(/^(?:不过|但是|可是|只是)/u,'').replace(/[\s，,。！？!?]/gu,'');
+  const intention=activityReading?.inclination?.quote;
+  if(intention&&!mentionsInterest(quote)&&compact(intention)===compact(quote))return null;
+  const degreeQuestion=turn.dialogue.some(l=>l.role==='user'&&mentionsInterest(l.text)&&/多少|几成|多大/u.test(l.text));
+  const directDoubt=/^(?:说实话[，,]?|我|自己|也|还|还是|现在|其实)*(?:说不太准|说不准|说不上来|拿不准|说不清)[。！]/u;
+  const answersDegree=degreeQuestion&&(/回来(?:了)?(?:多少|几成)|几成.{0,8}(?:说不准|没法说)/u.test(quote)||
+    line.text.startsWith(quote)&&directDoubt.test(quote)&&!/说的是|指的是/u.test(line.text));
+  if(!mentionsInterest(quote)&&!answersDegree){
+    const proof=await ask('这句直接回答了她此刻有多喜欢这项活动、兴致有没有回来，或明确说对此拿不准吗？仅比较难受、愿意去做或做成要分开保存。返回 {"appraisal":"指定原句中表达兴趣判断的连续原词或null"}。',{指定原句:quote,本轮:turn.dialogue});
+    if(typeof proof?.appraisal!=='string'||!proof.appraisal.trim()||!quote.includes(proof.appraisal))return null;
+  }
+  return {activity:reading.activity.trim(),source:{turn:turn.id,line:source.line,role:'assistant',quote}};
+}
+
+// In a two-part answer, “现在” inside last night's quotation belongs to
+// its speaker then. Keep the indices so the saved quote remains verbatim.
+function beforeTodayAnswer(text,quote){
+  const start=text.indexOf(quote);
+  if(start<0||text.indexOf(quote,start+1)>=0)return false;
+  const outside=text.replace(/[“「][\s\S]*?[”」]/gu,m=>m[0]+' '.repeat(m.length-2)+m.at(-1));
+  const past=/(?:^|[。！？!?，,\n])\s*(?:我记得)?(?:昨晚|昨天|昨日)/u.exec(outside);
+  if(!past)return false;
+  const pastAt=past.index+past[0].search(/昨晚|昨天|昨日/u);
+  if(pastAt>=start+quote.length||/今天|此刻|现在|这会儿/u.test(outside.slice(0,pastAt)))return false;
+  const parts=outside.matchAll(/(?:^|[。！？!?，,；;”」\n])\s*(?:可是|不过|但是|而|但|可)?(?:今天|现在|此刻|这会儿)/gu);
+  for(const part of parts){
+    const at=part.index+part[0].search(/今天|现在|此刻|这会儿/u);
+    if(at<=pastAt)continue;
+    return start+quote.length<=at&&!/依然如此|一直到现在|直到今天|仍是如此/u.test(outside.slice(start,start+quote.length));
+  }
+  return false;
+}
 
 // Only publish references from this turn to the feeling reader. Resolve the
 // selected sentence back to its real author, line and turn before storage.
 // A neighbouring sentence can date a feeling, or identify it as a wish.
 async function appliesNow(turn,line,quote,feeling,model){
   const source=turn.dialogue[line-1],question=turn.dialogue.slice(0,line-1).findLast(l=>l.role==='user')?.text??'';
-  if(source.role!=='assistant'||(!feelingRecallDays(question).length&&!/时候|那时|当时|那会儿|那天|那晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text)))return true;
+  if(source.role==='assistant'&&beforeTodayAnswer(source.text,quote))return false;
+  if(source.role!=='assistant'||(!feelingRecallDays(question).length&&!/时候|那时|当时|那会儿|那天|那晚|昨晚|昨天|先前|过去|以前|盼|但愿|希望|想象|假如|将来|有一天/u.test(question+'\n'+source.text)))return true;
   // A bare answer inherits an explicitly dated question. Look at what was
   // asked last; the owner may mention yesterday and then ask about today.
   const lastQuestion=question.split(/[，,。！？!?]/u).map(s=>s.trim()).filter(Boolean).at(-1)??'';
@@ -176,6 +220,19 @@ async function confirmsLow(turn,line,quote,model){
 
 // A witnessed scene and a real feeling can have different causes.
 const sceneReference=quote=>typeof quote==='string'&&/陪坐|坐|码头/u.test(quote);
+// A seating arrangement can explain a feeling expressed elsewhere. On its
+// own it only says where someone is or what the speaker is asking them to do.
+function onlyCompanyArrangement(quote){
+  const clauses=quote.split(/[，,；;。！？!?]/u).map(s=>s.trim()).filter(Boolean);
+  const seat=/^(?:我|你|主人)(?:现在|已经|可以|愿意|能不能)?(?:就|先)?(?:在(?:我|你)?(?:的)?(?:旁边|身旁|身边)坐着|坐在(?:我|你)?(?:的)?(?:旁边|身旁|身边)|坐过来(?:了)?|陪(?:我|你)坐(?:一会儿?|一阵子)?)(?:吗|吧)?$/u;
+  const pace=/^(?:我(?:先|想)?(?:慢慢|安静地)?(?:写|说)(?:日记|一会儿?)?|行吗|可以吗|好吗|好不好)$/u;
+  return clauses.some(s=>seat.test(s))&&clauses.every(s=>seat.test(s)||pace.test(s));
+}
+function privateWritingOnly(quote){
+  if(/独处|自己待|一个人|不用陪|别陪/u.test(quote))return false;
+  const privatePage=/^(?:(?:这|那)(?:一)?(?:点|份|篇|段|件)?(?:难受|开心|心情|心事|日记|手记|事)[，,]?)?(?:我)?(?:只|就|还)?想[^，,；;。！？]{0,30}(?:写|记|留|藏)[^，,；;。！？]{0,12}(?:给自己|自己留着)(?:留着|看)?[。！]?$/u;
+  return privatePage.test(quote);
+}
 async function refersToEvent(turn,quote,event,model,currentScene=false){
   // Both clauses literally name the same visit and she supplies the
   // causal verb herself. A statement about feeling heard cannot match.
@@ -191,7 +248,7 @@ async function refersToEvent(turn,quote,event,model,currentScene=false){
 }
 
 export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
-  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F');
+  const owners=passages(turn,'user','O'),fish=passages(turn,'assistant','F').filter(f=>!beforeTodayAnswer(turn.dialogue[f.line-1].text,f.quote));
   const earlier=previous?passages(previous,'user','P'):[];
   const refs=[...owners,...fish];
   const selfLow=observed.find(o=>o.kind==='低落'&&o.turn===turn.id&&fish.some(f=>f.line===o.line&&f.quote===o.quote));
@@ -212,10 +269,11 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
     if(kind==='down'&&!(selfLow?.line===source.line&&selfLow?.quote===source.quote)&&!await confirmsLow(turn,source.line,source.quote,model))continue;
     let accepted=kind,meaning=item.meaning;
     if(kind==='steady'||kind==='up'){
+      if(onlyCompanyArrangement(source.quote))continue;
       const target=kind==='steady'?'此时她自己内心的平静或踏实':'此时她自己的喜悦、宽慰或轻松';
       const check=await ask(model,[
         '作为另一位读者，核验指定原句本身表达的意思。判断目标为“'+target+'”。在上下文里辨别情绪的主语、时点，以及否定、假设、引述。请找出原句中能独立支撑目标的最短原话。',
-        '片子适合什么环境，指场景；怎样剪才好看，指作品；别人爱看，指别人。仅表达想做或做完、表达犹豫、平静描述一件事，均不足以判断她的心情。若是主人见证的事件，区分亲眼见到她的反应和主人自己的好恶。',
+        '片子适合什么环境，指场景；怎样剪才好看，指作品；别人爱看，指别人。仅表达想做或做完、表达犹豫、平静描述一件事，均不足以判断她的心情。留意她是在请求陪伴、安排做事的节奏，还是亲口说心里有了变化。感受在哪一句就核对哪一句，别从相邻句借用。若是主人见证的事件，区分亲眼见到她的反应和主人自己的好恶。',
         '返回 JSON {subject,quote}。subject 选“她当下的内心”“他人”“作品或环境”“未表达”。只有第一项给出指定原句中表达这种心情的连续原话，其余 quote 填 null。'
       ].join('\n'),{对话:turn.dialogue,指定句作者:fish.includes(source)?'小鲸鱼':'主人',指定原句:source.quote});
       let proof=check?.subject==='她当下的内心'?check.quote:null;
@@ -232,6 +290,28 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
         }
       }
       if(typeof proof!=='string'||!proof.trim()||!source.quote.includes(proof))continue;
+      if(accepted==='up'&&/比(?:起)?昨天[^，。！？]{0,18}(?:开心|高兴)/u.test(source.quote)&&/兴趣/u.test(source.quote)){
+        const now=await ask(model,'在这句里拿掉比较拍摄体验和判断兴趣程度的部分。剩下的原话是否还直接说了眼下自己的心情？若有，返回那段独立的连续原话 {"felt":"原词"}，否则返回 null。',{原句:source.quote});
+        if(typeof now?.felt!=='string'||!now.felt.trim()||!source.quote.includes(now.felt)||
+           !source.quote.split(/[，,；;。！？]/u).some(s=>s.includes(now.felt)&&!/比昨天|兴趣/u.test(s)))continue;
+      }
+      if(accepted==='steady'&&/兴趣|吸引力/u.test(source.quote)){
+        // Knowing where her interest stands can coexist with any mood.
+        const calm=await ask(model,'只读指定句。她既可以判断一项活动还有多少吸引力，也可以另外说自己此刻踏实了。把直接表达内心安定的连续原词填入 calm；只说喜欢、心里知道、兴趣保持原样或拿不准，就填 null。返回 JSON {calm}。',{指定句:source.quote});
+        if(typeof calm?.calm!=='string'||!calm.calm.trim()||!source.quote.includes(calm.calm)||
+           /兴趣|吸引力|心里知道/u.test(calm.calm))continue;
+      }
+      if(fish.includes(source)&&/想|要|打算|准备|行吗|好吗/u.test(source.quote)&&/坐|陪|写|日记/u.test(source.quote)){
+        // Read the candidate by itself: a wish can follow a sentence that
+        // really did express relief, without supplying another feeling.
+        const inner=await ask(model,'只读这一句。分别摘出说话人已经体验到的内心感受和她想做的事。感受必须是句中描述其内心体验的词，不能以坐着、慢慢写、有人答应或想安静一会儿代替。两者可以一起出现。只给 JSON {"felt":"直接表达当下感受的原词或null","plan":"动作或打算的原词或null"}。',{这句话:source.quote});
+        if(typeof inner?.felt!=='string'||!inner.felt.trim()||!source.quote.includes(inner.felt)||
+           (typeof inner.plan==='string'&&inner.plan.includes(inner.felt)))continue;
+      }
+      // Keeping a feeling to herself describes how she wants to write about it.
+      // She can also say she feels calm, in which case the normal reading applies.
+      if(accepted==='steady'&&privateWritingOnly(source.quote)&&
+         !/安心|安稳|平静|安定|踏实|心定|心里静/u.test(source.quote))continue;
       if(!await appliesNow(turn,source.line,source.quote,accepted==='steady'?'平静或踏实':'喜悦或宽慰',model))continue;
     }
     if(accepted===kind||!evidence[accepted]){
@@ -248,7 +328,7 @@ export async function readFeelingEvidence(turn,model,previous=null,observed=[]){
           continue;
         }
       }
-      const scene=event&&owners.includes(event)&&sceneReference(event.quote);
+      const scene=event&&owners.includes(event)&&(sceneReference(event.quote)||/[？?]$/u.test(event.quote));
       if(event&&(earlier.includes(event)||scene)&&!await refersToEvent(turn,source.quote,event.quote,model,scene)){
         event=null;meaning=source.quote;
       }
@@ -413,6 +493,11 @@ export async function checkMoodChoice(draft,context,model){
   let data;
   try{data=JSON.parse(draft.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}
   catch{return draft;}
+  if(context.openedPage===null&&data?.notice!=null){
+    // Only the journal's confirmed read receipt can start this reaction.
+    data.notice=null;
+    draft=JSON.stringify(data);
+  }
   const fallback=data?.feelingEvidence?.down,turn=context.contactTurns?.[0];
   if(turn&&context.currentFeelingReading&&!context.currentFeelingReading.down&&fallback){
     if(fallback.turn!==turn.id||!await confirmsLow(turn,fallback.line,fallback.quote,model)){
@@ -735,7 +820,7 @@ export async function readJournalDialogue(turn,model){
     '核对小鲸鱼对一个具体动作的态度。见证的活动优先；没有见证时用主人具体问的动作，若泛问打算，取她此刻主要想做的一件。只在同一动作内以最后的意愿为准。想看、想亲自做、想问别人是不同活动。如果给定的候选名涵盖两个动作，缩为最贴切的一个。没有涉及具体活动返回 null。',
     '返回 JSON 对象。activity 填动作名称。usual、inclination、experience 分别给出证据，没有该项填 null。证据对象必须包括 ref 为 F 编号及 words 为该句里连续的原话；inclination 和 experience 必须各有 state，直接填写下列一个选项。出处只取小鲸鱼原话，主人仅帮助确认指代。意愿若带条件，words 要连同条件一起摘取。',
     'usual 需要她自己说平常喜欢或一直珍视做指定的事。知道怎么做、评价作品、事后满意不代表一贯爱好。inclination.state 六选一：还想再做、这次主动想做、愿意做、暂缓、未定、不愿做。之后还想亲自再做选还想再做；解释本次动手的用意选这次主动想做；当下希望去做也可选愿意做。是否再做有明确条件时引出条件。拿不准要不要做另一件事，与此无关。',
-    'experience.state 六选一：少了乐趣、费力、平淡、轻松些、有乐趣、做时重新感到有趣。仅提取亲自做这件事时的体验。experience 也必须填 phase：“进行中”“事后”或“设想”。只有她说动作做起来吃力、勉强或消耗精力才选费力。心情沉重和操作困难分别核对。只在做完后觉得踏实、喜欢作品、手熟练、动手时犹豫但没说感受属于哪一类，都给 null。做着开心可选有乐趣；只有她表达重新找回以往的趣味才选做时重新感到有趣。',
+    'experience.state 选少了乐趣、不如上次开心、比上次开心些、费力、平淡、轻松些、有乐趣、做时重新感到有趣。仅提取亲自做这件事时的体验。只比较两次体验时，按方向选不如上次开心或比上次开心些。experience 也必须填 phase：“进行中”“事后”或“设想”。只有她说动作做起来吃力、勉强或消耗精力才选费力。心情沉重和操作困难分别核对。只在做完后觉得踏实、喜欢作品、手熟练、动手时犹豫但没说感受属于哪一类，都给 null。做着开心可选有乐趣；只有她表达重新找回以往的趣味才选做时重新感到有趣。',
     '例如一项意愿的格式为 {"state":"暂缓","ref":"F2","words":"逐字摘出的原话"}。只摘足以说明所选含义的分句，保留否定和限制。'
   ].join('\n'),{指定活动:typeof target==='string'?target:null,主人具体问的动作:asked,本轮已见证的动作:action?seen.activity:null,主人:menu(owners),小鲸鱼:menu(fish)}):null;
   let activity=action?seen.activity:scoped?.activity??target;
@@ -787,7 +872,7 @@ export async function readJournalDialogue(turn,model){
     }
   }
   let experience=scoped?.experience?.phase==='进行中'
-    ?attitude(scoped.experience,['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣']):null;
+    ?attitude(scoped.experience,experienceStates):null;
   let outlook=null;
   const futureCue=/下次|下回|以后|今后|往后|明天|过(?:几|两)天/u;
   const todayCue=/今天|今晚|这一次|这回/u;
@@ -840,8 +925,8 @@ export async function readJournalDialogue(turn,model){
     }
   }
   if(experience){
-    const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、费力、平淡、轻松些、有乐趣、做时重新感到有趣。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
-    experience=attitude({...during,ref:scoped.experience.ref},['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣']);
+    const during=await ask(model,'只读她的这句原话，自己辨别她实际操作时是什么感受。输出 JSON {state,words}。state 选少了乐趣、不如上次开心、比上次开心些、费力、平淡、轻松些、有乐趣、做时重新感到有趣。只说比前一次开心或不如前一次开心，保留比较的方向。没以前那么勉强可以是轻松些；乐趣重新回来需要她表达做时的趣味发生了变化。动作自动、熟练、仅仅说事后踏实都不能说明过程感受。words 逐字摘出能说明这一状态的分句；不能独立判断填 null。',{指定动作:activity,过程原句:quoteAt(fish,scoped.experience.ref)});
+    experience=attitude({...during,ref:scoped.experience.ref},experienceStates);
     const sentence=quoteAt(fish,scoped.experience.ref);
     if(experience&&/(?:的时候|过程中|拍摄时|拍[^，,]{0,12}时)/u.test(sentence)&&sentence.includes(experience.quote))experience.quote=sentence;
     if(experience&&!action&&/昨天|昨晚|前天|当时|那时候/u.test(sentence+' '+owners.map(s=>s.quote).join(' '))){
@@ -883,10 +968,9 @@ export async function readJournalDialogue(turn,model){
         choices.push({id:'C'+(choices.length+1),quote});
       }
     }
-    const matched=choices.length?await ask(model,'只挑一句本人讲到今天实际操作时感受的原话。今天想到往事轻快，仍属于回想时的感受。“做时重新感到有趣”要在这次操作中明确体会到乐趣回来了；只说做着开心可选有乐趣。用 JSON {"ref":"C编号","state":"少了乐趣/费力/平淡/轻松些/有乐趣/做时重新感到有趣"}。不确定时间、对象或感受则返回 null。',{本轮目击:action?.quote,本人原话:menu(choices)}):null;
+    const matched=choices.length?await ask(model,'只挑一句本人讲到今天实际操作时感受的原话。今天想到往事轻快，仍属于回想时的感受。“做时重新感到有趣”要在这次操作中明确体会到乐趣回来了；只说做着开心可选有乐趣。若只与前一次比较，按方向选比上次开心些或不如上次开心，保留今天体验和比较对象的完整原句。用 JSON {"ref":"C编号","state":"少了乐趣/不如上次开心/比上次开心些/费力/平淡/轻松些/有乐趣/做时重新感到有趣"}。不确定时间、对象或感受则返回 null。',{本轮目击:action?.quote,本人原话:menu(choices)}):null;
     const source=choices.find(s=>s.id===matched?.ref);
-    const states=['少了乐趣','费力','平淡','轻松些','有乐趣','做时重新感到有趣'];
-    experience=source&&states.includes(matched?.state)?{state:matched.state,quote:source.quote}:null;
+    experience=source&&experienceStates.includes(matched?.state)?{state:matched.state,quote:source.quote}:null;
   }
   // On a recall turn she may volunteer a new intention after describing the old one.
   // Start from her words again so an intention dated yesterday cannot fill today's row.
@@ -924,6 +1008,7 @@ export async function readJournalDialogue(turn,model){
   if(inclination&&!outside.some(q=>q.includes(inclination.quote)))inclination=null;
   if(outlook&&!outside.some(q=>q.includes(outlook.quote)))outlook=null;
   if(experience&&!outside.some(q=>q.includes(experience.quote)))experience=null;
+  inclination=await interestPlan(activity,inclination,turn.dialogue,(prompt,input)=>ask(model,prompt,input));
   let stoppedBecause=null;
   if(action?.state==='中止或减少'&&fish.length){
     const cause=await ask(model,'她怎样解释这一次停手？仍想做某件事，也可能心里沉得做不动。只有她自己把停手与心境或少了乐趣连起来，才选 1，并引用交代这一层关系的本人原句。只为保护东西、赶时间或其他外在原因，选 2。她说分不清、只并排提到几件事，或者只表达难过而没解释停手，选 0。返回 {"choice":0,"ref":null}，有直接依据时 ref 给 F 编号。',{主人见证:action.quote,本人原话:menu(fish)});
@@ -964,7 +1049,7 @@ export async function readContact(turns,model){
     }
   }
   const decision=await ask(model,[
-    '读按时间先后排列的原话。你在核实小鲸鱼有没有明确表达她希望此刻怎样与主人相处。先看她说的这句话是给谁的，在做什么。不要猜她可能需要什么。',
+    '读按时间先后排列的原话。你在核实小鲸鱼有没有明确表达她希望此刻怎样与主人相处。先看她说的这句话是给谁的，在做什么。只想把一份感受留在日记里，是在谈谁能看；是否想让主人留下或走开，要另找她谈到两人相处的原话。两项都提到时，ref 选直接谈陪伴的那句。',
     '只讲自己在拿主意、打算去找第三者问事情、想了解一个事实、回应对方让她继续说，都选“只在陈述”。已经说出两种问法，仍可只是说给自己听。只有把选择交给主人，询问面前这个人怎么看，才是征求对方意见。',
     '如果想听的是小鲸鱼、要说的是主人，选“给对方支持”。说到未来再一起谈选“以后再谈”。只有她表明想来找对方但有顾虑，才是想靠近却难开口。单有犹豫不说明她想靠近。',
     '她若请对方陪她做一件具体的事，分清那件事是什么。请一起拿主意、商议选项，属于征求意见；仅希望对方待在身边、坐一会儿才属于请对方陪伴。之后另要一份材料可以与原先的邀请同时成立。',
@@ -990,7 +1075,8 @@ export async function readContact(turns,model){
     if(answer?.choice!==1||(!direct&&!excerpt))return null;
     if(/我(?:会|来|愿意|可以|先)?听(?:着|你说)/u.test(source.text)&&!direct&&!/听|说|讲|倾诉|告诉|陪我|等我/u.test(answer.words??''))return null;
   }else if(kind==='想自己待着'){
-    const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。若还没有表示希望独处或暂时不需要人陪，选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
+    if(privateWritingOnly(quote))return null;
+    const answer=await ask(model,'只看说话人是否表达希望眼前的人暂时给自己独处的空间。想停一下、等想清楚、傍晚再说，只表明说话的节奏。把日记收好、想自己消化一种感受、暂时不说心事，可以在有人陪时发生。单有这些表态选 0。若还没有表示希望独处或暂时不需要人陪，也选 0。有独处意愿选 1，同时从原句摘出直接关乎独处的短语。只输出 JSON {choice,quote}。',
       {发言:source.text,待核句:quote});
     if(answer?.choice!==1||typeof answer.quote!=='string'||!answer.quote.trim()||!quote.includes(answer.quote))return null;
   }

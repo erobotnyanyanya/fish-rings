@@ -14,7 +14,9 @@ import {privateTasteGuide} from './taste-claims.mjs';
 import {readPublicFacts,withSpeakers} from '../../claude-code/product/companion-state/journal-facts.mjs';
 import {reflectionBasis,reflectionGuide} from '../../claude-code/product/companion-state/self-reflection.mjs';
 export {generatePublicReply} from './ordinary-reply.mjs';
-import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {companyRecallGuide,yesterdayCompany} from '../../claude-code/product/companion-state/journal-presence.mjs';
+import {interestGuide,mentionsInterest} from '../../claude-code/product/companion-state/interest-reading.mjs';
+import {askJournal,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {photoFeelingRecall,readOperatorQuestion} from '../../claude-code/product/companion-state/screening-evidence.mjs';
 import {programmeReports,programmeWitnesses,recallViewedObject,reportsEntries} from '../../claude-code/product/companion-state/programme-evidence.mjs';
 
@@ -24,6 +26,11 @@ export async function prepareReplyContext(frame,read){
  let surface=memoryContext(frame);
  if(!frame.currentDialogue?.length)return surface;
  const question=frame.currentDialogue.filter(l=>l.role==='user').at(-1)?.text??'';
+ if(frame.journalExpression&&mentionsInterest(question)){
+   const today=(frame.publicDialogue??[]).filter(l=>!l.when||l.when==='上轮'||l.when==='今天发言').slice(-4);
+   const hint='\n'+interestGuide+' 今天早些时候的公开原话：'+JSON.stringify(today);
+   if(surface.length+hint.length<=9000)surface+=hint;
+ }
  const ages=feelingRecallDays(question);
  if(ages.length&&frame.journalExpression){
    frame.recalledFeelings=datedFeelingSources(ages,frame.publicDialogue??[]);
@@ -34,6 +41,13 @@ export async function prepareReplyContext(frame,read){
    frame.photoDays=photoDayContext(question,[...(frame.publicDialogue??[]),...frame.currentDialogue.map(l=>({...l,when:'本轮'}))]);
    if(frame.photoDays){
      const hint='\n'+photoDayGuide+JSON.stringify(photoDayFacts(frame.photoDays));
+     if(surface.length+hint.length<=9000)surface+=hint;
+   }
+ }
+ if(frame.journalExpression){
+   frame.companyRecall=await yesterdayCompany(question,frame.publicDialogue??[],read&&(async(prompt,input)=>askJournal(read,prompt,input)));
+   if(frame.companyRecall){
+     const hint='\n'+companyRecallGuide+JSON.stringify(frame.companyRecall);
      if(surface.length+hint.length<=9000)surface+=hint;
    }
  }
@@ -70,8 +84,12 @@ export async function prepareReplyContext(frame,read){
    const hint='\n主人在回顾谁先提出聊法。按发言顺序核对本人说的话，把小鲸鱼提出的请求和主人自己的承诺分别说清。'+JSON.stringify(earlierSpeech.map(l=>[l.when,l.role==='user'?'主人':'小鲸鱼',l.text]));
    if(surface.length+hint.length<=9000)surface+=hint;
  }
- if(/愿意听|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
+ if(/愿意听|陪你坐|坐在.{0,6}(?:旁边|身旁|身边)|码头/u.test(question)){
    const guidance='\n你可以直接谈此刻的感受，或者聊你对这个地方的想法。留意主人这次是通过消息听你说，还是亲口说自己就在身边。只提起一个地方时，去过、没去过都可以留白。若主人见到你去某地，可以承认这次到访。到那里看到了什么、做了什么，只在对话有交代时回忆。想象中的景色可以说成想象。';
+   if(surface.length+guidance.length<=9000)surface+=guidance;
+ }
+ if(!frame.companyRecall&&/陪你坐|坐在你(?:的)?(?:旁边|身旁|身边)/u.test(question)){
+   const guidance='\n你之前若请主人陪坐，先读他这次是回消息答应，还是已经坐到你身边。可以说此刻是否好受，仍放不下的也可以说。若想写手记，可以直说这个心愿。纸笔在哪里、自己动没动手，要看现场实际说过什么。';
    if(surface.length+guidance.length<=9000)surface+=guidance;
  }
  if(!frame.photoRecall&&/明天|以后|今后|下次|往后/u.test(question)&&frame.publicDialogue?.some(l=>/昨天发言|天前发言/u.test(l.when??''))){

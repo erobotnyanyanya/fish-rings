@@ -1,13 +1,15 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
+import {askJournal,checkMoodChoice,pageKeepsActors,pageKeepsBalance,pageKeepsEarlierWish,pageKeepsSpeakers,readContact,readFeelingBalance,readFeelingEvidence,readInterest,readJournalDialogue,readJournalJson} from './journal-dialogue.mjs';
 import {pageKeepsPublicFacts} from './journal-facts.mjs';
 import {conversationGestureProblem,datedActivityProblem,mentionsPhotoSequence,photoDetailProblem,physicalPresenceProblem,recallsDatedCamera,screeningProblem} from './screening-evidence.mjs';
 import {onlyIdentifiesView,programmeEntryProblem} from './programme-evidence.mjs';
 import {relevantSpeech,speechReviewer} from './speech-evidence.mjs';
-import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem} from './photo-days.mjs';
+import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide,photoDayProblem,unsupportedDenial} from './photo-days.mjs';
 import {checkDatedFeelings,datedFeelingGuide,datedFeelingSources,feelingRecallDays} from './dated-feelings.mjs';
 import {listeningNights} from './listening-nights.mjs';
+import {asksAboutYesterdayCompany,companyRecallGuide,companyRecallProblem,yesterdayCompany} from './journal-presence.mjs';
 import {mentionsRelief,rememberedFeelingReviewer} from './remembered-feeling.mjs';
+import {datedInvitationProblem,interestGuide,mentionsInterest,shiftsOldComparison,strongerInterestClaim} from './interest-reading.mjs';
 
 import {diaryCardQuestion} from '../memory-tree/qq-diary-menu.mjs';
 import {calendarDay,dayLabel} from '../../../dist/plugin/claude-code/product/companion-state/activity-schedule.js';
@@ -16,6 +18,19 @@ import {feelings,wishes,instructions,journalInstructions,parseAppraisal,quoteOpt
 function earlierDay(at,now){
   const days=calendarDay(now)-calendarDay(at);
   return days>0?(days===1?'昨天发言':days+'天前发言'):null;
+}
+
+// A questionable recollection can share a page with an independent wish.
+// Select only whole sentences already written, and check the shorter page again.
+export async function ownJournalSentences(body,dialogue,read){
+  const own=dialogue.filter(l=>l.role==='assistant').map(l=>l.text);
+  if(!own.some(s=>/日记|手记|记一笔|自己收着/u.test(s)))return null;
+  const sentences=body.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+  if(sentences.length<2)return null;
+  const result=await askJournal(read,'这页手记有经过尚未核清。只选她原本就写下、离开其余句子仍独立成立的当下自述。逐句核对这轮她自己说出的感受、想怎样保存或分享这页、想怎样相处。整句意思都须有据。若含往事、他人承诺或行动、依赖前句才能理解、后来被否定或删去上下文会改变意思，跳过。不要重写。输出 {"keep":[{"id":手记句号编号,"quote":"能够支持整句的本人发言原文"}]}，没有可保留的句子时给空数组。',{本人发言:own,手记原句:sentences.map((s,i)=>[i+1,s])});
+  if(!Array.isArray(result?.keep))return null;
+  const retained=sentences.filter((_,i)=>result.keep.some(k=>k?.id===i+1&&typeof k.quote==='string'&&k.quote.trim()&&own.some(line=>line.includes(k.quote))));
+  return retained.length&&retained.length<sentences.length?retained.join(''):null;
 }
 
 export function privateJournal(db,{binding,available,turn,mood,model,readDialogue=false,routeReady,photoRevision,clock=Date.now}){
@@ -101,12 +116,19 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       // Keep those private readings available on later days without counting
       // them as completed activity or copying any part of the diary page.
       if(data.activityEvidence)entry.activityReadings.unshift(data.activityEvidence);
+      if(data.interestNow&&await available(r.source)){
+        const ref=data.interestNow.source;
+        if(original===undefined)try{original=await turn(r.id);}catch(error){if(error.message!=='evaluation_missing')throw error;}
+        const line=original?.dialogue?.[ref?.line-1];
+        if(original?.channel===c&&original.source===r.source&&ref?.turn===r.id&&line?.role==='assistant'&&line.text.includes(ref.quote))
+          (entry.interestReadings??=[]).unshift(data.interestNow);
+      }
       if(data.presenceEvidence)(entry.presence??=[]).unshift(data.presenceEvidence);
       if(data.longMood?.state==='逐步恢复'&&data.longMood.days?.at(-1)===day)entry.recovered=true;
-      if(recent.length||entry.activityReadings.length||entry.presence?.length)days.set(day,entry);
+      if(recent.length||entry.activityReadings.length||entry.presence?.length||entry.interestReadings?.length)days.set(day,entry);
     }
-    return [...days.values()].reverse().map(({day,observations,activityReadings,presence,recovered})=>
-      ({day,observations,...(activityReadings.length&&{activityReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
+    return [...days.values()].reverse().map(({day,observations,activityReadings,interestReadings,presence,recovered})=>
+      ({day,observations,...(activityReadings.length&&{activityReadings}),...(interestReadings&&{interestReadings}),...(presence&&{presence}),...(recovered&&{recovered:true})}));
   }
   // Follow the same validated lineage as the journal. Only public
   // sentences about these exchanges need to survive intervening turns.
@@ -194,8 +216,18 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         };
         const publicQuestion=input.dialogue.findLast(l=>l.role==='user')?.text??'';
         const requested=readDialogue?feelingRecallDays(publicQuestion):[];
-        const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,requested,asksAboutPhotoDays(publicQuestion)):[];
+        const recallsCompany=asksAboutYesterdayCompany(publicQuestion);
+        const aboutInterest=readDialogue&&input.dialogue.some(l=>mentionsInterest(l.text));
+        const previousInterest=prior?.interestNow?.source;
+        const oldComparison=readDialogue&&previousInterest&&previous&&calendarDay(previous.at)<calendarDay(job.at)&&
+          /比(?:起)?(?:昨天|昨晚|前天)/u.test(previousInterest.quote)&&turns[1]?.dialogue[previousInterest.line-1]?.text.includes(previousInterest.quote)?
+          {发言日:context.previousContinuityDay,原话:previousInterest.quote}:null;
+        if(oldComparison)context.previousInterestComparison=oldComparison;
+        const speechDays=aboutInterest?[...requested,1,2,3]:recallsCompany?[...requested,1]:requested;
+        const recentSpeech=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),job.at,c,s,speechDays,recallsCompany||asksAboutPhotoDays(publicQuestion)):[];
         const priorLines=turns[1]?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(turns[1].at),job.at)}))??[];
+        const company=readDialogue?await yesterdayCompany(publicQuestion,[...recentSpeech,...priorLines],(prompt,input)=>askJournal(readWords,prompt,input)):null;
+        if(company)context.yesterdayCompany=company;
         const photoDays=readDialogue?photoDayContext(publicQuestion,[...recentSpeech,...priorLines,...input.dialogue.map(l=>({...l,when:'本轮'}))]):null;
         if(photoDays)context.photoDaySpeech=photoDayFacts(photoDays);
         const recalledDays=datedFeelingSources(requested,[...recentSpeech,...priorLines]);
@@ -211,6 +243,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         if(excerpt.length)context.earlierPublicSpeech=excerpt;
         const dialogueReading=readDialogue?await readJournalDialogue(turns[0],readWords):undefined;
         const expressedContact=readDialogue?await readContact(turns,readWords):undefined;
+        const interest=aboutInterest?await readInterest(turns[0],(prompt,input)=>askJournal(readWords,prompt,input),dialogueReading?.activityEvidence):null;
+        if(interest)context.interestNow=interest;
         if(!await current()){forget();continue;}
         if(dialogueReading){
           context.currentActivityReading=dialogueReading;
@@ -236,20 +270,23 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           contextText=JSON.stringify(context);
         }
         const guide=dialogueReading?journalInstructions+'\ncurrentFeelingBalance 如有值，是你在这轮自述里表达的心情轻重。结合两边的依据选当轮心情，写手记时可以保留余下的那份感受。按主人见证分别记剪辑、播放与观看。调过最后一格能记作调过；试放的场次和动手的人各有自己的依据。谁决定撤档需看关于决定的原话；想问原因时也只把决定归给已经确认的人。按行动发生的时点记：今晚想起旧事只是回忆，另有今晚动手的目击才记又做过。节目单贴出时，分清主人告知了排期、主人见证你亲自去看过。手记也按这次消息的来源写。新单贴出了、有人看过，都不说明这张新单列了哪些片名。':instructions;
+        const pageGuide=' 手记给谁看由 wish 表示。只说想自己收着时，陪伴意愿可以留空，phase 也不由此转为想独处。她可以想把这页自己收着，同时开口请人陪；也可以愿意给对方看，同时想暂时独处。按她分别表达的意愿写。若只说到发出邀请，就记她想要什么、问了什么；把主人的答复和后来实际发生的事留到有各自原话时再写。';
         const gestureGuide=readDialogue?' 想说又犹豫时可以只写自己的心事。答应说不代表点过头。若写到嘴唇实际动过，按主人的目击核对当事人和时点；听到她说出什么要另有依据。':'';
         const presenceGuide=readDialogue?' 主人发消息愿意听也能让你宽心。写现场的姿势、地点和见闻时，分别核对谁在场、何时在场、有没有见到所写的细节。主人说自己坐在身边，可以记下他的陪坐；自己的姿势仍按关于自己的原话写。':'';
         const speechGuide=readDialogue?' 写手记和私下概括时，分开主人问了几次、小鲸鱼提出什么请求、主人自己答应什么。只有不同时点各有同类问话，才写又问。愿意倾听与暂缓给建议各自找说话人。能帮到你的感受仍可以留下。':'';
-        const dateGuide=readDialogue?' 旧概括里“今晚”属于 previousContinuityDay。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'';
+        const dateGuide=(readDialogue?' 旧概括里“今晚”和“昨晚”相对于 previousContinuityDay，隔日重提要重新算日期。今天若写谁愿意听、听完是否好受，把主人的话和你自己的感受分别对回各自那一天。今天你自己重新想做什么，可以单独记下。':'')+(aboutInterest?' '+interestGuide+' 写眼下这一轮最在意的事即可。先前的邀请、拍船和拍时感受只在有对应日期的原话时写。':'');
         const photoGuide=readDialogue&&input.dialogue.some(l=>/拍|摄影|成片/u.test(l.text))?
-          ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
-        const recallGuide=recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'';
-        const messages=[{role:'system',content:[{type:'text',text:guide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
+          ' 写这次摄影时，分清动手时的感觉、拍完时的感觉和看成片时的感觉。回想昨天不等于今天又看照片。若主人问昨天，昨天说的下次是当时的打算，昨天说的“比昨天”是拿那天和再前一天比。一次拍得没上回开心，只能确定两次体验的差别。今天兴趣有无变化，要看今天你自己怎么说。若你今天另有意愿，用今天自己说的那句来写；仅仅还记得那份高兴也可以。':'';
+        const recallGuide=(recalledDays.length?' '+datedFeelingGuide+' 手记和概括中的这几天按 requestedPublicDays 的日期核对。回忆不算今天又做了一次。':'')+(company?' '+companyRecallGuide+' 写手记和概括时只记自己想记的部分。昨晚回想一张照片，拍摄的日期仍要找拍照那天的见证。昨天有人在身边属于昨晚；今天想有人陪也可以单独写。':'');
+        const quoteGuide=context.ownerQuotes.length?'':' 本轮没有主人引文可选。若想写手记，直接写自己的感受，省略 quoteRef 和 quote。';
+        const messages=[{role:'system',content:[{type:'text',text:guide+pageGuide+quoteGuide+gestureGuide+presenceGuide+speechGuide+dateGuide+photoGuide+recallGuide+(photoDays?' '+photoDayGuide:'')}]},{role:'user',content:[{type:'text',text:contextText}]}];
         const draft=await model(messages,job.id);
         const checked=readDialogue?await checkMoodChoice(draft,context,readWords):draft;
         const result=parseAppraisal(checked,!!opened,
           ownerWords, turns, moodDay, history, prior?.longMood??null,dialogueReading,context.currentFeelingReading);
         if(readDialogue){
           result.contact=expressedContact;
+          if(interest)result.interestNow=interest;
           if(dialogueReading.presenceEvidence)result.presenceEvidence=dialogueReading.presenceEvidence;
           const earlier=turns[1];
           const earlierLines=earlier?.dialogue.map(l=>({...l,when:earlierDay(Date.parse(earlier.at),job.at)??'本轮'}))??[];
@@ -274,12 +311,19 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         async function privateText(text){
           const reviewed=(await reviewMemory((await reviewSpeech(await nights.review(text,{gapYesterday}))).text)).text;
           if(!reviewed)return reviewed;
+          if(await companyRecallProblem(reviewed,company,(prompt,input)=>askJournal(readWords,prompt,input)))return null;
           if(await checkDatedFeelings(reviewed,recalledDays,readWords))return null;
-          if(await photoDayProblem(reviewed,photoDays,readWords))return null;
+          const photoHistory=photoDays??(company||aboutInterest?photoDayContext(reviewed,publicWords):null);
+          if(!photoHistory&&unsupportedDenial(reviewed,photoDayContext(reviewed,publicWords)))return null;
+          if(await photoDayProblem(reviewed,photoHistory,readWords))return null;
           const pieces=reviewed.match(/[^。！？!?\n]+[。！？!?]?/gu)??[],kept=[];
           for(const sentence of pieces){
+            if(oldComparison&&await shiftsOldComparison(sentence,oldComparison,turns[0].dialogue.filter(l=>l.role==='assistant').map(l=>l.text),(prompt,input)=>askJournal(readWords,prompt,input)))continue;
+            if(aboutInterest&&await datedInvitationProblem(sentence,publicWords,(prompt,input)=>askJournal(readWords,prompt,input)))continue;
+            if(aboutInterest&&await strongerInterestClaim(sentence,interest,turns[0].dialogue,(prompt,input)=>askJournal(readWords,prompt,input)))continue;
             const field=/\b(?:ownerQuote|activityEvidence|previousContinuityDay|currentFeelingReading)\b/u.exec(sentence)?.[0];
             if(field&&!publicWords.some(l=>l.text.includes(field)))continue;
+            if(company&&sentence.includes('坐')&&await physicalPresenceProblem(sentence,publicWords,readWords))continue;
             if(!await photoDetailProblem(sentence,datedDialogue,readWords))kept.push(sentence);
           }
           return kept.length===pieces.length?reviewed:kept.join('').trim()||null;
@@ -315,12 +359,21 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           }
         }
         if(readDialogue&&result.page){
-          const body=await privateText(result.page.body);
-          if(body)result.page.body=body;
-          if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
+          async function reviewedPage(draft){
+            const body=await privateText(draft);
+            if(!body||await screeningProblem(body,datedDialogue,readWords,olderWitnesses)||
             !await pageKeepsBalance(body,result.feelingBalance,readWords)||!await pageKeepsSpeakers(body,turns,readWords)||!await pageKeepsPublicFacts(body,turns,readWords)||
             !await pageKeepsEarlierWish(body,turns,readWords,dialogueReading.activityEvidence)||
-            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))result.page=null;
+            !await pageKeepsActors(body,turns,readWords,dialogueReading.activityEvidence))return null;
+            return body;
+          }
+          let body=await reviewedPage(result.page.body);
+          if(!body){
+            const own=await ownJournalSentences(result.page.body,turns[0].dialogue,readWords);
+            if(own)body=await reviewedPage(own);
+          }
+          if(body)result.page.body=body;
+          else result.page=null;
         }
         if(!await current()){forget();continue;}
         db.transaction(()=>{
@@ -441,7 +494,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     if(!view?.evidence?.length)return [];
     await verify(c,view);
     const latest=row(view.evidence[0]),previous=latest.prior?row(latest.prior):null;
-    const lines=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),clock(),c,latest.scope,feelingRecallDays(question),asksAboutPhotoDays(question)):[];
+    const ages=feelingRecallDays(question);
+    if(asksAboutYesterdayCompany(question))ages.push(1);
+    const lines=readDialogue&&previous?.prior?await olderSpeech(row(previous.prior),clock(),c,latest.scope,ages,asksAboutPhotoDays(question)):[];
     for(const r of [previous,latest].filter(Boolean)){
       let input;
       try{input=await turn(r.id);}catch(error){if(error.message!=='evaluation_missing')throw error;}

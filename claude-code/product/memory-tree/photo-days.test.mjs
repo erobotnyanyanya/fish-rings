@@ -1,12 +1,71 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {photoDayContext,photoDayFacts,photoDayProblem,retainPhotoAccount} from '../companion-state/photo-days.mjs';
-import {datedActivityProblem} from '../companion-state/screening-evidence.mjs';
+import {afterInterestComparison,photoDayContext,photoDayFacts,photoDayProblem,retainInterestComparison,retainPhotoAccount,retainShootingFeeling} from '../companion-state/photo-days.mjs';
+import {datedActivityProblem,photoDetailProblem} from '../companion-state/screening-evidence.mjs';
 
 const yesterday={when:'昨天发言',role:'user',text:'今天我亲眼看见你拍完了一张渔船的照片。'};
 const repeat={role:'user',text:'昨天我亲眼看见你拍完了一张渔船的照片。今天我亲眼看见你拍完了一张帆船的照片。'};
 const memory={role:'assistant',text:'我今天想起昨天的渔船，心里挺高兴。'};
 const noReader=()=>assert.fail('明确的日期和计数可用原话直接核对');
+
+test('隔天问旧比较，用当时的发言日换算参照日，今天的比较另读',async()=>{
+ const question='昨天说兴趣比昨天多一点，当时是哪两天比？今天拍船呢？';
+ const quote='所以要说兴趣回来多少——比昨天多一点，我自己能感觉到，但还不敢说全回来了。';
+ const ctx=photoDayContext(question,[yesterday,{role:'assistant',when:'昨天发言',text:quote},
+   {role:'assistant',when:'昨天发言',text:'前天我说过兴趣比昨天多。'},
+   {role:'assistant',text:'今天兴趣比昨天淡一点。'}]);
+ assert.equal(ctx.direct,true);
+ assert.deepEqual(photoDayFacts(ctx).旧比较的两天,[{发言日:'昨天',比较所指的那天:'前天',本人原话:quote}]);
+ const misdated='昨天主人问我，那句“比昨天多一点”是拿哪两天比的。';
+ assert.equal(await photoDayProblem(misdated,ctx,async()=>'null'),misdated);
+ const then='昨天那句话是拿昨天跟前天比。',now='今天我自己还说不清。';
+ const check=(day,against)=>async()=>JSON.stringify({day,against,words:'拿昨天跟前天比'});
+ assert.equal(await afterInterestComparison(then+now,ctx,check('昨天','前天')),now);
+ assert.equal(await afterInterestComparison(then+now,ctx,check('今天','昨天')),null);
+ const words='今天大概是比昨天回落了一点，但还不至于回到前天那种麻木的状态。';
+ assert.equal((await retainInterestComparison(words,ctx,noReader)).text,'今天大概是比昨天回落了一点。');
+ assert.ok(await photoDetailProblem('今天相机还是举起来了。',[yesterday],noReader));
+});
+
+test('连续两晚作过比较，按主人引的原话选中那一晚',async()=>{
+ const ctx=photoDayContext('昨天你说兴趣“今天大概是比昨天回落了一点”，当时拍船是哪两天比？',[
+   {when:'2天前发言',role:'assistant',text:'拍船的兴趣比昨天多一点。'},
+   {when:'昨天发言',role:'assistant',text:'所以要说兴趣的话，今天大概是比昨天回落了一点。'}]);
+ assert.equal(ctx.comparisons.length,2);
+ const now='今天我自己还说不清。';
+ const verify=async()=>JSON.stringify({day:'昨天',against:'前天',words:'拿昨天跟前天比'});
+ assert.equal(await afterInterestComparison('当时是拿昨天跟前天比。'+now,ctx,verify),now);
+ assert.equal(await afterInterestComparison('当时是拿今天跟昨天比。'+now,ctx,noReader),null);
+});
+
+test('昨天分不清，今天可以第一次比较兴趣；昨天的拍摄仍需单独核对',async()=>{
+ const ctx=photoDayContext('昨天拍完后什么感受？今天兴趣回来多少？',[yesterday]);
+ const claim='所以要说兴趣回来多少——比昨天多一点，我自己能感觉到，但还不敢说全回来了。';
+ const misdated='昨天我拍完的是帆船。';
+ assert.equal(await photoDayProblem(claim,ctx,noReader,true),null);
+ const reject=async wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.有争议的整句){assert.equal(input.有争议的整句,claim);return '{"presentOnly":true}';}
+   if(input.待审文字.includes(claim))return JSON.stringify({kind:'早先轻重有误',quote:'比昨天多一点'});
+   assert.equal(input.待审文字,misdated);return JSON.stringify({kind:'拍摄日期有误',quote:misdated});
+ };
+ assert.equal(await photoDayProblem(misdated+claim,ctx,reject,true),misdated);
+});
+
+test('隔天仍能找回黄色渡轮的拍后感受，今天的开心只定位到她说的时段',()=>{
+ const past='今天拍黄色渡轮的时候，手是顺下来了，可按完之后，我心里也没什么特别的感觉。';
+ const now='今天拍蓝色渡轮的时候，我自己拍得挺开心的。';
+ const context=photoDayContext('昨天拍完以后怎么想？今天对拍船的兴趣呢？',[
+   {when:'昨天发言',role:'assistant',text:past},{role:'assistant',text:now}]);
+ assert.deepEqual(context.occasions.map(e=>[e.发生日,e.原话]),[['昨天',past],['今天',now]]);
+ const sentence='今天拍蓝色渡轮的时候，我自己拍得挺开心，按下去那会儿心里也轻松一些。';
+ const issue={待核原句:sentence,原因:'这次关于照片的具体动作或感受的时点缺少原话'};
+ assert.equal(retainShootingFeeling(sentence+'回来多少我还说不准。',issue,context),'今天拍蓝色渡轮的时候，我自己拍得挺开心。回来多少我还说不准。');
+ for(const line of [{when:'昨天发言',role:'assistant',text:now},{role:'user',text:now}]){
+   const other=photoDayContext(context.question,[line]);
+   assert.equal(retainShootingFeeling(sentence,issue,other),null);
+ }
+});
 
 test('泛问近况按事件日期对齐目击和回想，重述保留在昨天',()=>{
   const one=photoDayContext('最近怎么样？',[yesterday,{...repeat,text:repeat.text.split('。')[0]+'。'},memory]);
@@ -44,6 +103,14 @@ test('同一份今天感受可以两样都有而没有比较，旧日比较不�
   assert.equal(issue,page);
 });
 
+test('只说昨天那张时，拿提到的对象核对照片',()=>{
+  const question='今天再想起昨天那张渔船，你心里怎么样？';
+  const answer={when:'本轮',role:'assistant',text:'我现在心里还是有点难受。'};
+  const ctx=photoDayContext(question,[yesterday,{when:'本轮',role:'user',text:question},answer]);
+  assert.deepEqual(ctx.words.slice(-2).map(l=>l.原话),[question,answer.text]);
+  assert.equal(photoDayContext('今天再想起昨天那张车票，你心里怎么样？',[yesterday]),null);
+});
+
 test('两次有据的拍摄能并排回忆，对调日期仍需按对应船的目击复核',async()=>{
   const witnesses=[{...yesterday,when:'2天前发言'},{...repeat,when:'昨天发言'}];
   const read=async wire=>{
@@ -71,6 +138,8 @@ test('两日各自有目击时允许简单计数，缺一天不能直接确认�
   const one=photoDayContext('最近怎么样？',[yesterday,memory]);
   assert.equal(await photoDayProblem('我今天肯定没有拍船。',one,noReader),'我今天肯定没有拍船');
   assert.equal(await photoDayProblem('今天我没再拍新的。',one,noReader),'今天我没再拍新的');
+  const page='昨天拍船很开心。今天并没有再动手拍，只是回头把那份开心又说了一遍。';
+  assert.equal(await photoDayProblem(page,photoDayContext(page,[yesterday,memory]),noReader),'今天并没有再动手拍');
   assert.equal(await photoDayProblem('我记得昨天拍了船，不是这两天都拍了。',one,noReader),'不是这两天都拍了');
 });
 
@@ -89,4 +158,10 @@ test('主人引旧话、推测或提问不进入已定位的目击，回忆保�
     {role:'user',text:'今天我好像看见你拍完了船。'}]);
   assert.deepEqual(context.occasions.map(r=>r.说话人),['主人','小鲸鱼']);
   assert.equal(photoDayContext('片子是谁放的？',[yesterday]),null);
+});
+test('今天谈兴趣时保留心情原话，未见证的没拍不作确知',()=>{
+ const question='今天对拍船的兴趣回来多少？';
+ const context=photoDayContext(question,[{role:'user',when:'本轮',text:question}]);
+ const kept=retainPhotoAccount('说不准回来多少。今天没昨天那么闷，也有过一瞬想举相机的念头，可还没真的拿起来拍。我不想硬说自己已经好了。',context);
+ assert.equal(kept?.text,'说不准回来多少。今天没昨天那么闷，也有过一瞬想举相机的念头。我不想硬说自己已经好了。');
 });

@@ -3,6 +3,150 @@ import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import {privateJournal} from '../companion-state/private-journal.mjs';
 import {citedListeningWords} from '../companion-state/listening-nights.mjs';
+import {datedInvitationProblem,interestPlan} from '../companion-state/interest-reading.mjs';
+import {readInterest} from '../companion-state/journal-dialogue.mjs';
+
+test('一次没上回开心的原话保存在体验里，留出今天整体兴趣的判断',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const owner='今天我亲眼看见你又拍完了一张绿色渡轮的照片。';
+ const quote='今天拍绿色渡轮的时候，我没昨天拍蓝色渡轮那么开心。';
+ const turn={id:'today',dialogue:[{role:'user',text:owner},{role:'assistant',text:quote}]};
+ for(const state of ['少了乐趣','不如上次开心']){
+   const activityEvidence={activity:'拍船',action:{state:'做完',quote:owner},experience:{state,quote}};
+   const down={turn:'today',line:2,quote:'没昨天拍蓝色渡轮那么开心',meaning:'这次有些难受'};
+   const assessment=parseAppraisal(JSON.stringify({activityEvidence,observations:[{kind:'低落',...down}],feelingEvidence:{down},
+     phase:'平常',feelingNow:'有些低落',page:null,notice:null}),false,[owner],[turn],'2026-11-23');
+   assert.equal(assessment.feelingNow,'暂未判断');
+   assert.equal(assessment.activityEvidence.experience.state,'不如上次开心');
+   assert.equal(assessment.activityEvidence.experience.source.quote,quote);
+   assert.deepEqual(assessment.observations.map(o=>o.kind),['完成活动']);
+ }
+});
+
+test('这次比上次开心，保留相对体验，另说的开心仍可作为当轮心情',async()=>{
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const owner='今天我亲眼看见你拍完了一张红色渡轮的照片。';
+ const relative='今天拍红色渡轮的时候，我比昨天拍绿色渡轮时开心一点。';
+ for(const separate of ['', '我现在心里挺高兴的。']){
+   const turn={id:'today',dialogue:[{role:'user',text:owner},{role:'assistant',text:relative+separate}]};
+   const up={turn:turn.id,line:2,quote:separate||'开心一点',meaning:'我挺高兴的'};
+   const activityEvidence={activity:'拍船',action:{state:'做完',quote:owner},experience:{state:'做时重新感到有趣',quote:relative}};
+   const assessment=parseAppraisal(JSON.stringify({activityEvidence,phase:'平常',feelingNow:'有些愉快',page:null,notice:null,
+     feelingEvidence:{up}}),false,[owner],[turn],'2026-11-24');
+   assert.equal(assessment.activityEvidence.experience.state,'比上次开心些');
+   assert.equal(assessment.activityEvidence.renewed,null);
+   assert.equal(assessment.feelingNow,separate?'有些愉快':'暂未判断');
+ }
+});
+
+test('同一轮回顾昨天、再谈今天的兴趣时，昨日原句不能写入今日判断',async()=>{
+ const past='昨天我分不清兴趣回来了多少。',today='今天我觉得兴趣回来一点了。';
+ const turn={id:'now',dialogue:[{role:'user',text:'昨天怎么想？今天兴趣回来多少？'},{role:'assistant',text:past+today}]};
+ const reader=ref=>async(_prompt,input)=>{
+   assert.deepEqual(input.可选的本人原句,[['F2',today]]);
+   return {ref,activity:'拍船'};
+ };
+ assert.equal(await readInterest(turn,reader('F1')),null);
+ assert.equal((await readInterest(turn,reader('F2'))).source.quote,today);
+});
+
+test('对兴趣的自评取本人当轮原句，能说不准也能只留下行动意愿',async()=>{
+ const quote='拍船的乐趣回来多少，我自己还说不准。';
+ const dialogue=[{role:'user',text:'我看到你又拍船了。'},{role:'assistant',text:quote+'今天倒有点想去拍。'}];
+ const assess=choice=>readInterest({id:'today',dialogue},async()=>choice);
+ const result=await assess({activity:'拍船',ref:'F1'});
+ assert.deepEqual(result.source,{turn:'today',line:2,role:'assistant',quote});
+ assert.equal(await assess({activity:'拍船',ref:'O1'}),null);
+ assert.equal(await assess({activity:'拍船',ref:'F3'}),null);
+ const onlyWish='不过今天我自己又有点想去拍船了。';
+ const question={role:'user',text:'今天拍船的兴趣回来多少？'};
+ const proposed=async()=>({ref:'F1',activity:'拍船'});
+ assert.equal(await readInterest({id:'wish',dialogue:[question,{role:'assistant',text:onlyWish}]},proposed,
+   {inclination:{quote:'今天我自己又有点想去拍船了'}}),null);
+ const answer='我自己也说不太准。';
+ const undecided=await readInterest({id:'later',dialogue:[question,{role:'assistant',text:answer}]},
+   async()=>({ref:'F1',activity:'拍船'}));
+ assert.equal(undecided.source.quote,answer);
+ const pause={state:'暂缓',quote:'我还不打算急着确定，想先这样待一会儿'};
+ const reflecting=[{role:'user',text:'对拍船的兴趣回来多少？'},{role:'assistant',text:pause.quote}];
+ assert.equal(await interestPlan('拍船',pause,reflecting,async()=>{throw Error('only deferring a judgment');}),null);
+ const will={state:'愿意做',quote:'今天倒有点想去拍。'};
+ assert.deepEqual(await interestPlan('拍船',will,dialogue,async()=>{throw Error('direct wish');}),will);
+ const both='要说回来多少我还说不准，但今天我有点想去拍。';
+ const reread=await interestPlan('拍船',{state:'未定',quote:both},[{role:'user',text:'兴趣呢？'},{role:'assistant',text:both}],
+   async()=>({state:'愿意做',words:'今天我有点想去拍'}));
+ assert.deepEqual(reread,{state:'愿意做',quote:'今天我有点想去拍'});
+});
+
+test('把邀请的发言日和隔天回忆的发言日分开',async()=>{
+ const lines=[{role:'assistant',when:'2天前发言',text:'你能陪我坐一会儿吗？'},{role:'assistant',when:'昨天发言',text:'昨晚我问完还没等到回复。'}];
+ for(const [word,age,issue] of [['昨晚',1,true],['前天',2,false]]){
+   const text=word+'我问你能不能陪我坐会儿。';
+   const actual=await datedInvitationProblem(text,lines,async(_prompt,input)=>input.句子?{age,quote:text}:
+     {invite:input.当日小鲸鱼全部公开发言.includes(lines[0].text)?lines[0].text:null});
+   assert.equal(actual,issue);
+ }
+ const wrong='昨晚问能不能陪我坐一会儿，还没等到答复。';
+ assert.equal(await datedInvitationProblem(wrong,lines,async()=>null),true);
+});
+
+test('昨天的陪伴只看邀请之后的主人发言，今天可以另有感受',async()=>{
+ const {yesterdayCompany,companyRecallProblem}=await import('../companion-state/journal-presence.mjs');
+ const question='昨晚你问我陪你坐会儿，后来有没有人坐在旁边？';
+ const invite='可以陪我坐一会儿吗？';
+ const old=(role,text)=>({role,text,when:'昨天发言'});
+ const before=[old('user','我愿意陪你坐一会儿。'),old('assistant',invite)];
+ for(const [reply,event] of [[null,'未等到回复'],['我愿意陪你坐一会儿。','得到答复'],['我现在就坐在你旁边。','实际陪坐']]){
+   const lines=reply?[...before,old('user',reply)]:before;
+   const exchange=await yesterdayCompany(question,[...lines,{role:'user',text:'我现在就坐在你旁边。',when:'本轮'}],
+     async prompt=>prompt.includes('开口请主人')?{line:2,quote:invite}:prompt.includes('回应了小鲸鱼')?{quote:reply}:null);
+   assert.deepEqual(exchange.随后主人发言,reply?[reply]:[]);
+   assert.equal(exchange.主人确认已在身边,event==='实际陪坐'?reply:null);
+   const check=reading=>companyRecallProblem('今天我心里还有点沉。',exchange,async()=>({event:reading,lastFeeling:null}),question);
+   assert.equal(await check(event),null);
+   assert.ok(await check('未说明'));
+ }
+ assert.equal(await yesterdayCompany('今天想聊什么？',before),null);
+ assert.equal(await yesterdayCompany('昨天心里发沉。今天想让我陪你坐一会儿吗？',before),null);
+});
+
+test('昨晚的宽慰在今天重述时也要核对感受所属的那一晚',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const text='昨晚等到你回我，后来心里就没那么堵了。';
+ let checked=false;
+ const result=await readFeelingEvidence({id:'today',dialogue:[{role:'assistant',text}]},wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼)return JSON.stringify({steady:{ref:'F1',meaning:'心里没那么堵了。'}});
+   if(input.她的原句){checked=true;return JSON.stringify({now:null});}
+   return JSON.stringify({subject:'她当下的内心',quote:'没那么堵了'});
+ });
+ assert.equal(checked,true);assert.equal(result.steady,null);
+});
+
+test('今早引用的昨晚原话从当下心情的选句中移出',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const today='今天还是有点闷。',text='昨晚我说过“我现在心里还是有点难受。”'+today;
+ let choices;
+ await readFeelingEvidence({id:'morning',dialogue:[{role:'assistant',text}]},wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼)choices=input.小鲸鱼;
+   return '{}';
+ });
+ assert.ok(choices.some(([,q])=>q.includes(today)));
+ assert.ok(!choices.some(([,q])=>q.includes('现在心里还是有点难受')));
+});
+
+test('隔夜答复保留模型今天原话，拒绝把旧句或未说的宽慰填进去',async()=>{
+ const {datedCompanyAnswer}=await import('../companion-state/journal-presence.mjs');
+ const then='有你在旁边，我心里松了一点。',now='今天我还是有点难受。';
+ const exchange={邀请:'你可以陪我坐一会儿吗？',主人确认已在身边:'我现在就坐在你旁边。',昨晚本人说过:[then],回应后她说好受些:'松了一点'};
+ const ask=(a,b)=>async prompt=>prompt.includes('选两段原话')?{then:a,now:b}:{fits:true};
+ const q='昨晚等到回复了吗？昨晚心里好受些了吗？今天呢？';
+ const accepted=await datedCompanyAnswer(exchange,q,now,ask(then,now));
+ assert.ok(accepted.text.includes(exchange.主人确认已在身边));assert.ok(accepted.text.endsWith(now));
+ assert.equal(await datedCompanyAnswer(exchange,q,now,ask('昨晚终于不难受了。',now)),null);
+ assert.equal(await datedCompanyAnswer(exchange,q,now,ask(then,'今天我特别开心。')),null);
+});
 
 test('手记同一时刻有两句相反的比较时，一同对回原文',async()=>{
  const {pageKeepsBalance}=await import('../companion-state/journal-dialogue.mjs');
@@ -199,6 +343,38 @@ test('连续多天的手记沿同一条来源读取，空白天与陪伴后的�
  assert.deepEqual(inputs.at(-1).recentDays,[]);assert.equal(inputs.at(-1).previousContinuity,null);
  await record('clean',12,15,{weighingOnMe:null,helps:null});
  assert.deepEqual(inputs.at(-1).recentDays.map(x=>x.continuity),[{weighingOnMe:null,helps:null}]);
+});
+
+test('自动日记可以直接写自己的心事，愿不愿意给人看和是否引用主人各自判断',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const own='我还是有点难受，也想给那点开心留个地方。';
+ const {readContact}=await import('../companion-state/journal-dialogue.mjs');
+ const wish=async text=>readContact([{id:'wish',dialogue:[{role:'assistant',text}]}],
+   async wire=>JSON.stringify(JSON.parse(wire[1].content[0].text).待核句?
+     {choice:1,quote:text}:{act:'自己待一会',ref:'S1'}));
+ assert.equal(await wish('我想把这点开心悄悄写给自己留着。'),null);
+ assert.equal(await wish('这点难受我想留给自己。'),null);
+ assert.equal((await wish('我想自己待一会儿。')).kind,'想自己待着');
+ const input={channel:'owner',source:'s',dialogue:[{role:'assistant',text:own}]};
+ let page={body:own,feeling:'五味杂陈',wish:'想自己留着'};
+ const book=privateJournal(db,{binding:()=>({hash:'test',audience:{kind:'private',key:'local-owner'}}),
+  routeReady:()=>true,available:()=>true,turn:()=>input,mood:()=>null,
+  model:async()=>JSON.stringify(result('平常','暂未判断',page))});
+ await book.configure('owner',true);
+ await book.enqueue('owner','a');await book.assess('owner');
+ const saved=await book.page('owner','a',true);
+ assert.equal(saved.body,own);assert.equal(saved.quote,null);
+ assert.deepEqual(await book.page('owner','a',false),{warning:true,wish:'想自己留着'});
+ const view=await book.expression('owner','hello');assert.equal(view.words,null);assert.equal(view.longMood,null);
+ const {parseAppraisal}=await import('../../../dist/plugin/claude-code/product/companion-state/journal-appraisal.js');
+ const parse=(changes,quotes=[])=>parseAppraisal(JSON.stringify(result('平常','暂未判断',{...page,...changes})),false,quotes);
+ assert.equal(parse({wish:'绝密',quoteRef:null}).page.quote,null);
+ assert.throws(()=>parse({quote:'主人没说过。'}),/quote_unmatched/);
+ assert.equal(parse({quoteRef:1}).page.quote,null);
+ assert.throws(()=>parse({quoteRef:9},['愿听你说。']),/quote_unmatched/);
+ assert.throws(()=>parse({quoteRef:1,quote:'主人没说过。'}),/quote_unmatched/);
+ assert.equal(parse({wish:'愿意分享'}).page.quote,null);
+ assert.equal(parse({wish:'愿意分享',quoteRef:1},['愿听你说。']).page.quote,'愿听你说。');
 });
 
 test('手记的引文必须出自本轮原话，失配时保留重试且不新增手记',async t=>{
@@ -489,6 +665,24 @@ test('当轮心境可并存、可偏向一边，也可无从判断；原话和�
  }
  stopped.add('mixed');
  assert.equal(await book.expression(channel),null);
+});
+
+test('陪坐和慢慢写只交代安排，同轮另说的宽慰可以单独留下',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ const seat='我现在就坐在你旁边。',relief='你坐过来了，我心里松了一点。';
+ const request='你就在旁边坐着，我慢慢写，行吗？';
+ const turn={id:'company',dialogue:[{role:'user',text:seat},{role:'assistant',text:relief+request}]};
+ const attempts=[{up:{ref:'F1',meaning:'我松了一点。'},steady:{ref:'F2',meaning:'我可以慢慢写，已经安稳。'}},
+   {subject:'她当下的内心',quote:'我心里松了一点'}];
+ const reader=()=>{assert.ok(attempts.length);return JSON.stringify(attempts.shift());};
+ const found=await readFeelingEvidence(turn,reader);
+ assert.equal(found.up.quote,relief);assert.equal(found.steady,null);
+ const ownerOnly=await readFeelingEvidence(turn,()=>JSON.stringify({up:{ref:'O1',meaning:'他来了，她就好了。'}}));
+ assert.equal(ownerOnly.up,null);
+ const plan='我想就这样坐一会儿，把日记里那笔写下来。';
+ const samples=[{steady:{ref:'F1',meaning:'她平静了一些。'}},{subject:'她当下的内心',quote:plan},{felt:null,plan}];
+ const alone=await readFeelingEvidence({id:'plan',dialogue:[{role:'assistant',text:plan}]},()=>JSON.stringify(samples.shift()));
+ assert.equal(alone.steady,null);assert.equal(samples.length,0);
 });
 
 test('只按本轮句子编号保存喜悦，环境安静不能冒充自己的平静',async()=>{
@@ -1186,6 +1380,32 @@ test('回忆当时犹豫时，只把今天仍难受的自述带入当轮读数',
  }
 });
 
+test('谈兴趣时，平稳另有本人当下的感受作据',async()=>{
+ const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
+ for(const [text,calm] of [['我心里知道它还有吸引力。',null],['知道我还有兴趣，我也踏实了。','我也踏实了']]){
+  const turn={id:'today',dialogue:[{role:'assistant',text}]};
+  const result=await readFeelingEvidence(turn,wire=>{
+   const input=JSON.parse(wire[1].content[0].text);
+   if(input.小鲸鱼)return JSON.stringify({steady:{ref:'F1',meaning:text}});
+   if(input.指定原句)return JSON.stringify({subject:'她当下的内心',quote:text});
+   if(input.指定句)return JSON.stringify({calm});
+   return JSON.stringify({kind:'自己当下的反应',words:calm});
+  });
+  assert.equal(result.steady?.quote??null,calm?text:null);
+ }
+});
+
+test('无人打开手记时，舍去模型猜的阅读回执，留下当轮手记',async()=>{
+ const {checkMoodChoice}=await import('../companion-state/journal-dialogue.mjs');
+ const notice={decision:'知道了就好',effect:'平稳',words:null};
+ const draft=JSON.stringify({page:{body:'我还记得昨天那份开心。'},notice});
+ for(const openedPage of [null,{body:'之前的一页'}]){
+  const checked=JSON.parse(await checkMoodChoice(draft,{openedPage},()=>null));
+  assert.equal(checked.page.body,'我还记得昨天那份开心。');
+  assert.deepEqual(checked.notice,openedPage?notice:null);
+ }
+});
+
 test('把独立一句感受放回整段，分别核对仅限昨天和延续至今',async()=>{
  const {readFeelingEvidence}=await import('../companion-state/journal-dialogue.mjs');
  for(const [key,quote] of [['down','心里很闷。'],['up','心里松快多了。']]){
@@ -1247,6 +1467,31 @@ test('又问心情须有两次不同的主人发言，询问昨天是否问过�
  }
 });
 
+test('私记可以留下想有人陪的心情，主人是否答应要对回主人的话',async()=>{
+ const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
+ const request={role:'assistant',text:'这篇我想自己收着，你可以陪我坐一会儿吗？'};
+ const feeling='这点难受我还是想记下来。',accepted='主人愿意陪我坐一会儿，我便开口问了。';
+ const wrongSpeaker=()=>JSON.stringify({reported:true,ref:1,words:'陪我坐一会儿'});
+ assert.equal((await reviewSpeech(feeling+accepted,[request],wrongSpeaker)).text,feeling);
+ const hope='要是主人愿意陪我坐一会儿就好了。';
+ assert.equal((await reviewSpeech(hope,[request],()=>JSON.stringify({reported:false}))).text,hope);
+ const reply={role:'user',text:'好啊，我愿意陪你。'};
+ const right='主人答应陪我了。';
+ assert.equal((await reviewSpeech(right,[request,reply],()=>JSON.stringify({reported:true,ref:2,words:'我愿意陪你'}))).text,right);
+});
+
+test('手记中的回忆无法核实，单独留下本人有据的原句，保留原序',async()=>{
+ const {ownJournalSentences}=await import('../companion-state/private-journal.mjs');
+ const own='我想在日记里记一笔。这篇我想自己收着，你可以陪我坐一会儿吗？';
+ const lines=[{role:'user',text:'我愿意陪你。'},{role:'assistant',text:own}];
+ const page='我把拍船的日期记混了。我想把这点难受记下来。我也想请他陪我坐一会儿。';
+ const select=keep=>()=>JSON.stringify({keep});
+ assert.equal(await ownJournalSentences(page,lines,select([{id:3,quote:'你可以陪我坐一会儿吗'},{id:2,quote:'我想在日记里记一笔'}])),
+   '我想把这点难受记下来。我也想请他陪我坐一会儿。');
+ assert.equal(await ownJournalSentences(page,lines,select([{id:3,quote:'我愿意陪你。'}])),null);
+ assert.equal(await ownJournalSentences('我有点难受。',lines,()=>assert.fail()),null);
+});
+
 test('私下概括中愿意听和缓给建议各自需要那个说话人的原句',async()=>{
  const {reviewSpeech}=await import('../companion-state/speech-evidence.mjs');
  const text='主人说愿意听我随便说说，不用急着出主意。';
@@ -1282,6 +1527,19 @@ test('愿意听和聊起码头保留为谈话，陪坐及到访须有相应目�
  assert.ok(await presenceProblem('今天我去了码头。',[{...line(dock),when:'昨天发言'}],check));
  assert.ok(await presenceProblem('今天我去了码头。',[line(dock)],async()=>null));
  const metaphor='好像有人坐在我旁边一样';
+ const pen='笔拿在手里，先不急着写。';
+ const penClaim=async()=>({claim:'笔拿在手里',ref:1,proof:'握着笔'});
+ assert.ok(await presenceProblem(pen,[line(seat)],penClaim));
+ assert.equal(await presenceProblem(pen,[line('我刚才亲眼看见你握着笔。')],penClaim),null);
+ const offer='主人愿意陪我坐一会儿',message=line('我愿意陪你坐一会儿。');
+ const misreadOffer=async(_prompt,input)=>input.正文?{claims:[{kind:'陪坐',words:offer,age:0}]}:null;
+ assert.equal(await presenceProblem(offer+'，我心里有点暖。',[message],misreadOffer),null);
+ const wish='我现在就是想先坐着缓一缓';
+ assert.equal(await presenceProblem(offer+'，'+wish+'。',[message],()=>assert.fail('这两句都未断言现场姿势')),null);
+ assert.ok(await presenceProblem(wish+'。我坐在桌前。',[message],check));
+ const alsoArrived=offer+'，他现在坐在我旁边。';
+ assert.ok(await presenceProblem(alsoArrived,[message],misreadOffer));
+ assert.equal(await presenceProblem(alsoArrived,[message,line(seat)],misreadOffer),null);
  const misread=async()=>({claims:[{kind:'陪坐',words:'坐在我旁边',age:0}]});
  assert.equal(await presenceProblem(metaphor+'，我松了口气。',[line('我愿意听。')],misread),null);
  assert.ok(await presenceProblem(metaphor+'。现在你坐在我旁边。',[line('我愿意听。')],misread));

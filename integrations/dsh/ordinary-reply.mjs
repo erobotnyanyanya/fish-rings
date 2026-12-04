@@ -1,4 +1,5 @@
-import {photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {companyRecallGuide,companyRecallProblem,datedCompanyAnswer} from '../../claude-code/product/companion-state/journal-presence.mjs';
+import {afterInterestComparison,retainInterestComparison,retainShootingFeeling,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
 import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
 import {citedListeningWords,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
 import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
@@ -8,7 +9,7 @@ import {answersViewedObject} from '../../claude-code/product/companion-state/pro
 import {afterVerbatimRecall,answersLastNight,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
 import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
-import {asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply,checkSourcedDraft,recallsOneAgreement,recallsReportedSelection,recallsCorrectedSelection,recallsSelectionBasis} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
@@ -358,6 +359,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  const progress=evidence?.some(e=>e.kind==='chat-suggestion')&&evidence.every(e=>['chat-suggestion','suggestion-context'].includes(e.kind));
  const activity=hasQuestion&&(explains||progress)&&evidence.every(e=>
   chat.some(m=>m.role==='user'&&m.content.some(b=>b.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(JSON.stringify(e.quote)))))?evidence:null;
+ let retainedDraft=null;
  let messages=groupInquiry||chat;
  if(activity&&!explains){
   const lines=activity.map(e=>({发言日期UTC:new Date(e.capturedAt).toISOString().slice(0,10),来源:e.speaker==='companion'?'小鲸鱼当时自己提出的点子':'对方当时告诉小鲸鱼的话',原话:e.quote}));
@@ -384,7 +386,9 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  for(let attempt=0;attempt<3;attempt++){
   let answer;
   const retryPhoto=!!frame.photoDays&&corrections.some(c=>c.conflicts.some(p=>p.核实项==='拍摄和回想的日期'));
-  if(attempt===2&&!retryPhoto&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+  if(retainedDraft){
+   answer=retainedDraft;retainedDraft=null;
+  }else if(attempt===2&&!retryPhoto&&!frame.companyRecall&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
    const conflicts=corrections.at(-1).conflicts;
    let retained;
    if(conflicts.some(c=>c.核实项==='看节目单')){
@@ -416,7 +420,11 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    answer=await checkTasteReply(chat,answer,call,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
-  const retained=retainPhotoAccount(answer.text,frame.photoDays);
+  const selectedCompany=await datedCompanyAnswer(frame.companyRecall,question,answer.text,(prompt,input)=>askJournal(read,prompt,input));
+  if(selectedCompany&&!await screeningProblem(selectedCompany.now,[...previous,...current],read)){
+    return {...answer,text:selectedCompany.text,datedCompany:selectedCompany,corrections};
+  }
+  const retained=retainPhotoAccount(answer.text,frame.photoDays)??await retainInterestComparison(answer.text,frame.photoDays,read);
   if(retained){
     corrections.push({draft:answer.text,conflicts:[{核实项:'拍摄和回想的日期',原因:retained.issue}],retained:{text:retained.text}});
     answer={...answer,text:retained.text};
@@ -435,7 +443,10 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   const currentChoice=presentSpeakingChoice(answer.text);
   const claims=currentChoice?new Map():await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
   const conflicts=(await reviewMemory(newText)).issues;
-  const photoIssue=await photoDayProblem(newText,frame.photoDays,read,true);
+  const companyIssue=await companyRecallProblem(newText,frame.companyRecall,(prompt,input)=>askJournal(read,prompt,input),question);
+  if(companyIssue)conflicts.push({核实项:'昨晚陪伴的经过',原因:companyIssue});
+  const present=await afterInterestComparison(newText,frame.photoDays,read);
+  const photoIssue=await photoDayProblem(present??newText,frame.photoDays,read,present===null,present!==null);
   if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
   if(frame.recalledFeelings){
     const reason=await checkDatedFeelings(answer.text,frame.recalledFeelings,read,true);
@@ -458,7 +469,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
     conflicts.push({核实项:'昨晚对事情的感受',依据:frame.lastNight});
   const speechText=frame.listeningFacts?citedListeningWords(newText,frame.listeningFacts):newText;
   const speech=await reviewSpeech(speechText,[...previous,...current],read);
-  const screening=speech.issues[0]??await screeningProblem(newText,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(present??newText,[...previous,...current],read);
   if(screening)conflicts.push(screening);
   if(frame.operator?.主人原话){
    const coverage=await readJournalJson(read,[
@@ -483,7 +494,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
   const momentGuide=checkMoment?' 若草稿用自己的话回忆具体一刻，请另填 moment。整段回忆的事件、人物、时间、事实或猜测的语气须与同一条本人发言一致。可以另说此刻想怎么聊。“怕会”不能证明已经发生。有据填 {"supported":true,"ref":发言编号,"quote":"那一条完整原文"}，否则填 null。':'';
   const review=currentChoice?{problems:[]}:await readJournalJson(read,[
    {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'+momentGuide}]},
-   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:newText,
+   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:present??newText,
      ...(checkMoment?{本人回顾可用的发言:options.map((o,i)=>({编号:i+1,日期:o.when,原文:o.quote}))}:{})})}]}]);
   if(Array.isArray(review?.problems)){
    for(const p of review.problems){
@@ -515,6 +526,22 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
+
+  if(attempt<2&&screening){
+    const kept=retainShootingFeeling(answer.text,screening,frame.photoDays);
+    if(kept){
+      corrections.at(-1).retained={text:kept};
+      retainedDraft={...answer,text:kept};
+      continue;
+    }
+  }
+  if(attempt<2&&frame.companyRecall){
+    const exchange=frame.companyRecall;
+    const limit=exchange.主人确认已在身边?'你可以按主人的原话直接确认昨晚的陪坐。':
+      exchange.邀请?'昨晚是否真的到场没有见证。可以说只记得哪一步；不要断言对方没来，也不要断言对方来了。':'只说自己记得、有原话的部分。';
+    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'你是小鲸鱼。修改自己刚才的草稿，只改有问题的地方。'+limit+companyRecallGuide+JSON.stringify({昨晚的原话:exchange,主人今天问:question,你的草稿:answer.text,核对意见:conflicts})}]}].filter(Boolean);
+    continue;
+  }
 
   if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:

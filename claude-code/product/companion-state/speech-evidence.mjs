@@ -6,13 +6,14 @@ const again=/(?:又(?:来|一次)?|再次|再度|第二次|重新)问|问(?:了)
 const mood=/心情|心里|感觉|感受|好受|心绪|心头|难受|闷不闷|过得怎|状态|滋味|还好吗|缓[不过得]|好些了/u;
 const counsel=/(?:给(?:我|你|她|他|小鲸鱼|主人)?|出个?|提个?)主意|建议|支招|办法|对策|解决方案|怎么解决|指导/u;
 const listen=/倾听|先听|愿意听|肯听|听[我你她](?:慢慢|把话)?[说讲](?!的)|听[我你她]把话/u;
+const companyOffer=/(?:你|主人)(?:也|刚才|已经|自己)?(?:愿意|肯|答应|同意|说可以|说愿意)[^。！？!?]{0,12}陪(?:陪)?我/u;
 const meta=/问过|有没有问|是不是问|还记得|是谁|谁先|哪一个人|问没问/u;
 const current=s=>['本轮','随后','现在'].includes(s.when);
 const ask=(read,prompt,data)=>readJournalJson(read,[['system',prompt],['user',JSON.stringify(data)]]
   .map(([role,text])=>({role,content:[{type:'text',text}]})));
 
 export function relevantSpeech(role,text){
-  return counsel.test(text)||listen.test(text)||(role==='user'&&mood.test(text));
+  return counsel.test(text)||listen.test(text)||/陪(?:陪)?[我你]/u.test(text)||(role==='user'&&mood.test(text));
 }
 
 export function speechSources(dialogue){
@@ -81,6 +82,12 @@ async function checkSentence(sentence,rows,read){
   // she said them, without making her the person who offered to listen.
   const pastQuote=/^(?:昨天|昨晚)我(?:说的是|说过|说)[：:,，\s]*[“「"]([^”」"]+)[”」"]?[。！!]?$/u.exec(sentence.trim());
   if(pastQuote&&rows.some(r=>r.role==='assistant'&&r.when==='昨天发言'&&r.text===pastQuote[1]))return null;
+  if(companyOffer.test(sentence)){
+    const offer=await ask(read,'小鲸鱼这句话是否在叙述主人已表示愿意陪她？愿望、假设、征询或只记自己发出的邀请填 {"reported":false}。若确实归给了主人，填 {"reported":true,"ref":编号,"words":"主人亲口表示愿意陪她的连续原话"}。按说话人、时点和来回顺序核对。允许主人直接提议，也允许他回应先前邀请；若找不到对应的主人发言，ref 和 words 填 null。',{待核原句:sentence,公开对话:rows.map((r,i)=>[i+1,r.when,r.role==='user'?'主人':'小鲸鱼',r.text])});
+    const source=rows[Number(offer?.ref)-1];
+    if(offer?.reported!==false&&!(offer?.reported===true&&source?.role==='user'&&refOK(source,offer.words)))
+      return {reason:'主人表示愿意陪伴的原话尚未对上'};
+  }
   const datedAsk=/^(?:昨晚|昨天)(?:主人|你|对方)(?:又)?(?:问起|问我|问了|询问)([^，,。！？；;]+)/u.exec(sentence);
   if(datedAsk&&!/[？?]|假如|要是/u.test(datedAsk[0])){
     const last=rows.filter(r=>r.when==='昨天发言'&&r.role==='user');
