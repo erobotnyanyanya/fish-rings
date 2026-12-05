@@ -80,8 +80,12 @@ export function noteOrganization(db,tree,maintenance,map){
   const current=await maintenance.settings(),head=await tree.head(),snapshot=(await tree.current())?.snapshotId??null;
   const prior=JSON.parse(receipt.get(scope,channel)?.data??'null');
   const rows=boundary?since.all(boundary.after,channel):recent.all(channel);
+  // Previous turns can supply the other end of a later update or question.
+  // Only newly consumed turns should generate another draft.
+  const freshIds=new Set(rows.map(r=>r.id));
+  const contextIds=boundary?[...freshIds,...recent.all(channel).map(r=>r.id)]:[...freshIds];
   const stored={origin,at:Date.now(),trigger:boundary?.trigger??'manual',steps:boundary?.steps??null,
-   threshold:boundary?.threshold??null,recent:[...new Set(rows.map(r=>r.id))],links:[],related:[],jobs:[],check:null};
+   threshold:boundary?.threshold??null,recent:[...new Set(contextIds)],links:[],related:[],jobs:[],check:null};
   const available=[];for(const id of stored.recent)if(await canCite(id))available.push(id);
   stored.recent=available;
   const graph=await view(ctx,stored);
@@ -97,6 +101,7 @@ export function noteOrganization(db,tree,maintenance,map){
   }
   const groups=new Map();
   for(const item of graph.items){
+   if(boundary&&item.origin!=='companion'&&!freshIds.has(item.id))continue;
    const name=item.group??'近期对话',ids=groups.get(name)??new Set();
    for(const id of item.sourceIds)ids.add(id);
    groups.set(name,ids);
@@ -114,11 +119,12 @@ export function noteOrganization(db,tree,maintenance,map){
     stored.jobs.push({id:job.id,group:name,count:sourceIds.length,sourceIds});
    }
   }
+  const companionPairs=new Set(stored.selected.links.map(e=>JSON.stringify([e.from,e.to].sort())));
   const similarityCounts=new Map();
   for(const [index,left] of graph.items.entries())for(const right of graph.items.slice(index+1)){
    const edge=relation(left,right,current);
    if(edge){stored.links.push({...edge,origin,hashFrom:keys.get(edge.from),hashTo:keys.get(edge.to)});}
-   else if(current.doctorRelated&&left.group&&left.group===right.group&&
+   else if(current.doctorRelated&&!companionPairs.has(JSON.stringify([left.id,right.id].sort()))&&left.group&&left.group===right.group&&
      (similarityCounts.get(left.id)??0)<3&&(similarityCounts.get(right.id)??0)<3){
     for(const id of [left.id,right.id])similarityCounts.set(id,(similarityCounts.get(id)??0)+1);
     stored.related.push({from:left.id,to:right.id,kind:'similar',origin,reason:'同属「'+left.group+'」，尚无可核对的事件经过。',hashFrom:keys.get(left.id),hashTo:keys.get(right.id)});
@@ -155,6 +161,6 @@ export function noteOrganization(db,tree,maintenance,map){
   if(!ready||!boundary)return;
   await run(ctx,'dream',{after,seq:event.seq,steps,threshold:cfg.dreamSteps,trigger:compacted?'compaction':'steps'});
  }
- return {view,run:(ctx,origin)=>serial(ctx.scope,ctx.channel,()=>run(ctx,origin)),
+ return {view,change:(ctx,input)=>serial(ctx.scope,ctx.channel,()=>map.act(ctx.scope,input,ctx.guard,ctx.canCite)),run:(ctx,origin)=>serial(ctx.scope,ctx.channel,()=>run(ctx,origin)),
   observe:(ctx,event)=>serial(ctx.scope,ctx.channel,()=>observe(ctx,event)),drain:()=>Promise.allSettled([...tails.values()])};
 }

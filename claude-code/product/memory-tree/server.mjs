@@ -415,7 +415,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,published:false};
   }
   if(input.action==='note-map')return organization.view(ctx,null,input.runId);
-  return noteMap.act(scope,input,guard,ctx.canCite);
+  return organization.change(ctx,input);
  }
  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});

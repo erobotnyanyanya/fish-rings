@@ -65,9 +65,10 @@ export function sharedWork(db:Database.Database,chatBusy:()=>boolean,clock=Date.
   return {day,limit,economyMode:economyMode(),used:count,remaining:limit===null?null:Math.max(0,limit-count),groups,
    queued:{chat:foreground.length,learning:waiting('learning_jobs'),exploration:waiting('exploration_jobs'),maintenance:waiting('companion_tasks'),evaluation:waiting('companion_evaluations','budget_wait')},chatActive:activeChat||chatBusy()};
  }
- function configure(limit:number|null, economy?:boolean){
+ function configure(limit:number|null|undefined, economy?:boolean){
+  if(limit===undefined&&economy!==undefined)limit=cap();
   if(economy!==undefined&&typeof economy!=='boolean')throw Error('invalid_input');
-  if(limit!==null&&(!Number.isSafeInteger(limit)||limit<0||limit>100000))throw Error('invalid_input');
+  if(limit===undefined||limit!==null&&(!Number.isSafeInteger(limit)||limit<0||limit>100000))throw Error('invalid_input');
   db.prepare('INSERT OR REPLACE INTO work_budget(slot,cap,economy_mode) VALUES(1,?,?)').run(limit,Number(economy??economyMode()));return state();
  }
  function forTurn(turn:string){

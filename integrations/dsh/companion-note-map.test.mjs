@@ -41,7 +41,8 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
   finally{set.dispose();}
  }
  assert.equal((await api('library/work-state')).economyMode,false);
- await api('library/work-budget',{limit:100,economyMode:true});
+ await api('library/work-budget',{limit:100});
+ await api('library/work-budget',{economyMode:true});
  await api('manage/settings',{autoOrganize:false});
  await api('journal/settings',{channel:'owner',enabled:true});
  const today=Date.now()-5000,day=86400000;
@@ -60,6 +61,9 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await tool('note-link',{id:a.id,otherId:c.id,reason:'我觉得颜色会让我重新留意钟展'});
  await tool('note-link',{id:c.id,otherId:a.id,reason:'我觉得颜色会让我重新留意钟展'});
  await assert.rejects(tool('note-select',{id:c.id,reason:'x',group:'y',sourceIds:['foreign']}),/source_unavailable/);
+ const explicit=await tool('notes',{query:'钟面'});
+ assert.ok(explicit.条目.some(row=>row.id===c.id));
+ await tool('diary');await tool('self');
  const group=await ctx.agentLoop.create('other',route);await assert.rejects(tool('doctor',{},group),/not admitted/);
  const map=await api('manage/companion-note-map');assert.equal(map.items.length,3);assert.equal(map.links.length,1);
  assert.equal(map.items.find(i=>i.id===a.id).joined,false);
@@ -112,7 +116,8 @@ test('绑定的普通 DSH 会话按已完成助手步骤自动整理，重开保
  t.after(async()=>{await ordinary.close();await app.close();await ctx.fiber.dispose();});
  const api=(path,b={})=>app.invoke('/api/'+path,{workspace:'own',...b});
  const {sessionId}=await ordinary.start({workspace:'own'}),agent=ctx.agents.get(sessionId);
- assert.equal((await api('manage/state')).settings.autoOrganize,true);
+ const defaults=(await api('manage/state')).settings;
+ assert.equal(defaults.autoOrganize,true);assert.equal(defaults.dreamSteps,10);
  await api('manage/settings',{dreamSteps:2});
  await ordinaryMessage(agent,'我刚拿到一个蓝玻璃钟。');
  assert.equal((await api('manage/companion-note-map',{sessionId})).lastRun,null);
@@ -120,8 +125,14 @@ test('绑定的普通 DSH 会话按已完成助手步骤自动整理，重开保
  const result=await until(async()=>{const r=await api('manage/companion-note-map',{sessionId});return r.lastRun&&r;});
  assert.equal(result.lastRun.origin,'dream');assert.equal(result.lastRun.trigger,'steps');assert.equal(result.lastRun.steps,2);assert.equal(result.lastRun.check,null);
  assert.ok(result.lastRun.jobs.length);assert.ok(result.items.some(i=>i.text.includes('修复')));
+ await api('manage/settings',{dreamSteps:1});
+ await ordinaryMessage(agent,'你说的「先了解钟的修复」是什么意思？');
+ const next=await until(async()=>{const r=await api('manage/companion-note-map',{sessionId});return r.history.length===2&&r;});
+ const follow=next.links.find(edge=>edge.kind==='follow-up');assert.ok(follow);
+ assert.equal(follow.evidence.length,2);assert.equal(next.lastRun.jobs.flatMap(j=>j.sourceIds).length,1);
  await ordinary.close();await app.close();app=await startWorkbench(options);ordinary=await attachOrdinary(ctx,app,{dataHome});app.setOrdinary(ordinary);
- const reopen=await api('manage/companion-note-map',{sessionId});assert.equal(reopen.history.length,1);assert.equal(reopen.lastRun.id,result.lastRun.id);
+ const reopen=await api('manage/companion-note-map',{sessionId});assert.equal(reopen.history.length,2);assert.equal(reopen.lastRun.id,next.lastRun.id);
+
 });
 
 test('压缩、步数和手动来源可复查，整理失败保留进度，空快照只消费一次',async t=>{
