@@ -35,7 +35,8 @@ main.devDependencies=developmentHosts;
 const bridgePeers=JSON.parse(readFileSync(join(ROOT,'integrations/dsh/package.json'),'utf8')).overrides['dsh-onebot-qq'];
 main.overrides={...rootPackage.overrides,'dsh-onebot-qq':Object.fromEntries(
  Object.entries(bridgePeers).map(([name,version])=>[name,name.startsWith('@deepseek-ai/dsh-')?hostRange:version]))};
-main.engines.node='>=24 <25';main.license='UNLICENSED';
+main.engines.node='>=24 <25';
+files.add('LICENSE');
 // Generate the shipped example solely from the built-in synthetic text. Never
 // package a developer's working library, logs, Git hooks or coordinator locks.
 const {createOfflineExample}=await import('../claude-code/product/memory-tree/offline-example.mjs');

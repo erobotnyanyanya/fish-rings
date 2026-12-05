@@ -2,6 +2,7 @@
   "name": "dsh-fish-rings",
   "version": "0.59.10",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "main": "index.mjs",
   "exports": {
