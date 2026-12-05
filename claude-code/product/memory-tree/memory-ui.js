@@ -288,6 +288,7 @@ async function readArchive(){
  const events=timeRange('原话日期',[...graph.items.filter(row=>!row.noteId).map(row=>row.at),...evidence.filter(e=>e.timeKind!=='note-saved').map(e=>e.at)]);
  const notes=timeRange('随手记写于',evidence.filter(e=>e.timeKind==='note-saved').map(e=>e.at));
  $('archivePeriod').textContent=[events,notes].filter(Boolean).join(' ／ ')||'原话日期尚未记录';
+ $('archivePeriod').title='按本机时区显示 · '+Intl.DateTimeFormat().resolvedOptions().timeZone;
  return graph;
 }
 async function showEventSource(item){
@@ -355,7 +356,7 @@ function renderArchiveFiles(){
   cards.append(group);
  }
 }
-const archiveClock=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tokyo',hourCycle:'h23'});
+const archiveClock=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function archiveTime(at){
  if(typeof at==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(at))return at;
  if(typeof at==='number'&&Math.abs(at)>=1e9&&Math.abs(at)<1e11)at*=1000;
@@ -466,7 +467,7 @@ async function showArchiveFile(id){
    };
    sources.append(button);
   }
-  const time=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tokyo'});
+  const time=new Intl.DateTimeFormat('zh-CN',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const log=el('div',undefined,'archive-file-history'),diff=el('div',undefined,'archive-file-diff');
   changes.append(log,diff);changes.hidden=true;
   async function addHistory(offset=0){
