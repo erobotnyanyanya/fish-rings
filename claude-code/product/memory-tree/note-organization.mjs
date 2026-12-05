@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const excerpts=text=>[...text.matchAll(/[「“《]([^」”》\n]{4,100})[」”》]/gu)].map(m=>m[1]);
 
@@ -30,10 +30,10 @@ export function noteOrganization(db,tree,maintenance,map){
  compacted INTEGER NOT NULL DEFAULT 0,ready INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope,channel));`);
  const receipt=db.prepare('SELECT data FROM note_organization WHERE scope=? AND channel=?');
  const stepRow=db.prepare('SELECT * FROM note_steps WHERE scope=? AND channel=?');
- if(!db.prepare('PRAGMA table_info(note_steps)').all().some(c=>c.name==='last_source_row'))
-  db.exec('ALTER TABLE note_steps ADD COLUMN last_source_row INTEGER NOT NULL DEFAULT 0');
- const recent=db.prepare("SELECT rowid,json_extract(data,'$.sourceId') AS id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.sourceId') IS NOT NULL ORDER BY rowid DESC LIMIT 12");
- const since=db.prepare("SELECT rowid,json_extract(data,'$.sourceId') AS id FROM companion_evaluations WHERE rowid>? AND json_extract(data,'$.channel')=? AND json_extract(data,'$.sourceId') IS NOT NULL ORDER BY rowid");
+ db.exec('CREATE TABLE IF NOT EXISTS note_processed_sources(scope TEXT NOT NULL,channel TEXT NOT NULL,source_id TEXT NOT NULL,PRIMARY KEY(scope,channel,source_id))');
+ const processed=db.prepare('INSERT OR IGNORE INTO note_processed_sources VALUES(?,?,?)');
+ const recent=db.prepare("SELECT json_extract(data,'$.sourceId') AS id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.sourceId') IS NOT NULL ORDER BY rowid DESC LIMIT 12");
+ const pendingSources=db.prepare("SELECT json_extract(e.data,'$.sourceId') AS id FROM companion_evaluations e WHERE json_extract(e.data,'$.channel')=? AND json_extract(e.data,'$.sourceId') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM note_processed_sources p WHERE p.scope=? AND p.channel=? AND p.source_id=json_extract(e.data,'$.sourceId')) ORDER BY e.rowid");
  const tails=new Map();
  function serial(scope,channel,fn){
   const key=JSON.stringify([scope,channel]),prior=tails.get(key)??Promise.resolve();
@@ -78,8 +78,7 @@ export function noteOrganization(db,tree,maintenance,map){
  async function run(ctx,origin,boundary){
   const {scope,channel,guard,canCite}=ctx;await guard();
   const current=await maintenance.settings(),head=await tree.head(),snapshot=(await tree.current())?.snapshotId??null;
-  const prior=JSON.parse(receipt.get(scope,channel)?.data??'null');
-  const rows=boundary?since.all(boundary.after,channel):recent.all(channel);
+  const rows=boundary?pendingSources.all(channel,scope,channel):recent.all(channel);
   // Previous turns can supply the other end of a later update or question.
   // Only newly consumed turns should generate another draft.
   const freshIds=new Set(rows.map(r=>r.id));
@@ -92,8 +91,7 @@ export function noteOrganization(db,tree,maintenance,map){
   const keys=new Map(graph.items.map(i=>[i.id,hash([i.id,i.group,i.reason,i.sourceIds,i.evidence])]));
   stored.selected={choices:graph.items.filter(i=>i.origin==='companion').map(({id,group,reason,sourceIds})=>({id,group,reason,sourceIds})),
    links:graph.links.map(({from,to,reason})=>({from,to,reason}))};
-  stored.id=hash([scope,channel,origin,boundary?.seq,head,snapshot,[...keys],graph.links,current.doctorProgress,current.doctorFollowUps,current.doctorRelated]);
-  if(!boundary&&stored.id===prior?.id)return view(ctx,prior);
+  stored.id=hash([scope,channel,origin,boundary?.seq??randomUUID(),head,snapshot,[...keys],graph.links,current.doctorProgress,current.doctorFollowUps,current.doctorRelated]);
   if(origin==='doctor'){
    const checked=await maintenance.doctor();
    stored.check={id:checked.id,integrity:checked.integrity};
@@ -132,13 +130,15 @@ export function noteOrganization(db,tree,maintenance,map){
   }
   await guard();
   if(await tree.head()!==head||((await tree.current())?.snapshotId??null)!==snapshot)throw Error('request_stale');
-  for(const id of stored.recent)if(!await canCite(id))stored.recent=stored.recent.filter(x=>x!==id);
+  for(const id of stored.recent)if(!await canCite(id))throw Error('request_stale');
   const payload=JSON.stringify(stored);
   db.transaction(()=>{
    db.prepare('INSERT OR IGNORE INTO note_organization_history VALUES(?,?,?,?)').run(scope,channel,stored.id,payload);
    db.prepare('INSERT OR REPLACE INTO note_organization VALUES(?,?,?)').run(scope,channel,payload);
-   if(boundary)db.prepare('UPDATE note_steps SET steps=0,compacted=0,ready=0,last_source_row=? WHERE scope=? AND channel=?')
-    .run(rows.at(-1)?.rowid??boundary.after,scope,channel);
+   if(boundary){
+    for(const id of stored.recent)if(freshIds.has(id))processed.run(scope,channel,id);
+    db.prepare('UPDATE note_steps SET steps=0,compacted=0,ready=0 WHERE scope=? AND channel=?').run(scope,channel);
+   }
   })();
   return view(ctx,stored);
  }
@@ -155,11 +155,10 @@ export function noteOrganization(db,tree,maintenance,map){
   const boundary=event.type==='turn/end'&&event.data?.reason?.kind==='completed'||
    event.type==='compaction/end'&&!event.data?.error&&event.data?.turn===null;
   const ready=!!current?.ready||boundary&&(steps>=cfg.dreamSteps||compacted);
-  const after=current?.last_source_row??0;
-  db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready,last_source_row) VALUES(?,?,?,?,?,?,?)')
-   .run(scope,channel,steps,event.seq,Number(compacted),Number(ready),after);
+  db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready) VALUES(?,?,?,?,?,?)')
+   .run(scope,channel,steps,event.seq,Number(compacted),Number(ready));
   if(!ready||!boundary)return;
-  await run(ctx,'dream',{after,seq:event.seq,steps,threshold:cfg.dreamSteps,trigger:compacted?'compaction':'steps'});
+  await run(ctx,'dream',{seq:event.seq,steps,threshold:cfg.dreamSteps,trigger:compacted?'compaction':'steps'});
  }
  return {view,change:(ctx,input)=>serial(ctx.scope,ctx.channel,()=>map.act(ctx.scope,input,ctx.guard,ctx.canCite)),run:(ctx,origin)=>serial(ctx.scope,ctx.channel,()=>run(ctx,origin)),
   observe:(ctx,event)=>serial(ctx.scope,ctx.channel,()=>observe(ctx,event)),drain:()=>Promise.allSettled([...tails.values()])};

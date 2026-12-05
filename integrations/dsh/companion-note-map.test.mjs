@@ -164,3 +164,24 @@ test('压缩、步数和手动来源可复查，整理失败保留进度，空�
  assert.equal((await history()).length,2);
  const manual=await service.run(ctx,'doctor');assert.equal(manual.lastRun.trigger,'manual');
 });
+
+test('稍后才归档的早一轮原话在下一次成功快照补入',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE companion_evaluations(data TEXT)');
+ const row=id=>JSON.stringify({channel:'private',sourceId:id});
+ const save=db.prepare('INSERT INTO companion_evaluations VALUES(?)');
+ save.run(row(null));save.run(row('recorded-first'));
+ const batches=[];
+ const maintenance={settings:()=>({autoOrganize:true,dreamOnCompaction:true}),prepare:({sourceIds})=>{
+  batches.push(sourceIds);return {id:'test-job-'+batches.length};
+ }};
+ const map={act:()=>({items:[],links:[]}),evidence:(_scope,_channel,id)=>[{sourceId:id,quote:id,speaker:null,at:null}]};
+ const service=noteOrganization(db,{head:()=>1,current:()=>null},maintenance,map);
+ const ctx={scope:'owner',channel:'private',guard:()=>{},canCite:()=>true};
+ const compact=seq=>service.observe(ctx,{seq,type:'compaction/end',data:{turn:null}});
+ await compact(1);
+ db.prepare('UPDATE companion_evaluations SET data=? WHERE rowid=1').run(row('arrived-later'));
+ await compact(2);await compact(3);
+ assert.deepEqual(batches,[['recorded-first'],['arrived-later']]);
+ assert.equal((await service.view(ctx)).lastRun.jobs.length,0);
+});
