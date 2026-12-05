@@ -56,6 +56,10 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.ok(records.every(j=>j.assessmentSkipped&&j.status==='no_change'&&j.attempts.length===0));
  assert.equal(calls.length,0);
  const [a,b,c]=await Promise.all(['钟展改期还想去','我想接着问钟的声音','我喜欢钟面的颜色'].map(body=>tool('note-write',{body})));
+ const missed=await tool('notes',{query:'钟展 改期'});
+ assert.deepEqual(missed.条目,[]);assert.match(missed.提示,/只带 id/);
+ const found=await tool('notes',{id:a.id});
+ assert.equal(found.条目[0].id,a.id);assert.equal(found.提示,undefined);assert.match(found.范围,/note-map/);
  for(const [i,n] of [a,b,c].entries())await tool('note-select',{id:n.id,group:'我想接着了解',reason:'想留下这次观察'+i,
   sourceIds:i<2?[records.find(row=>row.turnKey==='synthetic-'+i).sourceId]:[]});
  await tool('note-link',{id:a.id,otherId:c.id,reason:'我觉得颜色会让我重新留意钟展'});
@@ -104,6 +108,10 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await tool('note-select',{id:a.id,group:'另一份分类',reason:'我改了主意'});
  const historical=await api('manage/companion-note-map',{runId:organized.lastRun.id});
  assert.equal(historical.items.find(i=>i.id===a.id).group,'我想接着了解');
+ const savedRun=await tool('note-map',{runId:organized.lastRun.id});
+ assert.equal(savedRun.lastRun.id,historical.lastRun.id);
+ assert.deepEqual(savedRun.items,historical.items);assert.match(savedRun.联系说明,/端点/);
+ await assert.rejects(tool('note-map',{runId:organized.lastRun.id},group),/not admitted/);
  assert.equal((await api('manage/companion-note-map')).items.find(i=>i.id===a.id).group,'另一份分类');
  await api('correct',{originalId:a.id,text:'新的猜想',operationId:crypto.randomUUID()});
  const after=await api('manage/companion-note-map');
