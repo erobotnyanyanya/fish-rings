@@ -6,7 +6,7 @@ import {companionOperations} from '../../claude-code/product/memory-tree/qq-comp
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
-import {noteMapGuide,noteMapParameters} from './note-map-tool.mjs';
+import {noteMapGuide,noteMapParameters,rememberInChat,renderNoteResult} from './note-map-tool.mjs';
 import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
 
 export const QQ_RECALL_TOOL='fish_rings_qq_recall';
@@ -80,7 +80,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    if(!app||!await current())throw Error('qq_recall_audience_denied');
    const result=await app.qqCompanion(id,args,current,signal,{scope:noteScope,callId,readDiaryReceipts:async()=>({owner:ownerQQ,rows:await ownerRecent(bridgeHome,ownerQQ)})});
    if(!await current())throw Error('qq_recall_audience_denied');
-   return JSON.stringify(result);
+   return renderNoteResult(args,result);
   }
  });
  const disposeCompanion=ctx.tools.register(companion,{when:({agent})=>visible(agent)});
@@ -116,7 +116,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
   const decision=await next();
   if(closed||decision?.kind!=='enter'||step>1||!agent?.id||agent.id!==boundId||!await allowed(agent.id))return decision;
   if(!decision.messages.length||decision.messages.some(m=>m.source?.kind===hintSource))return decision;
-  const hint=createUserMessage({source:{kind:hintSource},content:[{type:'text',text:'鱼的年轮已连接这段主人私聊。主人刚讲过或纠正的事，直接按本段原话回答，不用再请主人确认。主人说自己查过凭据，就说是主人查过后告诉你的；自己的推测照原意说是猜的。问更早的事再查记忆。问你的兴趣、心情、改变或想做什么时，用 fish_rings_qq_companion 查看自己真实留下的状态。依据不足可以拿不准。'}]});
+  const hint=createUserMessage({source:{kind:hintSource},content:[{type:'text',text:'鱼的年轮已连接这段主人私聊。主人刚讲过或纠正的事，直接按本段原话回答，不用再请主人确认。主人说自己查过凭据，就说是主人查过后告诉你的；自己的推测照原意说是猜的。问更早的事再查记忆。问你的兴趣、心情、改变或想做什么时，用 fish_rings_qq_companion 查看自己真实留下的状态。依据不足可以拿不准。\n'+rememberInChat}]});
   return {...decision,messages:[...decision.messages,hint]};
  });
  let organizationTail=Promise.resolve();
