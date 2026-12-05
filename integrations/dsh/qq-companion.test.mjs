@@ -132,7 +132,8 @@ test('owner tools look up real state and verified dialogue grows an interest whi
  await app.invoke('/api/journal/retry',{channel:'owner'});
  await assert.rejects(call('diary',{query:'星座'},'group'),/denied/);
  const old=(await call('diary',{query:'星座'})).历史写作依据;
- assert.deepEqual(old,[{id:basis.id,原话:[{说话方:'我',文本:quote}]}]);
+ assert.equal(basis.sourceId,result.sourceId);
+ assert.deepEqual(old,[{id:basis.id,sourceId:result.sourceId,原话:[{说话方:'我',文本:quote}]}]);
  assert.deepEqual((await call('diary',{query:'从未出现的内容'})).历史写作依据,[]);
  assert.equal((await call('interest-suggest',{...propose,key:'constellations',id:old[0].id})).状态,'兴趣已记录，可从这里生成活动建议');
  const visit=await call('plan-suggest',{...propose,id:old[0].id,title:'查星图资料',url:sourceUrl});

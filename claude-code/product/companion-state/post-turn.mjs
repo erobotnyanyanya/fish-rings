@@ -193,9 +193,12 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {channel:j.channel,sourceId:j.sourceId,status:j.status,input:j.input,result:j.result,effects:j.effects};}
  async function captureSource(id){
   const j=get(id);
+  // Redelivery acknowledges the existing receipt; its old evaluation context
+  // can legitimately change after the conversation has already been archived.
+  if(j.sourceId)return;
   await guardSource(j);
   if(j.mode==='qq-owner-model'&&!await ownerEvaluator?.allowed(j.channel,j.epoch))throw Error('qq_evaluation_disabled');
-  return j.sourceId??archiveDialogue(j);
+  await archiveDialogue(j);
  }
  return {captureSource,submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,privateQuoteCandidates,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

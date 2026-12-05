@@ -1226,7 +1226,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b,undefined,{skipAssessment:workspace==='own'&&b.input?.rehearsal==='none'&&scheduler.economyMode()});
-   if(workspace==='own'&&(hasPersonalObservation(b.input)||b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
+   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
    return job;
   },
