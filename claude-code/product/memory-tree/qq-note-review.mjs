@@ -70,5 +70,5 @@ export function createQqNoteReview(tree,db,scope){
   await tree.publish(review.reviewId,base.generation,{action:'entry',taskId:node.path});
   return {joined:true,repeated:false};
  }
- return {list,accept};
+ return {list,accept,joined,publication:()=>tree.run(()=>publishedNotes(tree.latest()))};
 }

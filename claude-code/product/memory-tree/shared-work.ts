@@ -9,6 +9,9 @@ export function sharedWork(db:Database.Database,chatBusy:()=>boolean,clock=Date.
   CREATE INDEX IF NOT EXISTS work_turns_turn ON work_turns(turn);
   CREATE INDEX IF NOT EXISTS work_admissions_day ON work_admissions(day,kind);
   UPDATE work_admissions SET state='interrupted' WHERE state='running'`);
+ if(!db.prepare("SELECT 1 FROM pragma_table_info('work_budget') WHERE name='economy_mode'").get())
+  db.exec('ALTER TABLE work_budget ADD COLUMN economy_mode INTEGER NOT NULL DEFAULT 0');
+ const economyMode=()=>db.prepare<[],{enabled:number}>('SELECT economy_mode AS enabled FROM work_budget WHERE slot=1').get()?.enabled===1;
  const today=()=>new Date(clock()+8*3600000).toISOString().slice(0,10);
  const cap=()=>db.prepare<[],{cap:number|null}>('SELECT cap FROM work_budget WHERE slot=1').get()?.cap??null;
  const used=db.prepare<[string],{n:number}>('SELECT count(*) n FROM work_admissions WHERE day=?');
@@ -59,15 +62,16 @@ export function sharedWork(db:Database.Database,chatBusy:()=>boolean,clock=Date.
   const day=today(),limit=cap(),count=used.get(day)!.n;
   const groups=db.prepare('SELECT kind,state,count(*) AS count FROM work_admissions WHERE day=? GROUP BY kind,state ORDER BY kind,state').all(day);
   const waiting=(table:'learning_jobs'|'exploration_jobs'|'companion_tasks'|'companion_evaluations',status='queued')=>db.prepare<[string],{n:number}>("SELECT count(*) n FROM "+table+" WHERE json_extract(data,'$.status')=?").get(status)!.n;
-  return {day,limit,used:count,remaining:limit===null?null:Math.max(0,limit-count),groups,
+  return {day,limit,economyMode:economyMode(),used:count,remaining:limit===null?null:Math.max(0,limit-count),groups,
    queued:{chat:foreground.length,learning:waiting('learning_jobs'),exploration:waiting('exploration_jobs'),maintenance:waiting('companion_tasks'),evaluation:waiting('companion_evaluations','budget_wait')},chatActive:activeChat||chatBusy()};
  }
- function configure(limit:number|null){
+ function configure(limit:number|null, economy?:boolean){
+  if(economy!==undefined&&typeof economy!=='boolean')throw Error('invalid_input');
   if(limit!==null&&(!Number.isSafeInteger(limit)||limit<0||limit>100000))throw Error('invalid_input');
-  db.prepare('INSERT OR REPLACE INTO work_budget VALUES(1,?)').run(limit);return state();
+  db.prepare('INSERT OR REPLACE INTO work_budget(slot,cap,economy_mode) VALUES(1,?,?)').run(limit,Number(economy??economyMode()));return state();
  }
  function forTurn(turn:string){
   return db.prepare('SELECT a.kind,a.state,count(*) AS count FROM work_turns t JOIN work_admissions a ON a.id=t.admission WHERE t.turn=? GROUP BY a.kind,a.state ORDER BY a.kind,a.state').all(turn);
  }
- return {begin,canBegin,hasAllowance,chat,state,configure,forTurn};
+ return {begin,canBegin,hasAllowance,chat,state,configure,economyMode,forTurn};
 }

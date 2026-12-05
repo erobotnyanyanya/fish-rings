@@ -70,6 +70,7 @@ $('mediaSource').onchange=()=>{clearMedia();$('externalURL').value='';$('externa
 function showWork(s){
  const names={chat:'聊天',speech:'听写',learning:'学习整理',exploration:'探索',maintenance:'后台整理',activity:'兴趣活动',evaluation:'轮后评估'},out=$('workState');
  $('workLimit').value=s.limit??'';
+ $('economyMode').checked=s.economyMode===true;
  out.replaceChildren(el('p',s.day+' 已用 '+s.used+' 次，'+(s.remaining===null?'不限总次数':'还剩 '+s.remaining+' 次')+'。'));
  for(const [key,name] of Object.entries(names)){
   const rows=s.groups.filter(r=>r.kind===key),n=state=>rows.find(r=>r.state===state)?.count??0;
@@ -77,7 +78,7 @@ function showWork(s){
  }
 }
 $('readWorkState').onclick=()=>act(async()=>showWork(await api('library/work-state')));
-$('saveWorkLimit').onclick=()=>act(async()=>showWork(await api('library/work-budget',{limit:$('workLimit').value===''?null:Number($('workLimit').value)})));
+$('saveWorkLimit').onclick=()=>act(async()=>showWork(await api('library/work-budget',{limit:$('workLimit').value===''?null:Number($('workLimit').value),economyMode:$('economyMode').checked})));
 $('mediaMore').onclick=()=>act(sourcePage);
 $('mediaList').onclick=()=>act(listMedia);
 $('mediaSave').onclick=()=>act(async()=>{
@@ -119,7 +120,7 @@ async function findChannels(after=null,query=$('channelQuery').value.trim()){
  if(!page.channels.length&&!after)out.append(el('p','没有找到匹配的已登记聊天。'));
  if(page.next){const more=button('再看较早的聊天',async()=>{await findChannels(page.next,query);more.remove();});out.append(more);}
 }
-async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;selectedModel=s.learning.route;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待结果和重试会分别计入次数。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
+async function refresh(){const s=await api('library/state',{selectedChannel:$('channel').value||null}),cfg=s.learning.settings;showWork(s.workBudget);selectedModel=s.learning.route;$('recallCandidates').value=s.recallSettings.maxCandidates;$('recallCount').value=s.recallSettings.maxMemories;$('recallChars').value=s.recallSettings.maxCharacters;$('enabled').checked=cfg.enabled;$('effort').value=cfg.effort;$('startHour').value=cfg.startHour;$('endHour').value=cfg.endHour;$('dailyCallLimit').value=cfg.dailyCallLimit??'';$('callsLeft').textContent=s.learning.dispatchBudget?.remaining==null?'':`今天还可发起 ${s.learning.dispatchBudget.remaining} 次。等待结果和重试会分别计入次数。`;$('route').textContent=s.learning.route?'当前模型：'+s.learning.route.model:'尚未选择整理模型。';
  if(window.fishNavigate)await locations();
  const channel=$('channel').value;const empty=el('option','请选择聊天');empty.value='';$('channel').replaceChildren(empty);for(const c of s.channels)addChannel(c);if(s.selectedChannel?.id===channel)addChannel(s.selectedChannel);
  $('channel').value=channel;

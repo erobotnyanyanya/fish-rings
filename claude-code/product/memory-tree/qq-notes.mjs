@@ -7,9 +7,9 @@ export function createQqNotes(tree,db,originalTopics){
   source_id TEXT PRIMARY KEY, owner_scope TEXT NOT NULL, channel TEXT NOT NULL, recorded_at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS qq_note_owner_time ON qq_note_sources(owner_scope, recorded_at DESC)`);
  const index=db.prepare('INSERT OR IGNORE INTO qq_note_sources VALUES(?,?,?,?)');
- const saveIndex=db.transaction((source,scope,channel)=>{
+ const saveIndex=db.transaction((source,scope,channel,ordinary)=>{
   index.run(source,scope,channel,Date.now());
-  originalTopics.record(source,'伙伴随手记','owner');
+  if(!ordinary)originalTopics.record(source,'伙伴随手记','owner');
  });
  const select=db.prepare('SELECT source_id,recorded_at FROM qq_note_sources WHERE owner_scope=? ORDER BY recorded_at DESC,source_id');
  async function act(channel,input,origin,guard,subjectTerms){
@@ -21,12 +21,12 @@ export function createQqNotes(tree,db,originalTopics){
    if(!body||body.length>2000)throw Error('invalid_input');
    const operation=createHash('sha256').update(JSON.stringify([scope,channel,callId||body])).digest('hex');
    await guard();
-   const {eventId}=await tree.appendOriginal(body,'qq-note:'+operation,'qq-companion');
+   const {eventId}=await tree.appendOriginal(body,'qq-note:'+operation,origin.ordinary?'dsh-companion':'qq-companion');
    const source=await tree.original(eventId);
    if(source.corrected||source.text!==body)throw Error('source_unavailable');
    await guard();
-   saveIndex(eventId,scope,channel);
-   return {id:eventId,状态:'已存私聊随手记草稿',出处:'小鲸鱼在主人私聊亲笔记录',正文:body};
+   saveIndex(eventId,scope,channel,origin.ordinary);
+   return {id:eventId,状态:'已存私聊随手记草稿',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录',正文:body};
   }
   if(input.query!==undefined&&(typeof input.query!=='string'||input.query.length>120))throw Error('invalid_search');
   const needle=(input.query??'').trim().normalize('NFKC').toLowerCase();
@@ -44,7 +44,7 @@ export function createQqNotes(tree,db,originalTopics){
   }
   if(await tree.head()!==head)throw Error('request_stale');
   await guard();
-  return {状态:'主人私聊的随手记',出处:'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
+  return {状态:origin.ordinary?'本段 DSH 私聊的随手记':'主人私聊的随手记',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
  }
  return {act};
 }

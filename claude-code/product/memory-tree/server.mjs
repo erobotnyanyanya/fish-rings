@@ -55,6 +55,8 @@ import {createPrivateTrial} from './qq-private-trial.mjs';
 import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
+import {noteOrganization} from './note-organization.mjs';
+import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
 import {createQqInterestQuestions} from './qq-interest-questions.mjs';
@@ -373,6 +375,48 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const originalTopics=createOriginalTopics(tree,db,topicDocuments);
  const qqNotes=createQqNotes(tree,db,originalTopics);
  const noteReview=createQqNoteReview(tree,db,noteOwnerScope);
+ const noteMap=createCompanionNoteMap(tree,db,noteReview);
+ const organization=noteOrganization(db,tree,maintenance,noteMap);
+ function noteContext(scope,channel,ownerPrivate){
+  let published;
+  async function sourcesForOwner(){
+   const {view,entries}=await tree.openEntries();
+   try{return new Set(entries.filter(e=>e.status==='ready'&&factStatus(e.validity,Date.now()).current&&importedOwnerEntry(e))
+    .flatMap(e=>e.originals.map(o=>o.eventId)));}
+   finally{if(view.viewId)await tree.release(view.viewId);}
+  }
+  return async function canCite(id){
+   // Turn evidence remains tied to its originating participant, channel and identity.
+   if(channel){
+    const b=await agency.binding(channel);
+    if(b.audience?.kind==='private'){
+     const row=db.prepare("SELECT id,json_extract(data,'$.mode') AS mode,json_extract(data,'$.epoch') AS epoch FROM companion_evaluations WHERE json_extract(data,'$.channel')=? AND json_extract(data,'$.bindingHash')=? AND json_extract(data,'$.sourceId')=? AND json_extract(data,'$.input.participant') IS NULL LIMIT 1").get(channel,b.hash,id);
+     if(row&&(!ownerPrivate||row.mode==='qq-owner-model'&&row.epoch&&row.epoch===await journal.enabledEpoch(channel)))return true;
+    }
+   }
+   if(!ownerPrivate)return false;
+   published??=sourcesForOwner();return (await published).has(id);
+  };
+ }
+ function importedOwnerEntry(e){
+  return e.provenance?.kind==='confirmed_draft_event'&&e.provenance.scope==='owner'&&e.provenance.audience==='owner-private'||
+   e.provenance?.kind==='portable_import'&&e.provenance.exportLibrary==='fish-memory-store'&&(e.provenance.semanticReview?.importTopic??e.topic)==='owner';
+ }
+ function organizationContext(scope,channel,guard,ownerPrivate){
+  if(typeof scope!=='string'||!/^[a-f0-9]{64}$/u.test(scope))throw Error('qq_companion_scope');
+  return {scope,channel,guard,canCite:noteContext(scope,channel,ownerPrivate)};
+ }
+ async function organizeNotes(scope,channel,input,guard,ownerPrivate){
+  const ctx=organizationContext(scope,channel,guard,ownerPrivate);
+  if(input.action==='doctor'){
+   const graph=await organization.run(ctx,'doctor');
+   return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,
+    selected:graph.items.filter(i=>i.origin==='companion').length,items:graph.items.length,
+    linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,published:false};
+  }
+  if(input.action==='note-map')return organization.view(ctx,null,input.runId);
+  return noteMap.act(scope,input,guard,ctx.canCite);
+ }
  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
  const eventPreview=createEventPreview(tree,db,{learning,link:configuredLink});
  const managedDocuments=createDocumentWorkspace(tree,topicDocuments,documentRefinement,dataHome);
@@ -559,7 +603,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   switch(route){
    case '/api/library/experience-sources':return experienceSources(tree,b);
    case '/api/library/work-state':return scheduler.state();
-   case '/api/library/work-budget':return scheduler.configure(b.limit);
+   case '/api/library/work-budget':return scheduler.configure(b.limit,b.economyMode);
    case '/api/library/experience-preview':return previewExperience(tree,b);
    case '/api/library/experience-confirm':return confirmExperience(tree,b);
    case '/api/library/external-link':
@@ -598,7 +642,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/library/channels':return registeredChannels(db,b);
    case '/api/library/state':{
     const group=registeredChannels(db,{selected:b.selectedChannel},100);
-    return {recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),dailyBackup:daily?.state()??null,proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
+    return {workBudget:scheduler.state(),recallSettings:recallSettings(),learning:learning.state(),exploration:exploration.state(),backups:backups.state(),dailyBackup:daily?.state()??null,proposals:await knowledge.catalog(),channels:group.channels,selectedChannel:group.selected};
    }
    case '/api/library/catalog':{const v=await tree.beginView();if(v.status!=='ready')return {items:[],nextOffset:null};try{return {...await tree.browse(v.viewId,{offset:b.offset??0,limit:50,query:b.query??''}),snapshotId:v.snapshotId};}finally{await tree.release(v.viewId);}}
    case '/api/library/originals':{const page=await tree.originalPage(b.cursor??null);return {...page,items:page.items.map(s=>({...s,evidence:organizationEvidence([attributeDialogue(db,s)]).units}))};}
@@ -872,6 +916,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/talk/link-prepare':return cognitionLink.prepare(b);
    case '/api/talk/link-models':return cognitionLink.models();
    case '/api/talk/link-choose':return cognitionLink.choose(b);
+   case '/api/manage/companion-note-map':{
+    const local=b.sessionId!==undefined&&b.sessionId!==qqOwnerSession;
+    const scope=local?ordinaryNoteScope(String(b.sessionId)):noteOwnerScope;
+    if(b.workspace!=='own'||!scope||local&&!ordinary?.privateNotesAllowed(b.sessionId))return {items:[],links:[]};
+    const guard=async()=>{if(local&&!ordinary?.privateNotesAllowed(b.sessionId))throw Error('ordinary_missing');};
+    const channel=local?b.sessionId:qqOwnerSession??db.prepare('SELECT channel FROM note_organization WHERE scope=? ORDER BY rowid DESC LIMIT 1').get(scope)?.channel??'';
+    return organizeNotes(scope,channel,{action:'note-map',runId:b.runId},guard,!local);
+   }
    case '/api/manage/companion-notes':
     return b.workspace==='own'?noteReview.list(b.before):{items:[],next:null};
    case '/api/manage/keep-companion-note':
@@ -1059,7 +1111,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   ()=>postTurn.tick(),()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>{background.tick();journal.tick();},1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await organization.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
@@ -1073,8 +1125,21 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    qqOwnerSession=session;
   },
   qqJournalEpoch(channel){return qqOwnerSession===channel?journal.enabledEpoch(channel):null;},
+  async organizationEvent(channel,event,guard,qqScope){
+   const ctx=organizationContext(qqScope??ordinaryNoteScope(channel),channel,guard,!!qqScope);
+   return organization.observe(ctx,event);
+  },
+  async ordinaryNotes(channel,input,guard,callId){
+   await guard();
+   const scope=ordinaryNoteScope(channel);
+   if(['notes','note-write'].includes(input.action))return qqNotes.act(channel,input,{scope,callId,ordinary:true},guard);
+   return organizeNotes(scope,channel,input,guard,false);
+  },
   async qqCompanion(channel,input,current,signal,origin){
    const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
+   if(['note-select','note-link','note-map','doctor'].includes(input.action)){
+    await guard();return organizeNotes(origin.scope,channel,input,guard,true);
+   }
    if(['diary-options','diary-card'].includes(input.action)){
     await guard();
     if(!origin?.scope)throw Error('qq_companion_scope');
@@ -1101,7 +1166,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(qqOwnerSession!==channel||!await current()||!(await journal.list(channel)).enabled)return;
    const binding=await agency.binding(channel),epoch=await journal.enabledEpoch(channel);
    if(!epoch||binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
-   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch);
+   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch,{skipAssessment:scheduler.economyMode()});
+   await postTurn.captureSource(job.id);
    if(await current())await journal.enqueue(channel,job.id);
   },
   async recallImportedOwner(query){
@@ -1111,13 +1177,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    try{
     const now=Date.now();
     const released=e=>e.provenance?.kind==='confirmed_draft_event'&&e.provenance.scope==='owner'&&e.provenance.audience==='owner-private';
-    const owner=entries.filter(e=>e.status==='ready'&&factStatus(e.validity,now).current&&(released(e)||
-     e.provenance?.kind==='portable_import'&&e.provenance.exportLibrary==='fish-memory-store'&&
-     (e.provenance.semanticReview?.importTopic??e.topic)==='owner'));
+    const owner=entries.filter(e=>e.status==='ready'&&factStatus(e.validity,now).current&&importedOwnerEntry(e));
     const {total,items}=relatedEntries(owner,query,{limit:4});
     const candidates=new Map(owner.map(e=>[e.path,e]));
     const results=items.map(row=>{const e=candidates.get(row.path);return {
-     标题:e.title.slice(0,140),摘录:(released(e)?e.body:e.originals[0].text).slice(0,480),出处:e.path,
+     标题:e.title.slice(0,140),摘录:(released(e)?e.body:e.originals[0].text).slice(0,480),出处:e.path,出处编号:e.originals.map(o=>o.eventId),
      ...(released(e)?{类型:'已确认串联',引文:e.provenance.witnesses.map(s=>s.quote)}:{})};
     });
     const expires=items.map(row=>factStatus(candidates.get(row.path).validity,now).next).filter(t=>t!==null);
@@ -1161,8 +1225,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async rememberQuote(workspace,speaker,source,prior){if(workspace==='own')await quotes.remember(speaker,source,prior);},
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
-   const flow=await postTurnFor({workspace}),job=await flow.submit(b);
-   if(workspace==='own'&&hasPersonalObservation(b.input))await flow.ordinarySource(job.id,{fromChat:true});
+   const flow=await postTurnFor({workspace}),job=await flow.submit(b,undefined,{skipAssessment:workspace==='own'&&b.input?.rehearsal==='none'&&scheduler.economyMode()});
+   if(workspace==='own'&&(hasPersonalObservation(b.input)||b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
    return job;
   },

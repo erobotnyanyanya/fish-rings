@@ -197,8 +197,8 @@ export class MemoryTree {
  }
  appendOriginal(text,key=randomUUID(),origin=false){return this.run(async()=>{
   if(this.db.prepare('SELECT 1 FROM erased_operations WHERE operation_hash=?').get(hash(key)))fail('source_erased');
-  const manualImport=origin===true,companion=origin==='qq-companion';
-  const record={schemaVersion:1,kind:'original',writer:companion?'qq-companion':manualImport?'local-import':'synthetic-owner',speaker:companion?'qq-companion':manualImport?'source-not-attributed':'synthetic-owner',subjects:null,formation:{mode:'statement',basisRefs:[],unknownDimensions:['subjects']},payload:{encoding:'utf-8',bytesBase64:Buffer.from(text,'utf8').toString('base64')},displayTime:{text:companion?'QQ owner-private companion note':manualImport?'Manual local import; any original timestamps remain in payload.':'synthetic demonstration; not a real conversation'}};
+  const manualImport=origin===true,companion=origin==='qq-companion'||origin==='dsh-companion';
+  const record={schemaVersion:1,kind:'original',writer:companion?origin:manualImport?'local-import':'synthetic-owner',speaker:companion?origin:manualImport?'source-not-attributed':'synthetic-owner',subjects:null,formation:{mode:'statement',basisRefs:[],unknownDimensions:['subjects']},payload:{encoding:'utf-8',bytesBase64:Buffer.from(text,'utf8').toString('base64')},displayTime:{text:companion?(origin==='qq-companion'?'QQ owner-private companion note':'DSH private companion note'):manualImport?'Manual local import; any original timestamps remain in payload.':'synthetic demonstration; not a real conversation'}};
   const r=await this.archive.call('appendOriginal',ARCHIVE,{record,localOperationId:key});if(!['saved','duplicate'].includes(r.status))fail('save_'+r.status);return r;
  });}
  current(){return this.run(()=>{const p=this.latest();return p?{snapshotId:p.snapshot_id,generation:p.generation}:null;});}

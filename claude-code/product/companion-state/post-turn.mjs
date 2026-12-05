@@ -96,6 +96,9 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
    signal.throwIfAborted();await guard(j);await consent();
    if(!j.sourceId)j.sourceId=await archiveDialogue(j);
    await guard(j);signal.throwIfAborted();
+   if(j.assessmentSkipped){
+    j.status='no_change';j.finishedAt=clock();save(j);return;
+   }
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
     if(attempts(id).length>=3)throw Error('evaluation_retry_limit');
@@ -149,11 +152,11 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
   return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
- async function submit(b,epoch){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
+ async function submit(b,epoch,{skipAssessment=false}={}){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
   const {activityParentHash,...turn}=normalized;
-  const j={...turn,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,...(epoch?{mode:'qq-owner-model',epoch}:{mode:'offline'})};
+  const j={...turn,id,signature,...(skipAssessment?{assessmentSkipped:true}:{}),createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,...(epoch?{mode:'qq-owner-model',epoch}:{mode:'offline'})};
   if(activityParentHash){
    const row=db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(j.channel);
    const previous=row&&JSON.parse(row.data);
@@ -188,5 +191,11 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
  async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {channel:j.channel,sourceId:j.sourceId,status:j.status,input:j.input,result:j.result,effects:j.effects};}
- return {submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,privateQuoteCandidates,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ async function captureSource(id){
+  const j=get(id);
+  await guardSource(j);
+  if(j.mode==='qq-owner-model'&&!await ownerEvaluator?.allowed(j.channel,j.epoch))throw Error('qq_evaluation_disabled');
+  return j.sourceId??archiveDialogue(j);
+ }
+ return {captureSource,submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,privateQuoteCandidates,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

@@ -6,6 +6,7 @@ import {companionOperations} from '../../claude-code/product/memory-tree/qq-comp
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 
+import {noteMapGuide,noteMapParameters} from './note-map-tool.mjs';
 import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
 
 export const QQ_RECALL_TOOL='fish_rings_qq_recall';
@@ -54,8 +55,9 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const visible=agent=>!!agent?.id&&allowed(agent.id);
  const companion=defineTool({
   name:'fish_rings_qq_companion',
-  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。要把自己留的问题提成具体活动，用 plan-suggest 加原 key 和问题出处 id，可另给活动标题和做法。已有私聊原话也可用 diary 的 id 和 quote 提议。主人确认后再排。diary-write 仍用日记依据。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。主人要日记活动清单，调用 diary-options，把返回的日记清单原样用一条 QQ 消息发出。主人说“把第二条做成活动卡”等，直接调用 diary-card，它自己核对序号和原话；用返回的卡号和问题答复，不用再问一遍。只报告工具实际返回的结果。',
+  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。要把自己留的问题提成具体活动，用 plan-suggest 加原 key 和问题出处 id，可另给活动标题和做法。已有私聊原话也可用 diary 的 id 和 quote 提议。主人确认后再排。diary-write 仍用日记依据。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。主人要日记活动清单，调用 diary-options，把返回的日记清单原样用一条 QQ 消息发出。主人说“把第二条做成活动卡”等，直接调用 diary-card，它自己核对序号和原话；用返回的卡号和问题答复，不用再问一遍。只报告工具实际返回的结果。'+noteMapGuide,
   parameters:{
+   ...noteMapParameters,
    action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
    query:{type:'string',description:'notes 搜自己的随手记。self 比较几天的心情时传主人的原问题，例如“昨天和前天分别是什么心情？”。diary 用关键词找以前的主人私聊原话，可以用返回的依据 id 和逐字原话提兴趣或活动。'},
    question:{type:'string',description:'trial-card 用一个自己想核对的问题。'},
@@ -117,6 +119,15 @@ export function installQqOwnerRecall(ctx,config,getApp){
   const hint=createUserMessage({source:{kind:hintSource},content:[{type:'text',text:'鱼的年轮已连接这段主人私聊。主人刚讲过或纠正的事，直接按本段原话回答，不用再请主人确认。主人说自己查过凭据，就说是主人查过后告诉你的；自己的推测照原意说是猜的。问更早的事再查记忆。问你的兴趣、心情、改变或想做什么时，用 fish_rings_qq_companion 查看自己真实留下的状态。依据不足可以拿不准。'}]});
   return {...decision,messages:[...decision.messages,hint]};
  });
+ let organizationTail=Promise.resolve();
+ function scheduleOrganization(event,current,after=[]){
+  const work=getApp(),channel=boundId;
+  if(current?.operator||!work?.organizationEvent||!channel)return;
+  const guard=async()=>{if(closed||boundId!==channel||work!==getApp()||!await allowed(channel))throw Error('qq_recall_audience_denied');};
+  organizationTail=organizationTail.then(async()=>{
+   await Promise.allSettled(after);await guard();await work.organizationEvent(channel,event,guard,noteScope);
+  }).catch(e=>{if(!closed)console.warn('私聊整理未完成',e.message);});
+ }
  const disposeEvents=ctx.on?.('session/event',(session,event)=>{
   const id=session?.id;
   if(closed||!id||id!==boundId)return;
@@ -128,6 +139,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    return;
   }
   const current=turns.get(id);
+  if(event.type==='step/end'||event.type==='compaction/end')scheduleOrganization(event,current);
   if(!current||!belongsToQqTurn(current,event))return;
   const same=async epoch=>!!epoch&&!closed&&boundId===id&&current.app===getApp()&&await allowed(id)&&
    await current.app?.qqJournalEpoch?.(id)===epoch;
@@ -184,13 +196,14 @@ export function installQqOwnerRecall(ctx,config,getApp){
   if(event.type!=='turn/end')return;
   flushReceipts();
   turns.delete(id);
-  if(event.data.reason?.kind!=='completed'||current.operator||current.overflow||!current.messageIds.length||!current.dialogue.some(m=>m.role==='assistant'))return;
-  deliver(async()=>{
+  if(event.data.reason?.kind!=='completed'||current.operator)return;
+  if(!current.overflow&&current.messageIds.length&&current.dialogue.some(m=>m.role==='assistant'))deliver(async()=>{
    const [valid,epoch,mode]=await current.scope;
    if(!valid||!mode||mode==='reserved2'||!await same(epoch))return;
    const turnKey='qq-owner:'+createHash('sha256').update(JSON.stringify([id,current.messageIds])).digest('hex');
    await current.app.recordQqOwnerTurn(id,{turnKey,dialogue:current.dialogue,observedAt:current.observedAt},()=>same(epoch));
   });
+  scheduleOrganization(event,current,[...deliveries]);
  });
  const heartbeat=setInterval(()=>{void sync().catch(()=>{});},2000);
  heartbeat.unref();
@@ -221,7 +234,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
    return {ownerAdmitted:true,groups:groups.length,groupsDenied:denied,status,confirmedIdentity:!!self.主人确认的初始身份,...(dated&&{dated})};
   }finally{set.dispose();}
  }
- return {sync,checkCompanion,dispose(){closed=true;clearTurns();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,...deliveries]);},async check(query,signal){
+ return {sync,checkCompanion,dispose(){closed=true;clearTurns();clearInterval(heartbeat);disposeEvents?.();disposeHint?.();disposeTool();disposeCompanion();return Promise.allSettled([serial,organizationTail,...deliveries]);},async check(query,signal){
   const connections=await mappings();
   const ownerSession=connections.find(([room])=>room===owner)?.[1];
   if(!ownerSession)throw Error('qq_recall_audience_denied');

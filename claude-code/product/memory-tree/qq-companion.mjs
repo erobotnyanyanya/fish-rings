@@ -5,6 +5,10 @@ import {reflectionGuide} from '../companion-state/self-reflection.mjs';
 import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
 
 export const companionOperations=Object.freeze({
+ 'note-select':'把自己选择的一条随手记归入自拟分类，留下选择理由和依据',
+ 'note-link':'保存两条亲选随手记之间的关联理由',
+ 'note-map':'回读自己实际保存的整理和关联',
+ doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿',
  'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
  self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
@@ -91,7 +95,7 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
      const start=Math.max(0,index-100);
      lines.push({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(start,start+520)});
     }
-    if(lines.length)matches.push({id:basis.id,原话:lines.slice(0,4)});
+    if(lines.length)matches.push({id:basis.id,sourceId:basis.source,原话:lines.slice(0,4)});
    }
    await guard();
    if(await journal.enabledEpoch(channel)!==epoch)throw Error('journal_scope');
@@ -103,7 +107,7 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
   if(!id){
    const basis=await journal.writingBasis(channel);
    return {开启:true,待评估:list.pending,本页可分享:shareable.map(i=>({id:i.id,时间:i.at,感受:i.feeling,来源:i.authored?'伙伴亲笔':'轮后评估'})),
-    写作依据:basis?{id:basis.id,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,查早先原话:'用 diary 的 query 搜索这段主人私聊里的关键词，可用查到的 id 和逐字原话提兴趣或活动。',更早游标:list.next??null};
+    写作依据:basis?{id:basis.id,sourceId:basis.source,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,查早先原话:'用 diary 的 query 搜索这段主人私聊里的关键词，可用查到的 id 和逐字原话提兴趣或活动。',更早游标:list.next??null};
   }
   const page=await journal.page(channel,id,false);
   if(page.warning)return {可分享:false};

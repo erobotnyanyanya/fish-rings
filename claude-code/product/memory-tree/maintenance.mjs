@@ -43,7 +43,8 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
  CREATE TABLE IF NOT EXISTS maintenance_checks(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS organization_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,operation_id TEXT NOT NULL UNIQUE,data TEXT NOT NULL);`);
  let tail=Promise.resolve();const serial=fn=>(...args)=>{const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
- const settings=()=>{const r=db.prepare('SELECT data FROM maintenance_settings WHERE slot=1').get();return r?JSON.parse(r.data):{remind:true,threshold:10,automaticModel:false};};
+ const settings=()=>({remind:true,threshold:10,automaticModel:false,autoOrganize:true,dreamSteps:10,dreamOnCompaction:true,
+  doctorProgress:true,doctorFollowUps:true,doctorRelated:true,...JSON.parse(db.prepare('SELECT data FROM maintenance_settings WHERE slot=1').get()?.data??'{}')});
  const save=j=>db.prepare('INSERT INTO maintenance_jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,json(j));
  const job=id=>{const r=db.prepare('SELECT data FROM maintenance_jobs WHERE id=?').get(bounded(id,80));if(!r)fail('maintenance_missing');return JSON.parse(r.data);};
  const receipt=j=>tree.run(()=>{if(!j.candidateId)return null;const p=tree.db.prepare("SELECT * FROM publications WHERE json_extract(manifest_json,'$.candidateId')=? ORDER BY generation LIMIT 1").get(j.candidateId);if(!p)return null;tree.manifest(p);return {snapshotId:p.snapshot_id,generation:p.generation,commit:p.commit_sha};});
@@ -90,7 +91,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    return known;
   });
  }
- async function prepare(b){
+ async function prepare(b,organization){
   const mode=b.mode??'excerpt';if(!['excerpt','interpretation'].includes(mode)||!Array.isArray(b.sourceIds)||!b.sourceIds.length||b.sourceIds.length>20||new Set(b.sourceIds).size!==b.sourceIds.length)fail('maintenance_invalid');
   if(b.sectionIndex!==undefined&&(b.sourceIds.length!==1||!Number.isSafeInteger(b.sectionIndex)||b.sectionIndex<0))fail('maintenance_invalid');
   if(b.operationId!==undefined){
@@ -102,6 +103,10 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
   if(b.sectionIndex!==undefined)organizationRequest(sources,b.sectionIndex,fishSourceIds);
   const id=randomUUID();const j={id,status:'prepared',mode,sectionIndex:b.sectionIndex,...(fishSourceIds.size?{fishSourceIds:[...fishSourceIds]}:{}),createdAt:new Date().toISOString(),baseSnapshotId:s.snapshotId,generation:s.generation,controlHead:s.controlHead,sourceIds:b.sourceIds,roleSourceIds:b.sourceIds.filter(id=>s.roleSources.has(id)),
    nodes:b.sectionIndex!==undefined?[]:sources.map((o,i)=>({path:'experiences/'+id+'-'+i+'.md',title:(displayOriginal(o).suggestedText??o.text).split(/\r?\n/).find(x=>x.trim())?.slice(0,70)||'待整理经历',text:displayOriginal(o).suggestedText??o.text,topic:'待整理',sourceIds:[o.eventId],provenance:{kind:'source_excerpt',transformation:'原话摘录，未经模型提炼，不证明内容属实',maintenanceJob:id}}))};
+  if(organization){
+   j.organization=organization;
+   for(const node of j.nodes)node.topic=organization.group;
+  }
   if(b.operationId!==undefined)j.operationId=b.operationId;
   await guard(j);save(j);return {...j,sources};
  }
@@ -242,6 +247,16 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    markdown:'# MEMORY\n\n'+nodes.map(n=>'- ['+safe(n.title)+']('+n.path+') — '+safe(n.topic)).join('\n')+'\n',
    note:'目录由当前可读版本生成；重建只刷新目录校验记录，不改原话、身份或发布内容。'};
  }
- function configure(b){if(typeof b.remind!=='boolean'||!Number.isInteger(b.threshold)||b.threshold<1||b.threshold>1000)fail('maintenance_invalid');const v={remind:b.remind,threshold:b.threshold,automaticModel:false};db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;}
- return Object.fromEntries(Object.entries({state,importedFishSources,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,sourcePage,compare,configure}).map(([k,fn])=>[k,serial(fn)]));
+ function configure(b){
+  const v=settings();
+  for(const key of ['remind','autoOrganize','dreamOnCompaction','doctorProgress','doctorFollowUps','doctorRelated']){
+   if(b[key]!==undefined){if(typeof b[key]!=='boolean')fail('maintenance_invalid');v[key]=b[key];}
+  }
+  for(const key of ['threshold','dreamSteps']){
+   if(b[key]!==undefined){if(!Number.isSafeInteger(b[key])||b[key]<1||b[key]>1000)fail('maintenance_invalid');v[key]=b[key];}
+  }
+  if(!Object.keys(b).some(k=>k!=='automaticModel'&&Object.hasOwn(v,k)))fail('maintenance_invalid');
+  db.prepare('INSERT INTO maintenance_settings VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET data=excluded.data').run(json(v));return v;
+ }
+ return Object.fromEntries(Object.entries({settings,state,importedFishSources,prepare,inspect,modelRequest,stageProposal,preview,publish,doctor,files,sourcePage,compare,configure}).map(([k,fn])=>[k,serial(fn)]));
 }
