@@ -4,7 +4,7 @@
 
 ## 安装到 DSH
 
-1. 打开[稳定版下载页](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.67)，在 **Assets** 下载 `fish-rings-0.59.67-stable.zip`。解压一层，找到 `dsh-fish-rings-0.59.67.tgz`，安装时直接选这个文件。一起附上的 `fish-rings-0.59.67-source.zip` 是同版源码。私有试用期间，打不开下载页可以向[维护者 erobot](https://github.com/erobotnyanyanya)领取。
+1. 打开[稳定版下载页](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.67)，在 **Assets** 下载 `fish-rings-0.59.67-stable.zip`。解压一层，找到 `dsh-fish-rings-0.59.67.tgz`，安装时直接选这个文件。一起附上的 `fish-rings-0.59.67-source.zip` 是同版源码。也可以在同一下载页单独取这份源码。
 2. 把安装包放在**运行 DSH 的那台电脑**上。在 DSH 左侧点 **插件 → 添加插件**，在输入框里粘贴你自己的文件完整路径，去掉两端的引号。
 3. 点 **安装**，看到 **已安装** 后点 **立即启用**。回到左侧打开 **鱼的年轮**；侧栏里找不到时，点 **更多**。
 
