@@ -72,6 +72,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.ok(page.id);
  assert.equal((await tool('diary',{id:page.id})).正文,'我想留住这次围绕钟声的追问。');
  assert.equal(calls.length,0);
+ t.diagnostic('合成私聊 '+records.length+' 轮，评估尝试 '+records.reduce((n,j)=>n+j.attempts.length,0)+' 次，含日记队列的后台模型调用 '+calls.length+' 次。');
  const group=await ctx.agentLoop.create('other',route);await assert.rejects(tool('doctor',{},group),/not admitted/);
  const map=await api('manage/companion-note-map');assert.equal(map.items.length,3);assert.equal(map.links.length,1);
  assert.equal(map.items.find(i=>i.id===a.id).joined,false);
