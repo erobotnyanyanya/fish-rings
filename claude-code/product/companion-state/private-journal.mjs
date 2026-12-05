@@ -39,6 +39,8 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     CREATE TABLE IF NOT EXISTS journal_turns(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source TEXT NOT NULL,prior TEXT,opened TEXT,at INTEGER NOT NULL,data TEXT NOT NULL,read_at INTEGER,offered_to TEXT);
     CREATE INDEX IF NOT EXISTS journal_opened ON journal_turns(opened);
     CREATE INDEX IF NOT EXISTS journal_by_scope ON journal_turns(scope,at DESC);
+    CREATE TABLE IF NOT EXISTS journal_writing_sources(id TEXT PRIMARY KEY,scope TEXT NOT NULL,source TEXT NOT NULL,epoch TEXT NOT NULL,at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS journal_writing_scope ON journal_writing_sources(scope,epoch,at DESC);
     CREATE TABLE IF NOT EXISTS journal_authored_pages(id TEXT PRIMARY KEY,scope TEXT NOT NULL,anchor_id TEXT NOT NULL,at INTEGER NOT NULL,page TEXT NOT NULL,read_at INTEGER);
     CREATE INDEX IF NOT EXISTS journal_authored_by_scope ON journal_authored_pages(scope,at DESC);
     CREATE VIEW IF NOT EXISTS journal_page_index AS
@@ -50,6 +52,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   const tokens=new Map(), inFlight=new Map();
   const setting=s=>db.prepare('SELECT * FROM journal_settings WHERE scope=?').get(s);
   const row=id=>db.prepare('SELECT * FROM journal_turns WHERE id=?').get(id);
+  const writingSource=id=>row(id)??db.prepare('SELECT * FROM journal_writing_sources WHERE id=?').get(id);
   const last=s=>db.prepare('SELECT * FROM journal_turns WHERE scope=? ORDER BY at DESC,rowid DESC LIMIT 1').get(s);
   async function scope(c){
     const b=await binding(c);
@@ -173,7 +176,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   }
   async function enqueue(c,id){
     const s=await scope(c),cfg=s&&setting(s);
-    if(!cfg?.enabled||row(id))return false;
+    if(!cfg?.enabled||writingSource(id))return false;
     db.prepare('INSERT OR IGNORE INTO journal_queue(id,scope,channel,epoch,at) VALUES(?,?,?,?,?)').run(id,s,c,cfg.epoch,clock());
     return true;
   }
@@ -189,7 +192,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const input=await turn(job.id);
         if(input?.pending)return;
         const forget=()=>db.prepare('DELETE FROM journal_queue WHERE id=?').run(job.id);
-        if(!input||input.channel!==c||row(job.id)||!await available(input.source)){forget();continue;}
+        if(!input||input.channel!==c||writingSource(job.id)||!await available(input.source)){forget();continue;}
+        if(input.sourceOnly){
+          if(await scope(c)===s&&setting(s)?.epoch===job.epoch&&setting(s)?.enabled){
+            db.transaction(()=>{
+              db.prepare('INSERT OR IGNORE INTO journal_writing_sources VALUES(?,?,?,?,?)').run(job.id,s,input.source,job.epoch,job.at);
+              forget();
+            })();
+          }else forget();
+          continue;
+        }
         const before=last(s),previous=before&&await valid(before,s)?before:null;
         const older=db.prepare("SELECT p.* FROM journal_turns p WHERE p.scope=? AND p.read_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM journal_turns n WHERE n.opened=p.id AND json_extract(n.data,'$.notice.decision') IN ('知道了就好','想聊聊')) ORDER BY p.read_at,p.rowid").all(s);
         let opened=null;
@@ -390,7 +402,13 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   async function writingBasis(c,id){
     const s=await scope(c),cfg=s&&setting(s);
     if(!cfg?.enabled)return null;
-    const anchor=id?row(id):last(s);
+    let anchor;
+    if(id)anchor=writingSource(id);
+    else{
+      const assessed=last(s),quiet=db.prepare('SELECT * FROM journal_writing_sources WHERE scope=? AND epoch=? ORDER BY at DESC,rowid DESC LIMIT 1').get(s,cfg.epoch);
+      anchor=quiet&&(!assessed||quiet.at>=assessed.at)?quiet:assessed;
+    }
+    if(anchor?.epoch&&anchor.epoch!==cfg.epoch)return null;
     if(!anchor||anchor.scope!==s||!await valid(anchor,s))return null;
     const input=await turn(anchor.id,true);
     if(input?.channel!==c||input.source!==anchor.source||!Array.isArray(input.dialogue))return null;
@@ -420,7 +438,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       db.prepare('SELECT * FROM journal_page_index WHERE scope=? ORDER BY at DESC,authored DESC,seq DESC LIMIT 21').all(s);
     const items=[];
     for(const r of rows.slice(0,20)){
-      if(!await valid(row(r.anchor_id),s))continue;
+      if(!await valid(writingSource(r.anchor_id),s))continue;
       const {feeling,wish}=JSON.parse(r.page);
       items.push({id:r.id,at:r.at,feeling,wish,authored:Boolean(r.authored),read:r.read_at!==null});
     }
@@ -429,7 +447,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
-    const s=await scope(c),entry=indexedPage(id),r=entry&&row(entry.anchor_id);
+    const s=await scope(c),entry=indexedPage(id),r=entry&&writingSource(entry.anchor_id);
     if(!s||entry?.scope!==s||!await valid(r,s)||await scope(c)!==s)throw Error('journal_scope');
     const p=JSON.parse(entry.page);
     if(p.wish!=='愿意分享'&&confirmed!==true)return {warning:true,wish:p.wish};
@@ -443,7 +461,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   }
   async function shown(c,id,ticket){
     const s=await scope(c),t=tokens.get(ticket),entry=indexedPage(id);
-    if(!s||!t||t.s!==s||t.id!==id||t.until<=clock()||entry?.scope!==s||!await valid(row(entry.anchor_id),s)||await scope(c)!==s)throw Error('journal_scope');
+    if(!s||!t||t.s!==s||t.id!==id||t.until<=clock()||entry?.scope!==s||!await valid(writingSource(entry.anchor_id),s)||await scope(c)!==s)throw Error('journal_scope');
     const table=entry.authored?'journal_authored_pages':'journal_turns';
     db.prepare('UPDATE '+table+' SET read_at=COALESCE(read_at,?) WHERE id=? AND scope=?').run(clock(),id,s);
     return {read:true};
@@ -466,7 +484,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     let pageBoundary;
     if(/(?:刚写|刚才写|最新|最近写|上一[页篇]|上次写)[^。！？\n]{0,8}(?:日记|手记)/u.test(query)){
       const p=latestPage(s);
-      if(p&&await valid(row(p.anchor_id),s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.page).wish};
+      if(p&&await valid(writingSource(p.anchor_id),s)&&await scope(c)===s&&setting(s)?.epoch===cfg.epoch)pageBoundary={id:p.id,wish:JSON.parse(p.page).wish};
     }
     return {phase:result.phase,effect:result.feelingNow,...(result.feelingBalance&&{balance:result.feelingBalance.focus}),contact,longMood:result.longMood?.state??null,words,...(pageBoundary?{pageBoundary}:{}),evidence:[latest.id,...(proposalId&&proposalId!==latest.id?[proposalId]:[])]};
   }
@@ -486,7 +504,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     for(const id of view.evidence)if(!await valid(row(id),s))throw Error('journal_scope');
     if(view.pageBoundary){
       const p=latestPage(s);
-      if(!p||p.id!==view.pageBoundary.id||!await valid(row(p.anchor_id),s)||JSON.parse(p.page).wish!==view.pageBoundary.wish)throw Error('journal_scope');
+      if(!p||p.id!==view.pageBoundary.id||!await valid(writingSource(p.anchor_id),s)||JSON.parse(p.page).wish!==view.pageBoundary.wish)throw Error('journal_scope');
     }
     if(await scope(c)!==s||!setting(s)?.enabled)throw Error('journal_scope');
   }
@@ -517,7 +535,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
   }
   async function cardBasis(c,id,bindingHash){
     const s=JSON.stringify([c,bindingHash]);
-    const entry=indexedPage(id),anchor=entry&&row(entry.anchor_id);
+    const entry=indexedPage(id),anchor=entry&&writingSource(entry.anchor_id);
     if(!setting(s)?.enabled||entry?.scope!==s||!anchor||!await valid(anchor,s))return null;
     const p=JSON.parse(entry.page),question=diaryCardQuestion(p);
     if(!question)return null;

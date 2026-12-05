@@ -352,7 +352,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(j.contentUnavailable||['failed','cancelled'].includes(j.status))return null;
    if(!['completed','no_change'].includes(j.status))return {pending:true};
    const dialogue=j.input.dialogue.filter(m=>m.role==='user'||j.input.assistantKind!=='recorder_ack').map(m=>({role:m.role,text:m.text}));
-   return {channel:j.channel,source:j.sourceId,dialogue};
+   return {channel:j.channel,source:j.sourceId,dialogue,sourceOnly:j.assessmentSkipped===true};
   },
   model:readBackground,
  });

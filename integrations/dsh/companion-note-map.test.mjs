@@ -63,7 +63,15 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await assert.rejects(tool('note-select',{id:c.id,reason:'x',group:'y',sourceIds:['foreign']}),/source_unavailable/);
  const explicit=await tool('notes',{query:'钟面'});
  assert.ok(explicit.条目.some(row=>row.id===c.id));
- await tool('diary');await tool('self');
+ // Drain the same queue the periodic journal worker consumes.
+ await api('journal/retry',{channel:'owner'});
+ const journal=await tool('diary');await tool('self');
+ assert.equal(calls.length,0);
+ assert.ok(journal.写作依据.sourceId);
+ const page=await tool('diary-write',{id:journal.写作依据.id,quote:journal.写作依据.原话[0].文本,body:'我想留住这次围绕钟声的追问。',wish:'愿意分享',feeling:'日常'});
+ assert.ok(page.id);
+ assert.equal((await tool('diary',{id:page.id})).正文,'我想留住这次围绕钟声的追问。');
+ assert.equal(calls.length,0);
  const group=await ctx.agentLoop.create('other',route);await assert.rejects(tool('doctor',{},group),/not admitted/);
  const map=await api('manage/companion-note-map');assert.equal(map.items.length,3);assert.equal(map.links.length,1);
  assert.equal(map.items.find(i=>i.id===a.id).joined,false);
@@ -99,6 +107,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.deepEqual((await api('manage/companion-note-map',{workspace:'example'})).items,[]);
  await app.close();app=await startWorkbench(options);await adapter.sync();
  const reopened=await api('manage/companion-note-map');
+ assert.equal((await tool('diary',{id:page.id})).正文,'我想留住这次围绕钟声的追问。');
  assert.deepEqual(reopened.links,organized.links);assert.equal(reopened.history.length,1);
  assert.equal((await api('library/work-state')).economyMode,true);
  await tool('note-select',{id:a.id,group:'另一份分类',reason:'我改了主意'});
