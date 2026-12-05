@@ -126,6 +126,30 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await api('correct',{originalId:a.id,text:'新的猜想',operationId:crypto.randomUUID()});
  const after=await api('manage/companion-note-map');
  assert.ok(!after.items.some(n=>n.id===a.id));assert.ok(!after.links.some(e=>[e.from,e.to].includes(a.id)));
+
+ // Interrupt after the step boundary has been persisted. Re-open while the
+ // bridge is still pointing elsewhere, then resume only in the verified room.
+ await api('manage/settings',{autoOrganize:true,dreamSteps:1});
+ const scope=qqNoteOwnerScope('12345'),mapping=join(bridge,'state','sessions.json');
+ const restore=()=>writeFile(mapping,JSON.stringify({sessions:{'private:12345':'owner','group:67890':'other'}}));
+ const checkRoom=async()=>{if(await adapter.sync()!=='owner')throw Error('qq_recall_audience_denied');};
+ const event=(seq,type,data,guard=checkRoom)=>app.organizationEvent('owner',{seq,type,data},guard,scope);
+ let checks=0;
+ await event(10001,'step/end',{turn:77});
+ const end={reason:{kind:'completed'}};
+ await assert.rejects(event(10002,'turn/end',end,async()=>{
+  if(++checks===2)await writeFile(mapping,JSON.stringify({sessions:{'group:67890':'owner'}}));
+  await checkRoom();
+ }),/qq_recall_audience_denied/);
+ await app.close();app=await startWorkbench(options);await adapter.sync();
+ await assert.rejects(tool('note-map'),/not admitted/);
+ await assert.rejects(event(10003,'turn/end',end),/qq_recall_audience_denied/);
+ await restore();await checkRoom();
+ assert.equal((await api('manage/companion-note-map')).history.length,after.history.length);
+ await event(10004,'turn/end',end);await event(10004,'turn/end',end);
+ const recovered=await api('manage/companion-note-map');
+ assert.equal(recovered.history.length,after.history.length+1);assert.equal(recovered.lastRun.steps,1);
+ assert.ok(recovered.lastRun.jobs.length);assert.equal(recovered.lastRun.trigger,'steps');
 });
 
 test('绑定的普通 DSH 会话按已完成助手步骤自动整理，重开保留草稿',async t=>{
