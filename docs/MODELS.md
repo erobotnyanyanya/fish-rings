@@ -9,6 +9,7 @@
 | 2026 年 10 月 | 底座开发与交叉审阅 | Claude Code 一侧使用 Fable 5.1。DeepSeek-V4-Pro（max）和 Gemini 4 Argon（high）也参与复审。早期分别保留了 Claude 和 Codex 的实现，产品后续沿用 Claude 的底座。 |
 | 2026 年 11 月 | Codex 日常开发 | 从 GPT-6 Astra（xhigh）切到 GPT-6.2 Astra（xhigh）。这是写代码时换的模型，小鲸鱼说话用的模型仍在 DSH 里选。 |
 | 2026-11-23 | 开发协作名单更新 | 维护者确认 Carbon（high）已参与。至此，OpenAI、Anthropic 和 Google 三家的旗舰模型都参与过这个项目。此处记录确认日期，早期各轮分工见上表。 |
+| 2026-12-06 | 开发与复审名单核对 | 维护者确认用过 GPT-6.2 Astra xHigh、Fable5.2 xHigh 和 Grok 4.7 xHigh。本行记的是名单确认日。 |
 
 ## 小鲸鱼聊天和整理用什么
 
