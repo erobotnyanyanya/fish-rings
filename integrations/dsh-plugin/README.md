@@ -1,5 +1,11 @@
 # 鱼的年轮：DSH 记忆插件
 
+## 这个安装包的源码
+
+原项目是 erobot 的[鱼的年轮（fish-rings）](https://github.com/erobotnyanyanya/fish-rings)。项目自有代码采用 `GPL-3.0-only`，安装包根目录有中文说明 `LICENSE.zh-CN.md` 和英文全文 `LICENSE`。
+
+本预览包的完整对应源码和 SHA-256 校验文件在[0.59.68-preview.1 下载页](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.68-preview.1)。如果只收到了 `.tgz`，在领包的原渠道把文件名和包内 `package.json` 的版本号发给 erobot，即可拿到同版源码，无需私仓权限。正式公开发布后，请到[版本下载页](https://github.com/erobotnyanyanya/fish-rings/releases)选同版源码，核对所列的安装包 SHA-256。若你收到的是改版，应从改版分发者取得包含其修改的源码。
+
 ### 0.59.0 群里问起上次的约定
 
 在「学习与保管 → 分类与整理 → QQ 接收与投递」填写允许的群和成员，勾选「自动接群里的约定」，再启用。有人问“周日还去吗？”，她会用本地规则核对这个群的原话，在原群回答。两个约定都可能时会列出来，让提问人回复“第一个”或“第二个”。点击「刷新来信」能看这次是引用了约定、请求补充，还是发送结果待核对。

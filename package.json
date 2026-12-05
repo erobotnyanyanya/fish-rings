@@ -37,6 +37,6 @@
     "check:export": "node scripts/check-export.mjs",
     "package:dsh": "node scripts/package-dsh.mjs"
   },
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "description": "Local memory-tree prototype with an offline DSH input inspector"
 }
