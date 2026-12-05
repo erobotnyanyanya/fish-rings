@@ -17,6 +17,7 @@ import {readingRequest,historySubject} from '../../dist/plugin/claude-code/produ
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
 import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/product/memory-tree/word-choice.js';
+import {registerOrdinaryNotes} from './note-map-tool.mjs';
 import {prepareReplyContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
 import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
@@ -175,11 +176,29 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  // A live session object distinguishes reopened histories and forks even if numbering repeats.
  const priorQuoteTurn=new WeakMap(),activityReports=new WeakSet();
  const previousPrivateTurn=new WeakMap(),precedingHuman=new WeakMap();
+ const orgEvents=new Map();
+ function scheduleOrganization(channel,event,after){
+  if(!app.organizationEvent)return;
+  const guard=async()=>{if(!privateNotesAllowed(channel))throw Error('ordinary_missing');};
+  const pending=(orgEvents.get(channel)??Promise.resolve()).then(async()=>{
+   await after;await app.organizationEvent(channel,event,guard);
+  }).catch(e=>{if(!closed&&e.message!=='ordinary_missing')console.warn('普通会话整理未完成',e.message);});
+  orgEvents.set(channel,pending);
+  void pending.finally(()=>{if(orgEvents.get(channel)===pending)orgEvents.delete(channel);});
+ }
+ function privateNotesAllowed(id){
+  const b=id&&get(id);
+  return !!b?.enabled&&b.workspace==='own'&&!closed&&!channelBinding&&!modelTrials.has(id)
+   &&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=?').get(id);
+ }
  const disposers=[];
  try{
+  if(ctx.tools&&app.ordinaryNotes)disposers.push(registerOrdinaryNotes(ctx,app,privateNotesAllowed));
   if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:id=>modelTrials.has(id)?undefined:get(id),frames,app,save,isClosed:()=>closed}));
   disposers.push(ctx.on('session/event',(session,event)=>{
    if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
+   const organizingEvent=['step/end','compaction/end','turn/end'].includes(event.type)&&privateNotesAllowed(session.id);
+   if(organizingEvent&&event.type!=='turn/end')scheduleOrganization(session.id,event);
    if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
    const captured=turnInputs.get(session.id);if(!captured)return;
    if((event.type==='user/message'&&isHuman(event.data))||(event.type==='assistant/message'&&!event.data.interrupted)){
@@ -222,7 +241,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       (frame.speaker?.relation==='owner-private'||frame.workspace==='own'&&!channelBinding)){
     priorQuoteTurn.set(session,{id,turn:frame.turn,message:captured.userMessageId,hash:sha(dialogue.find(m=>m.role==='user').text),replyHash:sha(dialogue.findLast(m=>m.role==='assistant').text),binding:bindingHash,owner:frame.speaker?.participantId??'local-owner'});
    }
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);void deliver(t);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);const delivered=deliver(t);if(organizingEvent)scheduleOrganization(session.id,event,delivered);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -329,7 +348,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
      if(app.companionContext){
       await Promise.all([...observationWrites.values()].filter(w=>w.workspace===binding.workspace).map(w=>w.delivery));
-      frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId);
+      frame.companionState=await app.companionContext(binding.workspace,agent.id,recallQuery,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
      }
      if(app.quoteAdvice&&['reference','choose'].includes(instruction?.kind)){
       const prior=priorQuoteTurn.get(agent.session),history=agent.session.deriveMessages();
@@ -376,7 +395,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
         const request=command||(adjacent?{title:offered.title,action:relative,target:{id:offered.id,revision:offered.revision}}:null);
         const result=request?await app.directReminder(binding.workspace,{...request,channel:agent.id,messageId:inbox[0].id}):{status:'unclear'};
         frame.reminderReply={cancelled:'这项提醒已经取消。',unclear:'你指的是哪项提醒？告诉我它的名称就可以。',held:'这件事先放着。你可以点名说“恢复提醒”再提起。',resumed:'这件事可以重新安排提醒了。',missing:'这段聊天里没有找到这个名称的待办。请核对事项的完整名称。',ambiguous:'这段聊天里有同名事项。请到“心情与主动安排”核对后选择。'}[result.status];
-        frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId);
+        frame.companionState=await app.companionContext(binding.workspace,agent.id,input,frame.speaker?.participantId,frame.referredPhoto?.receiptId,frame.speaker);
         frame.addressedGoals=[];
         frame.timing={floor:prior,action:'respond',reason:frame.reminderReply,binding:bound,fresh};
        }else if(frame.timing.action==='consider'){
@@ -416,8 +435,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      const opportunity=frame.timing?.fresh&&['respond','consider'].includes(frame.timing.action)&&!frame.timing.offer&&!frame.reminderReply?frame.userIds.at(-1):undefined;
      frame.journalExpression=await app.journalExpression(binding.workspace,agent.id,opportunity,true,input);
      if(frame.journalExpression&&app.journalPublicDialogue){
-      frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression);
       frame.currentDialogue=human.map(m=>({role:'user',text:text(m)}));
+      frame.publicDialogue=await app.journalPublicDialogue(binding.workspace,agent.id,frame.journalExpression,frame.currentDialogue.at(-1)?.text);
      }
     }
     if(localReading&&frame.workspace==='own'&&frame.currentDialogue?.length===1){
@@ -795,8 +814,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    return app.conversationChange(f.workspace,'review',{channel:f.sessionId,receipt:id,hint:f.changeHint,jobId:turn.jobId,choice,selectedCandidate,candidateId,confirm});
   }
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);if(m.planQuotes&&source>=0){const page=await app.readPlanQuote(f.workspace,f.sessionId,m,source,offset);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return page;}return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
-  async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
+  async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values(),...orgEvents.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,continueTraditionQuoteTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {privateNotesAllowed,stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,continueTraditionQuoteTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

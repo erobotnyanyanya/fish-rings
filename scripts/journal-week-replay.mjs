@@ -30,12 +30,12 @@ function proposedEvidence(text){
   .filter(key=>Object.hasOwn(data??{},key)).map(key=>[key,data[key]]))};
 }
 
-export async function replayJournalWeek({packageRoot,output,call,readDialogue=false,scenarios=[['week',scenario],['control',control]],provenance=null,resumeReplyOrigin=provenance,resumeFrom=null,resumeBefore=null}){
+export async function replayJournalWeek({packageRoot,output,call,readDialogue=false,scenarios=[['week',scenario],['control',control]],provenance=null,reviewPublic=provenance==='real-model',resumeReplyOrigin=provenance,resumeAppraisalOrigin=provenance,resumeFrom=null,resumeBefore=null}){
  const fromPackage=createRequire(join(resolve(packageRoot),'package.json'));
  const Database=fromPackage('better-sqlite3');
  const load=path=>import(pathToFileURL(join(packageRoot,path)).href);
  const {privateJournal}=await load('claude-code/product/companion-state/private-journal.mjs');
- const {memoryContext}=await load('integrations/dsh/ordinary-memory.mjs');
+ const {memoryContext,prepareReplyContext,generatePublicReply}=await load('integrations/dsh/ordinary-memory.mjs');
  mkdirSync(output,{recursive:false});
  for(const [name,steps] of scenarios){
   const rows=[],turns=new Map(),channel='synthetic-owner',path=join(output,name+'.sqlite');
@@ -63,7 +63,7 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
    });
   };
   reopen();
-  const chat=[];let previousAt=null;
+  const chat=[],unanswered=[];let previousAt=null;
   try{
    if(sourcePath&&resumeBefore!==null){
     const cutoff=Date.UTC(2026,9,resumeBefore,4);
@@ -83,8 +83,9 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
      const stored=db.prepare('SELECT at,data FROM journal_turns WHERE id=? AND source=?').get(id,id);
      assert.equal(stored?.at,now);
      assert.equal(entry.user,user);
-     assert.equal(entry.replyOrigin,resumeReplyOrigin);
-     assert.equal(entry.appraisalOrigin,provenance);
+     const expectedOrigin=typeof resumeReplyOrigin==='function'?resumeReplyOrigin(day,slot):resumeReplyOrigin;
+     assert.equal(entry.replyOrigin,expectedOrigin);
+     assert.equal(entry.appraisalOrigin,resumeAppraisalOrigin);
      assert.deepEqual(JSON.parse(stored.data).page,entry.diary);
      chat.push(msg('user',user),msg('assistant',entry.reply));
      turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:entry.reply}]});
@@ -93,11 +94,23 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
      continue;
     }
     const before=await book.expression(channel);
-    const surface=memoryContext({memories:[],journalExpression:before,publicDialogue:await book.publicDialogue(channel,before),currentDialogue:[{role:'user',text:user}]});
+    const frame={memories:[],journalExpression:before,publicDialogue:[...await book.publicDialogue(channel,before,user),...unanswered],currentDialogue:[{role:'user',text:user}]};
+    const surface=reviewPublic?await prepareReplyContext(frame,async wire=>(await call('dialogue',wire)).text):memoryContext(frame);
     assert.ok(!surface.includes('weighingOnMe')&&!surface.includes('previousPage')&&!surface.includes('moodHistory'));
     const utterance=msg('user',user);
-    const answer=await call('low',[msg('system','你是小鲸鱼，正和熟悉的朋友私聊。用中文自然回应最后一句。'),msg('system',surface),...chat,utterance]);
+    const messages=[msg('system','你是小鲸鱼，正和熟悉的朋友私聊。用中文自然回应最后一句。'),msg('system',surface),...chat,utterance];
+    let answer=await call('low',messages);
+    if(reviewPublic&&!answer.origin){
+     answer=await generatePublicReply(frame,messages,call,answer);
+     if(answer.withheld){
+      writeFileSync(join(output,id+'-withheld.json'),JSON.stringify({user,reply:null,diary:null,corrections:answer.corrections},null,2));
+      chat.push(utterance);unanswered.push({role:'user',text:user});
+      continue;
+     }
+    }
+    unanswered.length=0;
     assert.ok(answer.text.trim());chat.push(utterance,msg('assistant',answer.text));
+    if(answer.datedCompany)writeFileSync(join(output,id+'-company-quotes.json'),JSON.stringify({draftOrigin:provenance,then:answer.datedCompany.then,now:answer.datedCompany.now},null,2));
     turns.set(id,{channel,source:id,dialogue:[{role:'user',text:user},{role:'assistant',text:answer.text}]});
     await book.enqueue(channel,id);
     for(let attempt=0;;attempt++){
@@ -129,11 +142,18 @@ export async function replayJournalWeek({packageRoot,output,call,readDialogue=fa
     const page=item?await book.page(channel,id,true):null;
     // Read for evaluation without acknowledging a rendered owner page.
     assert.equal(page?.body??null,result.page?.body??null);
-    if(page)assert.ok(user.includes(page.quote));
+    if(page?.quote!=null)assert.ok(user.includes(page.quote));
+    else if(page)assert.equal(page.quote,null);
     assert.ok(list.items.every(x=>!x.read));
+    const currentView=await book.expression(channel);
+    assert.equal(list.balance,currentView?.balance);
+    assert.equal(currentView?.balance,result.feelingBalance?.focus);
+    const projected=memoryContext({memories:[],journalExpression:currentView});
+    if(currentView?.balance)assert.ok(projected.includes(currentView.balance)&&!projected.includes('"source":'));
     const proposal=provenance==='real-model'?proposedEvidence(measured.text):null;
-    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:provenance,before:before&&{phase:before.phase,effect:before.effect},reply:answer.text,
-     after:result.phase,feeling:result.feelingNow,continuity:result.continuity,diary:result.page,
+    const entry={day,slot,event,user,inputOrigin:'fixture',replyOrigin:answer.origin??provenance,appraisalOrigin:measured.origin??provenance,before:before&&{phase:before.phase,effect:before.effect,balance:before.balance},reply:answer.text,
+     after:result.phase,feeling:result.feelingNow,balance:result.feelingBalance??null,dailyBalance:list.balance??null,continuity:result.continuity,diary:result.page,
+     ...(answer.corrections?.length&&{corrections:answer.corrections}),...(answer.datedSelection&&{datedSelection:true}),
      contact:result.contact,longMood:result.longMood??null,observations:result.observations??[],feelingEvidence:result.feelingEvidence??null,
      visibleDialogue:context.contactTurns,moodEvidence:context.moodHistory,
      hoursSincePrevious:context.hoursSincePrevious,previousDays:context.recentDays.length,replyMs:answer.ms,appraisalMs:measured.ms,

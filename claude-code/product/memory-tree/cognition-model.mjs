@@ -10,6 +10,22 @@ export async function demoModel({stage,input,memories},signal){
   {reply:memories.length?'本地演练找到了这些已发布资料：'+memories.map(m=>m.title+'：'+m.text).join('\n'):'本地演练没有找到可用经历。',basisRefs:memories.map(m=>m.ref),uncertainties:['这里只验证流程，不代表真实模型的回答能力。'],candidate:/[?？]|记得|哪/.test(input)?null:{title:'这次对话的记录',topic:'对话/待核对',text:input,kind:'user_report',sourceRefs:['U0']}};
  return {ok:true,text:JSON.stringify(result),usage:null,dispatched:false,simulated:true,route:{provider:'local-rehearsal',model:'deterministic-fixture'}};
 }
+
+export function recallQueries(queries,input){
+ // Models sometimes join independent keywords with spaces. The index can use
+ // each one directly, without requiring that the two occur side by side.
+ const candidates=new Map();
+ const literal=input.normalize('NFKC').toLowerCase();
+ for(const query of queries){
+  for(const term of new Set([query,...query.trim().split(/\s+/u)])){
+   if(!term)continue;
+   candidates.set(term,(candidates.get(term)??0)+1);
+  }
+ }
+ const present=term=>literal.includes(term.normalize('NFKC').toLowerCase());
+ return [...candidates.keys()].sort((a,b)=>Number(present(b))-Number(present(a))||
+  candidates.get(b)-candidates.get(a)).slice(0,8);
+}
 function string(x,n){if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('model_output_invalid');return x;}
 function strings(x,n,max){if(!Array.isArray(x)||x.length>n)throw Error('model_output_invalid');return [...new Set(x.map(s=>string(s,max)))];}
 export function parseModel(text,stage,allowedRefs){

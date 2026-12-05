@@ -118,7 +118,10 @@ export function explainEdge(edge,left,right) {
  const sourceMatch=(entry,proof)=>entry.originals.find(o=>o.eventId===proof.sourceId&&sourceParts(o).some(t=>t.includes(proof.quote)));
  const common=new Set(right.originals.map(o=>o.eventId));
  let excerpts,reason,relationKind,verified=false;
- if(edge.kind==='reviewed_relation'){
+ if(edge.kind==='preview_topic'||edge.kind==='preview_content'){
+  if(edge.basis?.length!==2||!sides.every((side,i)=>sourceMatch(side,edge.basis[i])))throw Error('source_unavailable');
+  excerpts=edge.basis;reason=edge.kind==='preview_content'?edge.reason:'两条原记忆都归入预览主题「'+edge.topic+'」，可以对照两端的原话。';
+ } else if(edge.kind==='reviewed_relation'){
   const refs=sides.flatMap((s,i)=>(s.provenance?.references??[]).filter(r=>r.path===paths[1-i]&&r.kind==='reviewed_relation'));
   for(const r of refs){
    const choices=sides.map(s=>(r.basis??[]).filter(p=>p.quote&&sourceMatch(s,p)));

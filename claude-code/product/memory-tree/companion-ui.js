@@ -2,9 +2,9 @@ const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const e=document.cre
 let workspace=window.FishWorkspace?.initial??'own',state,busy=false,epoch=0,sourceLimit=50,sourceList=[];
 const preferenceStatus=el('p',undefined,'muted');$('tone').after(preferenceStatus);
 const time=value=>new Date(value).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-const workErrors={process_interrupted:'上次关闭时尚未准备完。检查原话后，可以明确重试。',work_stale:'来源或记忆版本已变化，请重新选择当前原话。',source_unavailable:'原话目前不可读取，请重新选择可用资料。',maintenance_stale:'整理依据已经变化，请重新安排任务。',maintenance_identity_source:'初始身份请到“初始身份”页面修改，不能当作普通经历整理。',work_followup_disabled:'近况草稿已关闭。要继续准备，请先开启该偏好。',preparation_failed:'准备未完成，旧记录已保留。可以检查资料后重试。'};
+const workErrors={process_interrupted:'上次关闭时尚未准备完。检查原话后，可以明确重试。',work_stale:'来源或记忆版本已变化，请重新选择当前原话。',source_unavailable:'原话目前不可读取，请重新选择可用资料。',maintenance_stale:'整理依据已经变化，请重新安排任务。',maintenance_identity_source:'伙伴档案请到“伙伴档案”页面修改，不能当作普通经历整理。',work_followup_disabled:'近况草稿已关闭。要继续准备，请先开启该偏好。',preparation_failed:'准备未完成，旧记录已保留。可以检查资料后重试。'};
 async function api(route,b={}){const r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...b,workspace})}),v=await r.json();if(!r.ok)throw Error(v.error);return v;}
-async function act(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=e.message;}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
+async function act(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){$('status').textContent=window.FishWorkspace.errorMessage(e.message);}finally{busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
 function renderSources(){const selected=new Set([...document.querySelectorAll('#sources input:checked')].map(c=>c.value));$('sources').replaceChildren();for(const o of sourceList.slice(0,sourceLimit)){const l=el('label',undefined,'source-option'),c=document.createElement('input');c.type='checkbox';c.value=o.eventId;c.checked=selected.has(o.eventId);l.append(c,el('span',o.displayText??o.text));$('sources').append(l);}if(!sourceList.length)$('sources').append(el('p','还没有可整理的原话。先记录一段，或看看示例。','muted'));$('moreSources').classList.toggle('hidden',sourceList.length<=sourceLimit);}
 function renderTasks(){
  $('tasks').replaceChildren();
@@ -19,7 +19,7 @@ async function refresh(reset=false){
  const ticket=epoch,r=await api('work/state');if(ticket!==epoch)return;state=r;renderTasks();
  $('pauseQueue').textContent=r.paused?'恢复后台整理':'暂停后台整理';$('queueStatus').textContent=r.paused?'已暂停；排队任务和旧证据保留。':'等待到期任务。普通聊天处理期间，不新开后台整理；已经开始的本地任务会完成。';
  const p=r.effectivePreferences;
- preferenceStatus.textContent='本轮实际使用：'+p.tone+'。'+(p.expired?'上次临时偏好已到期，补充说明也已停止注入。':p.until?'保留到 '+time(p.until)+'。':'保留到你下次修改。');
+ preferenceStatus.textContent='本轮实际使用：'+p.tone+'。'+(p.expired?'上次临时偏好已到期，以后回复时不再参考这段说明。':p.until?'保留到 '+time(p.until)+'。':'保留到你下次修改。');
  if(reset){$('tone').value=p.tone;$('interests').value=p.interests.join('，');$('note').value=p.note;$('followup').checked=p.allowDraftFollowup;const sources=await api('manage/state');if(ticket!==epoch)return;sourceList=sources.originals.filter(o=>o.organizable&&!o.corrected);renderSources();}
 }
 async function inspect(id){

@@ -195,9 +195,10 @@ export class MemoryTree {
   do{const r=await this.archive.call('readPage',READ,{readHandle:handle,cursor,pageSize:'128'});if(r.status!=='page')fail('read_unavailable');for(const item of r.items)records.set(item.eventId,item);cursor=r.done?null:r.nextCursor;}while(cursor!==null);
   if(await this.head()!==head)fail('request_stale');return records;
  }
- appendOriginal(text,key=randomUUID(),manualImport=false){return this.run(async()=>{
+ appendOriginal(text,key=randomUUID(),origin=false){return this.run(async()=>{
   if(this.db.prepare('SELECT 1 FROM erased_operations WHERE operation_hash=?').get(hash(key)))fail('source_erased');
-  const record={schemaVersion:1,kind:'original',writer:manualImport?'local-import':'synthetic-owner',speaker:manualImport?'source-not-attributed':'synthetic-owner',subjects:null,formation:{mode:'statement',basisRefs:[],unknownDimensions:['subjects']},payload:{encoding:'utf-8',bytesBase64:Buffer.from(text,'utf8').toString('base64')},displayTime:{text:manualImport?'Manual local import; any original timestamps remain in payload.':'synthetic demonstration; not a real conversation'}};
+  const manualImport=origin===true,companion=origin==='qq-companion'||origin==='dsh-companion';
+  const record={schemaVersion:1,kind:'original',writer:companion?origin:manualImport?'local-import':'synthetic-owner',speaker:companion?origin:manualImport?'source-not-attributed':'synthetic-owner',subjects:null,formation:{mode:'statement',basisRefs:[],unknownDimensions:['subjects']},payload:{encoding:'utf-8',bytesBase64:Buffer.from(text,'utf8').toString('base64')},displayTime:{text:companion?(origin==='qq-companion'?'QQ owner-private companion note':'DSH private companion note'):manualImport?'Manual local import; any original timestamps remain in payload.':'synthetic demonstration; not a real conversation'}};
   const r=await this.archive.call('appendOriginal',ARCHIVE,{record,localOperationId:key});if(!['saved','duplicate'].includes(r.status))fail('save_'+r.status);return r;
  });}
  current(){return this.run(()=>{const p=this.latest();return p?{snapshotId:p.snapshot_id,generation:p.generation}:null;});}

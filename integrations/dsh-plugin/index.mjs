@@ -5,12 +5,14 @@ import {libraryRegister} from './libraries.mjs';
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {qqNoteOwnerScope} from '../../claude-code/product/memory-tree/qq-notes.mjs';
 import {startWorkbench} from '../../claude-code/product/memory-tree/server.mjs';
 import {startBridge} from '../dsh-cognition-plugin/index.mjs';
 import {embeddedPage} from './page.mjs';
 import {attachOrdinary} from '../dsh/ordinary.mjs';
 import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 import {nativeLink} from './native-link.mjs';
+import {installQqOwnerRecall} from '../dsh/qq-owner-recall.mjs';
 import {attachQqKeepsakes} from '../dsh/qq-keepsake-tool.mjs';
 
 export {nativeLink};
@@ -22,7 +24,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  // all originals and receipts. No chat directories or provider config are read.
  dataHome=resolve(dataHome);
  const bridge=await startBridge(ctx.llm,{port:0,pairCode:randomBytes(32).toString('hex'),listen:false,timeoutMs:120000,maxOutputTokens:8192});
- const registry=libraryRegister(dataHome);let app,ordinary,dispose,lease,closed=false,switching=false,inflight=0;
+ const registry=libraryRegister(dataHome);let app,ordinary,dispose,qqRecall,lease,closed=false,switching=false,inflight=0;
  let detachQq;
  async function openStore(home){
   lease??=libraryLease(home);
@@ -30,7 +32,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   await resumeErasure(home);
   registry.collectStops(home);
   const stoppedSources=registry.stops();
-  const next=await startWorkbench({accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
+  const noteOwnerScope=qqOwnerRecall?.ownerQQ?qqNoteOwnerScope(qqOwnerRecall.ownerQQ):null;
+  const next=await startWorkbench({noteOwnerScope,accountingDb:registry.accountingDb,libraryLease:lease,reminderRegister:registry.reminders,stoppedSources,transfer:registry.transfer,dailyPlan:registry.dailyPlan(home),root:join(home,'owner'),dataHome:home,listen:previewPort!==undefined,port:previewPort??0,linkFactory:db=>nativeLink(db,bridge,modelBilling(registry.accountingDb))});
   try{const recorder=await attachOrdinary(ctx,next,{dataHome:home,stoppedSources});next.setOrdinary(recorder);app=next;ordinary=recorder;}catch(e){await next.close();throw e;}
  }
  async function stopStore(holdLease=false){
@@ -78,6 +81,8 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
    if(id==='original'||existsSync(join(dataHome,'..',id))){const location=registry.pathFor(id);if(erasurePending(location)){const temporaryLease=libraryLease(location);try{await resumeErasure(location);}finally{temporaryLease.close();}}registry.collectStops(location);}
   }
   await openStore(registry.pathFor(registry.active()));
+  qqRecall=installQqOwnerRecall(ctx,qqOwnerRecall,()=>closed||switching?null:app);
+  await qqRecall?.sync();
   detachQq=attachQqKeepsakes(ctx,qqOwnerRecall,()=>closed||switching?null:app);
   dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
    if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
@@ -95,7 +100,10 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
      else{
       inflight++;
       try{
+       if(path==='/api/ordinary/state'||path==='/api/agency/state'||path.startsWith('/api/journal/'))await qqRecall?.sync();
        if(path==='/api/library/locations')value=registry.state();
+       else if(path==='/api/library/qq-owner-companion-check'&&qqRecall)value=await qqRecall.checkCompanion(signal,body.checkDates===true);
+        else if(path==='/api/library/qq-owner-recall-check'&&qqRecall)value=await qqRecall.check(body.query,signal);
        else{value=await app.invoke(path,body);if(path==='/api/library/restore')value={...value,libraryId:registry.record(value)};}
       }finally{inflight--;}
      }
@@ -104,7 +112,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
     return {ok:true,value};
    }catch(e){return {ok:false,error:{code:'fish-rings/operation_failed',message:app?.publicError(e.message)??'资料库尚未开放。请重新打开插件，它会先接着完成清理。',details:{}}};}
   });
-  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;detachQq?.();await dispose?.();while(inflight||switching||app?.qqKeepsakes.busy())await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
- }catch(e){detachQq?.();await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
+  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;detachQq?.();await qqRecall?.dispose();await dispose?.();while(inflight||switching||app?.qqKeepsakes.busy())await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
+ }catch(e){detachQq?.();await qqRecall?.dispose();await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
 }
 export async function apply(ctx,config){const plugin=await activate(ctx,config);ctx.effect(()=>()=>plugin.close());}

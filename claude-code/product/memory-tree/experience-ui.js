@@ -111,5 +111,5 @@
  });
  const hash=window.FISH_ROUTE_HASH||location.hash;
  const match=/^#experience\/([a-f0-9]{64})\/([a-z0-9-]+\/[a-z0-9-]+\.md)$/.exec(hash);
- if(match){switchTab();void enter().then(()=>startTrace({snapshotId:match[1],path:match[2]})).catch(e=>{$('expTrace').textContent=e.message;});}
+ if(match){switchTab();void enter().then(()=>startTrace({snapshotId:match[1],path:match[2]})).catch(e=>{$('expTrace').textContent=window.FishWorkspace.errorMessage(e.message);});}
 })();

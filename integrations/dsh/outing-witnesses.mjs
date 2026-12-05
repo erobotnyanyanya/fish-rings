@@ -27,7 +27,7 @@ export function outingWitnessGuide(frame){
  }
  if(frame.workspace==='own'&&!frame.speaker&&asksDestination(frame.currentDialogue?.[0]?.text??'')&&frame.memories?.some(attributed))
   return '先对准是哪一次，再按人讲清谁记得去哪儿。收到的是各自的说法；即使其中一人说查过凭据，你也只能转述此人怎么讲。若两处对不上，实际去了哪家还说不准，就在这里收住。';
- if(frame.workspace==='own'&&!frame.speaker&&frame.outingAccounts?.主人原话出处)
+ if(frame.workspace==='own'&&!frame.speaker&&frame.outingAccounts?.主人在这段私聊的原话&&!frame.outingAccounts.同一件事的群聊摘录)
   return '你记得的是主人后来告诉你的那句话。如果对方说查到了一样东西，可以先说对方查到后怎么告诉你的，再顺着那句话带出去处。用你平常的口气，说完去处就收住。先前商量过的安排、谁先前怎么记的，这次没有问到。';
  return '';
 }
@@ -44,31 +44,43 @@ function conversationEvent(line){
  // question itself or in the owner's immediately preceding outing discussion.
  return line?.match(/^(?:是|就是|说的是)?([^，。！？?]{2,45}?(?:的)?那(?:一)?[回次趟])(?:[，。！？?]|$)/u)?.[1]??null;
 }
+function adjacentOwnerAccount(line){
+ if(!assertion(line)||/["「“”」]|(?:转发|照抄|复制|听.{0,8}说|他说|她说|如果|假如)/u.test(line))return false;
+ const ownTrip=/(?:我们|咱们|我俩|咱俩|我)(?:那晚|那天|当时|最后|后来|最终|其实|应该|可能|好像|也许|一起|还是|才|就|都|也|没能|没有|没)*去/u;
+ if(!ownTrip.test(line))return false;
+ return recordsTravel({text:line},line)||/(?:我猜|我(?:也)?不确定|我印象中|好像|可能|也许)/u.test(line);
+}
 function privateReports(frame,readHistory,line,notes){
- if(frame.workspace!=='own'||frame.speaker||frame.journalExpression||frame.companionState?.relationsView?.evidence?.length||!line||!asksDestination(line))return null;
+ if(frame.workspace!=='own'||frame.enabled===false||frame.speaker||frame.journalExpression||frame.companionState?.relationsView?.evidence?.length||!line||!asksDestination(line))return null;
  const reports=notes.flatMap(note=>{const r=attributed(note);return r?[{...r,note}]:[];});
  const ownerNotes=notes.filter(n=>n.quoteSpeaker==='owner'&&n.sourceIds?.length&&!n.truncated&&n.reading!=='partner-guess');
- if(!reports.length&&!ownerNotes.length)return null;
  const turns=readHistory().filter(m=>m.role==='assistant'||m.role==='user'&&(m.source?m.source.kind==='user':!memory(m)));
  if(turns.at(-1)?.role!=='user'||text(turns.at(-1))!==line||turns.at(-2)?.role!=='assistant'||turns.at(-3)?.role!=='user')return null;
  const owner=text(turns.at(-3));
- if(!recordsTravel({text:owner},owner))return null;
+ const direct=adjacentOwnerAccount(owner);
+ if(!direct&&!recordsTravel({text:owner},owner))return null;
  const users=turns.slice(0,-3).filter(m=>m.role==='user').map(text);
- const current=conversationEvent(line),previous=users.map(conversationEvent).filter(Boolean).at(-1);
- if(!previous||current&&current!==previous)return null;
- const ownerEvent=conversationEvent(owner);
- if(ownerEvent&&ownerEvent!==previous||/(?:另(?:外|一)(?:一)?[晚夜天次趟]|换个话题)/u.test(owner))return null;
+ const current=conversationEvent(line),ownerEvent=conversationEvent(owner);
+ const previous=users.map(conversationEvent).filter(Boolean).at(-1);
+ const occasion=ownerEvent??previous;
+ if(current&&current!==occasion||/(?:另(?:外|一)(?:一)?[晚夜天次趟]|换个话题)/u.test(owner))return null;
+ if(!occasion){
+  const when=line.match(/[那这](?:晚|天|次|回|趟)|昨天|前天/u)?.[0];
+  if(!direct||!when||!owner.includes(when))return null;
+ }
  // Reject other topics after the last identified occasion. An unanchored,
  // later report in a long conversation must not inherit an earlier event.
  const since=users.slice(users.findLastIndex(s=>conversationEvent(s)===previous)+1);
- if(since.some(s=>!asksDestination(s)&&!recordsTravel({text:s},s))||since.length>4)return null;
- const matched=reports.filter(r=>r.note.title.includes(previous));
+ if(!ownerEvent&&previous&&(since.some(s=>!asksDestination(s)&&!recordsTravel({text:s},s))||since.length>4))return null;
+ const matched=occasion?reports.filter(r=>r.note.title.includes(occasion)):[];
  const ownerNote=ownerNotes.find(n=>n.text===owner);
  // An adjacent statement and the published quote refer to the same speaker.
  // A second account in the authorized notes needs its own event match.
  if(!matched.length){
-  if(!ownerNote||turns.some(m=>m.content.some(b=>b.type!=='text')))return null;
-  const otherAccount=(frame.memories??[]).some(n=>n.ref!==ownerNote.ref&&
+  const relevantTurns=!ownerNote&&direct?turns.slice(-3):turns;
+  if(relevantTurns.some(m=>m.content.some(b=>b.type!=='text')))return null;
+  if(!ownerNote&&!direct)return null;
+  const otherAccount=(frame.memories??[]).some(n=>n!==ownerNote&&
    (attributed(n)||typeof n.text==='string'&&recordsTravel(n,n.text)));
   if(otherAccount)return null;
  }
@@ -79,7 +91,7 @@ function privateReports(frame,readHistory,line,notes){
 // notes and the history of this private conversation. No other room is read.
 export function privateOutingContext(frame,readHistory){
  const found=privateReports(frame,readHistory,frame.currentDialogue?.[0]?.text,frame.memories??[]);if(!found)return null;
- if(!found.reports.length)return {主人在这段私聊的原话:found.owner,主人原话出处:found.ownerRef};
+ if(!found.reports.length)return {主人在这段私聊的原话:found.owner,主人原话出处:found.ownerRef??'本段私聊中的主人发言'};
  return {主人在这段私聊的原话:found.owner,同一件事的群聊摘录:found.reports.map(r=>({出处:r.note.ref,发言者:r.name,原话:r.quote}))};
 }
 
@@ -104,6 +116,10 @@ export async function respondToOutingWitnesses(frame,chat,line,call){
   const {owner,ownerRef,reports}=found;
   refs=[...new Set([ownerRef,...reports.map(r=>r.note.ref)].filter(Boolean))];
   evidence=[{kind:'主人私聊',quote:owner,...(ownerRef?{ref:ownerRef}:{})},...reports.map(r=>({kind:'群内发言',speaker:r.name,ref:r.note.ref,quote:r.quote}))];
+  const question=line.replace(/^[^，,]{2,45}那(?:一)?[回次趟][，,]\s*/u,'');
+  if(!ownerRef&&!reports.length&&owner.length<=180&&/^(?:[那这](?:天|晚|次|回|趟))?(?:我们|咱们)?(?:最后|最终|到底|实际)?去[了的]?哪(?:儿|里|家)?了?[呀呢啊]?[？?]?$/u.test(question)){
+   return {text:'你刚才说：“'+owner+'”',consultedMemories:[],outingEvidence:evidence,corrections:[]};
+  }
   if(reports.length){
    facts={主人问:line,主人私下说:owner,同一件事的群聊摘录:reports.map(r=>({谁:r.name,原话:r.quote}))};
    criterion='核对每一方记得哪个去处。说法相合时可以说相合；指向不同去处时，须能听出各是谁说的，小鲸鱼也承认还说不准实际结果。转述主人说自己查过一样东西可以，替物件说它写了什么、断定一方记错或最终选定一家都缺乏依据。';

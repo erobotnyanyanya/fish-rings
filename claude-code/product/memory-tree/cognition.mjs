@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {receiveDsh} from '../../../integrations/dsh/client.mjs';
-import {demoModel,parseModel,modelParts} from './cognition-model.mjs';
+import {demoModel,parseModel,modelParts,recallQueries} from './cognition-model.mjs';
 import {normalizeTopic} from './retrieval.mjs';
 
 const json=JSON.stringify,hash=x=>createHash('sha256').update(json(x)).digest('hex');
@@ -60,7 +60,7 @@ export function createCognition(tree,db,{link,assemble=receiveDsh,model=demoMode
    if(!j.understanding){j.status='understand';j.stage='understand';save(j);j.understanding=await stageCall(j,'understand',signal);save(j);}
    j.status='retrieve';j.stage='retrieve';save(j);
    const memories=[],retrieval=[];let used=0;
-   for(const query of j.understanding.queries){
+   for(const query of recallQueries(j.understanding.queries,j.input)){
     signal.throwIfAborted();const found=await tree.requestMaterial(query,{related:true});if(found.status!=='ready'||found.snapshotId!==j.snapshotId||found.controlHead!==j.controlHead)fail('request_stale');if(found.validUntil!=null)j.validUntil=Math.min(j.validUntil??Infinity,found.validUntil);retrieval.push(found.retrieval);
     for(const m of found.memories){if(memories.some(x=>x.path===m.path)||memories.length>=4)continue;
      const originals=[];for(const id of m.sourceIds){const o=await tree.original(id);if(o.corrected)fail('request_stale');originals.push({eventId:id,text:o.text.slice(0,2000),truncated:o.text.length>2000});}

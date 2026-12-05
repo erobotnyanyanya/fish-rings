@@ -1,6 +1,15 @@
+import {companyRecallGuide,companyRecallProblem,datedCompanyAnswer} from '../../claude-code/product/companion-state/journal-presence.mjs';
+import {afterInterestComparison,retainInterestComparison,retainShootingFeeling,photoDayFacts,photoDayGuide,photoDayProblem,retainPhotoAccount} from '../../claude-code/product/companion-state/photo-days.mjs';
+import {checkDatedFeelings,chooseDatedWords,datedFeelingGuide,plainUncertainty} from '../../claude-code/product/companion-state/dated-feelings.mjs';
+import {citedListeningWords,recallProblem} from '../../claude-code/product/companion-state/listening-nights.mjs';
+import {reviewSpeech} from '../../claude-code/product/companion-state/speech-evidence.mjs';
+import {allowsMomentParaphrase,matchesRecalledMoment,presentSpeakingChoice} from '../../claude-code/product/companion-state/speaking-pace.mjs';
+import {matchesPhotoRecall,quotesPhotoRecall,screeningProblem} from '../../claude-code/product/companion-state/screening-evidence.mjs';
+import {answersViewedObject} from '../../claude-code/product/companion-state/programme-evidence.mjs';
+import {afterVerbatimRecall,answersLastNight,rememberedFeelingReviewer} from '../../claude-code/product/companion-state/remembered-feeling.mjs';
 import {asksDecision,checkedDecision,choiceTimingText,decisionSources,reconsiderChoice,revisitsDecision} from '../../claude-code/product/companion-state/decision-sources.mjs';
 import {factKey,readPublicFacts} from '../../claude-code/product/companion-state/journal-facts.mjs';
-import {readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
+import {askJournal,asksForReflection,readJournalJson} from '../../claude-code/product/companion-state/journal-dialogue.mjs';
 import {checkRelationshipReply,checkSourcedDraft,recallsOneAgreement,recallsReportedSelection,recallsCorrectedSelection,recallsSelectionBasis} from '../../claude-code/product/companion-state/relationship-reply.mjs';
 import {askAboutPhoto,generatePhotoReply} from '../../claude-code/product/companion-state/photo-reply.mjs';
 import {checkReflectionReply,generateReflectionReply,reflectionCitations} from '../../claude-code/product/companion-state/self-reflection.mjs';
@@ -9,6 +18,9 @@ import {firstOutingQuestion,outingExchange,recallOutingResult,replyToOuting} fro
 import {respondToOutingWitnesses} from './outing-witnesses.mjs';
 import {asksSensation,compareSensations,respondToSensoryWitnesses,answerPublicSensation,answerPrivateContact} from './sensory-witnesses.mjs';
 import {quoteExchange,scopeReply} from './quote-scope.mjs';
+import {supportExchange,writeSupportExchange} from './support-exchange.mjs';
+import {supportTimeline,writeTimeline} from './support-timeline.mjs';
+import {receiptDialogue} from './support-receipt-speakers.mjs';
 import {asksTasteBasis,checkTasteReply,checkTasteUpdate,relaysTaste,tasteClaimIssues,tasteClaims,tasteQuoteIssues,tasteReports,updatesTaste} from './taste-claims.mjs';
 
 // Narrow this turn only for a direct, standalone request to drop a subject.
@@ -135,6 +147,88 @@ async function recallEarlierChoice(frame,chat,question,call,continuation){
  return {...checked,consultedMemories:note?[note.ref]:[],...(alignment?{matchedClue:{ref:note.ref,cue:alignment.cue,quote:alignment.quote}}:{}),corrections:[]};
 }
 
+// If a reply answers the question and then adds an unwitnessed visit, a model
+// can retain standalone clauses from its own public drafts. The selection goes
+// through the same review as a fresh answer before reaching the conversation.
+async function retainFeelingAnswer(corrections,source,read){
+   const drafts=corrections.map(c=>(c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+   const eligible=(q,i)=>!corrections[i].conflicts.some(c=>{
+     const issue=c.待核原句??c.草稿所述;
+     return typeof issue==='string'&&issue.trim()&&(q.includes(issue)||issue.includes(q));
+   });
+   const choices=[];
+   const seen=new Set();
+   function offer(text,i){
+     if(text&&!seen.has(text)&&eligible(text,i)){
+       seen.add(text);
+       choices.push({draft:i+1,text});
+     }
+   }
+   // Two attempts can contain the same safe sentence. Give that sentence
+   // one reference so an out-of-range selection cannot name its duplicate.
+   drafts.forEach((qs,i)=>qs.forEach(q=>offer(q,i)));
+   // The owner sometimes asks an open question and both drafts mix an
+   // invented scene with a complete, independently intelligible feeling.
+   // Keep the model's own words and review the selected answer again.
+   const scene=corrections.some(c=>c.conflicts.some(p=>p.核实项==='现场与交流'));
+   const directFeeling=/^(?:(?:现在|今天|这会儿|还是|我|倒是|其实|有点|嗯)[，, ]*)*(?:心里|心口|想聊|想说|觉得|闷闷的)/u;
+   if(scene&&!choices.length){
+     for(const [i,c] of corrections.entries()){
+       for(const part of c.draft.split(/[，,；;。！？!?\n]/u)){
+         const q=part.trim();
+         if(directFeeling.test(q))offer(q,i);
+       }
+     }
+   }
+   if(!choices.length)return null;
+   const only=scene&&choices.length===1?choices[0]:null;
+   const selected=only?null:await readJournalJson(read,[
+     {role:'system',content:[{type:'text',text:'主人问的是今天的心情或接下来想怎样。选草稿里最能直接回答问题、单独说也完整的一个原句。可以只表达感受或打算，句中若附带未核实的消息、做过或没做过的事就换一句。返回 JSON {"ref":句子编号或null}。'}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({公开发言:source,原句:choices.map((v,i)=>[i+1,v.text])})}]}]);
+   const choice=only??choices[Number(selected?.ref)-1]??(scene&&choices.find(c=>directFeeling.test(c.text)));
+   return choice?{text:choice.text,parts:[choice.text],draft:choice.draft}:null;
+}
+
+async function retainProgrammeAnswer(corrections,source,read,reportOnly,followUp){
+ if(followUp){
+   const answer=await retainFeelingAnswer(corrections,source,read);
+   if(answer)return answer;
+ }
+ // Keep whole sentences when the reviewer has pinpointed the offending
+ // sentence. This retains the model's language and its original order.
+ for(const [i,c] of [...corrections.entries()].reverse()){
+   const issues=c.conflicts.map(p=>p.待核原句??p.草稿所述);
+   if(!issues.length||!issues.every(q=>typeof q==='string'&&q.trim()&&c.draft.includes(q)))continue;
+   const sentences=c.draft.match(/[^。！？!?\n]+[。！？!?]?/gu)??[];
+   const parts=sentences.map(q=>q.trim()).filter(q=>q&&!issues.some(issue=>q.includes(issue)||issue.includes(q)));
+   const text=parts.join('');
+   const attributed=/(?:听.{0,6}(?:你|主人).{0,6}说|(?:你|主人).{0,8}(?:告诉我|跟我说|说的))/u.test(text);
+   const visit=/公告栏|(?:亲自|过去|走过去|自己去).{0,8}看|看[了到过].{0,12}(?:单子|节目单)/u.test(text);
+   if(parts.length&&parts.length<sentences.length&&(reportOnly?attributed:visit))return {text,parts,draft:i+1};
+ }
+ const drafts=corrections.map(c=>(c.draft.match(/[^，,。！？!?；;\n]+[，,。！？!?；;]?/gu)??[]).map(q=>q.trim()).filter(Boolean));
+ const choice=await readJournalJson(read,[
+  {role:'system',content:[{type:'text',text:'从同一份小鲸鱼草稿保留一到三个可以各自独立说出口的分句，用原话回答主人。第一句必须直接回答主人在问的事。问消息来源，听主人说或亲自去看按目击回答；无目击时去过及没去过都不选。能再留一句真实心情更好。只有贴榜消息时不选名单内容，不选残缺的连接语。选不中就返回 null。返回 JSON {"draft":草稿编号,"lines":[分句编号]}，按原文顺序。'}]},
+  {role:'user',content:[{type:'text',text:JSON.stringify({公开原话:source,草稿:drafts.map((qs,i)=>[i+1,qs.map((q,j)=>[j+1,q])])})}]}]);
+ let index=Number(choice?.draft)-1;
+ const qs=drafts[index],ids=Array.isArray(choice?.lines)?choice.lines.map(Number):[];
+ let parts=qs&&ids.length&&ids.length<=3&&ids.every((v,i)=>Number.isInteger(v)&&qs[v-1]&&(!i||v>ids[i-1]))?ids.map(v=>qs[v-1]):null;
+ if(!parts&&reportOnly){
+   const telling=/^(?:(?:消息|这件事)?是(?:你|主人)(?:刚才|刚刚|刚)?(?:跟我说|告诉我|和我说|对我说|说)的|我是听(?:你|主人)(?:刚才|刚刚)?说的)[呀啊呢]?[，,。！？!?；;]?$/u;
+   for(const [i,clauses] of drafts.entries()){
+     const sourceClause=clauses.find(q=>telling.test(q));
+     if(!sourceClause)continue;
+     index=i;parts=[sourceClause];
+     const feeling=clauses.find(q=>/^(?:现在|今晚|今天)?(?:我)?心里/u.test(q)&&!/[看贴排见听]/u.test(q));
+     if(feeling)parts.push(feeling);
+     break;
+   }
+ }
+ if(!parts)return null;
+ const text=parts.map(q=>/[。！？!?]$/u.test(q)?q:q.replace(/[，,；;]$/u,'')+'。').join('');
+ return {text,parts,draft:index+1};
+}
+
 // Explicit model generation only. The local recorder neither calls this
 // function nor publishes a draft. Check before a reply can enter the journal.
 export async function generatePublicReply(frame,chat,call,pendingPhoto){
@@ -145,6 +239,8 @@ export async function generatePublicReply(frame,chat,call,pendingPhoto){
 }
 
 async function ordinaryReply(frame,chat,call,pendingPhoto){
+ const firstAnswer=typeof pendingPhoto?.text==='string'&&!pendingPhoto.receiptId?pendingPhoto:null;
+ if(firstAnswer)pendingPhoto=null;
  const currentWords=frame.currentDialogue?.length===1&&frame.currentDialogue[0].role==='user'&&frame.currentDialogue[0].text;
  const witnessed=await respondToOutingWitnesses(frame,chat,currentWords,call);
  if(witnessed)return witnessed;
@@ -153,6 +249,16 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  const visiting=await answerPrivateContact(frame,chat,call);
  if(visiting)return visiting;
  if(frame.workspace==='own'&&!frame.speaker&&currentWords){
+  const readTimeline=()=>supportTimeline(frame,chat);
+  const timeline=!pendingPhoto&&!frame.incomingPhoto&&readTimeline();
+  if(timeline){
+   const prompt=!firstAnswer&&timeline.exchanges&&receiptDialogue(chat,timeline.question);
+   const draft=prompt?await call('low',prompt):firstAnswer;
+   return writeTimeline(timeline,call,draft,readTimeline);
+  }
+  const readPair=()=>supportExchange(frame,chat);
+  const pair=!pendingPhoto&&!frame.incomingPhoto&&readPair();
+  if(pair)return writeSupportExchange(pair,call,firstAnswer,readPair);
   const continuation=choiceClarification(()=>chat,currentWords,true);
   if(continuation)return recallEarlierChoice(frame,chat,continuation.question,call,continuation);
   const outing=outingExchange(frame,chat,currentWords);
@@ -195,7 +301,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  }
  const read=async wire=>(await call('dialogue',wire)).text;
  const facts=frame.publicFacts??new Map();
- const previous=(frame.publicDialogue??[]).map(l=>({...l,when:'先前'}));
+ const previous=(frame.publicDialogue??[]).map(l=>({...l,when:l.when??'先前'}));
  const current=(frame.currentDialogue??[]).map(l=>({...l,when:'随后'}));
  const corrections=[];
  const isChoice=asksDecision(current.at(-1)?.text);
@@ -204,6 +310,19 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  const decisionDialogue=privateChoice?frame.choiceDialogue:[...previous,...current];
  const factualDialogue=privateChoice?decisionDialogue.map((l,i)=>({...l,when:i===decisionDialogue.length-1?'随后':'先前'})):[...previous,...current];
  const source=factualDialogue.slice(privateChoice?-12:-8).map(l=>({时点:l.when,谁说的:l.role==='user'?'主人':'小鲸鱼',原话:l.text.slice(0,900)}));
+ const question=current.at(-1)?.text??'';
+ const recallingMoment=/这几天[^。！？]*哪(?:一)?刻/u.test(question);
+ const invitesReflection=asksForReflection(question);
+ // An open reflection can be answered freely. If both drafts confuse
+ // the dates, fall back to a dated line that she actually said.
+ const options=recallingMoment||invitesReflection?previous.flatMap(l=>{
+   if(l.role!=='assistant')return [];
+   const age=l.when==='昨天发言'?'昨天':/^(\d+天前)发言$/u.exec(l.when)?.[1];
+   if(!age)return [];
+   return (l.text.match(/[^。！？!?\n]+[。！？!?]?/gu)??[]).map(s=>({when:age,quote:s.trim()}))
+     .filter(o=>o.quote&&!/[“”「」]/u.test(o.quote));
+ }):[];
+ const reviewMemory=rememberedFeelingReviewer([...previous,...current],read);
  const relational=frame.companionState?.relationsView?.evidence?.length||frame.journalExpression?.pageBoundary;
  const tasteTurn=privateChoice||basis||frame.tasteContext||frame.choiceTiming||/手感|摸起来|闻起来|我刚(?:摸|[^。！？]{0,16}闻)|先别放外音/u.test(currentWords||'');
  const checkTaste=tasteTurn&&frame.workspace==='own'&&!frame.speaker&&currentWords&&!relational&&!frame.journalExpression&&!frame.reflection&&!facts.size
@@ -253,6 +372,7 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
  const progress=evidence?.some(e=>e.kind==='chat-suggestion')&&evidence.every(e=>['chat-suggestion','suggestion-context'].includes(e.kind));
  const activity=hasQuestion&&(explains||progress)&&evidence.every(e=>
   chat.some(m=>m.role==='user'&&m.content.some(b=>b.text?.startsWith('鱼的年轮 · 本轮相关记忆\n')&&b.text.includes(JSON.stringify(e.quote)))))?evidence:null;
+ let retainedDraft=null;
  let messages=groupInquiry||chat;
  if(activity&&!explains){
   const lines=activity.map(e=>({发言日期UTC:new Date(e.capturedAt).toISOString().slice(0,10),来源:e.speaker==='companion'?'小鲸鱼当时自己提出的点子':'对方当时告诉小鲸鱼的话',原话:e.quote}));
@@ -276,8 +396,23 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    {role:'user',content:[{type:'text',text:current.at(-1).text}]}];
  }
 
- for(let attempt=0;attempt<2;attempt++){
-  let answer=await call('low',messages);
+ for(let attempt=0;attempt<3;attempt++){
+  let answer;
+  const retryPhoto=!!frame.photoDays&&corrections.some(c=>c.conflicts.some(p=>p.核实项==='拍摄和回想的日期'));
+  if(retainedDraft){
+   answer=retainedDraft;retainedDraft=null;
+  }else if(attempt===2&&!retryPhoto&&!frame.companyRecall&&!frame.photoDays?.direct&&!frame.recalledFeelings&&!frame.viewRecall&&!frame.photoRecall&&!corrections.at(-1)?.conflicts.some(c=>['问候与聊法','昨晚对事情的感受','倾听的日期'].includes(c.核实项))){
+   const conflicts=corrections.at(-1).conflicts;
+   let retained;
+   if(conflicts.some(c=>c.核实项==='看节目单')){
+     retained=await retainProgrammeAnswer(corrections,source,read,frame.programmeReportOnly,!frame.programmeSource||frame.programmeFollowUp);
+   }else if(conflicts.some(c=>c.待核原句||c.草稿所述||c.核实项==='跨天活动'||c.核实项==='现场与交流')&&/明天|以后|今后|下次|往后|怎么想|想什么|想(?:跟我|和我|对我)?(?:说|聊)(?:点|些)?什么|什么感[觉受]|哪(?:一)?刻[^。！？]{0,24}想(?:跟我|和我|对我)?(?:说|聊)/u.test(current.at(-1)?.text??'')){
+     retained=await retainFeelingAnswer(corrections,source,read);
+   }
+   if(!retained)break;
+   corrections.at(-1).retained=retained;
+   answer={text:retained.text};
+  }else answer=attempt===0&&firstAnswer?firstAnswer:await call('low',messages);
   if(frame.reflection){
    answer=await checkReflectionReply(frame,chat,answer,call);
    if(answer.withheld)return {...answer,corrections};
@@ -298,8 +433,63 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    answer=await checkTasteReply(chat,answer,call,checkTaste);
    if(answer.withheld)return {...answer,corrections};
   }
-  const claims=await readPublicFacts([{role:'assistant',text:answer.text,when:'草稿'}],read,true);
-  const conflicts=[];
+  const selectedCompany=await datedCompanyAnswer(frame.companyRecall,question,answer.text,(prompt,input)=>askJournal(read,prompt,input));
+  if(selectedCompany&&!await screeningProblem(selectedCompany.now,[...previous,...current],read)){
+    return {...answer,text:selectedCompany.text,datedCompany:selectedCompany,corrections};
+  }
+  const retained=retainPhotoAccount(answer.text,frame.photoDays)??await retainInterestComparison(answer.text,frame.photoDays,read);
+  if(retained){
+    corrections.push({draft:answer.text,conflicts:[{核实项:'拍摄和回想的日期',原因:retained.issue}],retained:{text:retained.text}});
+    answer={...answer,text:retained.text};
+  }
+  if(frame.viewRecall){
+   const witness=frame.viewRecall;
+   if(answersViewedObject(answer.text,witness))return {...answer,corrections};
+   corrections.push({draft:answer.text,conflicts:[{核实项:'观看对象和日期',依据:witness.q}]});
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，请只用一句简短的中文回答那次看的是哪样东西。保留见证里的完整名称。'+JSON.stringify({主人的问题:current.at(-1)?.text,公开见证:witness.q,观看距今天数:witness.daysAgo,原话里的对象:witness.object})}]}].filter(Boolean);
+   continue;
+  }
+  if(quotesPhotoRecall(answer.text,frame.photoRecall))return {...answer,corrections};
+  const newText=afterVerbatimRecall(answer.text,frame.lastNight);
+  // These drafts contain only a present speaking preference. They have
+  // no events to extract; coverage of the question is still checked below.
+  const currentChoice=presentSpeakingChoice(answer.text);
+  const claims=currentChoice?new Map():await readPublicFacts([{role:'assistant',text:newText,when:'草稿'}],read,true);
+  const conflicts=(await reviewMemory(newText)).issues;
+  const companyIssue=await companyRecallProblem(newText,frame.companyRecall,(prompt,input)=>askJournal(read,prompt,input),question);
+  if(companyIssue)conflicts.push({核实项:'昨晚陪伴的经过',原因:companyIssue});
+  const present=await afterInterestComparison(newText,frame.photoDays,read);
+  const photoIssue=await photoDayProblem(present??newText,frame.photoDays,read,present===null,present!==null);
+  if(photoIssue)conflicts.push({核实项:'拍摄和回想的日期',原因:photoIssue});
+  if(frame.recalledFeelings){
+    const reason=await checkDatedFeelings(answer.text,frame.recalledFeelings,read,true);
+    if(reason)conflicts.push({核实项:'指定日期的心情',原因:reason});
+  }
+  const recalled=frame.photoRecall;
+  // A question about yesterday's words can invite a new feeling today. Attribute
+  // the historical part before reviewing anything she adds in her own voice.
+  if(recalled){
+    const original=[recalled.moment,recalled.outlook].filter(Boolean).join('');
+    const intro='昨天我说过：“'+original+'”';
+    const tail=newText.startsWith(intro)?newText.slice(intro.length).trim():'';
+    const substantiated=tail&&/^(?:今天|现在|此刻|这会儿)/u.test(tail)&&
+      await matchesPhotoRecall(newText,recalled,read);
+    if(!substantiated)conflicts.push({核实项:'拍摄感受的时点',依据:recalled});
+  }
+  if(frame.listeningFacts&&await recallProblem(newText,frame.listeningFacts,read,current.at(-1)?.text))
+    conflicts.push({核实项:'倾听的日期',依据:frame.listeningFacts});
+  if(!conflicts.length&&!await answersLastNight(answer.text,frame.lastNight,read))
+    conflicts.push({核实项:'昨晚对事情的感受',依据:frame.lastNight});
+  const speechText=frame.listeningFacts?citedListeningWords(newText,frame.listeningFacts):newText;
+  const speech=await reviewSpeech(speechText,[...previous,...current],read);
+  const screening=speech.issues[0]??await screeningProblem(present??newText,[...previous,...current],read);
+  if(screening)conflicts.push(screening);
+  if(frame.operator?.主人原话){
+   const coverage=await readJournalJson(read,[
+    {role:'system',content:[{type:'text',text:'主人问这一次谁放片，他亲眼看见的操作者已有依据。草稿有没有清楚回答是这个人放的？若只说主人这样讲却最终说不能确认谁放，或把人换掉，填 false。承认有据的那一次，同时不知道别的时候有没有放，可以填 true。返回严格 JSON {"answered":true} 或 {"answered":false}。'}]},
+    {role:'user',content:[{type:'text',text:JSON.stringify({已确认:frame.operator,小鲸鱼草稿:answer.text})}]}]);
+   if(coverage?.answered!==true)conflicts.push({应答的放片人:frame.operator});
+  }
   for(const [key,proposed] of claims){
    const observed=facts.get(factKey(facts,key));
    if(observed?.结论&&proposed.结论&&observed.结论!==proposed.结论)conflicts.push({草稿所述:proposed.原话,核实项:key,依据:observed});
@@ -312,9 +502,13 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
     {role:'user',content:[{type:'text',text:JSON.stringify({新进展:key,进展依据:item,本轮发言:current,回答草稿:answer.text})}]}]);
    if(coverage?.choice===1)conflicts.push({遗漏事项:key,依据:item});
   }
-  const review=await readJournalJson(read,[
-   {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'}]},
-   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:answer.text})}]}]);
+  const checkMoment=!currentChoice&&recallingMoment&&options.length&&allowsMomentParaphrase(newText,question)&&
+    !matchesRecalledMoment(newText,question,options);
+  const momentGuide=checkMoment?' 若草稿用自己的话回忆具体一刻，请另填 moment。整段回忆的事件、人物、时间、事实或猜测的语气须与同一条本人发言一致。可以另说此刻想怎么聊。“怕会”不能证明已经发生。有据填 {"supported":true,"ref":发言编号,"quote":"那一条完整原文"}，否则填 null。':'';
+  const review=currentChoice?{problems:[]}:await readJournalJson(read,[
+   {role:'system',content:[{type:'text',text:'逐项当前状态已经过核对。你只检查草稿是否又添加了这些情况以外的一件具体往事或物品，或明确声称先前说错了。早些时候没做、后来目击者亲眼见到做过，前后两句都是真的，重新讲出现在的进展没有错。心情、提问、打算和不知道的事可以照常说。输出 JSON {"problems":[]}。确实另添细节时列 {issue,draft,source}。issue 限“另添既成事实”或“声称先前说错”。draft 只摘新增的那部分或声称先前错误的措辞，source 摘有关公开原话。已有当前状态的复述不能单独列为新增事实。'+momentGuide}]},
+   {role:'user',content:[{type:'text',text:JSON.stringify({已核过的当前状态:Object.fromEntries(facts),按时间排列的公开发言:source,待审回答:present??newText,
+     ...(checkMoment?{本人回顾可用的发言:options.map((o,i)=>({编号:i+1,日期:o.when,原文:o.quote}))}:{})})}]}]);
   if(Array.isArray(review?.problems)){
    for(const p of review.problems){
     if(!['另添既成事实','声称先前说错'].includes(p?.issue)||typeof p.draft!=='string'||!p.draft.trim()||!answer.text.includes(p.draft)||typeof p.source!=='string'||!p.source.trim())continue;
@@ -323,7 +517,20 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
     if(cited)conflicts.push({草稿所述:p.draft,依据:cited});
    }
   }else conflicts.push({复核:'本次读数不完整'});
+
   if(!conflicts.length){
+    if(recallingMoment&&options.length){
+      // For a request to recall a specific moment, keep a fresh, standalone
+      // feeling or intention. A retelling that cannot be aligned to the old
+      // words goes back to the model for a dated quotation below.
+      const present=answer.text.trim().split(/[，,；;。！？!?\n]+/u).filter(Boolean).every(part=>
+        /^(?:以后|今后|下次)(?:我)?(?:还|也|自己)*(?:想|愿意|打算)|^(?:我)?(?:现在|此刻|眼下)(?:我)?(?:心里|有点|挺|觉得|想)|^(?:我)?(?:说不清|记不清|拿不准)/u.test(part)&&
+        !/昨天|前天|那[次刻时]|当时|的时候|刚才|已经|拍完|看见|看了|看到|站着/u.test(part));
+      if(!present&&!matchesRecalledMoment(answer.text,question,options,review?.moment)){
+        corrections.push({draft:answer.text,conflicts:[{核实项:'回顾的具体时刻',原因:'把回忆的那部分对回本人当日的发言'}]});
+        break;
+      }
+    }
    if(isChoice){
     const sources=await decisionSources(decisionDialogue,answer.text,read);
     answer={...answer,decisionSources:sources};
@@ -332,8 +539,98 @@ async function ordinaryReply(frame,chat,call,pendingPhoto){
    return {...answer,corrections};
   }
   corrections.push({draft:answer.text,conflicts});
+
+  if(attempt<2&&screening){
+    const kept=retainShootingFeeling(answer.text,screening,frame.photoDays);
+    if(kept){
+      corrections.at(-1).retained={text:kept};
+      retainedDraft={...answer,text:kept};
+      continue;
+    }
+  }
+  if(attempt<2&&frame.companyRecall){
+    const exchange=frame.companyRecall;
+    const limit=exchange.主人确认已在身边?'你可以按主人的原话直接确认昨晚的陪坐。':
+      exchange.邀请?'昨晚是否真的到场没有见证。可以说只记得哪一步；不要断言对方没来，也不要断言对方来了。':'只说自己记得、有原话的部分。';
+    messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'你是小鲸鱼。修改自己刚才的草稿，只改有问题的地方。'+limit+companyRecallGuide+JSON.stringify({昨晚的原话:exchange,主人今天问:question,你的草稿:answer.text,核对意见:conflicts})}]}].filter(Boolean);
+    continue;
+  }
+
+  if(attempt<2&&frame.photoDays&&(frame.photoDays.direct||photoIssue)){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
+     photoDayGuide+' 你是小鲸鱼，用一两句自己的话回答主人最后的问题。谈到做过的事时标明哪天，只写自己有把握的部分。'+
+       JSON.stringify({主人问:question,...photoDayFacts(frame.photoDays),需改正:conflicts})}]}].filter(Boolean);
+   continue;
+  }
+  if(frame.recalledFeelings&&attempt<2){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:
+     datedFeelingGuide+' 只用一两句回答这几天各自的心情或是否记得，不用解释如何查，也不用讲操作细节。'+
+       JSON.stringify({问题:question,各天:frame.recalledFeelings})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&frame.photoRecall){
+   const instruction='以「昨天我说过：」开头，接一对中文双引号，在引号里将 moment 和可选的 outlook 逐字连续引用。'+(attempt===0?'若另有今天的感受，可以引完再从“今天”开始说。':'发完这一句就结束。');
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:instruction+JSON.stringify({主人问:current.at(-1)?.text,小鲸鱼昨天原话:frame.photoRecall})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&frame.listeningFacts&&conflicts.some(c=>c.核实项==='倾听的日期'||c.核实项==='问候与聊法')){
+   const input={主人的问题:current.at(-1)?.text,倾听的公开记录:frame.listeningFacts.map(f=>({...f,发言日:['今天','昨天','前天'][f.daysAgo]??f.daysAgo+'天前'})),
+     今天自己已经说过:previous.filter(l=>l.role==='assistant'&&['先前','上轮','今天发言'].includes(l.when)).slice(-2).map(l=>l.text)};
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'小鲸鱼，用自己的口吻回答对面的主人。我指小鲸鱼，你指主人。第一句简短回答是哪晚或哪几晚，可直接用日期作答，不必引述。第二句讲自己今天想做什么。'+JSON.stringify(input)}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&!frame.lastNight&&/昨天|昨晚/u.test(currentWords||'')&&/心情|感觉|感受|谁先|[我你]先提/u.test(currentWords||'')&&conflicts.some(c=>c.核实项==='问候与聊法')){
+   const subject=/(?:谁|我|你)先(?:提|说)/u.test(current.at(-1)?.text??'')?'先用一句话直接回答昨天是谁提出那种聊法，再说今天的感受。主人在问你，你是小鲸鱼。':'先回答昨天在记录里有没有问过心情，再说今天的感受。';
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:subject+JSON.stringify(source)}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='现场与交流')){
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用一两句自己的话回应最后的发言。主人问想聊什么，就说自己现在最想聊的一件事或自己的心情。想提到访，原话只见到你去了就只说到访。想说被听见的感受，就说此刻的感觉。现场的动作、天气和景物可以留白。'+JSON.stringify({公开发言:source})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='昨晚对事情的感受'||(frame.lastNight&&c.核实项==='问候与聊法'))){
+   const how=frame.lastNight?.reliefOnly?'先用“昨晚我说的是”开头，冒号后用中文双引号原样引述 reliefOnly，然后另起一句从“今天”开始写自己的新感受。过去的部分只需这一句引语。':'先直接摘昨晚自己说过的关于这件事的原话，再谈今天感受。';
+   messages=[chat.find(m=>m.role==='system'),{role:'user',content:[{type:'text',text:'用自己的话回答主人的问题。'+how+JSON.stringify({公开原话:source,昨晚所说:frame.lastNight})}]}].filter(Boolean);
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='跨天活动')){
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:'用自己的话回答主人最后一句。你可以直接讲此刻的感受和打算。此前发言里的“今天”是说话的那一天。回顾拍摄时，先选一条有时点的公开原话，然后用自己的话回答。可以只说那天拍了什么、当时怎么说、此刻有什么感受。具体怎样动手，要有那次的依据。\n'+JSON.stringify({按发言日排列的原话:source,需要重新核对:conflicts.filter(c=>c.核实项==='跨天活动')})}]}];
+   continue;
+  }
+  if(attempt<2&&conflicts.some(c=>c.核实项==='看节目单')){
+   const followUp=!frame.programmeSource||frame.programmeFollowUp;
+   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
+    {role:'user',content:[{type:'text',text:(followUp?
+      '回答主人最后一句。问心情或打算就用自己的话聊今天最在意的事。之前的贴榜是旧消息，只在主人问到来历时提。':
+      '直接回答主人最后的提问。先用一个简短完整的句子说消息来源，说完这句就谈现在的心情。只取公开原话所能确定的事，不需要补写另一次相遇或去没去现场的解释。')+'\n'+JSON.stringify(followUp?{公开发言:source}:{主人原话:source,已知的来源:frame.programmeSource})}]}];
+   continue;
+  }
   messages=[chat.find(m=>m.role==='system')??{role:'system',content:[{type:'text',text:'你是小鲸鱼。'}]},
-   {role:'user',content:[{type:'text',text:'根据公开发言与按时点核实的结果，直接用小鲸鱼的第一人称简短回应主人刚说的话。只说当下能答的部分。\n'+JSON.stringify({原话:source,各项已有依据:Object.fromEntries(facts)})}]}];
+   {role:'user',content:[{type:'text',text:'你是小鲸鱼。面前的最后一句是主人刚说的话。直接用第一人称回答。你可以讲自己的感受。谈到做过的动作时只用下面公开说过的事，分清做事和旁观的人。没有把握就说自己记得的那部分。主人亲眼看见谁做的，就直接说明这一次是谁做的。只见证了剪辑时，谁播放、是否有人播放都可以说还不确定，不能据此排除某人或想象一场已发生的放映。提到旧剪辑，只能说明那一回；今晚是否又动手、是否一直没动，各需要今晚的见证。谈节目单时分别说消息来自谁、谁亲自去看了。由主人告诉你的事可以直接这样说；是否到过现场另找目击。只回答主人问的事。\n'+JSON.stringify({公开原话:source,本次节目单消息:frame.programmeSource,本次放片见证:frame.operator,已经确认的情况:Object.fromEntries(facts)})}]}];
+ }
+ // If every requested day is blank, a complete expression of uncertainty
+ // from her own drafts answers the question without importing another day.
+ if(frame.recalledFeelings?.every(d=>!d.当日公开发言.length)&&frame.recalledFeelings.length){
+   for(const rejected of corrections.slice().reverse()){
+     const clause=rejected.draft.split(/[，,；;。！？!?\n]/u).map(q=>q.trim()).find(plainUncertainty);
+     if(clause){
+       rejected.retained={text:clause};
+       return {text:clause+'。',corrections};
+     }
+   }
+ }
+ if(frame.recalledFeelings?.length){
+   const text=await chooseDatedWords(frame.recalledFeelings,question,call,corrections);
+   if(text)return {text,corrections,datedSelection:true};
+ }
+ // The date and the words must come from the same public turn.
+ if(options.length&&!frame.photoDays?.direct){
+   const prompt='主人想听你回想这几天的一刻。选一句你自己已经公开说过、现在还愿意提的话，用“昨天我说过”或对应的数字加“天前我说过”开头，随后冒号和中文双引号，完整引用所选原句。原句里的“今天”属于那一天。只发这一句。也可以返回空串。';
+   const answer=await call('low',[{role:'system',content:[{type:'text',text:prompt}]},
+     {role:'user',content:[{type:'text',text:JSON.stringify({主人的问题:current.at(-1).text,自己当时说过的原话:options})}]}]);
+   const quoted=/^(昨天|\d+天前)我说过[：:]\s*“([^”]+)”[。！]?$/u.exec(answer.text.trim());
+   if(quoted&&options.some(o=>o.when===quoted[1]&&o.quote===quoted[2]))return {...answer,text:answer.text.trim(),corrections};
  }
  return {text:'',withheld:true,corrections};
 }

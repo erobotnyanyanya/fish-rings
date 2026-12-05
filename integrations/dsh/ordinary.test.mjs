@@ -312,7 +312,13 @@ test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>
  for(const corrected of [true,false]){
   let attempts=0;
   const answer=await generatePublicReply(frame,[],async(kind,wire)=>{
-   if(kind==='low')return {text:++attempts===2&&corrected?'展签在你手里。':'展签在我手里。'};
+   if(kind==='low'){
+    if(attempts===1){
+     assert.ok(!JSON.stringify(wire).includes('展签在我手里。'));
+     assert.ok(JSON.stringify(wire).includes(original));
+    }
+    return {text:++attempts===2&&corrected?'展签在你手里。':'展签在我手里。'};
+   }
    if(Array.isArray(JSON.parse(wire[1].content[0].text)))return {text:JSON.stringify([{line:1,topic:'展签',kind:'持有',who:attempts===2&&corrected?'主人':'小鲸鱼'}])};
    return {text:'{"problems":[]}'};
   });
@@ -320,6 +326,44 @@ test('实答前核对有分歧的草稿，第二次仍错则不发出',async()=>
   assert.equal(answer.text,corrected?'展签在你手里。':'');
   assert.equal(answer.corrections.length,corrected?1:2);
   assert.equal(Boolean(answer.withheld),!corrected);
+ }
+});
+
+test('去过和没去均无见证时，保留真实草稿中交代来源的原句并重新复核',async()=>{
+ const user='今天那张正式节目单贴出来了。你是怎么知道的？';
+ const frame={memories:[],currentDialogue:[{role:'user',text:user}]};
+ await prepareReplyContext(frame,()=>assert.fail('只有贴出，不需要筛选目击人'));
+ const draft='我是听你说的，我没去看。心里还有点空。';
+ let reviewed=false;
+ const answer=await generatePublicReply(frame,[],async(kind,wire)=>{
+   if(kind==='low')return {text:draft};
+   const input=JSON.parse(wire[1].content[0].text);
+   if(Array.isArray(input))return {text:'[]'};
+   if(input.主人谈的事情)return {text:'{"claims":[{"line":1,"state":"未看"}]}'};
+   if(input.草稿)return {text:'null'};
+   if(input.待审回答==='我是听你说的。心里还有点空。')reviewed=true;
+   return {text:'{"problems":[]}'};
+ });
+ assert.equal(answer.text,'我是听你说的。心里还有点空。');
+ assert.equal(reviewed,true);
+ assert.deepEqual(answer.corrections.at(-1).retained.parts,['我是听你说的，','心里还有点空。']);
+});
+
+test('隔天只问心情时，可以保留草稿中独立的感受并复核',async()=>{
+ const frame={memories:[],currentDialogue:[{role:'user',text:'今天想到那张节目单，你心里怎么样？'}]};
+ await prepareReplyContext(frame,()=>assert.fail());
+ const feeling='心里还是有点悬着。';
+ for(const selected of [1,2]){
+   const answer=await generatePublicReply(frame,[],async(kind,wire)=>{
+     if(kind==='low')return {text:feeling+'我还没去看。'};
+     const input=JSON.parse(wire[1].content[0].text);
+     if(Array.isArray(input))return {text:'[]'};
+     if(input.原句)return {text:JSON.stringify({ref:selected})};
+     if(input.主人谈的事情)return {text:JSON.stringify({claims:[{line:input.正文.length,state:'未看'}]})};
+     return {text:'{"problems":[]}'};
+   });
+   assert.equal(answer.text,selected===1?feeling:'');
+   assert.equal(Boolean(answer.withheld),selected===2);
  }
 });
 

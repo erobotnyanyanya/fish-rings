@@ -107,7 +107,7 @@
    if(revision!==playbackGeneration)return;
    answer.replaceChildren(el('span',res.status==='observed'?res.text:res.status==='insufficient'?'这三帧不足以分清动作，留待核对。':'本机动作识别没有完成，可以回看原片。'));
    for(const time of res.times){const b=el('button',time.toFixed(2)+' 秒');b.onclick=()=>{player.pause();player.currentTime=time;};answer.append(' ',b);}
-  }catch(error){if(revision===playbackGeneration)answer.textContent=error.message;}
+  }catch(error){if(revision===playbackGeneration)answer.textContent=window.FishWorkspace.errorMessage(error.message);}
   finally{decoder.removeAttribute('src');decoder.load();if(revision===playbackGeneration)actionButton.disabled=false;}
  };
  $('videoSample').onclick=async()=>{
@@ -143,7 +143,7 @@
    result.frames.forEach((f,i)=>{const fig=el('figure');fig.append(previews[i],el('figcaption',f.time.toFixed(2)+' 秒 · '+f.color+'占 '+f.coverage+'% · 亮度 '+f.brightness+'/255'+(f.change===null?'':' · 相比 '+f.comparedTo.toFixed(2)+' 秒变化 '+f.change+'%'+(f.largeChange?'（明显变化）':''))));
     if(f.patch)fig.append(el('p',f.patch.color+'色块中心：距左 '+f.patch.x+'%、距顶 '+f.patch.y+'%'+(f.displacement?'；与上一帧同色块中心相比，横向 '+f.displacement.dx+'、纵向 '+f.displacement.dy+' 个百分点':'')));
     out.append(fig);});
-  }catch(e){if(revision===clipGeneration)out.textContent=e.message;}
+  }catch(e){if(revision===clipGeneration)out.textContent=window.FishWorkspace.errorMessage(e.message);}
   finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url);if(revision===clipGeneration){stopDecode=null;$('videoSample').disabled=false;}}
  };
 })();

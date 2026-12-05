@@ -5,7 +5,7 @@ import {evaluationRequest,parseEvaluation,localEvaluator,rehearsalModes} from '.
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const str=(x,n)=>{if(typeof x!=='string'||!x.trim()||x.length>n)throw Error('post_turn_invalid');return x;};
 import {copyChoices,currentChoices} from '../../../dist/plugin/claude-code/product/companion-state/topic-feedback.js';
-export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
+export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvaluator,ownerEvaluator,clock=()=>Date.now(),timeoutMs=10000}){
  if(!Number.isInteger(timeoutMs)||timeoutMs<10||timeoutMs>60000)throw Error('post_turn_invalid');
  db.exec('CREATE TABLE IF NOT EXISTS erased_turn_jobs(id TEXT PRIMARY KEY)');
  db.exec(`CREATE TABLE IF NOT EXISTS companion_evaluations(id TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -91,9 +91,14 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  }
  async function execute(id,controller){let j=get(id),ticket;const signal=controller.signal;
   try{
-   signal.throwIfAborted();await guard(j);
+   const live=j.mode==='qq-owner-model';
+   const consent=async()=>{if(live&&(!ownerEvaluator||!await ownerEvaluator.allowed(j.channel,j.epoch)))throw Error('qq_evaluation_disabled');};
+   signal.throwIfAborted();await guard(j);await consent();
    if(!j.sourceId)j.sourceId=await archiveDialogue(j);
    await guard(j);signal.throwIfAborted();
+   if(j.assessmentSkipped){
+    j.status='no_change';j.finishedAt=clock();save(j);return;
+   }
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
     if(attempts(id).length>=3)throw Error('evaluation_retry_limit');
@@ -106,12 +111,15 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
     const prior=active?.phase==='close'?null:active;
     j.repairBaseId=prior?.id??null;j.repairPhase=prior?.phase??null;j.repairEnabled=repairEnabled;save(j);
     const input={...j.input,repairEnabled,repairPhase:j.repairPhase,repairContext:prior?{phase:prior.phase,topic:prior.steps[0].quote}:null};
-    const request=evaluationRequest({...input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:'offline',usage:null};put(a);
-    const answer=await call({input,request},signal);
-    if(answer?.simulated!==true||answer?.dispatched!==false)throw Error('offline_only');
-    a.raw=answer.text;a.route=answer.route;a.usage=answer.usage??null;a.simulated=true;a.status='received';a.finishedAt=clock();put(a);j.status='received';save(j);
+    const request=evaluationRequest({...input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);
+    if(live)request.mode=j.mode;
+    a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:j.mode,usage:null};put(a);
+    await consent();
+    const answer=live?await ownerEvaluator.call({request,id:a.id,channel:j.channel,epoch:j.epoch},signal):await call({input,request},signal);
+    if(live?answer?.dispatched!==true||answer?.simulated!==false:answer?.simulated!==true||answer?.dispatched!==false)throw Error(live?'evaluation_transport':'offline_only');
+    a.raw=answer.text;a.route=answer.route;a.usage=answer.usage??null;a.simulated=!live;a.status='received';a.finishedAt=clock();put(a);j.status='received';save(j);
    }
-   signal.throwIfAborted();await guard(j);let parsed;
+   signal.throwIfAborted();await guard(j);await consent();let parsed;
    try{parsed=parseEvaluation(a.raw,{...j.input,repairEnabled:j.repairEnabled,repairPhase:j.repairPhase,topicChoices:currentChoices(j.input.topicChoices,j.previous?.goals)});}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
    if(parsed.repair){
     const latest=await repairFor(j.channel);
@@ -120,8 +128,8 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
    }
    a.status='validated';put(a);j.status='applying';
    if(parsed.diary?.interestKey)j.pendingDiaryInterest=parsed.diary.interestKey;
-   save(j);signal.throwIfAborted();
-   j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,...(parsed.topicResponse?{topicResponse:parsed.topicResponse}:{}),simulated:true},{signal,deferActivities:!!parsed.diary?.interestKey});
+   save(j);signal.throwIfAborted();await consent();
+   j.effects=await agency.acceptModel({channel:j.channel,operationId:'post-turn:'+j.id,expectedBinding:j.bindingHash,observedAt:j.createdAt,sourceIds:[j.sourceId],appraisal:parsed.appraisal,initiative:parsed.initiative,interestUpdates:parsed.interestUpdates,...(parsed.topicResponse?{topicResponse:parsed.topicResponse}:{}),simulated:!live},{signal,deferActivities:!!parsed.diary?.interestKey});
    j.result=parsed;delete j.pendingDiaryInterest;j.status=parsed.appraisal||parsed.initiative||parsed.interestUpdates.length||parsed.diary||parsed.support||parsed.repair||j.effects.topicChanged?'completed':'no_change';j.finishedAt=clock();j.error=null;save(j);
    // The durable interest observation and diary must both exist before deriving a plan.
    // A restart between these steps is repaired by the existing activity sweep.
@@ -144,11 +152,11 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
   return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
- async function submit(b){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
+ async function submit(b,epoch,{skipAssessment=false}={}){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');
   if(row){const old=JSON.parse(row.data);if(old.signature!==signature)throw Error('evaluation_conflict');return {id,status:old.status,repeated:true};}
   const {activityParentHash,...turn}=normalized;
-  const j={...turn,id,signature,createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,mode:'offline'};
+  const j={...turn,id,signature,...(skipAssessment?{assessmentSkipped:true}:{}),createdAt:normalized.observedAt??clock(),submittedAt:clock(),status:'queued',sourceId:null,...(epoch?{mode:'qq-owner-model',epoch}:{mode:'offline'})};
   if(activityParentHash){
    const row=db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(j.channel);
    const previous=row&&JSON.parse(row.data);
@@ -160,6 +168,17 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  }
  async function inspect(id){const j=get(id),ledger=attempts(id);try{await guard(j);}catch{return {id,channel:j.channel,status:j.status,error:j.error,contentUnavailable:true,attempts:ledger.map(a=>({id:a.id,status:a.status,inputSha256:a.inputSha256})),notice:'绑定或依据已变化，旧内容不展示；原始证据保留。'};}return {...j,attempts:ledger,automaticPublish:false,automaticSend:false};}
  function list(channel){return db.prepare("SELECT data FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 30").all(channel).map(r=>{const j=JSON.parse(r.data);return {id:j.id,status:j.status,createdAt:j.createdAt,error:j.error??null,mode:j.mode};});}
+ function privateQuoteCandidates(channel,query,before){
+  const end=before?db.prepare("SELECT rowid AS seq FROM companion_evaluations WHERE id=? AND json_extract(data,'$.channel')=?").get(before,channel)?.seq:Number.MAX_SAFE_INTEGER;
+  if(!end)return {ids:[],next:null};
+  const rows=db.prepare(`SELECT id FROM companion_evaluations
+    WHERE json_extract(data,'$.channel')=? AND rowid<? AND json_extract(data,'$.mode')='qq-owner-model'
+    AND json_extract(data,'$.status') IN ('completed','no_change')
+    AND EXISTS(SELECT 1 FROM json_each(data,'$.input.dialogue') line
+      WHERE instr(lower(json_extract(line.value,'$.text')),lower(?))>0)
+    ORDER BY rowid DESC LIMIT 9`).all(channel,end,query);
+  return {ids:rows.slice(0,8).map(row=>row.id),next:rows.length>8?rows[7].id:null};
+ }
  async function retry(id){const j=get(id);if(!['failed','interrupted'].includes(j.status))throw Error('evaluation_retry_invalid');await guard(j);j.status='queued';save(j);launch(j);return {id,status:j.status};}
  function cancel(id){const j=get(id);if(['completed','no_change','cancelled'].includes(j.status))return {id,status:j.status};running.get(id)?.controller.abort();j.status='cancelled';save(j);return {id,status:j.status};}
  async function supportFor(channel,id){
@@ -171,6 +190,15 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   try{await guard(job);}catch{return null;}
   return {kind:s.kind,id:job.id,sourceId:job.sourceId};
  }
- async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {input:j.input,result:j.result,effects:j.effects};}
- return {submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
+ async function diaryTurn(id){const j=get(id);try{await guard(j,true);}catch{return {contentUnavailable:true};}return {channel:j.channel,sourceId:j.sourceId,status:j.status,input:j.input,result:j.result,effects:j.effects};}
+ async function captureSource(id){
+  const j=get(id);
+  // Redelivery acknowledges the existing receipt; its old evaluation context
+  // can legitimately change after the conversation has already been archived.
+  if(j.sourceId)return;
+  await guardSource(j);
+  if(j.mode==='qq-owner-model'&&!await ownerEvaluator?.allowed(j.channel,j.epoch))throw Error('qq_evaluation_disabled');
+  await archiveDialogue(j);
+ }
+ return {captureSource,submit,tick,inspect,ordinarySource,diaryTurn,supportFor,repairFor,repairHistory,list,privateQuoteCandidates,retry,cancel,async wait(id){await running.get(id)?.promise;return inspect(id);},async close(){closed=true;for(const r of running.values())r.controller.abort();await tail;}};
 }

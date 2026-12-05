@@ -1,10 +1,10 @@
 # 第一次用鱼的年轮
 
-先在 DSH 里装好插件，再用它自带的一段约定试试。下面三张图来自 Windows 上新装的 DSH Web 0.2.2-rc.5 和鱼的年轮 0.59.68-preview.1。图中 DSH 使用暗色模式。
+下面用插件自带的约定走一遍。目前推荐 **0.59.67 稳定版**。三张操作图取自 Windows 的 DSH Web 0.2.2-rc.5 暗色模式，截图中显示的是 0.59.68-preview.1。稳定版也另开空环境走过同样的安装和查找步骤。[查看稳定版的完整档案图](images/memory-archive-overview.png)
 
 ## 安装到 DSH
 
-1. 打开[预览版下载页](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.68-preview.1)，在 **Assets** 里下载 `dsh-fish-rings-0.59.68-preview.1.tgz`，保留压缩包。源码是同一页上以 `-source.zip` 结尾的文件。私有试用期间，如果打不开下载页，可以向[维护者 erobot](https://github.com/erobotnyanyanya)领取安装包和同版源码。
+1. 打开[稳定版下载页](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.67)，在 **Assets** 下载 `fish-rings-0.59.67-stable.zip`。解压一层，找到 `dsh-fish-rings-0.59.67.tgz`，安装时直接选这个文件。一起附上的 `fish-rings-0.59.67-source.zip` 是同版源码。私有试用期间，打不开下载页可以向[维护者 erobot](https://github.com/erobotnyanyanya)领取。
 2. 把安装包放在**运行 DSH 的那台电脑**上。在 DSH 左侧点 **插件 → 添加插件**，在输入框里粘贴你自己的文件完整路径，去掉两端的引号。
 3. 点 **安装**，看到 **已安装** 后点 **立即启用**。回到左侧打开 **鱼的年轮**；侧栏里找不到时，点 **更多**。
 

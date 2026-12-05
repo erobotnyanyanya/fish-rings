@@ -48,7 +48,7 @@ test('当前私聊可见的两份原话按作者并列；同意、分歧都保�
 
 test('同一句地点不能替没发布、已停用、换了事件或只在别的会话出现的发言作证',async()=>{
  const fail=()=>assert.fail('should not read history');
- for(const f of [{...frame,workspace:'onebot:group:21'},{...frame,speaker:{relation:'other'}},{...frame,memories:[]},{...frame,memories:[{...note,truncated:true}]}]){
+ for(const f of [{...frame,workspace:'onebot:group:21'},{...frame,speaker:{relation:'other'}},{...frame,enabled:false}]){
   assert.equal(privateOutingContext(f,fail),null);
  }
  assert.equal(privateOutingContext({...frame,memories:[{...note,title:'赶早班车那回'}]},()=>history),null);
@@ -72,8 +72,35 @@ test('只有主人自己的更正时，把去处归给主人原话，只在同�
  assert.deepEqual(result.outingEvidence,[{kind:'主人私聊',quote:owner,ref:'M2'}]);
  assert.equal(privateOutingContext(own,()=>[...history.slice(0,-3),msg('user','另一天，我们去了天文台。'),...history.slice(-2)]),null);
  assert.equal(privateOutingContext(own,()=>history.map(m=>m===history[2]?{...m,content:[...m.content,{type:'image'}]}:m)),null);
- for(const note of [{...privateNote,truncated:true},{...privateNote,sourceIds:[]},{...privateNote,reading:'partner-guess'}]){
+ for(const note of [{...privateNote,truncated:true},{...privateNote,sourceIds:[]}]){
   assert.equal(privateOutingContext({...own,memories:[note]},()=>history),null);
  }
  assert.equal(privateOutingContext({...own,memories:[privateNote,{ref:'M3',text:'那晚我们去了美术馆。'}]},()=>history),null);
+});
+
+test('主人刚说的更正和猜测可直接转述，不用先发布或再确认',async()=>{
+ const question='那晚我们最后去了哪儿？';
+ const f={workspace:'own',enabled:true,currentDialogue:[{role:'user',text:question}],memories:[]};
+ const direct=quote=>[msg('user',quote,'user'),msg('assistant','听到了。'),msg('user',question,'user')];
+ for(const quote of ['我刚翻到节目单，先前说错了，那晚我们去了木偶剧场。','我猜那晚我们去了影像馆，但我拿不准。']){
+  const chat=direct(quote);
+  assert.deepEqual(privateOutingContext(f,()=>chat),{主人在这段私聊的原话:quote,主人原话出处:'本段私聊中的主人发言'});
+  const result=await respondToOutingWitnesses(f,chat,question,()=>assert.fail('direct quotation does not need a model review'));
+  assert.equal(result.text,'你刚才说：“'+quote+'”');assert.deepEqual(result.consultedMemories,[]);
+  assert.deepEqual(result.outingEvidence,[{kind:'主人私聊',quote}]);
+ }
+ for(const quote of ['如果我们去了木偶剧场就好了。','转发小午的话：“我记得那晚我们去了木偶剧场。”','那晚我朋友去了木偶剧场。']){
+  assert.equal(privateOutingContext(f,()=>direct(quote)),null);
+ }
+ const quote='我记错了，那晚我们去了修复馆。';
+ const picture={role:'user',source:{kind:'user'},content:[{type:'image'}]};
+ assert.ok(privateOutingContext(f,()=>[picture,msg('assistant','收到。'),...direct(quote)]));
+ const withAttachment=direct(quote);withAttachment[0].content.push({type:'image'});
+ assert.equal(privateOutingContext(f,()=>withAttachment),null);
+ assert.equal(privateOutingContext(f,()=>direct(quote).slice(-1)),null);
+ assert.ok(privateOutingContext(f,()=>[msg('user','谈谈午饭吧。'),msg('assistant','好。'),...direct(quote)]));
+ assert.equal(privateOutingContext(f,()=>[...direct(quote).slice(0,2),msg('user','谈谈午饭吧。'),msg('assistant','好。'),msg('user',question)]),null);
+ assert.equal(privateOutingContext(f,()=>[msg('assistant',quote),msg('assistant','好。'),msg('user',question)]),null);
+ const otherQuestion='装灯那回，我们最后去了哪儿？';
+ assert.equal(privateOutingContext({...f,currentDialogue:[{text:otherQuestion}]},()=>[...direct(quote).slice(0,2),msg('user',otherQuestion)]),null);
 });

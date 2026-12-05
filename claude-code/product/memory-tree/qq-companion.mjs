@@ -1,0 +1,214 @@
+import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
+import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
+import {createHash} from 'node:crypto';
+import {reflectionGuide} from '../companion-state/self-reflection.mjs';
+import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../companion-state/dated-feelings.mjs';
+
+export const companionOperations=Object.freeze({
+ 'note-select':'把自己选择的一条随手记归入自拟分类，留下选择理由和依据',
+ 'note-link':'保存两条亲选随手记之间的关联理由',
+ 'note-map':'回读自己实际保存的整理和关联',
+ doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿',
+ 'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
+ notes:'按关键词或编号回读自己的私聊随手记',
+ self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
+ interests:'兴趣目录',
+ interest:'查一项兴趣的发展经历',
+ diary:'愿分享的手记',
+ 'diary-options':'列出本段私聊可以做成活动卡的日记，按原样发清单',
+ 'diary-card':'按主人刚在 QQ 选的序号，从清单建一张有日记和原话出处的活动卡',
+ 'diary-write':'根据这段主人私聊的原话亲笔写一篇手记，自选分享范围',
+ 'interest-suggest':'直接记下自己喜欢、接下来想试或想放下的事，同一个 key 可以接着写；也可凭聊天原话提正式候选',
+ 'plan-suggest':'提出本地活动安排，留给主人确认',
+ 'practice-note':'完成已确认的一次书面练习，记下自己的结果和原话依据',
+ plans:'主动安排',
+ explore:'探索建议',
+ read:'开始公开阅读',
+ follow:'继续建议的阅读',
+ reading:'查看阅读结果',
+ practice:'开始本地活动',
+ trial:'查看主人为本次试读授权的候选页和进度',
+ 'trial-read':'从本次授权的候选页中自选一页并读取',
+ 'trial-card':'用试读页的原话保存一张带出处的探索卡',
+});
+
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin},channel,input,guard,verifyPrivate,signal){
+ const {action,key,id,url}=input;
+ await guard();
+ if(action==='status'){
+  const diary=await journal.list(channel);
+  const state=await agency.state(channel);
+  const review=await wholeReview.status({});
+  return {手记:{开启:diary.enabled===true,模型就绪:diary.routeReady===true,排队:diary.pending??0},
+   轮后评估:postTurn.list(channel).slice(0,3).map(j=>({状态:j.status,模式:j.mode})),
+   本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
+   可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
+   长期记忆发布:'在待确认区由主人确认'};
+ }
+ if(action==='self'){
+  if(input.query!==undefined){
+   if(typeof input.query!=='string'||input.query.length>600)throw Error('invalid_search');
+   const ages=feelingRecallDays(input.query);
+   if(ages.length||asksAboutPhotoDays(input.query)){
+    const mood=await journal.expression(channel);
+    if(!mood)return {可核对:false,说明:'这段主人私聊还没有可用的心情记录。'};
+    const words=await journal.publicDialogue(channel,mood,input.query);
+    const photos=photoDayContext(input.query,words);
+    if(photos)return {可核对:true,...(ages.length?{指定日期:datedFeelingSources(ages,words)}:{}),
+     ...photoDayFacts(photos),使用说明:photoDayGuide+(ages.length?' '+datedFeelingGuide:'')};
+    if(ages.length)return {可核对:true,指定日期:datedFeelingSources(ages,words),使用说明:datedFeelingGuide};
+    if(/拍|摄影|相片|照片/u.test(input.query))return {可核对:false,说明:'没有找到这几天能够核对的拍摄原话。'};
+   }
+  }
+  const snapshot=await tree.publishedProfile(),profile=snapshot.status==='ready'?snapshot.profile:null;
+  let initialSource=null;
+  if(profile?.origin==='owner-confirmed-initialization'&&profile.sourceEventId){
+   const original=await tree.original(profile.sourceEventId);
+   if(!original.corrected)initialSource={原话:original.text.slice(0,900),出处:profile.sourceEventId};
+  }
+  const view=await agency.context(channel),mood=await journal.expression(channel);
+  const exchange=mood?await journal.publicDialogue(channel,mood):[];
+  await agency.validate(view,{current:true});
+  if(snapshot.snapshotId!==(await tree.publishedProfile()).snapshotId)throw Error('request_stale');
+  const terms=!view.paused&&origin?.scope&&(asksOwnIdea(input.query)||/喜欢|偏爱|喜好|好奇|默契|约好|约定|说好|介意|分歧|和好|说开/u.test(input.query??''))?chatSubjectTerms(input.query):[];
+  const privateNotes=terms.length?await notes.act(channel,{action:'notes'},origin,guard,terms):null;
+  return {...(privateNotes?.条目.length?{自己私下记过:privateNotes}:{}),主人确认的初始身份:initialSource,当前心情:view.mood,此刻反应:view.emotion,延续心境:mood?.longMood??null,
+   心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests.filter(i=>!i.当时自己的原话),
+   ...(view.interests.some(i=>i.当时自己的原话)?{聊天中自己说过的兴趣:view.interests.filter(i=>i.当时自己的原话)}:{}),
+   近期可核私聊:exchange.slice(-6).map(m=>({说话方:m.role==='assistant'?'我':'主人',原话:m.text.slice(0,460),时间:m.when})),回顾说明:reflectionGuide};
+ }
+ if(action==='diary'){
+  if(input.query!==undefined){
+   const query=typeof input.query==='string'?input.query.trim():'';
+   if(id||!query||query.length>120)throw Error('journal_invalid_query');
+   const epoch=await journal.enabledEpoch(channel);
+   if(!epoch)return {开启:false};
+   const page=postTurn.privateQuoteCandidates(channel,query,input.before);
+   const matches=[];
+   for(const turnId of page.ids){
+    const basis=await journal.writingBasis(channel,turnId);
+    if(!basis||basis.epoch!==epoch)continue;
+    const lines=[];
+    for(const line of basis.dialogue){
+     const index=line.text.toLowerCase().indexOf(query.toLowerCase());
+     if(index<0)continue;
+     const start=Math.max(0,index-100);
+     lines.push({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(start,start+520)});
+    }
+    if(lines.length)matches.push({id:basis.id,sourceId:basis.source,原话:lines.slice(0,4)});
+   }
+   await guard();
+   if(await journal.enabledEpoch(channel)!==epoch)throw Error('journal_scope');
+   return {开启:true,历史写作依据:matches,更早游标:page.next};
+  }
+  const list=await journal.list(channel,input.before);
+  if(!list.enabled)return {开启:false,提示:'主人可在鱼的日记开启这段私聊。'};
+  const shareable=list.items.filter(i=>i.wish==='愿意分享');
+  if(!id){
+   const basis=await journal.writingBasis(channel);
+   return {开启:true,待评估:list.pending,本页可分享:shareable.map(i=>({id:i.id,时间:i.at,感受:i.feeling,来源:i.authored?'伙伴亲笔':'轮后评估'})),
+    写作依据:basis?{id:basis.id,sourceId:basis.source,原话:basis.dialogue.slice(-6).map(line=>({说话方:line.role==='assistant'?'我':'主人',文本:line.text.slice(0,600)}))}:null,查早先原话:'用 diary 的 query 搜索这段主人私聊里的关键词，可用查到的 id 和逐字原话提兴趣或活动。',更早游标:list.next??null};
+  }
+  const page=await journal.page(channel,id,false);
+  if(page.warning)return {可分享:false};
+  return {可分享:true,正文:page.body,原话:page.quote,更正:page.correction};
+ }
+ if(action==='diary-write'){
+  const page=await journal.writePage(channel,input,guard);
+  return {id:page.id,状态:'已写入鱼的日记',来源:'伙伴亲笔',分享意愿:page.wish};
+ }
+ if(action==='interest-suggest'&&id===undefined&&input.quote===undefined){
+  return privateQuestions.write(channel,input,origin,guard);
+ }
+ if(action==='interest-suggest'||action==='plan-suggest'){
+  let {title,note,quote}=input;
+  let source,anchor=id,verify=verifyPrivate;
+  if(action==='plan-suggest'&&key&&id&&quote===undefined){
+   const basis=await privateQuestions.planBasis(origin?.scope,key,id);
+   source=basis.出处;anchor=source;quote=basis.想法;
+   title??=basis.名称;note??=basis.想法;
+   verify=async()=>{await privateQuestions.planBasis(origin?.scope,key,id);await verifyPrivate();};
+  }else{
+   const basis=typeof id==='string'&&id&&await journal.writingBasis(channel,id);
+   if(!basis||typeof quote!=='string'||quote.trim().length<2||quote.length>360||
+      !basis.dialogue.some(line=>line.text.includes(quote)))throw Error('journal_source_unavailable');
+   source=basis.source;
+  }
+  if(typeof title!=='string'||!title.trim()||title.length>100||typeof note!=='string'||!note.trim()||note.length>400)throw Error('qq_companion_invalid_proposal');
+  await guard();
+  const bound=await agency.binding(channel);
+  const operationId='qq-proposal-'+createHash('sha256').update(JSON.stringify([channel,anchor,action,action==='interest-suggest'?key:title])).digest('hex');
+  const proposal={channel,expectedBinding:bound.hash,operationId,sourceIds:[source],quote};
+  if(action==='interest-suggest')proposal.interestUpdates=[{key,title,note,signal:'spark',confidence:'medium'}];
+  else {
+   proposal.initiative={kind:'explore',title,note,delayMinutes:0};
+   if(url)proposal.readingUrl=url;
+  }
+  const result=await agency.acceptModel(proposal,{signal,verifyPrivate:verify,deferActivities:true});
+  return action==='interest-suggest'?{key,状态:'兴趣已记录，可从这里生成活动建议'}:{id:result.intentId,状态:'活动安排草稿，待主人确认'};
+ }
+ if(action==='interests'){
+  const page=await agency.interestPage({channel,before:input.before??null});
+  const existing=new Map(page.items.map(i=>[i.key,i]));
+  const personal=privateQuestions.keys(origin?.scope,input.before);
+  const keys=[...new Set([...existing.keys(),...personal])].sort();
+  const items=[];
+  for(const topic of keys.slice(0,20)){
+   const i=existing.get(topic);
+   const [mine]=personal.includes(topic)?await privateQuestions.view(origin.scope,topic,1):[];
+   if(i&&!i.contentUnavailable){
+    items.push({key:i.key,名称:i.title,阶段:i.stage,状态:i.choice.status,根据:i.note,观察轮数:i.observedTurns,出处:i.sourceIds.slice(0,4),...(mine&&{自己留下的想法:mine})});
+   }else if(mine)items.push({key:topic,名称:mine.名称,状态:'私下记录',自己留下的想法:mine});
+  }
+  return {兴趣:items,下一页:keys.length>20||page.next?keys[19]:null};
+ }
+ if(action==='plans'){
+  const view=await agency.context(channel),page=await agency.activityPage({channel});
+  const pending=await agency.page({channel,type:'intent',limit:100});
+  const proposals=pending.items.filter(i=>i.companionProposal&&i.originChannel===channel);
+  const cards=items=>items.map(i=>({id:i.id,题目:i.title,说明:i.note,原话:i.sourceQuote,...(i.readingUrl?{已授权试读:i.readingUrl}:i.proposedUrl?{拟读网页:i.proposedUrl}:{})}));
+  return {暂停:view.paused,聊天里的活动建议:view.paused?[]:await chatCards(channel),我的安排:view.goals,待确认安排:cards(proposals.filter(i=>i.confirmed===false&&i.status==='waiting'&&i.expiresAt>Date.now())),
+   一次练习:cards(proposals.filter(i=>i.reason==='local_practice')),已完成练习:proposals.filter(i=>i.worksheet).map(i=>({id:i.id,题目:i.title,结果:i.worksheet.note,...(i.worksheet.reading&&{网页出处:i.worksheet.reading})})),
+   本地活动:page.items.filter(x=>!x.contentUnavailable).map(j=>({id:j.id,题目:j.plan.title,状态:j.status,条件:j.reason,版本:j.revision}))};
+ }
+ if(action==='practice-note'){
+  const result=await agency.finishPrivatePractice({channel,id,note:input.note,quote:input.quote},verifyPrivate);
+  return {id,状态:'已完成一次书面练习',结果:result.note,依据:result.quote,...(result.reading&&{网页出处:result.reading})};
+ }
+ if(action==='interest'){
+  const own=await privateQuestions.view(origin?.scope,key,12);
+  const personal=own.length?{自己留下的想法:own[0],私下变化:own.filter(Boolean)}:{};
+  let detail;
+  try{detail=await agency.interestInspect({channel,key});}catch(e){
+   if(e.message!=='interest_missing'||!own.length)throw e;
+   return own[0]?{名称:own[0].名称,状态:'私下记录',...personal}:{依据:'已不可用',...personal};
+  }
+  if(detail.contentUnavailable||!detail.item)return {依据:'已不可用',...personal};
+  return {名称:detail.item.title,目前阶段:detail.item.stage,变化:detail.item.history.map(e=>({时间:e.createdAt,说明:e.note,来源:e.origin,出处:e.sourceIds})),状态:detail.item.choice.status,...personal};
+ }
+ if(action==='explore')return {继续阅读建议:await exploration.suggest(channel),最近已读:await exploration.context(channel)};
+ if(action==='reading'){
+  const job=await exploration.inspect(id);
+  if(job.channel!==channel)throw Error('qq_companion_scope');
+  return {id:job.id,状态:job.status,主题:job.title,错误:job.error,网页:job.pages.slice(0,4).map(p=>({标题:p.title,网址:p.url,摘录:p.text?.slice(0,450),读取时间:p.retrievedAt,来源类型:p.scope}))};
+ }
+ const state=await agency.context(channel);
+ if(state.paused)throw Error('qq_companion_paused');
+ await guard();
+ if(action==='follow')return exploration.acceptSuggestion({channel,id,confirm:true});
+ if(action==='read'){
+  if(id){
+   const page=await agency.readPrivatePractice({channel,id,url},readExternal,verifyPrivate,signal);
+   return {id,标题:page.title,网址:page.url,网页原文:page.text,读取时间:page.retrievedAt,范围:page.scope};
+  }
+  if(typeof key!=='string'||typeof url!=='string'||url.length>2048)throw Error('explore_invalid');
+  const operationId='qq-read-'+createHash('sha256').update(JSON.stringify([channel,key,url])).digest('hex');
+  const job=await exploration.enqueue({channel,key,urls:[url],operationId});
+  return {id:job.id,状态:job.status,主题:job.title};
+ }
+ if(action==='practice'){
+  if(typeof id!=='string'||!Number.isInteger(input.revision))throw Error('activity_invalid');
+  return agency.activityStart({channel,id,expectedRevision:input.revision,operationId:'qq-practice-'+createHash('sha256').update(JSON.stringify([channel,id,input.revision])).digest('hex')});
+ }
+ throw Error('qq_companion_action');
+}

@@ -3,6 +3,23 @@ import {captionExcerpt} from '../../../dist/plugin/claude-code/product/memory-tr
 import {lookup} from 'node:dns/promises';
 import {request} from 'node:https';
 import {isIP} from 'node:net';
+import {promisify} from 'node:util';
+import {gunzip,inflate,brotliDecompress} from 'node:zlib';
+const decompressors=new Map([['gzip',promisify(gunzip)],['deflate',promisify(inflate)],['br',promisify(brotliDecompress)]]);
+
+export async function decodePublicBody(bytes,encoding,maxBytes){
+ const coding=String(encoding??'').trim().toLowerCase();
+ if(bytes.length>maxBytes)throw Error('explore_too_large');
+ if(!coding||coding==='identity')return bytes;
+ const decompress=decompressors.get(coding);
+ if(!decompress)throw Error('explore_unsupported_encoding');
+ try{
+  return await decompress(bytes,{maxOutputLength:maxBytes});
+ }catch(error){
+  if(error.code==='ERR_BUFFER_TOO_LARGE')throw Error('explore_too_large',{cause:error});
+  throw Error('explore_invalid_encoding',{cause:error});
+ }
+}
 // Public pages only: no browser profile, cookies, login, posting or purchases.
 export function publicIPv4(ip){if(isIP(ip)!==4)return false;const [a,b,c]=ip.split('.').map(Number);return !(a===0||a===10||a===127||a>=224||a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&(c===0||c===2)||b===88&&c===99)||a===100&&b>=64&&b<=127||a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);}
 export function publicURL(value){const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443'||u.href.length>2000||u.hostname==='localhost'||u.hostname.endsWith('.local')||isIP(u.hostname)&&!publicIPv4(u.hostname)||u.hostname.includes(':')||u.hostname.includes('['))throw Error('explore_public_only');u.hash='';return u;}
@@ -18,10 +35,14 @@ export async function readPublicPage(value,{signal,dns=lookup,maxBytes=1024*1024
     if(res.statusCode!==200){res.resume();reject(Error('explore_http_'+res.statusCode));return;}
     const type=res.headers['content-type']??'';if(original?!originalTypes.includes(type.split(';')[0].trim().toLowerCase()):!/^(text\/html|text\/plain|text\/(?:vtt|xml)|application\/(?:json|xml|feed\+json|rss\+xml|atom\+xml))(;|$)/i.test(type)){res.resume();reject(Error('explore_unsupported_media'));return;}
     if(Number(res.headers['content-length'])>maxBytes){res.destroy();reject(Error('explore_too_large'));return;}
-    let size=0;const chunks=[];res.on('data',b=>{size+=b.length;if(size>maxBytes){req.destroy(Error('explore_too_large'));return;}chunks.push(b);});res.on('error',reject);res.on('end',()=>resolve({raw:original?Buffer.concat(chunks):Buffer.concat(chunks).toString('utf8'),type}));
+    let size=0;const chunks=[];res.on('data',b=>{size+=b.length;if(size>maxBytes){req.destroy(Error('explore_too_large'));return;}chunks.push(b);});res.on('error',reject);
+    res.on('end',()=>resolve({bytes:Buffer.concat(chunks),encoding:res.headers['content-encoding'],type}));
    });req.on('error',reject);req.end();
   });
   if(response.redirect){url=publicURL(new URL(response.redirect,url).href);continue;}
+  const body=await decodePublicBody(response.bytes,response.encoding,maxBytes);
+  combined.throwIfAborted();
+  response.raw=original?body:body.toString('utf8');
   const mediaType=response.type.split(';')[0].trim().toLowerCase();
   if(original)return {bytes:response.raw,mime:mediaType,url:url.href};
   if(mediaType==='text/vtt'||(mediaType==='text/plain'&&/^\uFEFF?WEBVTT(?:\s|$)/.test(response.raw))){
