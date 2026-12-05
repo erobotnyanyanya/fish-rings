@@ -138,6 +138,16 @@ export function createDocumentWorkspace(tree,topicDocuments,refinement,dataHome)
    return includeTimes?withOriginalTimes(sources):sources;
   });
  }
+ async function graphSources(rows){
+  if(!rows.length)return [];
+  return tree.run(async()=>{
+   const current=await tree.sourceProjection((await tree.pin()).readHandle);
+   return withOriginalTimes(rows.filter(row=>{
+    const source=current.get(row.sourceId);
+    return source&&!source.effective?.corrected;
+   }));
+  });
+ }
  async function sizes(){
   const index=await catalog();
   if(!index)return null;
@@ -156,7 +166,7 @@ export function createDocumentWorkspace(tree,topicDocuments,refinement,dataHome)
   const raw=await tree.original(sourceId);
   if(raw.corrected)fail('source_unavailable');
   const [timed]=await tree.run(()=>withOriginalTimes([row]));
-  return {path,sourceId,title:row.title,text:raw.text,...(timed.at===undefined?{}:{at:timed.at})};
+  return {path,sourceId,title:row.title,text:raw.text,speaker:row.speaker||null,...(timed.at===undefined?{}:{at:timed.at})};
  }
  async function hasEvent({bundleId,id},reviewId){
   const {card}=await locate({bundleId,id});
@@ -201,5 +211,5 @@ export function createDocumentWorkspace(tree,topicDocuments,refinement,dataHome)
   tail=task.catch(()=>{});return task;
  }
  async function revision(){return await catalog()?git(dir,['rev-parse','HEAD']).trim():null;}
- return {catalog,status,snapshot,sizes,read,original,hasEvent,history,change,save,revision};
+ return {catalog,status,snapshot,sizes,graphSources,read,original,hasEvent,history,change,save,revision};
 }

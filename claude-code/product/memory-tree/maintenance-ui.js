@@ -45,6 +45,128 @@ function renderJob(){
  }
  if(['previewed','publishing'].includes(job.status)){$('preview').classList.remove('hidden');$('preview').textContent=(job.status==='publishing'?'上次发布未确认，可重试同一预览。':'')+`将新增 ${job.nodes.length} 条记忆。原话出处已检查，请核对草稿有没有记对。旧记忆和原话保留。`+(job.duplicates?.length?`其中 ${job.duplicates.length} 条与已有记忆或本批候选完全重复，可以移除，也可以保留。`:'');}
 }
+// Only show the notes and connections returned for the chosen conversation.
+let mapRead=0;
+const noteMap=$('companionNoteMap'),mapScope=$('noteMapScope'),mapBody=$('noteMapBody');
+
+function resetNoteMap(){
+ ++mapRead;
+ noteMap.open=false;
+ mapBody.replaceChildren();
+ mapScope.replaceChildren(new Option('主人 QQ 私聊',''));
+ $('noteMapScopeHint').hidden=true;
+}
+
+function noteStatus(item){
+ if(item.joined===true)return '已加入记忆树';
+ if(item.joined===false)return '仅存为随手记';
+ return '收入状态待核对';
+}
+
+function noteExcerpt(text){
+ const line=text.trim().split(/\r?\n/u)[0],chars=Array.from(line);
+ return chars.length>28?chars.slice(0,28).join('')+'…':line;
+}
+
+function renderNoteMap({items,links,lastRun,history},runId){
+ if(!Array.isArray(items)||!Array.isArray(links))throw Error('invalid_note_map');
+ const content=document.createDocumentFragment();
+ const byId=new Map(),groups=new Map();
+ for(const item of items){
+  if(!item||typeof item.id!=='string'||typeof item.text!=='string'||!item.text.trim()||byId.has(item.id))continue;
+  if(item.origin&&item.origin!=='companion')continue;
+  byId.set(item.id,item);
+  const group=item.group||'未分组';
+  if(!groups.has(group))groups.set(group,[]);
+  groups.get(group).push(item);
+ }
+ if(lastRun){
+  const label=node('label','查看哪一次整理'),runs=node('select');
+  runs.append(new Option('最新结果',''));
+  for(const run of history??[])runs.append(new Option(FishWorkspace.runDescription(run),run.id));
+  runs.value=runId||'';runs.onchange=()=>void readNoteMap(false,runs.value);
+  if(runs.options.length>1){label.append(runs);content.append(label);}
+  content.append(node('p',FishWorkspace.runDescription(lastRun)+' · 留下 '+(lastRun.jobs??[]).length+' 份整理草稿','note-map-status'));
+ }
+ if(!byId.size){
+  mapBody.replaceChildren(content,node('p','这段聊天里还没有她选出来的随手记。','muted'));
+  return;
+ }
+ content.append(node('h3','她选出的随手记'));
+ for(const [group,notes] of groups){
+  const section=node('section',undefined,'note-map-group');
+  section.append(node('h4',group));
+  const list=node('ul');
+  for(const item of notes){
+   const row=node('li');
+   row.append(node('p',item.text,'note-map-text'),node('small',noteStatus(item),'note-map-status'));
+   if(item.reason)row.append(node('p','她选这条的理由：'+item.reason,'note-map-reason'));
+   if(item.evidence?.length){const refs=node('details');refs.append(node('summary','核对原话'));for(const ref of item.evidence)if(ref.quote)refs.append(FishWorkspace.evidenceBlock(ref));row.append(refs);}
+   list.append(row);
+  }
+  section.append(list);content.append(section);
+ }
+ content.append(node('h3','她写下的联系'));
+ let count=0;
+ for(const link of links){
+  const left=byId.get(link?.from),right=byId.get(link?.to);
+  if((link.kind&&link.kind!=='companion')||!left||!right||left===right)continue;
+  const edge=node('details',undefined,'note-map-link'),head=node('summary');
+  const pair=node('span',undefined,'note-map-pair');
+  const line=node('span',undefined,'note-map-line');line.setAttribute('aria-hidden','true');
+  pair.append(node('span',noteExcerpt(left.text)),line,node('span',noteExcerpt(right.text)));
+  head.append(pair);head.setAttribute('aria-label','查看「'+noteExcerpt(left.text)+'」和「'+noteExcerpt(right.text)+'」的联系');
+  edge.append(head);
+  if(link.reason)edge.append(node('p',link.reason,'note-map-explanation'));
+  else edge.append(node('p','这条联系还没有写理由。','muted'));
+  const originals=node('div',undefined,'note-map-originals');
+  for(const item of [left,right]){
+   const quote=node('figure');
+   quote.append(node('figcaption','随手记原文 · '+noteStatus(item)),node('blockquote',item.text,'note-map-text'));
+   originals.append(quote);
+  }
+  edge.append(originals);content.append(edge);count++;
+ }
+ if(!count)content.append(node('p','这些随手记之间还没有可核对的联系。','muted'));
+ mapBody.replaceChildren(content);
+}
+
+async function readNoteMap(reloadScopes=false,runId=''){
+ const request=++mapRead;
+ if(!noteMap.open||workspace!=='own')return;
+ const current=()=>request===mapRead&&noteMap.open&&workspace==='own';
+ mapBody.replaceChildren(node('p','正在读取整理结果…','muted'));
+ const sessionId=mapScope.value;
+ if(reloadScopes){
+  const hint=$('noteMapScopeHint');
+  try{
+   const {sessions,qqOwnerSession}=await api('ordinary/state');
+   if(!current())return;
+   const choices=FishWorkspace.chatOptions({sessions,qqOwnerSession});
+   mapScope.replaceChildren(...choices);
+   hint.hidden=true;
+   if(sessionId&&!choices.some(choice=>choice.value===sessionId)){
+    mapScope.add(new Option('原先选择的聊天已不可用',sessionId));
+    mapScope.value=sessionId;
+    mapBody.replaceChildren(node('p','这段聊天暂时无法查看。请选择其他聊天。','muted'));return;
+   }
+   mapScope.value=sessionId;
+  }catch{
+   if(!current())return;
+   hint.hidden=false;hint.textContent='普通聊天列表暂时读不到，可以刷新重试。';
+  }
+ }
+ try{
+  const result=await api('manage/companion-note-map',{...(sessionId?{sessionId}:{}),...(runId?{runId}:{})});
+  if(current())renderNoteMap(result,runId);
+ }catch{
+  if(current())mapBody.replaceChildren(node('p','整理结果暂时读不到，请点「刷新整理结果」重试。','muted'));
+ }
+}
+noteMap.ontoggle=()=>{if(noteMap.open)void readNoteMap(true);else{++mapRead;mapBody.replaceChildren();}};
+mapScope.onchange=()=>void readNoteMap();
+$('reloadNoteMap').onclick=()=>void readNoteMap(true);
+
 let notePages=[null],nextNotePage=null;
 async function showWhaleNotes(){
  const list=$('whaleNoteList'),own=workspace==='own';
@@ -53,7 +175,7 @@ async function showWhaleNotes(){
  $('newerWhaleNotes').classList.toggle('hidden',notePages.length<2);
  $('olderWhaleNotes').classList.add('hidden');
  nextNotePage=null;
- if(!own)return;
+ if(!own){resetNoteMap();return;}
  const before=notePages.at(-1);
  let result;
  try{result=await api('manage/companion-notes',before===null?{}:{before});}
@@ -75,6 +197,7 @@ async function showWhaleNotes(){
    }
    const saved=node('strong','已加入记忆树','chip');
    saved.tabIndex=-1;keep.replaceWith(saved);saved.focus({preventScroll:true});
+   if(noteMap.open)void readNoteMap();
    $('status').textContent='这条随手记已加入记忆树，可以按「伙伴随手记」找回。';
   });
   row.append(time,words,keep);list.append(row);

@@ -6,6 +6,15 @@
 <section id="organize" class="manage-section">
 <section id="whaleNotes" class="panel whale-notes" aria-labelledby="whaleNotesTitle">
  <div class="whale-notes-head"><div><h2 id="whaleNotesTitle">小鲸鱼的随手记</h2><p class="muted">小鲸鱼在和你私聊时写下的原文。</p></div><button id="reloadWhaleNotes">刷新随手记</button></div>
+<details id="companionNoteMap" class="note-map">
+  <summary>小鲸鱼整理的记忆与联系</summary>
+  <div class="note-map-tools">
+   <label>查看哪段聊天<select id="noteMapScope"><option value="">主人 QQ 私聊</option></select></label>
+   <button type="button" id="reloadNoteMap">刷新整理结果</button>
+  </div>
+  <p id="noteMapScopeHint" class="muted" hidden></p>
+  <div id="noteMapBody" aria-live="polite"></div>
+ </details>
  <div id="whaleNoteList"></div>
  <div class="inline-actions"><button id="newerWhaleNotes" class="hidden">上一页随手记</button><button id="olderWhaleNotes" class="hidden">更早的随手记</button></div>
 </section>

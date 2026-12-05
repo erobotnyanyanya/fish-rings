@@ -48,7 +48,27 @@
   if(typeof message==='string'&&/[\u3400-\u9fff]/u.test(message))return message;
   return '这项操作未完成。请刷新页面，查看最新状态。';
  }
- window.FishWorkspace={initial:selected,set,errorMessage};set(selected,params.get('channel'));
+ const relationNames={companion:'小鲸鱼写下的联系',progress:'同一件事的进展','follow-up':'原话引出的追问',similar:'相关'};
+ function sourceLine(ref){
+  const date=ref.at==null?null:new Date(typeof ref.at==='number'&&ref.at>=1e9&&ref.at<1e11?ref.at*1000:ref.at);
+  const when=date&&Number.isFinite(+date)?new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(date):'日期未记录';
+  return [ref.speaker||'说话人未记录',ref.timeKind==='note-saved'?'随手记写于':ref.timeKind==='turn-recorded'?'对话记录于':'',when].filter(Boolean).join(' · ');
+ }
+ function evidenceBlock(ref){
+  const box=document.createElement('figure'),who=document.createElement('figcaption'),quote=document.createElement('blockquote');
+  box.className='note-citation';who.textContent=sourceLine(ref);quote.textContent=ref.quote;box.append(who,quote);return box;
+ }
+ function chatOptions({sessions,qqOwnerSession}){
+  const chats=sessions.filter(chat=>chat.enabled&&chat.workspace==='own'&&chat.id!==qqOwnerSession);
+  return [new Option('主人 QQ 私聊',''),...chats.map((chat,index)=>new Option(chat.label||'本机聊天 '+(chats.length-index),chat.id))];
+ }
+function runDescription(run){
+ const title=run.origin==='dream'?'自动整理':run.origin==='doctor'?'检查记忆':'整理';
+ const reasons={steps:'完成 '+(run.steps??run.threshold??'设定数量的')+' 个助手步骤',compaction:'对话上下文已收起',manual:'手动发起'};
+ const date=run.at!=null?new Date(run.at):null;
+ return [date&&Number.isFinite(+date)?date.toLocaleString('zh-CN'):'日期未记录',title,reasons[run.trigger]].filter(Boolean).join(' · ');
+}
+ window.FishWorkspace={initial:selected,set,errorMessage,relationNames,sourceLine,evidenceBlock,chatOptions,runDescription};set(selected,params.get('channel'));
 })();
 
 (function startStarfield(){
