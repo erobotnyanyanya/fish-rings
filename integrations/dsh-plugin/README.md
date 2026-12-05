@@ -2,7 +2,7 @@
 
 ## 这个安装包的源码
 
-原项目是 erobot 的[鱼的年轮（fish-rings）](https://github.com/erobotnyanyanya/fish-rings)。项目自有代码采用 `GPL-3.0-only`，安装包根目录的 `LICENSE` 是许可全文。
+原项目是 erobot 的[鱼的年轮（fish-rings）](https://github.com/erobotnyanyanya/fish-rings)。项目自有代码采用 `GPL-3.0-only`，安装包附有[中文说明](LICENSE.zh-CN.md)和 [GPLv3 英文全文](LICENSE)。
 
 私有试用时，完整对应源码和构建脚本随安装包一起提供。如果只收到了 `.tgz`，在领包的原渠道把文件名和包内 `package.json` 的版本号发给 erobot，即可拿到同版源码，无需私仓权限。正式公开发布后，请到[版本下载页](https://github.com/erobotnyanyanya/fish-rings/releases)选同版源码，核对所列的安装包 SHA-256。若你收到的是改版，应从改版分发者取得包含其修改的源码。
 

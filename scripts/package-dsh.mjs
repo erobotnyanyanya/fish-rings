@@ -37,6 +37,7 @@ main.overrides={...rootPackage.overrides,'dsh-onebot-qq':Object.fromEntries(
  Object.entries(bridgePeers).map(([name,version])=>[name,name.startsWith('@deepseek-ai/dsh-')?hostRange:version]))};
 main.engines.node='>=24 <25';
 files.add('LICENSE');
+files.add('LICENSE.zh-CN.md');
 // Generate the shipped example solely from the built-in synthetic text. Never
 // package a developer's working library, logs, Git hooks or coordinator locks.
 const {createOfflineExample}=await import('../claude-code/product/memory-tree/offline-example.mjs');
