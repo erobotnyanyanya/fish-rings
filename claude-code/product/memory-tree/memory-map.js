@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- function relationDescription(e){if(e.kind==='preview_content')return '强关联预览 · '+e.reason;if(e.kind==='preview_topic')return '同主题预览 · '+e.topic;if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
+ function relationDescription(e){if(['companion','progress','follow-up'].includes(e.kind))return window.FishWorkspace.relationNames[e.kind]+' · '+e.reason;if(e.kind==='preview_content')return '强关联预览 · '+e.reason;if(e.kind==='preview_topic')return '同主题预览 · '+e.topic;if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
  function layout(items,collapsed=new Set(),{compact=false}={}){
   const root={id:'root',label:'我们的记忆',kind:'root',depth:0,children:[]},map=new Map([['root',root]]);
   for(const item of items){
@@ -247,7 +247,7 @@
    }
   }
   const byId=new Map(nodes.map(n=>[n.id,n])),seen=new Set(),edges=[];
-  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words','preview_topic','preview_content','archive_source','archive_suggestion'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,topic:edge.topic,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
+  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words','preview_topic','preview_content','archive_source','archive_suggestion','companion','progress','follow-up'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,topic:edge.topic,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
   return {groups,nodes,edges,width:width*spread,height:height*vertical};
  }
  function relax(model){
@@ -798,7 +798,7 @@
   }
   if(model.nodes.some(n=>n.filingLine)){
    const kinds=new Set(model.edges.map(edge=>edge.kind));
-   for(const [kind,label] of [['archive-filing','档案归属'],['archive_source','档案引文'],['archive_suggestion','跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
+   for(const [kind,label] of [['companion','她的联系'],['progress','事项进展'],['follow-up','原话追问'],['archive-filing','档案归属'],['archive_source','档案引文'],['archive_suggestion','跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
     if(kind!=='archive-filing'&&!kinds.has(kind))continue;
     const sample=document.createElement('span');sample.dataset.lineKind=kind;sample.textContent=label;legend.append(sample);
    }

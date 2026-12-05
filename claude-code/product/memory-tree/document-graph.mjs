@@ -11,7 +11,10 @@ export function createDocumentGraph(workspace,originalTopics,documentRefinement,
   const sizes=await workspace.sizes();
   const documents=catalog.documents.filter(d=>archiveScope==='all'||d.scope===archiveScope);
   const selected=new Map(documents.map(d=>[d.id,d]));
-  const originalRows=new Map(catalog.items.map(row=>[row.sourceId,row]));
+  const rows=await workspace.graphSources(catalog.items.filter(row=>selected.has(row.documentId)));
+  const originalRows=new Map(rows.map(row=>[row.sourceId,row]));
+  const examples=new Map();
+  for(const row of rows)if(!examples.has(row.documentId))examples.set(row.documentId,row);
   const groups=new Map();
   const addGroup=(family,name)=>{
    const id=groupKey({family,name}),group=groups.get(id)??{family,name,key:id,count:0};
@@ -19,7 +22,9 @@ export function createDocumentGraph(workspace,originalTopics,documentRefinement,
   };
   const items=documents.map(doc=>{
    const family=ORIGINAL_SCOPES[doc.scope],name=doc.scope==='owner'?doc.label.split('/')[0]:family;
-   return {path:doc.id,title:doc.label,graphTitle:doc.label.split('/').at(-1),topic:family+'/'+name,
+   const first=examples.get(doc.id);
+   return {path:doc.id,title:doc.label,graphTitle:first?.title||doc.label.split('/').at(-1),
+    firstSource:first&&{sourceId:first.sourceId,path:first.path},at:first?.at,topic:family+'/'+name,
     browseGroupKey:addGroup(family,name),fileBytes:sizes?.get(doc.id)??null,kind:'memory',filePath:doc.path,scope:doc.scope,count:doc.count};
   });
   const links=[],pairs=new Set();
@@ -33,7 +38,9 @@ export function createDocumentGraph(workspace,originalTopics,documentRefinement,
     const reviewId=event.id,from='event/'+reviewId+'/a',to='event/'+reviewId+'/b';
     const family=ORIGINAL_SCOPES[doc.scope];
     for(const [path,end] of [[from,'A'],[to,'B']]){
-     items.push({path,title:event.title+' · '+end,graphTitle:event.label+' · '+end,
+     const ref=end==='A'?refs[0]:refs.at(-1);
+     items.push({path,title:event.title,graphTitle:ref.row.title||ref.quote,at:ref.row.at,
+      firstSource:{id:doc.id,path:ref.row.path,sourceId:ref.sourceId,quote:ref.quote},
       browseGroupKey:addGroup(family,'串联预览'),kind:'event_evidence',scope:doc.scope});
     }
     const sources=refs.map(({row,quote})=>({id:doc.id,path:row.path,sourceId:row.sourceId,quote}));
@@ -76,8 +83,7 @@ export function createDocumentGraph(workspace,originalTopics,documentRefinement,
   const reviewCount=links.length;
   if(showTopics){
    const archive=await originalTopics.projection(),ties=new Map();
-   for(const row of catalog.items){
-    if(!selected.has(row.documentId))continue;
+   for(const row of originalRows.values()){
     const topic=archive.get(row.path)?.topic??row.topic;
     if(['待细分','未分类'].includes(topic))continue;
     const k=row.scope+'\0'+topic;

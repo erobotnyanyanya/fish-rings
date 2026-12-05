@@ -42,6 +42,7 @@ function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','
 async function load(){
  if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();qqHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
  for(const e of document.querySelectorAll('button,input,select'))e.disabled=true;
+ $('archiveContext').classList.add('hidden');$('archiveRelated').querySelector('div').replaceChildren();
  const graph=$('graph');
  graph.fishCluster?.stop();graph.fishCluster=null;
  graph.inert=true;graph.setAttribute('aria-busy','true');
@@ -56,8 +57,8 @@ async function load(){
    sourceGroups:$('sourceGroups').checked,contentFocus:$('contentFocus').checked};
   if(isDocumentMode()){
    [view,documents]=await Promise.all([api('state',{...raw,topic:'',offset:0,graphLimit:50,similarLinks:false,topicPreview:false,contentPreview:false,contentFocus:false}),
-                                      api('document-graph',documentOptions())]);
-   if(!documents.ready){mode='radial';view=await api('state',{...raw,releaseViewId:view.viewId});}
+                                      readArchive()]);
+   if(!documents.ready&&!documents.hasChats){mode='radial';view=await api('state',{...raw,releaseViewId:view.viewId});}
   }else view=await api('state',raw);
   render();$('status').textContent='';
  }
@@ -68,19 +69,17 @@ function reader(which){readerRevision++;$('detailTab').setAttribute('aria-presse
 function originalText(o){try{const v=JSON.parse(o.text);if(v.format==='dsh-observed-turn-v1'&&Array.isArray(v.dialogue)&&v.dialogue.every(m=>['user','assistant'].includes(m.role)&&typeof m.text==='string'))return v.dialogue.map(m=>(m.role==='user'?'你：':v.assistantKind==='recorder_ack'?'记录器回执：':'伙伴当时的回应：')+m.text).join('\n');}catch{}return o.text;}
 function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
  const files=isDocumentMode()&&documents?.ready;
+ $('archiveContext').classList.toggle('hidden',mode!=='archiveGraph'||workspace!=='own');
  $('documentControls').classList.toggle('hidden',!files);
  $('contentLinkLabel').textContent=files?'串联预览':'强关联预览';
  $('rawLimitLabel').classList.toggle('hidden',!!files);
  $('similarLinks').closest('label').classList.toggle('hidden',!!files);
- for(const id of ['archiveGraphMode','archiveFilesMode'])$(id).classList.toggle('hidden',workspace!=='own'||documents?.ready===false);
+ for(const id of ['archiveGraphMode','archiveFilesMode'])$(id).classList.toggle('hidden',workspace!=='own'||(id==='archiveFilesMode'&&!documents?.bundleId));
  if(files){
   $('importedMapOptions').classList.add('hidden');
   $('contentLinkOption').classList.remove('hidden');$('previewLinkOption').classList.remove('hidden');
-  $('linkSummary').textContent=documents.links.filter(e=>e.kind==='preview_content').length+' 条前后经过 · '+
-   documents.links.filter(e=>e.kind==='preview_topic').length+' 条主题参考';
-  const cross=documents.links.filter(e=>e.kind==='archive_suggestion').reduce((n,e)=>n+e.count,0);
-  if(cross)$('linkSummary').textContent+=' · '+cross+' 条跨档案建议';
-  $('results').textContent=documents.total+' 份待确认 Markdown';
+  $('linkSummary').textContent=mode==='archiveGraph'?documents.links.length+' 条连线':'';
+  $('results').textContent=[(documents.total??0)+' 份档案',documents.noteCount?documents.noteCount+' 条对话记忆':''].filter(Boolean).join(' · ');
   $('count').textContent=view.visibleTotal??0;$('version').textContent=view.generation??'—';
   $('empty').classList.toggle('hidden',documents.items.length>0);
   $('emptyTitle').textContent='此范围暂无档案';$('emptyText').textContent='可切换到其他查看哪类档案。';
@@ -202,14 +201,147 @@ function renderGraph(){
  $('graph').querySelector('.map-proof')?.remove();
  if(isDocumentMode()&&documents?.ready){
   FishMemoryMap.render($('graph'),documents,{select:id=>{
-   const edge=documents.links.find(e=>e.reviewId&&(e.from===id||e.to===id));
-   if(edge)showArchiveProof(edge);
+   const item=documents.items.find(row=>row.path===id);
+   if(item?.noteId)showNoteSelection({id:item.noteId});
+   else if(item?.firstSource?.id)showEventSource(item);
    else showArchiveFile(id);
-  },selectEdge:showArchiveProof,leaveDetail:closeGraphDetail,
+  },selectEdge:edge=>edge.noteLink?showNoteSelection(edge):showArchiveProof(edge),leaveDetail:closeGraphDetail,
    selected,collapsed,shape:'radial',motion:motionEnabled});
   return;
  }
  FishMemoryMap.render($('graph'),view,{select:showDetail,selectEdge:edge=>showEdge(edge,$('graph').querySelector('.cluster-frame')),leaveDetail:closeGraphDetail,selectTopic:path=>{topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});
+}
+async function scopedRequest(path,body={}){
+ const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace})});
+ const result=await response.json();if(!response.ok)throw Error(result.error);return result;
+}
+function readConversation(sessionId){
+ return scopedRequest('manage/companion-note-map',sessionId?{sessionId}:{});
+}
+async function readArchive(){
+ const options=documentOptions();
+ if(mode==='archiveFiles')return api('document-graph',options);
+ const select=$('archiveChat'),sessionId=select.value;
+ const includeChat=['all','owner'].includes(options.archiveScope);
+ const [graph,scope,map]=await Promise.all([api('document-graph',options),
+  includeChat?scopedRequest('ordinary/state').catch(()=>null):null,
+  includeChat?readConversation(sessionId).catch(()=>null):null]);
+ const warnings=[];
+ if(scope){
+  const choices=FishWorkspace.chatOptions(scope);
+  if(sessionId&&!choices.some(c=>c.value===sessionId))choices.push(new Option('原先选择的聊天暂不可用',sessionId));
+  select.replaceChildren(...choices);select.value=sessionId;
+ }else if(includeChat)warnings.push('聊天列表暂时读不到。');
+ select.hidden=!includeChat;select.labels[0].hidden=!includeChat;
+ if(includeChat&&!map)warnings.push('随手记读取失败，请刷新重试。');
+ $('archiveNoteStatus').textContent=warnings.join(' ');
+ $('archiveReceipt').textContent=map?.lastRun?'最近一次 · '+FishWorkspace.runDescription(map.lastRun):'';
+ const byId=new Map((map?.items??[]).map(item=>[item.id,item]));
+ const groups=new Map(),related=[],lines=[];
+ const notePath=id=>'conversation/'+id;
+ for(const item of byId.values()){
+  const name=item.group||'近期对话',key='conversation:'+name;
+  const group=groups.get(key)??{key,family:'对话记忆',name,count:0};group.count++;groups.set(key,group);
+  graph.items.push({path:notePath(item.id),noteId:item.id,title:item.title||item.text,kind:'memory',browseGroupKey:key,
+   at:item.evidence?.find(e=>e.at!=null&&e.timeKind!=='note-saved')?.at,topic:name});
+ }
+ for(const edge of graph.links){
+  if(edge.kind==='preview_topic')related.push(edge);
+  else if(edge.suggestions){
+   if(edge.suggestions.some(e=>e.kind==='same_topic'))related.push({...edge,proof:{...edge.proof,onlySimilar:true}});
+   if(edge.suggestions.some(e=>e.kind!=='same_topic'))lines.push({...edge,proof:{...edge.proof,onlySimilar:false}});
+  }else lines.push(edge);
+ }
+ for(const [entries,isRelated] of [[map?.links??[],false],[map?.related??[],true]]){
+  for(const edge of entries){
+   if(!byId.has(edge.from)||!byId.has(edge.to)||edge.from===edge.to||!edge.reason)continue;
+   if(!isRelated&&!['companion','progress','follow-up'].includes(edge.kind))continue;
+   const proof={noteLink:true,from:edge.from,to:edge.to,kind:edge.kind,related:isRelated};
+   const row={kind:edge.kind,from:notePath(edge.from),to:notePath(edge.to),reason:edge.reason,proof,count:1};
+   (isRelated?related:lines).push(row);
+  }
+ }
+ graph.groups.push(...groups.values());graph.links=lines;graph.noteCount=byId.size;graph.sessionId=sessionId;
+ graph.hasChats=select.options.length>1;
+ graph.ready=graph.ready||byId.size>0||graph.hasChats;
+ const names=new Map(graph.items.map(row=>[row.path,row.graphTitle||row.title]));
+ const panel=$('archiveRelated'),list=panel.querySelector('div');panel.hidden=!related.length;
+ panel.querySelector('summary').textContent='相关 · '+related.length;list.replaceChildren();
+ function addRelated(offset){
+  for(const row of related.slice(offset,offset+24)){
+   const b=el('button',names.get(row.from)+' ／ '+names.get(row.to));
+   b.onclick=()=>row.proof?.noteLink?showNoteSelection(row.proof):showArchiveProof(row.proof??row);list.append(b);
+  }
+  if(offset+24<related.length){
+   const more=el('button','更多相关记忆');more.onclick=()=>{more.remove();addRelated(offset+24);};list.append(more);
+  }
+ }
+ addRelated(0);
+ const timeRange=(label,times)=>{
+  const dated=times.filter(t=>t!=null).map(t=>typeof t==='number'&&t>=1e9&&t<1e11?t*1000:t)
+   .filter(t=>Number.isFinite(+new Date(t))).sort((a,b)=>new Date(a)-new Date(b));
+  if(!dated.length)return '';
+  const first=archiveTime(dated[0]),last=archiveTime(dated.at(-1));
+  return label+' · '+first+(first===last?'':' 至 '+last);
+ };
+ const evidence=[...byId.values()].flatMap(item=>item.evidence??[]);
+ const events=timeRange('原话日期',[...graph.items.filter(row=>!row.noteId).map(row=>row.at),...evidence.filter(e=>e.timeKind!=='note-saved').map(e=>e.at)]);
+ const notes=timeRange('随手记写于',evidence.filter(e=>e.timeKind==='note-saved').map(e=>e.at));
+ $('archivePeriod').textContent=[events,notes].filter(Boolean).join(' ／ ')||'原话日期尚未记录';
+ return graph;
+}
+async function showEventSource(item){
+ if(!leaveArchive())return;
+ archiveDirty=false;const ticket=++detailTicket,doc=documents,p=$('detail');selected=item.path;
+ reader('detail');p.replaceChildren(el('p','正在读取原话…'));renderGraph();
+ try{
+  const {quote,...ref}=item.firstSource;
+  const raw=await library('document-workspace-original',{bundleId:doc.bundleId,...ref});
+  if(ticket!==detailTicket||documents!==doc)return;
+  if(quote&&!originalContains(raw.text,quote))throw Error('source_unavailable');
+  const open=el('button','打开所属档案');open.onclick=()=>showArchiveFile(ref.id);
+  p.replaceChildren(el('h2',item.graphTitle),showArchiveOriginal(raw),open);
+ }catch(e){if(ticket===detailTicket)p.textContent=FishWorkspace.errorMessage(e.message);}
+}
+async function showNoteSelection(selection){
+ if(!leaveArchive())return;
+ archiveDirty=false;const ticket=++detailTicket,doc=documents,p=$('detail');
+ selected=selection.id?'conversation/'+selection.id:null;
+ reader('detail');p.replaceChildren(el('p','正在核对原话…'));if(selection.id)renderGraph();
+ try{
+  const map=await readConversation(doc.sessionId);
+  if(ticket!==detailTicket||doc!==documents)return;
+  const byId=new Map(map.items.map(row=>[row.id,row]));
+  const ids=selection.id?[selection.id]:[selection.from,selection.to];
+  const edge=selection.id?null:(selection.related?map.related:map.links)?.find(row=>row.from===selection.from&&row.to===selection.to&&row.kind===selection.kind);
+  if(ids.some(id=>!byId.has(id))||(!selection.id&&!edge))throw Error('source_unavailable');
+  p.replaceChildren();
+  if(edge){
+   p.append(el('h2',selection.related?'相关':FishWorkspace.relationNames[edge.kind]),el('p',edge.reason,'note-map-explanation'));
+   for(const ref of edge.evidence??[])if(ref.quote)p.append(FishWorkspace.evidenceBlock(ref));
+   if(!selection.related){
+    // One stroke can carry both her own explanation and a later checked relationship.
+    for(const other of map.links.filter(e=>e.kind!==edge.kind&&ids.includes(e.from)&&ids.includes(e.to)&&e.from!==e.to)){
+     p.append(el('h3',FishWorkspace.relationNames[other.kind]||'其他联系'),el('p',other.reason));
+     for(const ref of other.evidence??[])if(ref.quote)p.append(FishWorkspace.evidenceBlock(ref));
+    }
+   }
+  }
+  for(const id of ids){
+   const item=byId.get(id),block=el('section',undefined,'edge-side');
+   block.append(el(edge?'h3':'h2',item.title||item.text));
+   if(item.title&&item.title!==item.text)block.append(el('p',item.text,'prose'));
+   if(item.origin==='companion'){
+    block.append(el('small',item.joined?'已加入记忆树':'仅存为随手记','note-map-status'));
+    if(item.reason)block.append(el('p','她选这条的理由：'+item.reason));
+   }
+   const evidence=item.evidence?.filter(ref=>ref.quote)??[];
+   for(const ref of evidence)block.append(FishWorkspace.evidenceBlock(ref));
+   if(!evidence.length)block.append(el('p','这条记忆暂时没有可核对的原话。','muted'));
+   p.append(block);
+  }
+  if(innerWidth<=900)p.scrollIntoView({block:'nearest'});
+ }catch(e){if(ticket===detailTicket)p.textContent=FishWorkspace.errorMessage(e.message);}
 }
 function renderArchiveFiles(){
  const cards=$('cards');cards.replaceChildren();
@@ -233,7 +365,7 @@ function archiveTime(at){
 }
 function showArchiveOriginal(raw){
  const row=el('section',undefined,'archive-original');
- row.append(el('p',archiveTime(raw.at),'archive-time'),el('pre',originalText(raw)));
+ row.append(el('p',(raw.speaker||'说话人未记录')+' · '+archiveTime(raw.at),'archive-time'),el('pre',originalText(raw)));
  return row;
 }
 const archiveLink=/\[(?<label>[^\]\n]+)\]\((?<path>\.\.\/\.\.\/[^()\s]+\.txt)\)/gu;
@@ -372,6 +504,11 @@ async function showArchiveFile(id){
   };
   show(readTab);tabs.append(readTab,editTab,historyTab);editor.append(textarea,save,note);
   p.replaceChildren(el('h2',r.card.label),el('small','草稿更新 · '+archiveTime(r.at)),tabs,reading,editor,changes,sources,sourceNotice,output);
+  const first=doc.items.find(item=>item.path===id)?.firstSource;
+  if(first){
+   try{const raw=await openSource(first);if(ticket===detailTicket&&doc===documents)reading.prepend(showArchiveOriginal(raw));}
+   catch{if(ticket===detailTicket)sourceNotice.textContent='首条出处暂时无法打开。';}
+  }
   if(innerWidth<=900)p.scrollIntoView({block:'nearest'});
  }catch(e){if(ticket===detailTicket)p.textContent=window.FishWorkspace.errorMessage(e.message);}
 }
@@ -392,17 +529,18 @@ async function showArchiveProof(edge){
   if(proof.scopedLabel)p.prepend(el('span',proof.scopedLabel+(proof.drafted?' · 已写入草稿 · 未发布':' · 待确认'),'chip'));
   const list=el('div',undefined,'event-proof-sources');
   for(const group of proof.suggestions??[proof]){
+   if(proof.suggestions&&edge.onlySimilar!==undefined&&((group.kind==='same_topic')!==edge.onlySimilar))continue;
    if(proof.suggestions){
     const names={same_topic:'同一话题',continues:'可能的后续',rescheduled:'可能的改期',contradicts:'说法待核对'};
     list.append(el('h3',names[group.kind]??'整理建议'),el('p',group.reason));
    }
    for(const [i,side] of group.sides.entries()){
    const card=el('section',undefined,'edge-side');
-   if(!side.quote){card.append(el('h3',side.title),el('pre',side.text));list.append(card);continue;}
-   const label=i===0?'A 端':i===group.sides.length-1?'B 端':'补充原话';
+   if(!side.quote){card.append(el('h3',side.title),showArchiveOriginal(side));list.append(card);continue;}
+   const label=side.title||'第 '+(i+1)+' 段原话';
    const source=el('details');
    source.append(el('summary','查看完整原话'),showArchiveOriginal(side));
-   card.append(el('h3',label),el('p',archiveTime(side.at),'archive-time'),el('blockquote',side.quote),source);
+   card.append(el('h3',label),el('p',(side.speaker||'说话人未记录')+' · '+archiveTime(side.at),'archive-time'),el('blockquote',side.quote),source);
    const doc=documents.items.find(item=>item.path===side.documentId);
    if(doc){const open=el('button','打开档案 · '+doc.title);open.onclick=()=>showArchiveFile(doc.path);card.append(open);}
    list.append(card);
@@ -461,6 +599,7 @@ $('example').onclick=$('emptyExample').onclick=()=>{mode='radial';select('exampl
 for(const [id,value] of Object.entries({archiveGraphMode:'archiveGraph',archiveFilesMode:'archiveFiles',radialMode:'radial',graphMode:'graph',listMode:'list'})){
  $(id).onclick=()=>{mode=value;topic='';offset=0;load();};
 }
+$('archiveChat').onchange=()=>load();
 $('documentScope').onchange=()=>load();
 function search(){offset=0;if($('search').value.trim())mode='list';load();}$('searchForm').onsubmit=e=>{e.preventDefault();search();};$('findMemory').onclick=search;$('search').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search();}};$('clear').onclick=()=>{topic='';offset=0;$('search').value='';load();};$('next').onclick=()=>{offset=view.nextOffset;load();};$('previous').onclick=()=>{offset=Math.max(0,offset-graphLimit);load();};$('closeDialog').onclick=()=>$('changeDialog').classList.add('hidden');
 $('graphLimit').onchange=()=>{graphLimit=Number($('graphLimit').value);offset=0;load();};
