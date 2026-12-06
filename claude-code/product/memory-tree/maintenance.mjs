@@ -43,7 +43,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
  CREATE TABLE IF NOT EXISTS maintenance_checks(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS organization_attempts(id TEXT PRIMARY KEY,job_id TEXT NOT NULL,operation_id TEXT NOT NULL UNIQUE,data TEXT NOT NULL);`);
  let tail=Promise.resolve();const serial=fn=>(...args)=>{const p=tail.then(()=>fn(...args));tail=p.catch(()=>{});return p;};
- const settings=()=>({remind:true,threshold:10,automaticModel:false,autoOrganize:true,dreamSteps:10,dreamOnCompaction:true,
+ const settings=()=>({remind:true,threshold:10,automaticModel:false,autoOrganize:true,roundSettlement:false,holdRoundDraft:false,dreamSteps:10,dreamOnCompaction:true,
   doctorProgress:true,doctorFollowUps:true,doctorRelated:true,...JSON.parse(db.prepare('SELECT data FROM maintenance_settings WHERE slot=1').get()?.data??'{}')});
  const save=j=>db.prepare('INSERT INTO maintenance_jobs VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(j.id,json(j));
  const job=id=>{const r=db.prepare('SELECT data FROM maintenance_jobs WHERE id=?').get(bounded(id,80));if(!r)fail('maintenance_missing');return JSON.parse(r.data);};
@@ -249,7 +249,7 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
  }
  function configure(b){
   const v=settings();
-  for(const key of ['remind','autoOrganize','dreamOnCompaction','doctorProgress','doctorFollowUps','doctorRelated']){
+  for(const key of ['remind','autoOrganize','roundSettlement','holdRoundDraft','dreamOnCompaction','doctorProgress','doctorFollowUps','doctorRelated']){
    if(b[key]!==undefined){if(typeof b[key]!=='boolean')fail('maintenance_invalid');v[key]=b[key];}
   }
   for(const key of ['threshold','dreamSteps']){

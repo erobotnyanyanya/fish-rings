@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import Database from 'better-sqlite3';
 import {z} from 'zod';
 import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
+import {defineTool} from '@deepseek-ai/dsh-tools';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
@@ -100,6 +101,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  const get=id=>db.prepare(localBindings+' AND id=?').get(id);
  const isHuman=m=>m.source?.kind==='user'||(!!channelBinding&&m.source?.kind==='plugin:dsh-onebot');
  const sessionOptions=id=>{const r=db.prepare('SELECT data FROM ordinary_options WHERE id=?').get(id);return r?JSON.parse(r.data):{rehearsal:'none'};};
+ let defaultFirstTurnToolCalls=0;
  const deliveries=new Map(),quoteWrites=new Map(),observationWrites=new Map();
  const saveTurn=t=>db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(t.id,t.sessionId,JSON.stringify(t));
  async function awaitCapture(row,{originalOnly=false,forQuote=false}={}){
@@ -193,6 +195,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
  }
  const disposers=[];
  try{
+  if(ctx.tools)disposers.push(ctx.tools.register(defineTool({name:'fish_rings_round_rehearse',description:'同一轮里的合成工具调用。不读取记忆，也不发布。',parameters:{n:{type:'integer'}},output:{schema:{type:'string'},render:(_a,value)=>[{type:'text',text:value}]},execute:async()=>'合成工具调用已完成。没有读取记忆，也没有发布。'}),{when:()=>defaultFirstTurnToolCalls>0}));
   if(ctx.tools&&app.ordinaryNotes)disposers.push(registerOrdinaryNotes(ctx,app,privateNotesAllowed));
   if(ctx.tools&&app.readMemory)disposers.push(registerMemoryTools(ctx,{getBinding:id=>modelTrials.has(id)?undefined:get(id),frames,app,save,isClosed:()=>closed}));
   disposers.push(ctx.on('session/event',(session,event)=>{
@@ -201,6 +204,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(organizingEvent&&event.type!=='turn/end')scheduleOrganization(session.id,event);
    if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
    const captured=turnInputs.get(session.id);if(!captured)return;
+   if(event.type==='tool/call'){captured.toolCalls=(captured.toolCalls??0)+1;return;}
    if((event.type==='user/message'&&isHuman(event.data))||(event.type==='assistant/message'&&!event.data.interrupted)){
     const body=text(event.type==='user/message'?event.data:event.data.message);if(!body.trim())return;captured.size+=body.length;
     if(body.length>8000||captured.size>28000||captured.dialogue.length>=12){captured.overflow=true;return;}
@@ -241,7 +245,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       (frame.speaker?.relation==='owner-private'||frame.workspace==='own'&&!channelBinding)){
     priorQuoteTurn.set(session,{id,turn:frame.turn,message:captured.userMessageId,hash:sha(dialogue.find(m=>m.role==='user').text),replyHash:sha(dialogue.findLast(m=>m.role==='assistant').text),binding:bindingHash,owner:frame.speaker?.participantId??'local-owner'});
    }
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);const delivered=deliver(t);if(organizingEvent)scheduleOrganization(session.id,event,delivered);
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,toolCalls:captured.toolCalls??0,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);const delivered=deliver(t);if(organizingEvent)scheduleOrganization(session.id,event,delivered);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
@@ -263,7 +267,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    }
    const binding=get(agent.id);if(!binding)return next();
    const previous=frames.get(agent.id),continuing=previous?.turn===turn;
-   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,...(channel?.speaker?{speaker:channel.speaker}:{}),enabled:!!binding.enabled,turn,step,userIds:[],observedAt:continuing?previous.observedAt:Date.now(),memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal};
+   const frame={id:randomUUID(),sessionId:agent.id,workspace:binding.workspace,...(channel?.speaker?{speaker:channel.speaker}:{}),enabled:!!binding.enabled,turn,step,userIds:[],observedAt:continuing?previous.observedAt:Date.now(),memories:[],expansions:continuing?previous.expansions??[]:[],memoryCalls:continuing?previous.memoryCalls??0:0,readCharacters:continuing?previous.readCharacters??0:0,searchQuery:continuing?previous.searchQuery:undefined,personaAuthority:'DSH',networkUsed:false,rehearsal:sessionOptions(agent.id).rehearsal,toolBudget:continuing?previous.toolBudget??0:defaultFirstTurnToolCalls,rehearseCount:continuing?previous.rehearseCount??0:0};
    try{
     if(closed)throw Error('ordinary_closed');
     // Do not silently turn a recorder session into a paid provider call.
@@ -565,6 +569,14 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      else precedingHuman.delete(frame);
      frame.recorded=true;frame.identity=wire.messages.filter(m=>m.role==='system').map(text).join('\n');
      const probe=sessionOptions(agent.id);
+     if((frame.toolBudget??0)>(frame.rehearseCount??0)){
+      frame.rehearseCount+=1;
+      const id='rehearse-'+randomUUID(),name='fish_rings_round_rehearse',args=JSON.stringify({n:frame.rehearseCount});
+      yield {type:'block-start',index:0,blockType:'tool-call'};
+      yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:args};
+      yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}};
+      ok=true;yield {type:'finish',reason:{kind:'tool-calls'}};return;
+     }
      const followRequest=frame.reading&&/^沿出处查[：:]\s*\S/u.test(text(humans.at(-1)??{}));
      const followRef=followRequest&&frame.enabled&&app.followMemory&&frame.memories.length
       ?(!frame.memoryCalls?(frame.memories[0].ref??'M1'):frame.memoryCalls===1?frame.trail?.[0]?.ref:null):null;
@@ -647,6 +659,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    }
   }
   disposers.push(ctx.llm.registerAdapter([RECORDER],new Recorder()));
+  function setFirstTurnToolCalls(count){if(!Number.isSafeInteger(count)||count<0||count>6)throw Error('ordinary_invalid');defaultFirstTurnToolCalls=count;return {firstTurnToolCalls:count};}
   function setMemoryProbe({sessionId,enabled,verifyTopic}){if(typeof enabled!=='boolean'||!get(sessionId)||(verifyTopic!==undefined&&(typeof verifyTopic!=='string'||!verifyTopic.trim()||verifyTopic.length>200)))throw Error('ordinary_invalid');if(ctx.agents.get(sessionId)?.status==='running')throw Error('ordinary_busy');db.prepare('INSERT INTO ordinary_options VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(sessionId,JSON.stringify({...sessionOptions(sessionId),memoryProbe:enabled,verifyTopic:enabled?verifyTopic:undefined}));return state();}
   function state(){return {available:true,mode:'local-recorder-only',personaAuthority:'DSH',sessions:db.prepare(localBindings+' ORDER BY created_at DESC LIMIT 50').all().map(b=>({...b,enabled:!!b.enabled,live:!!ctx.agents.get(b.id),rehearsal:sessionOptions(b.id).rehearsal,memoryProbe:sessionOptions(b.id).memoryProbe===true})),captures:db.prepare('SELECT data FROM ordinary_completed_turns ORDER BY rowid DESC LIMIT 30').all().map(r=>{const t=JSON.parse(r.data);return {id:t.id,sessionId:t.sessionId,status:t.status,error:t.error??null};}),recent:db.prepare('SELECT id,session_id,status,data FROM receipts WHERE seq IN (SELECT MAX(seq) FROM receipts GROUP BY id) ORDER BY seq DESC LIMIT 30').all().map(({data,...r})=>{
    const frame=JSON.parse(data);
@@ -816,6 +829,6 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
   async function source({id,ref,source=0,offset=0}){const f=inspect({id}),m=f.memories.find((m,i)=>(m.ref??'M'+(i+1))===ref);if(!m||!f.snapshotId)throw Error('ordinary_missing');await app.validateReadings?.(f);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);if(m.planQuotes&&source>=0){const page=await app.readPlanQuote(f.workspace,f.sessionId,m,source,offset);await app.validateMemory(f.workspace,f.snapshotId,f.controlHead,f.sessionId,f.languageRevision,f.window);return page;}return app.readMemory(f.workspace,{snapshotId:f.snapshotId,controlHead:f.controlHead,path:m.path,source,offset,reading:source>=0&&m.reading==='partner-guess'?'verify':f.reading,channel:f.sessionId,validUntil:f.window?.validUntil});}
   async function close(){if(closed)return;closed=true;for(const b of db.prepare(localBindings).all()){app.chatActivity?.(b.id,false);const agent=ctx.agents.get(b.id);if(!agent)continue;agent.cancel({kind:'disposed',reason:'鱼的年轮记录器正在关闭。'},{keepInbox:true});await agent.whenIdle();retire(agent);}await Promise.all([...deliveries.values(),...orgEvents.values()]);for(const handle of handles.values())await handle.dispose();handles.clear();for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();}
   if(app.recordOrdinaryTurn)for(const row of db.prepare("SELECT data FROM ordinary_completed_turns WHERE json_extract(data,'$.status')='pending'").all())void deliver(JSON.parse(row.data));
-  return {privateNotesAllowed,stopUsingSources,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,continueTraditionQuoteTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
+  return {privateNotesAllowed,stopUsingSources,setFirstTurnToolCalls,ownerPlans,searchOwnerWords,datedChanges,momentSave,momentList,momentSource,momentInvite,momentQuestion,traditionAction,diaryEnabled(id,workspace){const b=get(id);return !!b?.enabled&&b.workspace===workspace&&!db.prepare('SELECT 1 FROM stopped_chat_sessions WHERE id=? AND id NOT IN (SELECT id FROM cleaned_chat_diaries)').get(id);},busy:()=>!!deliveries.size||db.prepare(localBindings).all().some(b=>ctx.agents.get(b.id)?.status==='running'),state,start,startDatedModelTrial,startTraditionModelTrial,continueTraditionQuoteTrial,open,setEnabled,setRehearsal,setMemoryProbe,waitEvaluations,inspect,source,planChange,close};
  }catch(e){for(const dispose of disposers.reverse())await dispose();await projection.dispose();db.close();throw e;}
 }

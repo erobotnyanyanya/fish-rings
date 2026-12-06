@@ -33,6 +33,7 @@ import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
 import {explainEdge,citationTrail} from './visual-links.mjs';
 import {visualOverview,readableHistoryPage,activitySummary} from './visual-memory.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
+import {createRoundSettlement} from './round-settlement.mjs';
 import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
 import {createPublicationTools} from './publication-tools.mjs';
@@ -186,6 +187,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const scheduler=sharedWork(db,()=>activeChats.size>0);
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
+ const rounds=createRoundSettlement(tree,db,{settings:()=>maintenance.settings()});
  const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
  let qqOwnerSession=null;
  const qqIdentity='qq-owner-production';
@@ -971,6 +973,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    }
    case '/api/manage/files':return (await maintenanceFor(b)).files(b.rebuild===true);
    case '/api/manage/settings':return (await maintenanceFor(b)).configure(b);
+   case '/api/manage/round-progress':return rounds.progress(b.scope);
+   case '/api/manage/round-release':return rounds.release(b.scope);
+   case '/api/manage/round-manual':return rounds.manual(b.scope);
+   case '/api/manage/round-retry':return rounds.retry(b.scope);
    case '/api/manage/command':return resolveCommand(b.command);
    case '/api/manage/compact-preview':return (await dshFor(b)).compactPreview(b);
    case '/api/manage/compact-apply':return (await dshFor(b)).compactApply(b);
@@ -1114,7 +1120,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await organization.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
+ await rounds.resume();
  return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
+  armRoundPublishFailure:()=>rounds.armFailure(),
   preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>qqKeepsakes.busy()||momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||wholeReview.busy()||topicSummaries.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
@@ -1226,8 +1234,14 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b,undefined,{skipAssessment:workspace==='own'&&b.input?.rehearsal==='none'&&scheduler.economyMode()});
-   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
+   let sourceId=null;
+   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))sourceId=await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
+   if(workspace==='own'&&b.input?.dialogue){
+    const user=b.input.dialogue.filter(m=>m.role==='user').map(m=>m.text).join('\n');
+    const assistant=b.input.dialogue.filter(m=>m.role==='assistant').map(m=>m.text).join('\n');
+    if(user.trim()&&assistant.trim())await rounds.note({scope:b.channel,roundKey:b.turnKey,userText:user,assistantText:assistant,observedAt:b.observedAt,sourceId,toolCalls:b.toolCalls,messageId:b.turnKey});
+   }
    return job;
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
