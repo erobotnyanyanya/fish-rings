@@ -65,6 +65,10 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await tool('note-link',{id:a.id,otherId:c.id,reason:'我觉得颜色会让我重新留意钟展'});
  await tool('note-link',{id:c.id,otherId:a.id,reason:'我觉得颜色会让我重新留意钟展'});
  await assert.rejects(tool('note-select',{id:c.id,reason:'x',group:'y',sourceIds:['foreign']}),/source_unavailable/);
+ const turnSource=records.find(row=>row.turnKey==='synthetic-0').sourceId;
+ const placed=await tool('note-select',{id:turnSource,group:'钟展原话',reason:'这句是这次聊天里的原话，我想按这件事排。'});
+ assert.equal(placed.id,turnSource);
+ assert.ok((await tool('note-map')).items.some(item=>item.id===turnSource&&item.text.includes('蓝玻璃钟展')));
  const explicit=await tool('notes',{query:'钟面'});
  assert.ok(explicit.条目.some(row=>row.id===c.id));
  // Drain the same queue the periodic journal worker consumes.
@@ -78,7 +82,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.equal(calls.length,0);
  t.diagnostic('合成私聊 '+records.length+' 轮，评估尝试 '+records.reduce((n,j)=>n+j.attempts.length,0)+' 次，含日记队列的后台模型调用 '+calls.length+' 次。');
  const group=await ctx.agentLoop.create('other',route);await assert.rejects(tool('doctor',{},group),/not admitted/);
- const map=await api('manage/companion-note-map');assert.equal(map.items.length,3);assert.equal(map.links.length,1);
+ const map=await api('manage/companion-note-map');assert.equal(map.items.length,4);assert.ok(map.items.some(item=>item.id===turnSource));assert.equal(map.links.length,1);
  assert.equal(map.items.find(i=>i.id===a.id).joined,false);
  const steps=[];
  class Script extends LlmAdapter{
