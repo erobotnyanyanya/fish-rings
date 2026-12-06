@@ -1,3 +1,4 @@
+import {capabilityMap,clueRecall} from './bot-gap.mjs';
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
 import {createHash} from 'node:crypto';
@@ -10,6 +11,10 @@ export const companionOperations=Object.freeze({
  'note-map':'回读自己实际保存的整理和关联',
  doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。同时返回已交出完成轮的三层核对和有证据的连线，不写入正式记忆。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
  'organize-preview':'按已经交出的完成轮做候选。正式记忆不改，确认前不发布',
+ 'recall-clue':'没有相同的词时，只在已发布计划和已交出的完成轮里找，并说明缺什么依据',
+ threads:'列出分开搁置的几件事，不把它们并成一件',
+ 'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
+ 'can-do':'列出现在能调用的入口，以及还不能假装会做的事',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
  'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
@@ -34,7 +39,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -51,6 +56,19 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
    可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
    长期记忆发布:'在待确认区由主人确认'};
+ }
+ if(action==='can-do')return capabilityMap();
+ if(action==='threads')return threads?threads.list(channel):{件数:0,事项:[],说明:'这段聊天还没有分开搁置的事。'};
+ if(action==='thread-note'){
+  if(!threads)throw Error('thread_invalid');
+  return threads.note(channel,{topic:input.topic,step:input.step,quote:input.quote});
+ }
+ if(action==='recall-clue'){
+  const opened=await tree.openEntries();
+  try{
+   const progress=organize?await organize.progress(channel):{rounds:[]};
+   return clueRecall({entries:opened.entries??[],rounds:progress.rounds??[],query:input.query});
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
  if(action==='queue'){
   const diary=await journal.list(channel);

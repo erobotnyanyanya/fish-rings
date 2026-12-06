@@ -57,6 +57,7 @@ import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
 import {botOrganizeReport,createOrganizeEnhancement} from './organize-enhancement.mjs';
+import {threadNote} from './bot-gap.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
@@ -215,6 +216,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const scheduler=sharedWork(db,()=>activeChats.size>0);
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
  const organizeEnhance=createOrganizeEnhancement(tree,db,{settings:()=>maintenance.settings()});
+ const threads=(()=>{db.exec('CREATE TABLE IF NOT EXISTS bot_threads(scope TEXT NOT NULL, topic TEXT NOT NULL, step TEXT NOT NULL, quote TEXT NOT NULL, PRIMARY KEY(scope,topic))');
+  const rows=db.prepare('SELECT topic, step, quote FROM bot_threads WHERE scope=?');
+  const save=db.prepare('INSERT INTO bot_threads VALUES(?,?,?,?) ON CONFLICT(scope,topic) DO UPDATE SET step=excluded.step, quote=excluded.quote');
+  return {list(scope){return {件数:rows.all(scope).filter(item=>item.step!=='resolved').length,事项:rows.all(scope).map(item=>({话题:item.topic,状态:item.step,原话:item.quote})),说明:'每件分开。恢复一件不会把别的一件一起打开。'};},
+   note(scope,input){const next=threadNote(rows.all(scope),input);save.run(scope,input.topic.trim(),input.step,input.quote.trim());return next;}};})();
  const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
  let qqOwnerSession=null;
  const qqIdentity='qq-owner-production';
@@ -1234,7 +1240,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance,threads},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){

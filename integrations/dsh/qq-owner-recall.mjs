@@ -55,7 +55,7 @@ export function installQqOwnerRecall(ctx,config,getApp){
  const visible=agent=>!!agent?.id&&allowed(agent.id);
  const companion=defineTool({
   name:'fish_rings_qq_companion',
-  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。要把自己留的问题提成具体活动，用 plan-suggest 加原 key 和问题出处 id，可另给活动标题和做法。已有私聊原话也可用 diary 的 id 和 quote 提议。主人确认后再排。diary-write 仍用日记依据。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。主人要日记活动清单，调用 diary-options，把返回的日记清单原样用一条 QQ 消息发出。主人说“把第二条做成活动卡”等，直接调用 diary-card，它自己核对序号和原话；用返回的卡号和问题答复，不用再问一遍。只报告工具实际返回的结果。'+noteMapGuide,
+  description:'想到要记的事可直接用 note-write 和 body 写自己的私聊随手记，不用等评估或主人点头；用 notes 加 query 或 id 随时找回。随手记是她自己的草稿，主人确认后才能成为已发布记忆。主人私聊可用 status 查操作，self 查心情和经历。diary 列出愿分享的手记和本段私聊的写作依据。想写手记时自己写正文，用 diary-write 保存。自己正好奇什么，用 interest-suggest 加 key 和 note 直接记，title 可选。用原 key 续写；只想放下或重新拾起时，用原 key 加 resting:true 或 false 即可。interests 和 interest 随时回看，私下记录不会排活动。要凭私聊原话提正式兴趣候选，给 interest-suggest 加依据 id 和 quote。要把自己留的问题提成具体活动，用 plan-suggest 加原 key 和问题出处 id，可另给活动标题和做法。已有私聊原话也可用 diary 的 id 和 quote 提议。主人确认后再排。diary-write 仍用日记依据。interests/interest 查兴趣，read/explore/follow/reading 阅读，plans/practice 查看安排、开始现有活动。有已确认的一次练习时，用 practice-note 带其 id 和你亲自完成的书面结果 note。单次试读用 trial、trial-read、trial-card。主人要日记活动清单，调用 diary-options，把返回的日记清单原样用一条 QQ 消息发出。主人说“把第二条做成活动卡”等，直接调用 diary-card，它自己核对序号和原话；用返回的卡号和问题答复，不用再问一遍。只报告工具实际返回的结果。没有相同的词就调用 recall-clue，不要自己猜。有几件没说完调用 threads。只搁置或恢复一件时调用 thread-note，带 topic、step 和 quote。不知道有没有这个入口就调用 can-do，没有列出的就说还没有。'+noteMapGuide,
   parameters:{
    ...noteMapParameters,
    action:{type:'string',required:true,enum:['status',...Object.keys(companionOperations)]},
@@ -68,6 +68,8 @@ export function installQqOwnerRecall(ctx,config,getApp){
    wish:{type:'string',enum:['愿意分享','想自己留着','绝密'],description:'手记由你决定是否分享，默认想自己留着。'},
    feeling:{type:'string',enum:['日常','开心','伤心','生气','紧张','失望','五味杂陈']},
    title:{type:'string',description:'你提出的兴趣或活动的标题。'},
+   topic:{type:'string',description:'thread-note 点名的那一件，例如码头。不要把几件事写在一起。'},
+   step:{type:'string',enum:['paused','invited','resolved'],description:'thread-note：paused 先别提，invited 可以再聊这一件，resolved 这一件已经说完。'},
    key:{type:'string',description:'新兴趣自拟稳定的小写英文 key，可含数字、连字符。查询或阅读用已有 key。'},
    id:{type:'string',description:'自己的现有问题提活动时给 interest 返回的问题出处。凭聊天原话提候选、提活动或写手记时给 diary 的依据 id。私下记兴趣只需 key 和 note。'},
    url:{type:'string',description:'plan-suggest 可附拟读的公开网页。主人确认网址后，plans 会显示“已授权试读”。用 read 带安排 id 读取该页，practice-note 用同一 id、网页逐字 quote 和自己的结果 note 完成。常规 read 用已采用兴趣的 key 和网址，trial-read 用试读候选网址。'},before:{type:'string',description:'diary 或 interests 的下一页游标。'},
