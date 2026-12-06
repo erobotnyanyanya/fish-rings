@@ -164,6 +164,20 @@ export async function botOrganizeReport(enhance,scope){
   正式连线:officialEdges,候选连线:candidateEdges,候选尚未发布:projected.candidate?.preview===true,
   说明:progress.total?'只核对已经交出的完成轮。草稿不是正式记忆。同组或相似不会单独变成改期线。':'这段聊天还没有交出的完成轮。不会回头扫旧消息。'};
 }
+const clip=text=>typeof text==='string'?text.slice(0,80):null;
+export function compactOrganizeReport(report){
+ const progress=report?.进度??{};
+ const rounds=Array.isArray(progress.rounds)?progress.rounds:[];
+ const recent=rounds.slice(-3).map(round=>({原话:clip(round.userText),编号:round.messageId??round.roundKey??null}));
+ const edge=item=>({标签:item.label??null,原话:clip(item.quote),编号:item.messageId??null});
+ const stored=report?.三层?.quoteStored??{};
+ const entered=report?.三层?.enteredContext??{};
+ return {writes:false,modelCalls:0,记下:progress.total??0,已整理:progress.settled??0,还剩:progress.remaining??0,状态:progress.label??null,
+  最近原话:recent,更早未展开:Math.max(0,rounds.length-recent.length),
+  三层:{原话在库:stored.ok??null,原话:clip(stored.quote),正式记忆仍旧:(report?.三层?.officialText?.stillOld??[]).slice(0,2).map(item=>({路径:item.path??null,摘录:clip(item.text)})),回答用了未发布草稿:entered.usedUnpublishedDraft??null},
+  正式连线:(report?.正式连线??[]).slice(0,4).map(edge),候选连线:(report?.候选连线??[]).slice(0,4).map(edge),候选尚未发布:report?.候选尚未发布===true,
+  说明:'只带回计数和最近三句。更早的原话还在库里，这次没有整段展开。'};
+}
 
 export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS organize_rounds(scope TEXT NOT NULL,round_key TEXT NOT NULL,idx INTEGER NOT NULL,user_text TEXT NOT NULL,assistant_text TEXT NOT NULL,observed_at INTEGER,source_id TEXT,message_id TEXT,speaker TEXT,tool_calls INTEGER NOT NULL,segments INTEGER NOT NULL,retries INTEGER NOT NULL,PRIMARY KEY(scope,round_key));

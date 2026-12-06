@@ -56,7 +56,7 @@ import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
-import {botOrganizeReport,createOrganizeEnhancement} from './organize-enhancement.mjs';
+import {botOrganizeReport,compactOrganizeReport,createOrganizeEnhancement} from './organize-enhancement.mjs';
 import {threadNote} from './bot-gap.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
@@ -471,7 +471,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   if(input.action==='doctor'){
    const graph=await organization.run(ctx,'doctor');
-   const 整理=await botOrganizeReport(organizeEnhance,channel);
+   const 整理=compactOrganizeReport(await botOrganizeReport(organizeEnhance,channel));
    return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,
     selected:graph.items.filter(i=>i.origin==='companion').length,items:graph.items.length,
     linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,可选择原话:await quoteChoices(graph),整理,
@@ -479,8 +479,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   if(input.action==='organize-preview'){
    const state=await organizeEnhance.manual(channel);
-   const 整理=await botOrganizeReport(organizeEnhance,channel);
-   return {published:false,writes:false,modelCalls:0,label:state.label,整理,说明:state.label==='待预览'?'已按原话做成候选，正式记忆没改。确认前不会发布。':'没有需要新写的候选。正式记忆没改。'};
+   const 整理=compactOrganizeReport(await botOrganizeReport(organizeEnhance,channel));
+   return {published:false,writes:false,modelCalls:0,label:state.label,整理,说明:state.label==='待预览'?'已按原话做成候选，正式记忆没改。确认前不会发布。这次只带回计数和最近三句。':'没有需要新写的候选。正式记忆没改。'};
   }
   if(input.action==='note-select'){
    const graph=await organization.view(ctx);
@@ -491,7 +491,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   if(input.action==='note-map'){
    const view=await organization.view(ctx,null,input.runId);
-   const 整理=await botOrganizeReport(organizeEnhance,channel);
+   const 整理=compactOrganizeReport(await botOrganizeReport(organizeEnhance,channel));
    return {...view,整理,正式连线:整理.正式连线,候选连线:整理.候选连线};
   }
   return organization.change(ctx,input);
