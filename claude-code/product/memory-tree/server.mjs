@@ -1123,6 +1123,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  await rounds.resume();
  return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
   armRoundPublishFailure:()=>rounds.armFailure(),
+  setRoundProposal:fn=>rounds.setPropose(fn),
   preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>qqKeepsakes.busy()||momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||wholeReview.busy()||topicSummaries.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},
@@ -1177,6 +1178,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch,{skipAssessment:scheduler.economyMode()});
    await postTurn.captureSource(job.id);
    if(await current())await journal.enqueue(channel,job.id);
+   const recorded=await postTurn.inspect(job.id);
+   const user=(dialogue??[]).filter(m=>m.role==='user').map(m=>m.text).join('\n');
+   const assistant=(dialogue??[]).filter(m=>m.role==='assistant').map(m=>m.text).join('\n');
+   if(user.trim()&&assistant.trim())await rounds.note({scope:channel,roundKey:turnKey,userText:user,assistantText:assistant,observedAt,sourceId:recorded.sourceId??null,toolCalls:0,messageId:turnKey});
   },
   async recallImportedOwner(query){
    if(typeof query!=='string'||!query.trim()||query.length>120)throw Error('invalid_search');

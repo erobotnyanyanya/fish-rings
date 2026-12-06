@@ -150,7 +150,11 @@ export function noteOrganization(db,tree,maintenance,map){
   const previousSeq=current?.last_seq??-1;
   if(event.seq<previousSeq||event.seq===previousSeq&&!current.ready)return;
   const replay=event.seq===previousSeq;
-  const steps=(current?.steps??0)+(!replay&&event.type==='step/end'?1:0);
+  // Round settlement counts one finished user reply. Tool steps inside that
+  // reply must not make the older step counter organize early.
+  if(cfg.roundSettlement&&event.type==='step/end')return;
+  const countCompletedTurn=cfg.roundSettlement&&event.type==='turn/end'&&event.data?.reason?.kind==='completed';
+  const steps=(current?.steps??0)+(!replay&&(cfg.roundSettlement?countCompletedTurn:event.type==='step/end')?1:0);
   const compacted=!!current?.compacted||event.type==='compaction/end'&&!event.data?.error&&cfg.dreamOnCompaction;
   const boundary=event.type==='turn/end'&&event.data?.reason?.kind==='completed'||
    event.type==='compaction/end'&&!event.data?.error&&event.data?.turn===null;
