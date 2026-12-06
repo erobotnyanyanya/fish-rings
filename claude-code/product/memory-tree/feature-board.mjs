@@ -97,7 +97,10 @@ export function daySplit(lines=[]){
 
 export function featureTodo(){
  return {这版能调用:[
-  'recall-step 换种说法时只按词和逐字原话找下一步',
+  'find notes 词不一样时做情境对照，不是同一句就不合成一件事',
+ 'trace 没有两句原话就不能写成沿革',
+ 'note-why note-split 看凭什么，不对就拆，原话还在',
+ 'note-select 已有分组时，reason 不写明原组名就不改组',
   'experience 同一条经历的已发布沿革，没有共同原话就不合并',
   'people 按人和事分开搁置',
   'senses sense-note 一个词的几种意思分开，别人的释义不套用',

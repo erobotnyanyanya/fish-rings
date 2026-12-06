@@ -1,5 +1,6 @@
 import {capabilityMap,clueRecall} from './bot-gap.mjs';
 import {billingView,daySplit,experienceLine,featureTodo,personBoard,personNote,recallStep,senseBook,senseNote,timeConflict} from './feature-board.mjs';
+import {situationHits,situationMatch} from './situation-recall.mjs';
 import {checkMoodNote,moodBoard} from './mood-board.mjs';
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
@@ -30,6 +31,8 @@ export const companionOperations=Object.freeze({
  conflict:'同一天有两个日子又没有改期原话时，不选哪一个算数',
  'day-split':'今天的打算和昨天的结果分开。问句不是完成',
  todo:'按功能表说明这版能调用什么，以及还不能假装会做的事',
+ find:'词不一样时，在已发布记忆和已交出原话里做情境对照。不是同一句就不合成一件事',
+ trace:'一个说法要有两句原话才算沿革。只有一句就说缺第二次',
  mood:'读心情板。此刻、延续和按天原话分开，问句和放下实物不当成心情',
  'mood-note':'只记下自己的一句心情。不写成主人的承诺，也不发布',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
@@ -75,6 +78,27 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    长期记忆发布:'在待确认区由主人确认'};
  }
  if(action==='can-do'||action==='todo')return {...capabilityMap(),...featureTodo()};
+ if(action==='find'){
+  const opened=await tree.openEntries();
+  try{
+   const rows=(opened.entries??[]).filter(entry=>entry.status==='ready').map(entry=>({id:entry.path,标题:entry.title,text:entry.body??''}));
+   const progress=organize?await organize.progress(channel):{rounds:[]};
+   for(const round of progress.rounds??[])rows.push({id:round.messageId??round.roundKey,标题:'已交出原话',text:round.userText??''});
+   const query=input.query??'';
+   const exact=rows.filter(row=>query&&String(row.text).includes(query)).slice(0,3).map(row=>({编号:row.id,标题:row.标题,摘录:String(row.text).slice(0,80)}));
+   const situation=situationHits(query,rows);
+   return {原词:exact,情境:situation.条目.map(item=>({编号:item.id,标题:item.标题,摘录:String(item.text).slice(0,80),凭什么:item.凭什么})),说明:situation.说明+'不会回头扫还没交出的旧聊天。'};
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='trace'){
+  const opened=await tree.openEntries();
+  try{
+   const query=input.query??'';
+   const rows=(opened.entries??[]).filter(entry=>entry.status==='ready').map(entry=>({id:entry.path,text:entry.body??''}));
+   const hits=rows.filter(row=>situationMatch(query,row.text));
+   return hits.length>=2?{可沿革:true,两句:hits.slice(0,2).map(row=>({编号:row.id,摘录:String(row.text).slice(0,80)})),说明:'有两处原话沾到同一情境。确认前不是新的正式记忆。'}:{可沿革:false,找到:hits.length,说明:'只有一句或没有原话。缺第二次，不能把一次说法写成沿革。'};
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
  if(action==='recall-step'){
   const opened=await tree.openEntries();
   try{return recallStep({entries:opened.entries??[],query:input.query});}

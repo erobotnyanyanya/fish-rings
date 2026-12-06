@@ -79,7 +79,8 @@ export function createCompanionNoteMap(tree,db,review){
   }
   if(input.action==='note-select'){
    const id=plain(input.id,160),group=plain(input.group,100),reason=plain(input.reason,800);
-   const previous=db.prepare('SELECT sources FROM companion_note_choices WHERE scope=? AND id=?').get(scope,id);
+   const previous=db.prepare('SELECT category,sources FROM companion_note_choices WHERE scope=? AND id=?').get(scope,id);
+   if(previous?.category&&previous.category!==group&&!String(reason).includes(previous.category))return {改组:false,已在:previous.category,说明:'这条已经在「'+previous.category+'」。要挪走，reason 里写明原来的组名。这次没有改组。'};
    const refs=input.sourceIds===undefined&&previous?JSON.parse(previous.sources):sourceIds(input.sourceIds);
    if(!await visible(scope,id,refs,canCite))throw Error('source_unavailable');
    await check();

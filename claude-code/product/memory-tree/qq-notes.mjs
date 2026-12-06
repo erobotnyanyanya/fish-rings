@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {situationHits} from './situation-recall.mjs';
 
 export const qqNoteOwnerScope=ownerQQ=>createHash('sha256').update('private:'+ownerQQ).digest('hex');
 
@@ -30,8 +31,6 @@ export function createQqNotes(tree,db,originalTopics){
   }
   if(input.query!==undefined&&(typeof input.query!=='string'||input.query.length>120))throw Error('invalid_search');
   const needle=(input.query??'').trim().normalize('NFKC').toLowerCase();
-  const food=['饿','饿了','吃的东西','吃东西','吃饭','用餐','泡面','夜宵','零食','早饭','午饭','晚饭'];
-  const asksFood=food.some(word=>needle.includes(word));
   const items=[];
   const head=await tree.head();
   for(const row of select.all(scope)){
@@ -44,17 +43,14 @@ export function createQqNotes(tree,db,originalTopics){
    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text});
    if(items.length===10)break;
   }
-  if(!items.length&&asksFood&&needle){
+  if(!items.length&&needle){
+   const rows=[];
    for(const row of select.all(scope)){
     let original;
     try{original=await tree.original(row.source_id);}catch(e){if(e.message==='source_unavailable')continue;throw e;}
-    if(original.corrected)continue;
-    const text=original.text.normalize('NFKC').toLowerCase();
-    const hit=food.find(word=>text.includes(word));
-    if(!hit)continue;
-    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text,对照:'情境',凭什么:'问的是吃的东西，这条原话里有「'+hit+'」。不是同一个词。'});
-    if(items.length===3)break;
+    if(!original.corrected)rows.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),text:original.text,正文:original.text});
    }
+   for(const hit of situationHits(needle,rows).条目)items.push({id:hit.id,时间:hit.时间,正文:hit.正文,对照:hit.对照,凭什么:hit.凭什么});
   }
   if(await tree.head()!==head)throw Error('request_stale');
   await guard();
