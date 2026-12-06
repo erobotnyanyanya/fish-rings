@@ -437,11 +437,40 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  }
  async function organizeNotes(scope,channel,input,guard,ownerPrivate){
   const ctx=organizationContext(scope,channel,guard,ownerPrivate);
+  async function quoteChoice(id,group,task){
+   const evidence=await noteMap.evidence(scope,channel,id);
+   const lead=evidence.find(item=>item.speaker==='主人')??evidence[0];
+   return {id,摘录:(lead?.quote??'').slice(0,180),说话方:lead?.speaker??null,分组:group??null,...(task?{任务:task}:{})};
+  }
+  async function quoteChoices(graph){
+   const seen=new Set(),choices=[];
+   for(const job of graph.lastRun?.jobs??[]){
+    for(const id of job.sourceIds??[]){
+     if(seen.has(id))continue;
+     seen.add(id);
+     choices.push(await quoteChoice(id,job.group,job.id));
+    }
+   }
+   for(const item of graph.items??[]){
+    if(seen.has(item.id)||item.group)continue;
+    seen.add(item.id);
+    choices.push(await quoteChoice(item.id,null,null));
+   }
+   return choices;
+  }
   if(input.action==='doctor'){
    const graph=await organization.run(ctx,'doctor');
    return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,
     selected:graph.items.filter(i=>i.origin==='companion').length,items:graph.items.length,
-    linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,published:false};
+    linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,可选择原话:await quoteChoices(graph),
+    用法:'归类请用可选择原话的 id 调用 note-select。草稿任务编号不能当随手记编号。范围外的来源仍会拒绝。',published:false};
+  }
+  if(input.action==='note-select'){
+   const graph=await organization.view(ctx);
+   const job=(graph.lastRun?.jobs??[]).find(item=>item.id===input.id);
+   if(job)return {status:'needs_original',published:false,任务:job.id,
+    说明:'这个编号是整理草稿的任务，不是一条原话。请改用可选择原话里的 id 调用 note-select。这次没有写入归类。',
+    可选择原话:await Promise.all((job.sourceIds??[]).map(id=>quoteChoice(id,job.group,job.id)))};
   }
   if(input.action==='note-map')return organization.view(ctx,null,input.runId);
   return organization.change(ctx,input);
@@ -1195,7 +1224,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
@@ -1205,6 +1234,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch,{skipAssessment:scheduler.economyMode()});
    await postTurn.captureSource(job.id);
    if(await current())await journal.enqueue(channel,job.id);
+   const saved=await postTurn.inspect(job.id);
+   const round=handedRound('own',{channel,turnKey,observedAt,input:{rehearsal:'none',dialogue}},saved?.sourceId??null);
+   if(round)await organizeEnhance.note(round);
   },
   async recallImportedOwner(query){
    if(typeof query!=='string'||!query.trim()||query.length>120)throw Error('invalid_search');

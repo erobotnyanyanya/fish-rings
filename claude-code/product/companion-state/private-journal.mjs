@@ -558,5 +558,11 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     const s=await scope(c), cfg=s&&setting(s);
     return cfg?.enabled?cfg.epoch:null;
   }
-  return {cardBasis,cardOptions,enabledEpoch,configure,enqueue,assess,list,page,shown,writingBasis,writePage,expression,publicDialogue,takeWords,verify,tick,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
+  async function queuePreview(c){
+    const s=await scope(c);
+    if(!s)return [];
+    return db.prepare('SELECT id,at,retry FROM journal_queue WHERE scope=? ORDER BY at,rowid LIMIT 5').all(s)
+     .map(row=>({id:row.id,时间:row.at,已试过:row.retry===1}));
+  }
+  return {cardBasis,cardOptions,enabledEpoch,configure,enqueue,assess,list,page,shown,writingBasis,writePage,expression,publicDialogue,takeWords,verify,tick,queuePreview,busy:()=>inFlight.size>0,drain:()=>Promise.allSettled([...inFlight.values()])};
 }

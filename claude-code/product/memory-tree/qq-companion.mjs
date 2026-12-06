@@ -8,7 +8,8 @@ export const companionOperations=Object.freeze({
  'note-select':'把自己选择的一条随手记归入自拟分类，留下选择理由和依据',
  'note-link':'保存两条亲选随手记之间的关联理由',
  'note-map':'回读自己实际保存的整理和关联',
- doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿',
+ doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
+ queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
  'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
  self:'回看自己的起点和变化；带上问题可按日期核对心情、拍摄和回想的原话',
@@ -32,18 +33,28 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
   const diary=await journal.list(channel);
   const state=await agency.state(channel);
   const review=await wholeReview.status({});
-  return {手记:{开启:diary.enabled===true,模型就绪:diary.routeReady===true,排队:diary.pending??0},
+  let rounds=null;
+  if(organize){try{const progress=await organize.progress(channel);rounds={记下:progress.total,已整理:progress.settled,还剩:progress.remaining,状态:progress.label??null,说明:'满轮数后的整理只出候选，确认前不进入正式记忆。'};}catch{rounds=null;}}
+  const waiting=diary.pending??0;
+  const oldest=journal.queuePreview?await journal.queuePreview(channel):[];
+  return {手记:{开启:diary.enabled===true,模型就绪:diary.routeReady===true,排队:waiting,最早:oldest,排队说明:waiting?'这些回合还没写成手记，不挡住随手记归类、连线或 doctor。用 queue 只查看，不会调用模型。':'没有积压的手记。'},
+   聊天整理:rounds,
    轮后评估:postTurn.list(channel).slice(0,3).map(j=>({状态:j.status,模式:j.mode})),
    本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
    可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
    长期记忆发布:'在待确认区由主人确认'};
+ }
+ if(action==='queue'){
+  const diary=await journal.list(channel);
+  const oldest=journal.queuePreview?await journal.queuePreview(channel):[];
+  return {排队:diary.pending??0,最早:oldest,说明:'这里只列出还没写成手记的回合，不会调用模型，也不会改随手记或正式记忆。'};
  }
  if(action==='self'){
   if(input.query!==undefined){

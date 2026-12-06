@@ -50,6 +50,16 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
   await app.recordQqOwnerTurn('owner',{turnKey:'synthetic-'+i,observedAt:today-(2-i)*day,
    dialogue:[{role:'user',text:line},{role:'assistant',text:i===1?'周一再去看钟':'好，记下了。'}]},async()=>true);
  }
+ const early=await tool('status');
+ assert.match(early.手记.排队说明,/不挡住/);
+ assert.equal(early.聊天整理.记下,3);
+ assert.equal(early.手记.排队,3);
+ assert.equal(early.手记.最早.length,3);
+ const queued=await tool('queue');
+ assert.equal(queued.排队,3);
+ assert.equal(queued.最早.length,3);
+ assert.match(queued.说明,/不会调用模型/);
+ assert.equal(calls.length,0);
  const jobs=(await api('evaluation/state',{channel:'owner'})).jobs;
  assert.equal(jobs.length,3);
  const records=await Promise.all(jobs.map(j=>app.waitOrdinaryEvaluation('own',j.id)));
@@ -118,6 +128,16 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  const reopened=await api('manage/companion-note-map');
  assert.equal((await tool('diary',{id:page.id})).正文,'我想留住这次围绕钟声的追问。');
  assert.deepEqual(reopened.links,organized.links);assert.equal(reopened.history.length,1);
+ const checked=await tool('doctor');
+ assert.equal(checked.published,false);
+ assert.ok(checked.可选择原话?.some(row=>row.id===turnSource&&row.摘录.includes('蓝玻璃钟展')));
+ assert.match(checked.用法,/note-select/);
+ const draftJob=checked.drafts.find(row=>row.sourceIds.includes(turnSource));
+ const redirected=await tool('note-select',{id:draftJob.id,group:'不会写入',reason:'这是任务编号'});
+ assert.equal(redirected.status,'needs_original');
+ assert.equal(redirected.published,false);
+ assert.ok(redirected.可选择原话.some(row=>row.id===turnSource));
+ assert.equal((await api('manage/companion-note-map')).items.find(item=>item.id===draftJob.id),undefined);
  assert.equal((await api('library/work-state')).economyMode,true);
  await tool('note-select',{id:a.id,group:'另一份分类',reason:'我改了主意'});
  const historical=await api('manage/companion-note-map',{runId:organized.lastRun.id});
