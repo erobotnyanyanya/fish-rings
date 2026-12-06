@@ -16,6 +16,7 @@ export const companionOperations=Object.freeze({
  threads:'列出分开搁置的几件事，不把它们并成一件',
  'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
  'can-do':'列出现在能调用的入口，以及还不能假装会做的事',
+ changes:'读最近发布过的记忆版本和文件名。不扫描旧聊天，也不改正式记忆',
  mood:'读心情板。此刻、延续和按天原话分开，问句和放下实物不当成心情',
  'mood-note':'只记下自己的一句心情。不写成主人的承诺，也不发布',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
@@ -61,6 +62,19 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    长期记忆发布:'在待确认区由主人确认'};
  }
  if(action==='can-do')return capabilityMap();
+ if(action==='changes'){
+  const limit=Number.isInteger(input.revision)&&input.revision>=1&&input.revision<=12?input.revision:6;
+  return tree.run(()=>{
+   const rows=tree.db.prepare('SELECT * FROM publications ORDER BY generation DESC LIMIT ?').all(limit);
+   return {不发布:true,版本:rows.map(row=>{
+    let info={};
+    try{info=row.publication_info?JSON.parse(row.publication_info):{};}catch{info={};}
+    let files=[];
+    try{const manifest=tree.manifest(row);files=(manifest.nodes??[]).slice(0,8).map(node=>({路径:node.path,标题:node.title??null,主题:node.topic??null}));}catch{files=[];}
+    return {代:row.generation,时间:info.at??null,动作:info.action??null,提交:String(row.commit_sha??'').slice(0,12),文件:files};
+   }),说明:'这是已经发布的版本。没有列出的日子不代表没说过，只是这次没有读到发布记录。'};
+  });
+ }
  if(action==='mood'){
   const view=await agency.context(channel);
   const expression=await journal.expression(channel);
