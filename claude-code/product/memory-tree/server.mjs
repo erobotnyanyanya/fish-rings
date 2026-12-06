@@ -1233,7 +1233,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   async qqCompanion(channel,input,current,signal,origin){
    const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
-   if(['note-select','note-link','note-map','doctor','organize-preview'].includes(input.action)){
+   if(['note-select','note-link','note-why','note-split','note-map','doctor','organize-preview'].includes(input.action)){
     await guard();return organizeNotes(origin.scope,channel,input,guard,true);
    }
    if(['diary-options','diary-card'].includes(input.action)){

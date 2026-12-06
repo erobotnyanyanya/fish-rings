@@ -10,6 +10,8 @@ import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../compan
 export const companionOperations=Object.freeze({
  'note-select':'把自己选择的一条随手记归入自拟分类，留下选择理由和依据',
  'note-link':'保存两条亲选随手记之间的关联理由',
+ 'note-why':'看这两条凭什么放在一起。只读已保存的理由',
+ 'note-split':'当场拆开一条已保存的联系。原话还在',
  'note-map':'回读自己实际保存的整理和关联',
  doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。同时返回已交出完成轮的三层核对和有证据的连线，不写入正式记忆。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
  'organize-preview':'按已经交出的完成轮做候选。正式记忆不改，确认前不发布',

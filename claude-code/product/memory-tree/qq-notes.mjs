@@ -30,6 +30,8 @@ export function createQqNotes(tree,db,originalTopics){
   }
   if(input.query!==undefined&&(typeof input.query!=='string'||input.query.length>120))throw Error('invalid_search');
   const needle=(input.query??'').trim().normalize('NFKC').toLowerCase();
+  const food=['饿','饿了','吃的东西','吃东西','吃饭','用餐','泡面','夜宵','零食','早饭','午饭','晚饭'];
+  const asksFood=food.some(word=>needle.includes(word));
   const items=[];
   const head=await tree.head();
   for(const row of select.all(scope)){
@@ -42,9 +44,22 @@ export function createQqNotes(tree,db,originalTopics){
    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text});
    if(items.length===10)break;
   }
+  if(!items.length&&asksFood&&needle){
+   for(const row of select.all(scope)){
+    let original;
+    try{original=await tree.original(row.source_id);}catch(e){if(e.message==='source_unavailable')continue;throw e;}
+    if(original.corrected)continue;
+    const text=original.text.normalize('NFKC').toLowerCase();
+    const hit=food.find(word=>text.includes(word));
+    if(!hit)continue;
+    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text,对照:'情境',凭什么:'问的是吃的东西，这条原话里有「'+hit+'」。不是同一个词。'});
+    if(items.length===3)break;
+   }
+  }
   if(await tree.head()!==head)throw Error('request_stale');
   await guard();
-  return {状态:origin.ordinary?'本段 DSH 私聊的随手记':'主人私聊的随手记',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
+  return {状态:origin.ordinary?'本段 DSH 私聊的随手记':'主人私聊的随手记',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items,
+   ...(items.some(item=>item.对照)?{说明:'这是情境对照，不是同一句词，也没有对上具体哪一晚。不能据此说一定是那一晚。有几条就都列出来，不替你选定。'}:{})};
  }
  return {act};
 }

@@ -87,6 +87,17 @@ export function createCompanionNoteMap(tree,db,review){
     category=excluded.category,reason=excluded.reason,sources=excluded.sources`).run(scope,id,group,reason,JSON.stringify(refs));
    return {id,group,reason,sourceIds:[...new Set([id,...refs])]};
   }
+  if(input.action==='note-why'||input.action==='note-split'){
+   const from=plain(input.id,160),to=plain(input.otherId,160);
+   if(from===to)throw Error('invalid_input');
+   const [left,right]=[from,to].sort();
+   const row=db.prepare('SELECT reason FROM companion_note_links WHERE scope=? AND left_id=? AND right_id=?').get(scope,left,right);
+   if(!row)return {有联系:false,说明:'这两条没有保存过的联系。同组或相似不能当成凭什么。'};
+   if(input.action==='note-why')return {有联系:true,from:left,to:right,凭什么:row.reason,说明:'这是保存联系时写下的理由。不是自动猜的。'};
+   await check();
+   db.prepare('DELETE FROM companion_note_links WHERE scope=? AND left_id=? AND right_id=?').run(scope,left,right);
+   return {拆开:true,原来的理由:row.reason,说明:'联系已拆开。两条原话还在，没有删除。'};
+  }
   if(input.action==='note-link'){
    const from=plain(input.id,160),to=plain(input.otherId,160),reason=plain(input.reason,800);
    if(from===to)throw Error('invalid_input');
