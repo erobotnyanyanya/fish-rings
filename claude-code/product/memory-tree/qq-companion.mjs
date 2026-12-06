@@ -1,4 +1,5 @@
 import {capabilityMap,clueRecall} from './bot-gap.mjs';
+import {billingView,daySplit,experienceLine,featureTodo,personBoard,personNote,recallStep,senseBook,senseNote,timeConflict} from './feature-board.mjs';
 import {checkMoodNote,moodBoard} from './mood-board.mjs';
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
@@ -17,6 +18,16 @@ export const companionOperations=Object.freeze({
  'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
  'can-do':'列出现在能调用的入口，以及还不能假装会做的事',
  changes:'读最近发布过的记忆版本和文件名。不扫描旧聊天，也不改正式记忆',
+ 'recall-step':'换种说法时只按词和逐字原话找下一步，相似的不并成一件',
+ experience:'读一条经历已经发布的沿革。没有共同原话就不合并，也不发布',
+ people:'按人和事分开看搁置。恢复一个人不会打开另一个人',
+ 'people-note':'只搁置或恢复点名的人和那一件',
+ senses:'看这段里一个词的几种意思。别人的释义不套用',
+ 'sense-note':'用原话记下一种释义。问句不算释义，也不发布',
+ ledger:'只看调用次数。没有实际账单就不报金额',
+ conflict:'同一天有两个日子又没有改期原话时，不选哪一个算数',
+ 'day-split':'今天的打算和昨天的结果分开。问句不是完成',
+ todo:'按功能表说明这版能调用什么，以及还不能假装会做的事',
  mood:'读心情板。此刻、延续和按天原话分开，问句和放下实物不当成心情',
  'mood-note':'只记下自己的一句心情。不写成主人的承诺，也不发布',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
@@ -43,7 +54,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads,moodNotes},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads,moodNotes,people,senses,ledger},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -61,7 +72,42 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
    长期记忆发布:'在待确认区由主人确认'};
  }
- if(action==='can-do')return capabilityMap();
+ if(action==='can-do'||action==='todo')return {...capabilityMap(),...featureTodo()};
+ if(action==='recall-step'){
+  const opened=await tree.openEntries();
+  try{return recallStep({entries:opened.entries??[],query:input.query});}
+  finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='experience'){
+  const opened=await tree.openEntries();
+  try{
+   const versions=(opened.entries??[]).filter(entry=>entry.status==='ready'&&(!input.path||entry.path===input.path)).map(entry=>({path:entry.path,title:entry.title,text:entry.body,generation:opened.view?.generation??null}));
+   return experienceLine({path:input.path,versions,quote:input.quote});
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='people')return people?personBoard(people.list(channel)):{件数:0,事项:[],说明:'还没有按人分开的事。'};
+ if(action==='people-note'){
+  if(!people)throw Error('person_invalid');
+  return people.note(channel,{person:input.person,topic:input.topic,step:input.step,quote:input.quote});
+ }
+ if(action==='senses')return senseBook(senses?senses.list(channel):[],input.person==='小鲸鱼'?'小鲸鱼':'主人');
+ if(action==='sense-note'){
+  const checked=senseNote(senses?senses.list(channel):[],input);
+  if(!checked.ok)return {记下:false,...checked};
+  if(!senses)return {记下:false,说明:'这段聊天还不能留下释义。'};
+  senses.add(channel,checked.note);
+  return {记下:true,未发布:true,...checked.词条};
+ }
+ if(action==='ledger')return billingView(ledger?ledger():[]);
+ if(action==='conflict'){
+  const progress=organize?await organize.progress(channel):{rounds:[]};
+  return timeConflict((progress.rounds??[]).map(round=>({day:'已交出',text:round.userText})));
+ }
+ if(action==='day-split'){
+  const expression=await journal.expression(channel);
+  const lines=expression?await journal.publicDialogue(channel,expression,input.query??''):[];
+  return daySplit(lines);
+ }
  if(action==='changes'){
   const limit=Number.isInteger(input.revision)&&input.revision>=1&&input.revision<=12?input.revision:6;
   return tree.run(()=>{

@@ -58,6 +58,7 @@ import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
 import {botOrganizeReport,compactOrganizeReport,createOrganizeEnhancement} from './organize-enhancement.mjs';
 import {threadNote} from './bot-gap.mjs';
+import {personNote} from './feature-board.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
@@ -221,6 +222,15 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const save=db.prepare('INSERT INTO bot_threads VALUES(?,?,?,?) ON CONFLICT(scope,topic) DO UPDATE SET step=excluded.step, quote=excluded.quote');
   return {list(scope){return {件数:rows.all(scope).filter(item=>item.step!=='resolved').length,事项:rows.all(scope).map(item=>({话题:item.topic,状态:item.step,原话:item.quote})),说明:'每件分开。恢复一件不会把别的一件一起打开。'};},
    note(scope,input){const next=threadNote(rows.all(scope),input);save.run(scope,input.topic.trim(),input.step,input.quote.trim());return next;}};})();
+ const people=(()=>{db.exec('CREATE TABLE IF NOT EXISTS bot_people(scope TEXT NOT NULL, person TEXT NOT NULL, topic TEXT NOT NULL, step TEXT NOT NULL, quote TEXT NOT NULL, PRIMARY KEY(scope,person,topic))');
+  const rows=db.prepare('SELECT person, topic, step, quote FROM bot_people WHERE scope=?');
+  const save=db.prepare('INSERT INTO bot_people VALUES(?,?,?,?,?) ON CONFLICT(scope,person,topic) DO UPDATE SET step=excluded.step, quote=excluded.quote');
+  return {list(scope){return rows.all(scope);},note(scope,input){const next=personNote(rows.all(scope),input);save.run(scope,input.person.trim(),input.topic.trim(),input.step,input.quote.trim());return next;}};})();
+ const senses=(()=>{db.exec('CREATE TABLE IF NOT EXISTS bot_senses(id TEXT PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)');
+  const listStmt=db.prepare('SELECT data FROM bot_senses WHERE scope=? ORDER BY at DESC LIMIT 40');
+  const insert=db.prepare('INSERT INTO bot_senses VALUES(?,?,?,?)');
+  return {list(scope){return listStmt.all(scope).map(row=>JSON.parse(row.data));},add(scope,note){insert.run(randomUUID(),scope,Date.now(),JSON.stringify(note));}};})();
+ const ledger=()=>{const exists=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='bill_calls'").get();return exists?db.prepare('SELECT provider, model, currency, actual FROM bill_calls ORDER BY rowid DESC LIMIT 40').all():[];};
  const moodNotes=(()=>{db.exec('CREATE TABLE IF NOT EXISTS bot_mood_notes(id TEXT PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)');
   const listStmt=db.prepare('SELECT id, at, data FROM bot_mood_notes WHERE scope=? ORDER BY at DESC LIMIT 12');
   const insert=db.prepare('INSERT INTO bot_mood_notes VALUES(?,?,?,?)');
@@ -1245,7 +1255,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance,threads,moodNotes},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance,threads,moodNotes,people,senses,ledger},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){

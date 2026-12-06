@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-rings",
-  "version": "0.60.0-preview.3",
+  "version": "0.61.0-preview.1",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
