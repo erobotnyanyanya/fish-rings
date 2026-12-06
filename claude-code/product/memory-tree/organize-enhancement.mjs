@@ -9,6 +9,10 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 // user's words plus the completed reply. Tool calls, streamed pieces and
 // retries stay inside that round. Only rounds handed to note() are read;
 // older chats are not scanned.
+// sleep reads that same per-scope queue. It starts a batch only after N
+// finished rounds are waiting. Compaction does not start a batch. Nothing to
+// write advances the queue; a preview stays until confirm(); failure keeps the
+// same rounds. sleep never publishes. confirm() publishes that one batch.
 // A change becomes a preview candidate. Published memory changes only after
 // confirm(). Until then the context projection stays the published text.
 // Doctor reports three layers and does not write. Edges exist only when a
@@ -257,6 +261,41 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   if(batch.label==='发布中'&&batch.reviewId){try{await finishPublish(batch);}catch(error){batch.label='失败待重试';batch.error=error.message;saveBatch(batch);}return;}
   await organize(batch,chosen(scope,batch));
  }
+ function explain(state){
+  const head=`这段聊天记下 ${state.total??0} 轮，整理过 ${state.settled??0} 轮，还剩 ${state.remaining??0} 轮。`;
+  if(state.label==='待预览')return head+'已经按原话做成候选，正式记忆还没改。核对后再确认。';
+  if(state.label==='发布中')return head+'这批还停在确认过程中。这次整理没有写入正式记忆。';
+  if(state.label==='无变更')return head+'这批没有需要新写的内容，进度已经向前。';
+  if(state.label==='失败待重试')return head+'这次没有写入。进度留在这批，可以再整理。';
+  if(state.label==='已更新')return head+'这批已经确认加入正式记忆。';
+  if(state.remaining)return head+'还没到设定的轮数，整理尚未开始。';
+  return head+'没有新的完成轮次。';
+ }
+ async function retryOpenOrganize(scope){
+  const batch=openBatch(scope);
+  if(!batch||batch.label==='待预览'||batch.label==='发布中')return;
+  await organize(batch,chosen(scope,batch));
+ }
+ async function drainThreshold(scope){
+  for(let n=0;n<8;n++){
+   if(openBatch(scope))return;
+   const threshold=(await settings()).dreamSteps;
+   if(!Number.isSafeInteger(threshold)||threshold<1)throw Error('organize_threshold');
+   const pending=roundRows(scope).filter(round=>round.idx>settledOf(scope));
+   if(pending.length<threshold)return;
+   const batch=await startOne(scope,true);
+   if(!batch||batch.label!=='无变更')return;
+  }
+ }
+ async function sleep(scope){
+  if(typeof scope!=='string'||!scope)throw Error('organize_scope');
+  return serial(scope,async()=>{
+   await retryOpenOrganize(scope);
+   await drainThreshold(scope);
+   const state=await progress(scope);
+   return {...state,entry:'sleep',writes:false,modelCalls:0,summary:explain(state)};
+  });
+ }
  async function note(round){
   if(typeof round?.scope!=='string'||typeof round.roundKey!=='string'||typeof round.userText!=='string'||typeof round.assistantText!=='string'||!round.userText.trim()||!round.assistantText.trim())throw Error('round_invalid');
   return serial(round.scope,async()=>{
@@ -310,5 +349,5 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const fixable=stored&&stale.length===1?{path:stale[0].path,from:stale[0].text,to:stale[0].text.replace(DAYS.find(day=>day!==nextDay&&stale[0].text.includes(day)),nextDay),quote,sourceId:correction.sourceId,messageId:correction.messageId}:null;
   return {scope,doctorInvoked:true,startedByOrganize:false,writes:false,modelCalls:0,layers:{quoteStored:{ok:stored,quote,messageId:correction?.messageId??null,sourceId:correction?.sourceId??null,at:correction?.observedAt??null},officialText:{texts:current.nodes.map(node=>node.text),stillOld:stale.map(node=>({path:node.path,text:node.text}))},enteredContext:entered},found,fixable,insufficient,repairIgnored:repair===true};
  }
- return {note,progress,manual,retry,confirm,resume,project,inspect,drain:()=>Promise.allSettled([...tails.values()])};
+ return {note,progress,sleep,manual,retry,confirm,resume,project,inspect,drain:()=>Promise.allSettled([...tails.values()])};
 }
