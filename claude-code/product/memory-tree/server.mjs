@@ -56,6 +56,7 @@ import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
+import {createOrganizeEnhancement} from './organize-enhancement.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
@@ -108,7 +109,7 @@ Object.assign(messages,{maintenance_invalid:'请选择原话，并检查标题�
 function id(x){return required(x,200);}
 Object.assign(messages,{work_invalid:'请检查原话选择和设置范围。',work_missing:'没有找到这项任务。',work_stale:'来源、版本或设置已变化，请重新选择。',work_followup_disabled:'请先允许准备近况草稿；草稿不会自动发送。',work_conflict:'同次任务的内容已变化，请重新提交。',work_retry_invalid:'这项任务不能继续重试，请保留记录并重新准备。',work_running:'正在准备，请等待结果。'});
 messages.maintenance_identity_source='这是初始身份，请到“初始身份”修改；不会重复整理成人生经历。';
-Object.assign(messages,{organization_invalid:'这份整理结果的格式不完整。已保留原结果，请重新生成或手动整理。',organization_unknown_source:'整理结果引用了本次没有提供的原话，尚未应用。请重新整理。',organization_quote_mismatch:'标为原话的内容与来源不一致，尚未应用。请核对引用后重新整理。',organization_ambiguous_quote:'相同原话出现了多次，需要标明引用哪一处。尚未应用。',organization_operation_conflict:'这个结果编号已经用于另一份内容。请使用新的整理结果编号。'});
+Object.assign(messages,{organization_invalid:'这份整理结果的格式不完整。已保留原结果，请重新生成或手动整理。',organization_unknown_source:'整理结果引用了本次没有提供的原话，尚未应用。请重新整理。',organization_quote_mismatch:'标为原话的内容与来源不一致，尚未应用。请核对引用后重新整理。',organization_ambiguous_quote:'相同原话出现了多次，需要标明引用哪一处。尚未应用。',organization_operation_conflict:'这个结果编号已经用于另一份内容。请使用新的整理结果编号。',organize_scope:'请指定要整理的会话。',round_invalid:'这一轮还没有同时具备原话和完成的回应。',round_quote_unmatched:'整理引用的原话不在这一轮里，尚未写入正式记忆。',round_source_missing:'这一轮还没有可核对的原话编号，尚未写入正式记忆。',organize_threshold:'整理间隔需要是 1 到 1000 的整数。'});
 Object.assign(messages,{ordinary_unavailable:'请在 DSH 内打开鱼的年轮插件，再打开「聊天里的记忆」。',ordinary_busy:'会话还在处理，请等它结束后再改变设置。',ordinary_missing:'没有找到这份测试记录，请刷新后重试。',ordinary_invalid:'请选择自己的记忆或隔离示例库。'});
 Object.assign(messages,{cognition_invalid:'请检查输入与选择。',cognition_missing:'未找到这次对话，请刷新。',cognition_busy:'还有一轮正在进行，请等它完成或先停止。',cognition_identity_required:'请先到“初始身份”完成发布，或切换到独立示例。',cognition_session_stale:'对话已有新一轮，请刷新后再发送。',cognition_operation_conflict:'这次发送的内容已改变，请重新发送。',cognition_confirmation:'请先核对预览，再明确发布。',cognition_no_candidate:'这一轮没有可发布的候选。',cognition_published:'这条候选已经发布。',cognition_retry_invalid:'这一轮目前不能重试。',link_not_ready:'请先准备本地接头。',link_unavailable:'尚未连上本机 DSH 接头。请在 DSH 安装并启用页面所列的本地插件，再检查连接。',link_route_missing:'请先检查 DSH 连接并选择模型。',link_route_changed:'模型选择已变化，请开始新一轮。'});
 
@@ -171,6 +172,33 @@ function readVisualAsset(name){
  });
 }
 
+export function handedRound(workspace,body,sourceId=null){
+ if(workspace!=='own'||body?.input?.rehearsal!=='none'||!Array.isArray(body?.input?.dialogue))return null;
+ if(typeof body.channel!=='string'||!body.channel||typeof body.turnKey!=='string'||!body.turnKey)return null;
+ const user=body.input.dialogue.filter(part=>part?.role==='user'&&typeof part.text==='string').map(part=>part.text).join('\n');
+ const assistant=body.input.dialogue.filter(part=>part?.role==='assistant'&&typeof part.text==='string').map(part=>part.text).join('\n');
+ if(!user.trim()||!assistant.trim()||user.length>20000||assistant.length>20000)return null;
+ return {scope:body.channel,roundKey:body.turnKey,userText:user,assistantText:assistant,observedAt:Number.isSafeInteger(body.observedAt)?body.observedAt:null,sourceId:sourceId??null,messageId:body.turnKey,speaker:'主人',toolCalls:body.toolCalls,segments:body.segments,retries:body.retries};
+}
+export async function runManageCommand(command,body,{integrity,organize}){
+ const resolved=resolveCommand(command);
+ if(resolved.command==='/dream')return resolved;
+ if(resolved.command==='/sleep'){
+  if(typeof body?.scope!=='string'||!body.scope)return {...resolved,cycle:{entry:'sleep',writes:false,modelCalls:0,summary:'请指定要整理的这段聊天。只整理已经记下、尚未结清的完成轮，不扫旧聊天，也不写入正式记忆。'}};
+  if(typeof organize?.sleep!=='function')return {...resolved,cycle:{entry:'sleep',writes:false,modelCalls:0,summary:'整理完成轮的 sleep 还没有接上。这次没有写入正式记忆。'}};
+  const cycle=await organize.sleep(body.scope);
+  return {...resolved,cycle:{...cycle,entry:'sleep',writes:false,modelCalls:cycle?.modelCalls??0}};
+ }
+ if(resolved.command==='/doctor'){
+  const report=await integrity({query:typeof body?.query==='string'?body.query:'',expectedSourceId:typeof body?.expectedSourceId==='string'?body.expectedSourceId:'',expectedQuote:typeof body?.expectedQuote==='string'?body.expectedQuote:''});
+  let layers=null;
+  if(typeof body?.scope==='string'&&body.scope)layers=await organize.inspect({scope:body.scope,contextText:typeof body.contextText==='string'?body.contextText:undefined,repair:false});
+  const roundText=layers?layers.found?.length?layers.found.map(item=>item.kind).join('；')+'。':'没有发现必须改写的正式记忆。':'未指定这段聊天，三层核对还没有做。';
+  const baseText=report.issues?.length?'基础检查另有需要处理的项目。':'基础检查没有改写记忆。';
+  return {...resolved,cycle:{entry:'doctor',writes:false,modelCalls:0,integrity:report,layers,summary:roundText+baseText}};
+ }
+ return resolved;
+}
 async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,noteOwnerScope=null,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set(),momentInvites=new Map();
  mkdirSync(dataHome,{recursive:true});
@@ -186,6 +214,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const dsh=createOfflineRecorder(tree,db,{engine:'dsh',receive:receiveDsh});let exampleDsh;
  const scheduler=sharedWork(db,()=>activeChats.size>0);
  const maintenance=createMaintenance(tree,db);let exampleMaintenance;
+ const organizeEnhance=createOrganizeEnhancement(tree,db,{settings:()=>maintenance.settings()});
  const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
  let qqOwnerSession=null;
  const qqIdentity='qq-owner-production';
@@ -971,7 +1000,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    }
    case '/api/manage/files':return (await maintenanceFor(b)).files(b.rebuild===true);
    case '/api/manage/settings':return (await maintenanceFor(b)).configure(b);
-   case '/api/manage/command':return resolveCommand(b.command);
+   case '/api/manage/organize-progress':return organizeEnhance.progress(b.scope);
+   case '/api/manage/organize-manual':return organizeEnhance.manual(b.scope);
+   case '/api/manage/organize-retry':return organizeEnhance.retry(b.scope);
+   case '/api/manage/organize-project':return organizeEnhance.project(b.scope);
+   case '/api/manage/organize-inspect':return organizeEnhance.inspect(b);
+   case '/api/manage/organize-confirm':if(b.confirm!==true)throw Error('maintenance_confirmation');return organizeEnhance.confirm(b.scope);
+   case '/api/manage/command':return runManageCommand(b.command,b,{integrity:payload=>(maintenanceFor(b).then(page=>page.doctor(payload))),organize:organizeEnhance});
    case '/api/manage/compact-preview':return (await dshFor(b)).compactPreview(b);
    case '/api/manage/compact-apply':return (await dshFor(b)).compactApply(b);
    case '/api/visual/state':{
@@ -1111,9 +1146,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   ()=>postTurn.tick(),()=>learning.tick(),()=>exploration.tick(),()=>localWords.tick(),()=>intake.tick(),()=>daily?.run()
  ],()=>!activeChats.size,(worker,error)=>console.warn('后台任务本轮中断',worker,error?.name??'Error'));
  const ticker=setInterval(()=>{background.tick();journal.tick();},1000);ticker.unref();
- function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await organization.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
+ function close(){return closing??=(async()=>{background.stop();clearInterval(ticker);if(listen)await new Promise(r=>server.close(r));await Promise.allSettled([tail,activeSpeech,externalSave,qq.close(),accounts.close(),clipActions.close()]);await learning.close();await exploration.close();await work.close();await exampleWork?.close();await cognition.close();await exampleCognition?.close();await journal.drain();await organization.drain();await organizeEnhance.drain();await postTurn.close();await examplePostTurn?.close();await agency.close();await exampleAgency?.close();await background.drain();await daily?.drain();await example?.close();db.close();await tree.close();})();}
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
+ await organizeEnhance.resume();
  return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
   preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>qqKeepsakes.busy()||momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||wholeReview.busy()||topicSummaries.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
@@ -1226,8 +1262,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b,undefined,{skipAssessment:workspace==='own'&&b.input?.rehearsal==='none'&&scheduler.economyMode()});
-   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
+   let sourceId=null;
+   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))sourceId=await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
+   const round=handedRound(workspace,b,sourceId);
+   if(round)await organizeEnhance.note(round);
    return job;
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},

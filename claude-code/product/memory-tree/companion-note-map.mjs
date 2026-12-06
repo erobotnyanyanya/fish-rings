@@ -41,10 +41,21 @@ export function createCompanionNoteMap(tree,db,review){
   try{const row=await tree.original(id);return row.corrected?null:row;}
   catch(e){if(e.message==='source_unavailable')return null;throw e;}
  }
+ function readableOriginal(text){
+  try{
+   const value=JSON.parse(text);
+   if(value?.format==='dsh-observed-turn-v1'&&Array.isArray(value.dialogue)){
+    return value.dialogue.filter(line=>line.role==='user'||value.assistantKind!=='recorder_ack').map(line=>(line.role==='user'?'主人：':'小鲸鱼：')+line.text).join('\n');
+   }
+  }catch{}
+  return text;
+ }
  async function visible(scope,id,refs,canCite){
-  if(!owned.get(scope,id))return null;
   const row=await original(id);if(!row)return null;
+  // A handwritten note is hers. A doctor draft may also cite this chat's saved turn.
+  if(!owned.get(scope,id)&&!await canCite(id))return null;
   for(const ref of refs){
+   if(ref===id)continue;
    if(!owned.get(scope,ref)&&!await canCite(ref))return null;
    if(!await original(ref))return null;
   }
@@ -54,8 +65,10 @@ export function createCompanionNoteMap(tree,db,review){
   const ids=[...new Set([row.id,...row.sourceIds])];
   const source=await visible(scope,row.id,ids,canCite);
   if(!source)return null;
-  return {id:row.id,text:source.text,at:owned.get(scope,row.id).recorded_at,group:row.group,reason:row.reason,
-   joined:review.joined(published,row.id,source.text),sourceIds:ids};
+  const note=owned.get(scope,row.id);
+  const text=note?source.text:readableOriginal(source.text);
+  return {id:row.id,text,at:note?.recorded_at??null,group:row.group,reason:row.reason,
+   joined:review.joined(published,row.id,text),sourceIds:ids};
  }
  async function act(scope,input,guard,canCite=async()=>false,snapshot){
   await guard();
