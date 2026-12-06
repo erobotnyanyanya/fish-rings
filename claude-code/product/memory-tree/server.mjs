@@ -221,6 +221,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   const save=db.prepare('INSERT INTO bot_threads VALUES(?,?,?,?) ON CONFLICT(scope,topic) DO UPDATE SET step=excluded.step, quote=excluded.quote');
   return {list(scope){return {件数:rows.all(scope).filter(item=>item.step!=='resolved').length,事项:rows.all(scope).map(item=>({话题:item.topic,状态:item.step,原话:item.quote})),说明:'每件分开。恢复一件不会把别的一件一起打开。'};},
    note(scope,input){const next=threadNote(rows.all(scope),input);save.run(scope,input.topic.trim(),input.step,input.quote.trim());return next;}};})();
+ const moodNotes=(()=>{db.exec('CREATE TABLE IF NOT EXISTS bot_mood_notes(id TEXT PRIMARY KEY, scope TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)');
+  const listStmt=db.prepare('SELECT id, at, data FROM bot_mood_notes WHERE scope=? ORDER BY at DESC LIMIT 12');
+  const insert=db.prepare('INSERT INTO bot_mood_notes VALUES(?,?,?,?)');
+  return {list(scope){return listStmt.all(scope).map(row=>({编号:row.id,时间:row.at,...JSON.parse(row.data)}));},
+   add(scope,note){const id=randomUUID(),at=Date.now();insert.run(id,scope,at,JSON.stringify(note));return {编号:id,时间:at,...note};}};})();
  const work=createCompanionWork(tree,db,maintenance,{scheduler});let exampleWork;
  let qqOwnerSession=null;
  const qqIdentity='qq-owner-production';
@@ -1240,7 +1245,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return privateTrial.act(channel+':'+binding.hash,input,trialGuard,signal);
    }
    const verifyPrivate=async()=>{if(signal.aborted||qqOwnerSession!==channel||!await current())throw Error('qq_companion_scope');};
-   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance,threads},channel,input,guard,verifyPrivate,signal);
+   const result=await qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes:qqNotes,origin,organize:organizeEnhance,threads,moodNotes},channel,input,guard,verifyPrivate,signal);
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){

@@ -43,7 +43,9 @@ export function capabilityMap(){
   'recall-clue 没有相同的词时，只在已发布计划和已交出的完成轮里找，并说明缺什么',
   'threads 看分开搁置的几件事',
   'thread-note 只搁置或恢复点名的那一件',
-  'doctor 三层核对，不发布',
+  'mood 读心情板：此刻、延续、按天原话分开',
+ 'mood-note 只记自己的心情，不写成主人的承诺，不发布',
+ 'doctor 三层核对，不发布',
   'organize-preview 出候选，不发布',
   'notes note-write note-select note-link note-map 随手记和亲手连线',
   'self diary interests plans explore read 心情、手记、兴趣、安排和公开阅读'

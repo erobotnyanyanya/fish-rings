@@ -1,4 +1,5 @@
 import {capabilityMap,clueRecall} from './bot-gap.mjs';
+import {checkMoodNote,moodBoard} from './mood-board.mjs';
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
 import {createHash} from 'node:crypto';
@@ -15,6 +16,8 @@ export const companionOperations=Object.freeze({
  threads:'列出分开搁置的几件事，不把它们并成一件',
  'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
  'can-do':'列出现在能调用的入口，以及还不能假装会做的事',
+ mood:'读心情板。此刻、延续和按天原话分开，问句和放下实物不当成心情',
+ 'mood-note':'只记下自己的一句心情。不写成主人的承诺，也不发布',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
  'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
@@ -39,7 +42,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads,moodNotes},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -58,6 +61,18 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    长期记忆发布:'在待确认区由主人确认'};
  }
  if(action==='can-do')return capabilityMap();
+ if(action==='mood'){
+  const view=await agency.context(channel);
+  const expression=await journal.expression(channel);
+  const lines=expression?await journal.publicDialogue(channel,expression,typeof input.query==='string'?input.query:''):[];
+  return moodBoard({view,expression,lines,notes:moodNotes?moodNotes.list(channel):[],query:input.query??''});
+ }
+ if(action==='mood-note'){
+  const checked=checkMoodNote({feeling:input.feeling,body:input.body,quote:input.quote});
+  if(!checked.ok)return {记下:false,...checked};
+  if(!moodNotes)return {记下:false,说明:'这段聊天还不能留下心情笔记。'};
+  return {记下:true,未发布:true,...moodNotes.add(channel,checked.note)};
+ }
  if(action==='threads')return threads?threads.list(channel):{件数:0,事项:[],说明:'这段聊天还没有分开搁置的事。'};
  if(action==='thread-note'){
   if(!threads)throw Error('thread_invalid');
