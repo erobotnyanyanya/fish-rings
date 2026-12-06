@@ -56,7 +56,7 @@ import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
-import {createOrganizeEnhancement} from './organize-enhancement.mjs';
+import {botOrganizeReport,createOrganizeEnhancement} from './organize-enhancement.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
 import {createQqNotes} from './qq-notes.mjs';
@@ -460,10 +460,16 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   if(input.action==='doctor'){
    const graph=await organization.run(ctx,'doctor');
+   const 整理=await botOrganizeReport(organizeEnhance,channel);
    return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,
     selected:graph.items.filter(i=>i.origin==='companion').length,items:graph.items.length,
-    linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,可选择原话:await quoteChoices(graph),
-    用法:'归类请用可选择原话的 id 调用 note-select。草稿任务编号不能当随手记编号。范围外的来源仍会拒绝。',published:false};
+    linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,可选择原话:await quoteChoices(graph),整理,
+    用法:'归类请用可选择原话的 id 调用 note-select。草稿任务编号不能当随手记编号。范围外的来源仍会拒绝。问线的理由先看整理里的正式连线和候选连线；links 为空只说明还没有亲手记下的联系。这次检查不写入正式记忆。',published:false};
+  }
+  if(input.action==='organize-preview'){
+   const state=await organizeEnhance.manual(channel);
+   const 整理=await botOrganizeReport(organizeEnhance,channel);
+   return {published:false,writes:false,modelCalls:0,label:state.label,整理,说明:state.label==='待预览'?'已按原话做成候选，正式记忆没改。确认前不会发布。':'没有需要新写的候选。正式记忆没改。'};
   }
   if(input.action==='note-select'){
    const graph=await organization.view(ctx);
@@ -472,7 +478,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     说明:'这个编号是整理草稿的任务，不是一条原话。请改用可选择原话里的 id 调用 note-select。这次没有写入归类。',
     可选择原话:await Promise.all((job.sourceIds??[]).map(id=>quoteChoice(id,job.group,job.id)))};
   }
-  if(input.action==='note-map')return organization.view(ctx,null,input.runId);
+  if(input.action==='note-map'){
+   const view=await organization.view(ctx,null,input.runId);
+   const 整理=await botOrganizeReport(organizeEnhance,channel);
+   return {...view,整理,正式连线:整理.正式连线,候选连线:整理.候选连线};
+  }
   return organization.change(ctx,input);
  }
  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
@@ -1202,7 +1212,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   async qqCompanion(channel,input,current,signal,origin){
    const guard=async()=>{if(qqOwnerSession!==channel||!await current()||(await agency.binding(channel)).identityKey!==qqIdentity)throw Error('qq_companion_scope');};
-   if(['note-select','note-link','note-map','doctor'].includes(input.action)){
+   if(['note-select','note-link','note-map','doctor','organize-preview'].includes(input.action)){
     await guard();return organizeNotes(origin.scope,channel,input,guard,true);
    }
    if(['diary-options','diary-card'].includes(input.action)){
@@ -1228,14 +1238,20 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    await guard();return result;
   },
   async recordQqOwnerTurn(channel,{turnKey,dialogue,observedAt},current){
-   if(qqOwnerSession!==channel||!await current()||!(await journal.list(channel)).enabled)return;
-   const binding=await agency.binding(channel),epoch=await journal.enabledEpoch(channel);
-   if(!epoch||binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
-   const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch,{skipAssessment:scheduler.economyMode()});
-   await postTurn.captureSource(job.id);
-   if(await current())await journal.enqueue(channel,job.id);
-   const saved=await postTurn.inspect(job.id);
-   const round=handedRound('own',{channel,turnKey,observedAt,input:{rehearsal:'none',dialogue}},saved?.sourceId??null);
+   if(qqOwnerSession!==channel||!await current())return;
+   const binding=await agency.binding(channel);
+   if(binding.identityKey!==qqIdentity||!await current()||qqOwnerSession!==channel)return;
+   let sourceId=null;
+   if((await journal.list(channel)).enabled){
+    const epoch=await journal.enabledEpoch(channel);
+    if(epoch&&await current()){
+     const job=await postTurn.submit({channel,turnKey,bindingHash:binding.hash,observedAt,input:{dialogue,assistantKind:'model_reply',rehearsal:'none'}},epoch,{skipAssessment:scheduler.economyMode()});
+     await postTurn.captureSource(job.id);
+     if(await current())await journal.enqueue(channel,job.id);
+     sourceId=(await postTurn.inspect(job.id))?.sourceId??null;
+    }
+   }
+   const round=handedRound('own',{channel,turnKey,observedAt,input:{rehearsal:'none',dialogue}},sourceId);
    if(round)await organizeEnhance.note(round);
   },
   async recallImportedOwner(query){

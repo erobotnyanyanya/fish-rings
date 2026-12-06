@@ -153,6 +153,17 @@ export function projectMemory({nodes=[],cited=[]}={}){
  return {items,edges,groups:[...groups].map(([topic,ids])=>({topic,ids}))};
 }
 function present(item){return {quote:item.quote,speaker:item.speaker??'主人',at:item.at??null,scope:item.scope??null,messageId:item.messageId??null,sourceId:item.sourceId??null};}
+export async function botOrganizeReport(enhance,scope){
+ if(typeof scope!=='string'||!scope)return {writes:false,modelCalls:0,说明:'未指定这段聊天，三层核对还没有做。不会回头扫旧消息。'};
+ const progress=await enhance.progress(scope);
+ const layers=await enhance.inspect({scope,repair:false});
+ const projected=await enhance.project(scope);
+ const officialEdges=projected.official.edges??[];
+ const candidateEdges=projected.candidate?.edges??[];
+ return {writes:false,modelCalls:0,进度:progress,三层:layers.layers,发现:layers.found,还不能确定:layers.insufficient,
+  正式连线:officialEdges,候选连线:candidateEdges,候选尚未发布:projected.candidate?.preview===true,
+  说明:progress.total?'只核对已经交出的完成轮。草稿不是正式记忆。同组或相似不会单独变成改期线。':'这段聊天还没有交出的完成轮。不会回头扫旧消息。'};
+}
 
 export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS organize_rounds(scope TEXT NOT NULL,round_key TEXT NOT NULL,idx INTEGER NOT NULL,user_text TEXT NOT NULL,assistant_text TEXT NOT NULL,observed_at INTEGER,source_id TEXT,message_id TEXT,speaker TEXT,tool_calls INTEGER NOT NULL,segments INTEGER NOT NULL,retries INTEGER NOT NULL,PRIMARY KEY(scope,round_key));
