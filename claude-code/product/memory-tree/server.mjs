@@ -172,6 +172,25 @@ function readVisualAsset(name){
  });
 }
 
+export async function runManageCommand(command,body,{integrity,organize}){
+ const resolved=resolveCommand(command);
+ if(resolved.command==='/dream')return resolved;
+ if(resolved.command==='/sleep'){
+  if(typeof body?.scope!=='string'||!body.scope)return {...resolved,cycle:{entry:'sleep',writes:false,modelCalls:0,summary:'请指定要整理的这段聊天。只整理已经记下、尚未结清的完成轮，不扫旧聊天，也不写入正式记忆。'}};
+  if(typeof organize?.sleep!=='function')return {...resolved,cycle:{entry:'sleep',writes:false,modelCalls:0,summary:'整理完成轮的 sleep 还没有接上。这次没有写入正式记忆。'}};
+  const cycle=await organize.sleep(body.scope);
+  return {...resolved,cycle:{...cycle,entry:'sleep',writes:false,modelCalls:cycle?.modelCalls??0}};
+ }
+ if(resolved.command==='/doctor'){
+  const report=await integrity({query:typeof body?.query==='string'?body.query:'',expectedSourceId:typeof body?.expectedSourceId==='string'?body.expectedSourceId:'',expectedQuote:typeof body?.expectedQuote==='string'?body.expectedQuote:''});
+  let layers=null;
+  if(typeof body?.scope==='string'&&body.scope)layers=await organize.inspect({scope:body.scope,contextText:typeof body.contextText==='string'?body.contextText:undefined,repair:false});
+  const roundText=layers?layers.found?.length?layers.found.map(item=>item.kind).join('；')+'。':'没有发现必须改写的正式记忆。':'未指定这段聊天，三层核对还没有做。';
+  const baseText=report.issues?.length?'基础检查另有需要处理的项目。':'基础检查没有改写记忆。';
+  return {...resolved,cycle:{entry:'doctor',writes:false,modelCalls:0,integrity:report,layers,summary:roundText+baseText}};
+ }
+ return resolved;
+}
 async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=RUNS,listen=true,noteOwnerScope=null,accountingDb,linkFactory=createCognitionLink,simulatedQq,recognizeSpeech,readExternal=readPublicPage,reminderRegister,stoppedSources=[],transfer,dailyPlan}={}){
  let ordinary,externalSave;const activeChats=new Set(),momentInvites=new Map();
  mkdirSync(dataHome,{recursive:true});
@@ -979,7 +998,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/manage/organize-project':return organizeEnhance.project(b.scope);
    case '/api/manage/organize-inspect':return organizeEnhance.inspect(b);
    case '/api/manage/organize-confirm':if(b.confirm!==true)throw Error('maintenance_confirmation');return organizeEnhance.confirm(b.scope);
-   case '/api/manage/command':return resolveCommand(b.command);
+   case '/api/manage/command':return runManageCommand(b.command,b,{integrity:payload=>(maintenanceFor(b).then(page=>page.doctor(payload))),organize:organizeEnhance});
    case '/api/manage/compact-preview':return (await dshFor(b)).compactPreview(b);
    case '/api/manage/compact-apply':return (await dshFor(b)).compactApply(b);
    case '/api/visual/state':{
