@@ -284,6 +284,7 @@ for(const id of ['compareLeft','compareRight','dreamCondition','compareQuote','c
 async function sessions(){const s=await api('dsh/state');$('compactSession').replaceChildren();for(const c of s.sessions)$('compactSession').append(new Option(`${c.label}（${c.seq} 轮）`,c.id));if(!s.sessions.length)$('compactSession').append(new Option('暂无会话，请先去 预览聊天内容试一轮',''));compact=null;$('compactResult').replaceChildren();}
 async function command(value){const r=await api('manage/command',{command:value,scope:$('noteMapScope').value,query:$('probeQuery').value,expectedSourceId:$('probeSource').value,expectedQuote:$('probeQuote').value});if(r.url){if(globalThis.fishNavigate)fishNavigate(r.url);else location.href=r.url;return;}if(r.mode)$('mode').value=r.mode;await openTab(r.tab);$('status').textContent=(r.cycle?.summary?r.cycle.summary+' ':'')+(r.command==='/dream'?'试想仍在这一页，不整理、不发布。':r.label+'。这一步不写入正式记忆。');}
 $('sleepRecent').onclick=()=>action(()=>command('/sleep'));
+$('confirmOrganize').onclick=()=>action(async()=>{const scope=$('noteMapScope').value;if(!scope){$('status').textContent='请先在「查看哪段聊天」里选定这段聊天。确认不会自动发生。';return;}const r=await api('manage/organize-confirm',{scope,confirm:true});$('status').textContent=r.label==='已更新'?'这批整理已确认加入正式记忆。':'这次确认没有加入正式记忆。';});
 for(const button of document.querySelectorAll('[data-tab]'))button.onclick=()=>action(async()=>{
  const tab=button.dataset.tab;
  if(!window.fishNavigate&&location.hash!=='#'+tab)history.pushState(null,'','#'+tab);

@@ -172,6 +172,14 @@ function readVisualAsset(name){
  });
 }
 
+export function handedRound(workspace,body,sourceId=null){
+ if(workspace!=='own'||body?.input?.rehearsal!=='none'||!Array.isArray(body?.input?.dialogue))return null;
+ if(typeof body.channel!=='string'||!body.channel||typeof body.turnKey!=='string'||!body.turnKey)return null;
+ const user=body.input.dialogue.filter(part=>part?.role==='user'&&typeof part.text==='string').map(part=>part.text).join('\n');
+ const assistant=body.input.dialogue.filter(part=>part?.role==='assistant'&&typeof part.text==='string').map(part=>part.text).join('\n');
+ if(!user.trim()||!assistant.trim()||user.length>20000||assistant.length>20000)return null;
+ return {scope:body.channel,roundKey:body.turnKey,userText:user,assistantText:assistant,observedAt:Number.isSafeInteger(body.observedAt)?body.observedAt:null,sourceId:sourceId??null,messageId:body.turnKey,speaker:'主人',toolCalls:body.toolCalls,segments:body.segments,retries:body.retries};
+}
 export async function runManageCommand(command,body,{integrity,organize}){
  const resolved=resolveCommand(command);
  if(resolved.command==='/dream')return resolved;
@@ -1254,8 +1262,11 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   async permittedQuote(workspace,owner,speaker,query){return workspace==='own'?quotes.lookup(owner,speaker,query):null;},
   async recordOrdinaryTurn(workspace,b){
    const flow=await postTurnFor({workspace}),job=await flow.submit(b,undefined,{skipAssessment:workspace==='own'&&b.input?.rehearsal==='none'&&scheduler.economyMode()});
-   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))await flow.ordinarySource(job.id,{fromChat:true});
+   let sourceId=null;
+   if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))sourceId=await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
+   const round=handedRound(workspace,b,sourceId);
+   if(round)await organizeEnhance.note(round);
    return job;
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},

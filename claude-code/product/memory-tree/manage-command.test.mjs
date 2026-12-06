@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {runManageCommand} from './server.mjs';
+import {handedRound,runManageCommand} from './server.mjs';
+
+test('a handed turn keeps only this completed reply',()=>{
+ const round=handedRound('own',{channel:'room-1',turnKey:'turn-9',observedAt:5,input:{rehearsal:'none',dialogue:[{role:'user',text:'约好周六去码头'},{role:'assistant',text:'记下了。'}]}},'source-9');
+ assert.equal(round.scope,'room-1');
+ assert.equal(round.userText,'约好周六去码头');
+ assert.equal(round.assistantText,'记下了。');
+ assert.equal(round.sourceId,'source-9');
+ assert.equal(handedRound('own',{channel:'room-1',turnKey:'turn-9',input:{rehearsal:'none',dialogue:[{role:'user',text:'只有原话'}]}}),null);
+ assert.equal(handedRound('example',{channel:'room-1',turnKey:'turn-9',input:{rehearsal:'none',dialogue:[{role:'user',text:'约好周六去码头'},{role:'assistant',text:'记下了。'}]}}),null);
+});
 
 test('dream stays on the imagine page and does not call organize',async()=>{
  const calls=[];
