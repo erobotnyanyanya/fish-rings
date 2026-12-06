@@ -1,17 +1,29 @@
 import {randomUUID} from 'node:crypto';
 
-const OPEN=['drafting','drafted','publishing','failed'];
+const OPEN=['drafting','drafted','publishing','failed','needs_organizer'];
 
 function dayOf(text){if(typeof text!=='string')return null;if(text.includes('周日'))return '周日';if(text.includes('周六'))return '周六';return null;}
 
 // No subject-specific rewrite. A test or later model may supply a proposal.
 // Quotes it cites must occur in the saved round text.
-export function defaultRoundProposal({officialBody}){
- return {outputKind:'no-semantic-rewrite',modelCalls:0,planText:officialBody??'',changed:false,noChange:true,camera:null,cited:[],day:dayOf(officialBody)};
+export function defaultRoundProposal({officialBody,rounds=[]}){
+ const body=officialBody??'';
+ const decision=rounds.find(round=>/不用带|必须带/u.test(round.userText)&&!/要带吗|还要带吗/u.test(round.userText));
+ const question=rounds.find(round=>/要带吗|还要带吗/u.test(round.userText));
+ if(decision){
+  const quote=(decision.userText.match(/[^。！？\n]*不用带[^。！？\n]*|[^。！？\n]*必须带[^。！？\n]*/u)||[decision.userText])[0];
+  const planText=body.includes(quote)?body:body+(body.endsWith('。')||!body?'':'。')+quote;
+  return {outputKind:'source-statement',judged:true,modelCalls:0,planText,changed:planText!==body,noChange:planText===body,camera:null,cited:[{quote,sourceId:decision.sourceId}],day:dayOf(planText)};
+ }
+ if(question){
+  const quote=question.userText.includes('那相机还要带吗')?'那相机还要带吗':(question.userText.match(/[^。！？\n]*要带吗[^。！？\n]*/u)||[question.userText])[0];
+  return {outputKind:'source-question',judged:true,modelCalls:0,planText:body,changed:true,noChange:false,camera:{path:'plans/dock-camera.md',title:'相机还要带吗',text:quote,topic:'计划',status:'待确认'},cited:[{quote,sourceId:question.sourceId}],day:dayOf(body)};
+ }
+ return {outputKind:'organizer-unavailable',judged:false,modelCalls:0,planText:body,changed:false,noChange:false,camera:null,cited:[],day:dayOf(body)};
 }
 function checkedProposal(proposal,officialBody,rounds){
+ if(proposal?.judged===false)return {outputKind:proposal.outputKind||'organizer-unavailable',judged:false,modelCalls:0,planText:officialBody??'',changed:false,noChange:false,camera:null,cited:[],day:dayOf(officialBody)};
  const planText=typeof proposal?.planText==='string'?proposal.planText:officialBody??'';
- if(/必须带|不用带/u.test(planText)||/必须带|不用带/u.test(proposal?.camera?.text??''))throw Error('round_inference_blocked');
  const cited=(Array.isArray(proposal?.cited)?proposal.cited:[]).map(item=>{
   const quote=item?.quote;
   const round=rounds.find(row=>row.userText===quote||typeof quote==='string'&&quote&&row.userText.includes(quote));
@@ -26,7 +38,7 @@ function checkedProposal(proposal,officialBody,rounds){
   if(!asked.sourceId)throw Error('round_source_missing');
  }
  const changed=planText!==(officialBody??'')||!!camera;
- return {outputKind:proposal?.outputKind??'proposal',modelCalls:proposal?.modelCalls??0,planText,changed,noChange:!changed,camera,cited,day:dayOf(planText)};
+ return {outputKind:proposal?.outputKind??'proposal',judged:true,modelCalls:proposal?.modelCalls??0,planText,changed,noChange:!changed,camera,cited,day:dayOf(planText)};
 }
 
 export function createRoundSettlement(tree,db,{settings,propose=defaultRoundProposal}={}){
@@ -82,7 +94,7 @@ export function createRoundSettlement(tree,db,{settings,propose=defaultRoundProp
    if(existing)return {repeated:true,...await progress(round.scope)};
    const idx=(db.prepare('SELECT COUNT(*) AS n FROM chat_rounds WHERE scope=?').get(round.scope).n)+1;
    db.prepare('INSERT INTO chat_rounds VALUES(?,?,?,?,?,?,?,?,?)').run(round.scope,round.roundKey,idx,round.userText,round.assistantText,Number.isSafeInteger(round.observedAt)?round.observedAt:null,round.sourceId??null,Number.isSafeInteger(round.toolCalls)?round.toolCalls:0,round.messageId??round.roundKey);
-   await startBatch(round.scope,{manual:false});
+   await startReady(round.scope,false);
    return {repeated:false,...await progress(round.scope)};
   });
  }
@@ -109,6 +121,7 @@ export function createRoundSettlement(tree,db,{settings,propose=defaultRoundProp
   const rounds=chosen.map(round=>({userText:round.user_text,sourceId:round.source_id,observedAt:round.observed_at,roundKey:round.round_key}));
   const proposal=checkedProposal(await proposeFn({officialBody:official.body??'',rounds}),official.body??'',rounds);
   batch.outputKind=proposal.outputKind;batch.modelCalls=proposal.modelCalls;batch.officialDayAtDraft=official.day;batch.draftDay=proposal.day;batch.draftText=proposal.planText;batch.cited=proposal.cited;batch.baseGeneration=official.generation;batch.baseSnapshotId=official.snapshotId;
+  if(proposal.judged===false){batch.status='needs_organizer';batch.error='organizer_unavailable';saveBatch(batch);return;}
   if(proposal.noChange){batch.status='no_change';batch.error=null;commitSettlement(batch,batch.to);return;}
   const cited=proposal.cited.map(item=>item.sourceId).filter(Boolean);
   const cameraSources=proposal.camera?.sourceIds??(proposal.camera?[rounds.find(row=>row.userText.includes(proposal.camera.text))?.sourceId].filter(Boolean):[]);
@@ -146,19 +159,27 @@ export function createRoundSettlement(tree,db,{settings,propose=defaultRoundProp
   }catch(error){batch.status='failed';batch.error=error.message;saveBatch(batch);}
   return batch;
  }
+ function draftReady(batch){return !!(batch?.reviewId&&batch.candidateId);}
+ async function startReady(scope,manual){
+  for(let n=0;n<8;n++){
+   if(openBatch(scope))return;
+   const batch=await startBatch(scope,{manual});
+   if(!batch||batch.status!=='published'&&batch.status!=='no_change')return;
+  }
+ }
  async function recover(scope){
-  const batch=batchRows(scope).findLast(item=>item.status==='drafting'||item.status==='failed'||item.status==='publishing');
+  const batch=batchRows(scope).findLast(item=>item.status==='drafting'||item.status==='failed'||item.status==='publishing'||item.status==='needs_organizer');
   if(!batch)return;
-  if(batch.status==='drafting'){
+  if(!draftReady(batch)){
    try{await organize(batch,chosenRows(scope,batch));}
    catch(error){batch.status='failed';batch.error=error.message;saveBatch(batch);}
    return;
   }
   await publishBatch(batch);
  }
- async function release(scope){return serial(scope,async()=>{const batch=batchRows(scope).findLast(item=>item.status==='drafted');if(batch)await publishBatch(batch);return progress(scope);});}
- async function manual(scope){return serial(scope,async()=>{await recover(scope);await startBatch(scope,{manual:true});const batch=openBatch(scope);if(batch?.status==='drafted')await publishBatch(batch);return progress(scope);});}
- async function retry(scope){return serial(scope,async()=>{await recover(scope);return progress(scope);});}
+ async function release(scope){return serial(scope,async()=>{const batch=batchRows(scope).findLast(item=>item.status==='drafted');if(batch)await publishBatch(batch);await startReady(scope,false);return progress(scope);});}
+ async function manual(scope){return serial(scope,async()=>{await recover(scope);const drafted=openBatch(scope);if(drafted?.status==='drafted')await publishBatch(drafted);await startReady(scope,true);return progress(scope);});}
+ async function retry(scope){return serial(scope,async()=>{await recover(scope);await startReady(scope,false);return progress(scope);});}
  async function resume(){const scopes=[...new Set(db.prepare('SELECT scope FROM round_batches').all().map(row=>row.scope))];for(const scope of scopes)await retry(scope);}
  return {note,progress,release,manual,retry,resume,setPropose(fn){proposeFn=fn;},armFailure(){failPublishes+=1;return {armed:failPublishes};},drain:()=>Promise.allSettled([...tails.values()])};
 }

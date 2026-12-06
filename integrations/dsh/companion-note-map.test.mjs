@@ -199,7 +199,8 @@ test('压缩、步数和手动来源可复查，整理失败保留进度，空�
  cfg={...cfg,dreamOnCompaction:false};
  await send(3,'compaction/end',{turn:null});assert.equal((await history()).length,1);
  for(let i=4;i<=6;i++)await send(i,'step/end',{turn:1});
- await send(7,'turn/end',{reason:{kind:'completed'}});
+ assert.equal((await history()).length,1);
+ for(let i=7;i<=9;i++)await send(i,'turn/end',{reason:{kind:'completed'}});
  assert.deepEqual((await history()).map(r=>r.trigger),['steps','compaction']);
  assert.equal(db.prepare('SELECT steps FROM note_steps').get().steps,0);
  cfg={...cfg,autoOrganize:false};await send(8,'compaction/end',{turn:null});

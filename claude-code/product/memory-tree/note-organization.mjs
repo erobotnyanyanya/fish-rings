@@ -150,19 +150,28 @@ export function noteOrganization(db,tree,maintenance,map){
   const previousSeq=current?.last_seq??-1;
   if(event.seq<previousSeq||event.seq===previousSeq&&!current.ready)return;
   const replay=event.seq===previousSeq;
-  // Round settlement counts one finished user reply. Tool steps inside that
-  // reply must not make the older step counter organize early.
-  if(cfg.roundSettlement&&event.type==='step/end')return;
-  const countCompletedTurn=cfg.roundSettlement&&event.type==='turn/end'&&event.data?.reason?.kind==='completed';
-  const steps=(current?.steps??0)+(!replay&&(cfg.roundSettlement?countCompletedTurn:event.type==='step/end')?1:0);
-  const compacted=!!current?.compacted||event.type==='compaction/end'&&!event.data?.error&&cfg.dreamOnCompaction;
-  const boundary=event.type==='turn/end'&&event.data?.reason?.kind==='completed'||
-   event.type==='compaction/end'&&!event.data?.error&&event.data?.turn===null;
-  const ready=!!current?.ready||boundary&&(steps>=cfg.dreamSteps||compacted);
-  db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready) VALUES(?,?,?,?,?,?)')
-   .run(scope,channel,steps,event.seq,Number(compacted),Number(ready));
+  // The setting is complete replies, including when round settlement is off.
+  // Tool steps stay in the transcript but do not add another round.
+  if(event.type==='step/end'){
+   db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready) VALUES(?,?,?,?,?,?)')
+    .run(scope,channel,current?.steps??0,event.seq,Number(!!current?.compacted),Number(!!current?.ready));
+   return;
+  }
+  const countCompletedTurn=event.type==='turn/end'&&event.data?.reason?.kind==='completed';
+  const prior={steps:current?.steps??0,last:current?.last_seq??-1,compacted:!!current?.compacted,ready:!!current?.ready};
+  const steps=prior.steps+(!replay&&countCompletedTurn?1:0);
+  const compacted=prior.compacted||event.type==='compaction/end'&&!event.data?.error&&cfg.dreamOnCompaction;
+  const boundary=countCompletedTurn||event.type==='compaction/end'&&!event.data?.error&&event.data?.turn===null;
+  const ready=prior.ready||boundary&&(steps>=cfg.dreamSteps||compacted);
+  const saveSteps=(value,seq,done,armed)=>db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready) VALUES(?,?,?,?,?,?)')
+   .run(scope,channel,value,seq,Number(done),Number(armed));
+  saveSteps(steps,event.seq,compacted,ready);
   if(!ready||!boundary)return;
-  await run(ctx,'dream',{seq:event.seq,steps,threshold:cfg.dreamSteps,trigger:compacted?'compaction':'steps'});
+  try{await run(ctx,'dream',{seq:event.seq,steps,threshold:cfg.dreamSteps,trigger:compacted?'compaction':'steps'});}
+  catch(error){
+   saveSteps(prior.steps,prior.last<0?event.seq:prior.last,prior.compacted,ready);
+   throw error;
+  }
  }
  return {view,change:(ctx,input)=>serial(ctx.scope,ctx.channel,()=>map.act(ctx.scope,input,ctx.guard,ctx.canCite)),run:(ctx,origin)=>serial(ctx.scope,ctx.channel,()=>run(ctx,origin)),
   observe:(ctx,event)=>serial(ctx.scope,ctx.channel,()=>observe(ctx,event)),drain:()=>Promise.allSettled([...tails.values()])};

@@ -27,9 +27,9 @@ function sentText(action){
  const parts=Array.isArray(message)?message:(typeof message==='string'?[{type:'text',data:{text:message}}]:[]);
  return parts.filter(part=>part.type==='text').map(part=>part.data?.text??'').join('\n');
 }
-async function prepareLibrary(dir){
+async function prepareLibrary(dir,extra={}){
  const dataHome=join(dir,'home'),root=join(dataHome,'owner');
- const app=await startWorkbench({root,dataHome,listen:false});
+ const app=await startWorkbench({root,dataHome,listen:false,...extra});
  await app.invoke('/api/library/work-budget',{limit:100});
  await app.invoke('/api/library/work-budget',{economyMode:true});
  const prepared=await app.invoke('/api/init/prepare',{identity:{name:'合成小蓝',role:'隔离测试伙伴',relationship:'人工合成',principles:'诚实核对原话',voice:'简短'},files:[{name:'synthetic.txt',kind:'reference',bytesBase64:Buffer.from('合成身份，不含码头计划。').toString('base64')}],expectedPlanId:null,baseSnapshotId:null});
@@ -70,7 +70,7 @@ function dockProposal({officialBody,rounds}){
  const unrelated=rounds.some(round=>round.userText.includes('无关'));
  const saturday=rounds.find(round=>round.userText.includes('约好周六去码头'));
  const moved=rounds.find(round=>round.userText.includes('后来改成周日'));
- if(unrelated||!saturday||!moved||!(officialBody??'').includes('周六')||!(officialBody??'').includes('码头'))return defaultRoundProposal({officialBody});
+ if(unrelated||!saturday||!moved||!(officialBody??'').includes('周六')||!(officialBody??'').includes('码头'))return {outputKind:'checked-no-change',judged:true,modelCalls:0,planText:officialBody??'',changed:false,noChange:true,camera:null,cited:[]};
  return {outputKind:'test-dock-proposal',modelCalls:0,planText:officialBody.replace('周六','周日'),camera:null,cited:[{quote:'约好周六去码头',sourceId:saturday.sourceId},{quote:'后来改成周日',sourceId:moved.sourceId}]};
 }
 function citedSources(originals){
@@ -217,7 +217,7 @@ async function ordinaryRoundCheck(ctx){
   await agent.whenIdle();await ordinary.waitEvaluations();
   await new Promise(resolve=>setTimeout(resolve,1500));
   const rounds=await progress(app,sessionId);
-  const map=await app.invoke('/api/manage/companion-note-map',{sessionId});
+  const map=await app.invoke('/api/manage/companion-note-map',{workspace:'own',sessionId});
   assert.equal(rounds.line,'1 / 0 / 1');
   assert.ok(rounds.rounds[0].toolCalls>=2);
   assert.equal(rounds.batch,null);
@@ -246,6 +246,156 @@ function interruptCheck(dir){
  return pending.then(manual=>{short.close();return {recovered:JSON.parse(recoveredLine),manualBelowThreshold:{line:manual.line,status:manual.batch?.status??null}};});
 }
 
+async function defaultPair(ctx,dir){
+ const library=await prepareLibrary(dir);
+ await library.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:false,dreamSteps:2});
+ const lab=await openLab(ctx,dir,library.app,['private:7101']);
+ try{
+  await say(lab,'private:7101',1,SENTENCES[0]);await say(lab,'private:7101',2,SENTENCES[1]);
+  const now=await progress(library.app,sessionId(lab,'private:7101'));
+  assert.equal(now.line,'2 / 0 / 2');
+  assert.equal(now.batch.status,'needs_organizer');
+  assert.equal(now.batch.error,'organizer_unavailable');
+  assert.equal(now.officialText,'周六去码头');
+  return {line:now.line,status:now.batch.status,error:now.batch.error,officialText:now.officialText};
+ }finally{await lab.close();await library.app.close();}
+}
+async function retryStages(ctx,dir){
+ const proposeDir=join(dir,'propose'),publishDir=join(dir,'publish');
+ const proposeLib=await prepareLibrary(proposeDir);
+ let proposeCalls=0;
+ proposeLib.app.setRoundProposal(args=>{proposeCalls++;if(proposeCalls===1)throw Error('synthetic-temporary-unavailable');return dockProposal(args);});
+ await proposeLib.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:false,dreamSteps:2});
+ const proposeLab=await openLab(ctx,proposeDir,proposeLib.app,['private:7101']);
+ let propose;
+ try{
+  await say(proposeLab,'private:7101',1,SENTENCES[0]);await say(proposeLab,'private:7101',2,SENTENCES[1]);
+  const scope=sessionId(proposeLab,'private:7101');
+  const failed=await progress(proposeLib.app,scope);
+  assert.equal(failed.batch.status,'failed');
+  assert.equal(failed.batch.error,'synthetic-temporary-unavailable');
+  assert.equal(failed.line,'2 / 0 / 2');
+  assert.equal(proposeCalls,1);
+  const retried=await proposeLib.app.invoke('/api/manage/round-retry',{scope});
+  assert.equal(proposeCalls,2);
+  assert.equal(retried.line,'2 / 2 / 0');
+  assert.equal(retried.officialText,'周日去码头');
+  assert.equal(retried.batch.status,'published');
+  propose={failed:{line:failed.line,error:failed.batch.error,calls:1},retried:{line:retried.line,status:retried.batch.status,officialText:retried.officialText,calls:proposeCalls}};
+ }finally{await proposeLab.close();await proposeLib.app.close();}
+ const publishLib=await prepareLibrary(publishDir);
+ let publishCalls=0;
+ publishLib.app.setRoundProposal(args=>{publishCalls++;return dockProposal(args);});
+ publishLib.app.armRoundPublishFailure();
+ await publishLib.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:false,dreamSteps:2});
+ const publishLab=await openLab(ctx,publishDir,publishLib.app,['private:7101']);
+ try{
+  await say(publishLab,'private:7101',1,SENTENCES[0]);await say(publishLab,'private:7101',2,SENTENCES[1]);
+  const scope=sessionId(publishLab,'private:7101');
+  const failed=await progress(publishLib.app,scope);
+  assert.equal(failed.batch.error,'round_publish_failed');
+  assert.equal(publishCalls,1);
+  const retried=await publishLib.app.invoke('/api/manage/round-retry',{scope});
+  assert.equal(publishCalls,1);
+  assert.equal(retried.line,'2 / 2 / 0');
+  assert.equal(retried.officialText,'周日去码头');
+  return {propose,publish:{failed:failed.batch.error,retried:{line:retried.line,officialText:retried.officialText,calls:publishCalls}}};
+ }finally{await publishLab.close();await publishLib.app.close();}
+}
+function cameraSources(){
+ const tree={async openEntries(){return {view:{generation:2},entries:[{status:'ready',path:'plans/dock-visit.md',body:'周六去码头，相机不用带。'}]};}};
+ const settings=()=>({roundSettlement:true,autoOrganize:true,dreamSteps:1});
+ return {tree,settings};
+}
+async function cameraChecks(ctx,dir){
+ const morningDb=new Database(':memory:'),morningTree=cameraSources();
+ const morning=createRoundSettlement(morningTree.tree,morningDb,{settings:morningTree.settings});
+ const greeted=await morning.note({scope:'owner',roundKey:'1',userText:'早上好。',assistantText:'早！',sourceId:'s-1'});
+ assert.equal(greeted.batch.status,'needs_organizer');
+ assert.equal(greeted.batch.error,'organizer_unavailable');
+ assert.equal(greeted.officialText,'周六去码头，相机不用带。');
+ morningDb.close();
+ const saidDb=new Database(':memory:');
+ const said=createRoundSettlement(cameraSources().tree,saidDb,{settings:cameraSources().settings});
+ const kept=await said.note({scope:'owner',roundKey:'1',userText:'相机不用带。',assistantText:'好。',sourceId:'s-2'});
+ assert.equal(kept.batch.status,'no_change');
+ assert.equal(kept.line,'1 / 1 / 0');
+ assert.match(kept.officialText,/不用带/);
+ saidDb.close();
+ const library=await prepareLibrary(dir);
+ await library.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:false,dreamSteps:1});
+ const lab=await openLab(ctx,dir,library.app,['private:7101']);
+ let question;
+ try{
+  await say(lab,'private:7101',7,'那相机还要带吗');
+  const now=await progress(library.app,sessionId(lab,'private:7101'));
+  const state=await library.app.invoke('/api/state',{});
+  const entry=state.entries.find(item=>(item.body??'').includes('那相机还要带吗'));
+  assert.ok(entry);
+  assert.equal(entry.provenance?.status,'待确认');
+  assert.doesNotMatch(entry.body,/必须带|不用带/u);
+  question={line:now.line,status:now.batch.status,body:entry.body,sourceIds:entry.originals.map(item=>item.eventId)};
+ }finally{await lab.close();await library.app.close();}
+ return {greeting:{line:greeted.line,status:greeted.batch.status,error:greeted.batch.error,officialText:greeted.officialText},explicit:{line:kept.line,status:kept.batch.status,officialText:kept.officialText},question};
+}
+async function queuedRounds(ctx,dir){
+ const library=await prepareLibrary(dir);
+ library.app.setRoundProposal(dockProposal);
+ await library.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:true,dreamSteps:2});
+ const lab=await openLab(ctx,dir,library.app,['private:7101']);
+ try{
+  for(const [i,text] of [SENTENCES[0],SENTENCES[1],'那相机还要带吗','先留着这个问题。'].entries())await say(lab,'private:7101',80+i,text);
+  const scope=sessionId(lab,'private:7101');
+  const held=await progress(library.app,scope);
+  assert.equal(held.line,'4 / 0 / 4');
+  assert.equal(held.batch.from,1);assert.equal(held.batch.to,2);
+  await library.app.invoke('/api/manage/settings',{holdRoundDraft:false});
+  const done=await library.app.invoke('/api/manage/round-release',{scope});
+  assert.equal(done.line,'4 / 4 / 0');
+  assert.equal(done.batch.from,3);assert.equal(done.batch.to,4);
+  return {held:{line:held.line,from:held.batch.from,to:held.batch.to},released:{line:done.line,from:done.batch.from,to:done.batch.to,status:done.batch.status}};
+ }finally{await lab.close();await library.app.close();}
+}
+async function diaryGate(app){
+ const channel='synthetic-owner-qa';
+ await app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,dreamSteps:2,dreamOnCompaction:false});
+ await app.bindQqOwner(channel);
+ await app.invoke('/api/journal/settings',{channel,enabled:false});
+ const turn=(i)=>app.recordQqOwnerTurn(channel,{turnKey:'synthetic-owner-'+i,observedAt:Date.now(),dialogue:[{role:'user',text:'合成问句 '+i},{role:'assistant',text:'合成回复 '+i}]},async()=>true);
+ await turn(1);await turn(2);
+ const closed=await progress(app,channel);
+ assert.equal(closed.line,'0 / 0 / 0');
+ await app.invoke('/api/journal/settings',{channel,enabled:true});
+ await turn(3);await turn(4);
+ const opened=await progress(app,channel);
+ assert.equal(opened.line,'2 / 0 / 2');
+ assert.equal(opened.batch.status,'needs_organizer');
+ const page=await app.page('/manage');
+ assert.match(page,/聊天日记/);
+ return {closed:closed.line,opened:{line:opened.line,status:opened.batch.status}};
+}
+async function defaultStepCheck(ctx,dir){
+ const dataHome=join(dir,'home');
+ const app=await startWorkbench({dataHome,root:join(dataHome,'owner'),listen:false});
+ const ordinary=await attachOrdinary(ctx,app,{dataHome});app.setOrdinary(ordinary);
+ try{
+  await app.invoke('/api/library/work-budget',{economyMode:true});
+  await app.invoke('/api/manage/settings',{dreamSteps:2,dreamOnCompaction:false});
+  const {sessionId}=await ordinary.start({workspace:'own'});
+  ordinary.setFirstTurnToolCalls(2);
+  const agent=ctx.agents.get(sessionId);
+  agent.send(createUserMessage({content:[{type:'text',text:'合成资料，只记一轮。'}],source:{kind:'user'}}),'next-turn',true);
+  await agent.whenIdle();await ordinary.waitEvaluations();
+  await new Promise(resolve=>setTimeout(resolve,1000));
+  const map=await app.invoke('/api/manage/companion-note-map',{workspace:'own',sessionId});
+  const settings=await app.invoke('/api/manage/state',{});
+  assert.equal(settings.settings.roundSettlement,false);
+  assert.equal(map.lastRun??null,null);
+  assert.equal(map.history.length,0);
+  return {roundSettlement:false,runs:map.history.length,steps:null};
+ }finally{await ordinary.close();await app.close();}
+}
+
 if(process.argv[2]==='draft-interrupt'||process.argv[2]==='draft-recover'){
  await childSettlement(process.argv[2],process.argv[3]);
 }else{
@@ -254,6 +404,14 @@ const root=mkdtempSync(join(RUNS,'letta-round-'));
 const ctx=await testHost();
 try{
  const ordinary=await ordinaryRoundCheck(ctx);
+ const defaults=await defaultPair(ctx,join(root,'default-pair'));
+ const retries=await retryStages(ctx,root);
+ const camera=await cameraChecks(ctx,join(root,'camera'));
+ const queue=await queuedRounds(ctx,join(root,'queue'));
+ const diaryLibrary=await prepareLibrary(join(root,'diary'),{linkFactory:()=>({state:()=>({route:{provider:'local-test',model:'recorder'}}),callBackground:async()=>{throw Error('outside-local-test');}})});
+ let diary;
+ try{diary=await diaryGate(diaryLibrary.app);}finally{await diaryLibrary.app.close();}
+ const steps=await defaultStepCheck(ctx,join(root,'steps'));
  const unrelatedDir=mkdtempSync(join(RUNS,'unrelated-'));
  const unrelatedLibrary=await prepareLibrary(unrelatedDir);
  await unrelatedLibrary.app.invoke('/api/manage/settings',{autoOrganize:true,roundSettlement:true,holdRoundDraft:false,dreamSteps:1});
@@ -264,18 +422,20 @@ try{
   const scope=sessionId(unrelatedLab,'private:7101');
   const now=await progress(unrelatedLibrary.app,scope);
   assert.equal(now.officialText,'周六去码头');
-  assert.equal(now.batch.status,'no_change');
+  assert.equal(now.batch.status,'needs_organizer');
+  assert.equal(now.batch.error,'organizer_unavailable');
+  assert.equal(now.line,'1 / 0 / 1');
   assert.equal(now.generation,unrelatedLibrary.generation);
   unrelated={line:now.line,status:now.batch.status,officialText:now.officialText,reply:said.reply};
  }finally{await unrelatedLab.close();await unrelatedLibrary.app.close();}
  const drafting=await interruptCheck(root);
- assert.equal(drafting.recovered.line,'1 / 1 / 0');
- assert.equal(drafting.recovered.status,'no_change');
- assert.equal(drafting.manualBelowThreshold.line,'1 / 1 / 0');
- assert.equal(drafting.manualBelowThreshold.status,'no_change');
+ assert.equal(drafting.recovered.line,'1 / 0 / 1');
+ assert.equal(drafting.recovered.status,'needs_organizer');
+ assert.equal(drafting.manualBelowThreshold.line,'1 / 0 / 1');
+ assert.equal(drafting.manualBelowThreshold.status,'needs_organizer');
  const success=await successRun(ctx,join(root,'success'));
  const failure=await failureRun(ctx,join(root,'failure'));
- const result={result:'passed',realQQ:false,realModelCalls:0,recorder:'fish-rings-local-recorder',sentences:SENTENCES,ordinary,unrelated,drafting,success,failure};
+ const result={result:'passed',realQQ:false,realModelCalls:0,recorder:'fish-rings-local-recorder',sentences:SENTENCES,ordinary,defaults,retries,camera,queue,diary,steps,unrelated,drafting,success,failure};
  writeFileSync(join(root,'ROUND-ORGANIZE-RESULT.json'),JSON.stringify(result,null,2));
  console.log(JSON.stringify(result,null,2));
 }finally{await ctx.fiber.dispose();}
