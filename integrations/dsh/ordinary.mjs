@@ -594,6 +594,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       }
      }else if(personal&&!frame.reminderReply&&freshPlan(line)){
       question='\n这句是在另起一件，不会改原来的安排。若要改上次那件，请说明还是那件事，并说改到什么时候。';
+     }else if(personal&&!frame.reminderReply){
+      const overlap=await app.conversationChange(frame.workspace,'overlap',{channel:agent.id,line});
+      if(overlap?.说明)question='\n'+overlap.说明;
      }
      if(personal&&/^(?:选)?第?([一二三四五六七八九十]|1[012]|[1-9])(?:个|项|条)?[。！!]?$/u.test(line.trim())){
       const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);

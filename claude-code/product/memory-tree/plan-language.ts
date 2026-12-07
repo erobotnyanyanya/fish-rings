@@ -27,6 +27,12 @@ export function freshPlan(line:string){
  if(typeof line!=='string'||line.length>400||uncertain.test(line)||/转述|他说|她说/.test(line))return false;
  return /另起|另开|新的(?:计划|约定|活动)|再约一次|另一次|不是(?:说|指)?上次|另约|另外约/.test(line);
 }
+export function unmarkedPlan(line:string,priorQuotes:string[]){
+ if(!ownerPlanLine(line)||freshPlan(line)||looksBack(line)||changeKind(line)||planIntent(line))return null;
+ const cues=planCues(line);
+ if(!cues.length||!priorQuotes.some(quote=>typeof quote==='string'&&quote!==line&&planLine(quote)&&planMatch(quote,cues)>0))return null;
+ return '这句和已有安排用了相同的词，但没有写明是另起一件，也没有写明还是上次那件。这次不改原来的安排。';
+}
 // A question can recall a commitment without proposing to change it.
 export function planIntent(line:string){
  const change=changeKind(line);

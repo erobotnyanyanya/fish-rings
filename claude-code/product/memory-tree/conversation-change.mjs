@@ -9,7 +9,7 @@ import {organizationPages} from './organization-model.mjs';
 import {rankLocalPlans} from './local-perception.mjs';
 import {factStatus} from './fact-window.mjs';
 
-import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingOwner,ownerPeers,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,freshPlan,matchingOwner,ownerPeers,recallGap,recallGapText,unmarkedPlan} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=()=>{throw Error('ordinary_change_stale');};
 const limit=12;
@@ -302,5 +302,18 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    return {items:items.reverse().sort((a,b)=>a.observedAt-b.observedAt),more:more||omittedContext};
   }
  }
- return {propose,review,searchOwnerWords,ownerTimeline,datedRecall,momentSave,momentList,momentInvite,momentQuestion,traditionAction,traditionCue};
+ async function overlap({channel,line}){
+  if(typeof line!=='string'||planIntent(line)||freshPlan(line)||looksBack(line)||!ownerPlanLine(line))return null;
+  const cues=planCues(line);
+  if(!cues.length)return null;
+  const recent=db.prepare("SELECT id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 33").all(channel);
+  const quotes=[];
+  for(const row of recent.slice(0,32)){
+   const q=await heard(channel,row.id);
+   if(q&&planLine(q.quote))quotes.push(q.quote);
+  }
+  const text=unmarkedPlan(line,quotes);
+  return text?{说明:text}:null;
+ }
+ return {propose,review,overlap,searchOwnerWords,ownerTimeline,datedRecall,momentSave,momentList,momentInvite,momentQuestion,traditionAction,traditionCue};
 }
