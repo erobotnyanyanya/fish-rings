@@ -52,7 +52,7 @@ export function ownerPlanHistory(db:Database.Database,looksLikePlan:(line:string
      if(!cues.length||score>0)matches.push({id:row.id,channel:row.channel,score});
      else if(context?.channel===row.channel)matches.push({id:row.id,channel:row.channel,score:context.score,contextKey:context.key,trail:context.trail});
      else if(includeUnmatched&&weakCount<64){matches.push({id:row.id,channel:row.channel,score:0,weak:true});weakCount++;}
-    }else if(score&&row.previous&&/^(?:那次|那一回|那个计划|那天我们|我记得那次|我之前说的那次|我说的那一回|结果|后来因为)/u.test(row.line)&&!/[?？“「]|他说|她说|另外|另一件|不过话说/u.test(row.line)){
+    }else if(score&&row.previous&&/^(?:那次|那一回|那个计划|那天我们|我记得那次|我之前说的那次|我说的那一回|我说的那次|上次那个|上次那件|还是上次|结果|后来因为)/u.test(row.line)&&!/[?？“「]|他说|她说|另外|另一件|不过话说/u.test(row.line)){
      adjacent.set(row.previous,{key:row.id,channel:row.channel,score,trail:[]});
     }else if(context?.channel===row.channel&&row.previous&&context.trail.length<5&&/^(?:嗯[嗯，。！ ]*$|好[的。，！ ]*$|是的[。！ ]*$|没错[。！ ]*$|那次|那个计划|接着刚才|我再补充|我记得那次|我之前说的那次|我说的那一回|我当时|还是那件事)/u.test(row.line)&&!/[?？“「]|另|他说|她说|新计划|新话题|不过/u.test(row.line)){
      adjacent.set(row.previous,{...context,trail:[row.id,...context.trail]});

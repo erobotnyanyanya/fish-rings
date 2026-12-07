@@ -33,6 +33,13 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.match(recallGapText('disconnected'),/换了话题/);
  assert.equal(recallGap({cues:0,matched:0,sawPlan:true,disconnected:false,dropped:false,published:false}),'no_cue');
  assert.equal((await history.find([],['下雨'])).sawPlan,false);
+ write('j','h','我们计划周五去郊外看星星。');
+ write('k','j','我说的那次，云太厚所以改到夜里。');
+ const retold=await history.find(['self'],['云太厚']);
+ assert.equal(retold[0].id,'j');assert.equal(retold[0].contextKey,'k');
+ write('m','k','他说云太厚，所以不去了。');
+ const reported=await history.find(['self'],['云太厚']);
+ assert.equal(reported[0].contextKey,'k');
  assert.equal(planIntent('另起一个计划，改到周日'),null);db.close();
 });
 test('直接记住口语里的约定，同人同事的修复需要后来确实有人说过',()=>{
