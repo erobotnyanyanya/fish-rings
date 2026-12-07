@@ -35,6 +35,11 @@
   if(!back)trail.push(ref);
   const out=$('expTrace');out.replaceChildren(el('h3',kinds[frame.kind]));
   if(trail.length>1)out.append(button('回到上一步',async()=>{trail.pop();await trace(trail.at(-1),true);}));
+  if(frame.kind==='redirect'){
+   out.append(el('p','这条旧路径在第 '+frame.generation+' 次发布改去了这些记录。'));
+   for(const path of frame.to)out.append(button(path,()=>trace({snapshotId:ref.snapshotId,path})));
+   return;
+  }
   if(frame.kind==='origin'){out.append(quoteBox(frame.current));return;}
   out.append(el('small','第 '+frame.generation+' 次发布 · '+(frame.clocks??new Date(frame.publishedAt).toLocaleString())),el('h4','变化之前'));
   for(const side of frame.before){out.append(quoteBox(side));if(side.snapshotId)out.append(button('追溯「'+side.title+'」',()=>trace({snapshotId:side.snapshotId,path:side.path})));}

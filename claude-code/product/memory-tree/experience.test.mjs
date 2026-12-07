@@ -44,7 +44,8 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  assert.equal((await detail(v3,path)).current.dates,undefined);
  assert.equal((await detail(v2,path)).before[0].quotes[0].quote,a.text);
  assert.equal((await detail(v1,path)).kind,'origin');assert.equal((await detail(v5,other)).kind,'origin');
- await assert.rejects(detail(v4,path),/experience_missing/);
+ const moved=await detail(v4,path);assert.equal(moved.kind,'redirect');assert.equal(moved.change,'split');assert.deepEqual(moved.to,branches);
+ await assert.rejects(detail(v5,path),/experience_missing/);
  await tree.restrict(d.id);
  await assert.rejects(detail(v5,merge.after[0].path),/experience_missing/);
  assert.deepEqual((await detail(v4,branches[1])).after.map(s=>s.path),[branches[1]]);
