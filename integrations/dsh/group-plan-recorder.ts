@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import {planCues, planMatch, ownerPlanLine} from '../../claude-code/product/memory-tree/plan-language.js';
+import {relationStep} from '../../claude-code/product/companion-state/relationship-cases.mjs';
 
-type Kind = 'plan' | 'change' | 'question' | 'choice';
+type Kind = 'plan' | 'change' | 'question' | 'choice' | 'hold' | 'release';
 type Entry = {id:string; kind:Kind; seq:number; speaker:number; room:string; bot:number; day:string; created:number};
 type Quote = {id:string; text:string};
 type Decision = {text:string; reason:string; refs:string[]};
@@ -39,6 +40,9 @@ function turnKind(text:string):Kind|null {
   if(/^(?!.*(?:如果|要是|的话|晚点聊|我还没说完|你先听))(?=(?:我们|咱们|大家|那|对了|所以|上次|之前|约的|那个|这次|原来|定的|还是|周|星期|礼拜|本周|这周|下周|明天|后天|还去|还按|还要|还照|还约|说好)).{0,65}(?:还(?:去|要去|一起去|按|照|约|算数|继续)|照旧|照常|说好的是|还记得|去不去|去吗|去么|去哪|去哪里|还打|还拍|还看|还骑|还开)/u.test(question) && /[?？]|[吗么呢呀啊][。！!\s]*$|去不去/u.test(question))return 'question';
   if(/[?？]|也许|要不要|如果|要是|可能/.test(text))return null;
   if(/取消|改到|挪到|推迟|延期|改期|改成|改为|暂缓|先不去|不去了|别去了|作废|另约/.test(text))return 'change';
+  const repair=relationStep(text);
+  if(repair?.topic&&repair.step==='paused')return 'hold';
+  if(repair?.topic&&(repair.step==='invited'||repair.step==='resolved'))return 'release';
   // Only shared arrangements can supply an answer to the group.
   if(/^(?:我(?!们|俩)|他|她|小\S{1,3}说)|不想|不准备|不打算|没约|暂定|可能|不一定|打个比方|原本|本来|不是去/.test(text))return null;
   if(ownerPlanLine(text) || /^(?:群里|大家|本群).{0,12}(?:约好|约定|说好|定在|一起去)/u.test(text))return 'plan';
@@ -75,6 +79,7 @@ export function answersPlanQuestion(question:string,originals:string[],answer:st
 export function groupDraftMessages(reason:string,question:string,quotes:string[]) {
   const instructions:Record<string,string>={
     cited:'用第一人称说明你翻到了哪条旧约定，复述其中的时间和活动，到此为止。',
+    held:'说这件事先放着，等对方说现在可以聊再翻旧约定。不要复述那条旧约定。',
     choices:'把查到的几个约定按给出的顺序编号，问对方指的是哪件。',
     changed:'你查到安排有变。请对方补充新的安排。',
     clarify:'说自己没查到能对上的原话，问对方指的是哪一趟。'
@@ -204,6 +209,18 @@ export function groupPlanRecorder(db:Database.Database) {
     for(const item of active){
       if(turn.day && !item.day)return ask('clarify','群里还有没说清日期的约定。你指的是去哪儿，或做什么？');
       quotes.push({id:item.id,text:await read(item.id)});
+    }
+    const marks=db.prepare(`SELECT id,kind FROM qq_group_turn WHERE bot=@bot AND room=@room AND seq<@seq AND kind IN ('hold','release') AND ${members} ORDER BY seq`).all(params) as {id:string;kind:string}[];
+    const paused=new Set<string>();
+    for(const mark of marks){
+     const step=relationStep((await read(mark.id)).trim());
+     if(!step?.topic)continue;
+     if(mark.kind==='hold')paused.add(step.topic);else paused.delete(step.topic);
+    }
+    if(paused.size){
+     const open=quotes.filter(q=>![...paused].some(topic=>q.text.includes(topic)));
+     if(!open.length)return ask('held','「'+[...paused].join('、')+'」还先放着。你说现在可以聊，我再翻那条约定。');
+     quotes.splice(0,quotes.length,...open);
     }
     return decide(questionBody(text),quotes);
   }
