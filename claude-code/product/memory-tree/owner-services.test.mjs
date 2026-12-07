@@ -11,7 +11,7 @@ import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {ownerPlanHistory} from '../../../dist/plugin/integrations/dsh/owner-plan-history.js';
-import {ownerPlanLine,planCues,planIntent} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {ownerPlanLine,planCues,planIntent,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 
 test('旧约定可以经多轮本人补充找到，另起话题即断开',async()=>{
  const db=new Database(':memory:');
@@ -22,6 +22,17 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  write('e','d','我们计划周三学陶艺');write('f','e','换个话题，说说旅行');write('g','f','那次暴雨把衣服淋湿了');
  assert.deepEqual((await history.find(['self'],['下雨'])).map(x=>[x.id,x.trail,x.contextKey]),[['a',['b','c'],'d']]);
  assert.equal((await history.find(['self'],planCues('上回数候鸟的那个，还记得吗？')))[0].id,'a');
+ const missed=await history.find(['self'],['星空']);
+ assert.equal(missed.length,0);assert.equal(missed.sawPlan,true);assert.equal(missed.disconnected,false);
+ assert.equal(recallGap({cues:1,matched:0,sawPlan:missed.sawPlan,disconnected:false,dropped:false,published:false}),'no_shared_words');
+ assert.match(recallGapText('no_shared_words'),/没有共同用词/);
+ write('h','g','换个话题，星空的音乐很好听。');
+ const broken=await history.find(['self'],['星空']);
+ assert.equal(broken.length,0);assert.equal(broken.disconnected,true);
+ assert.equal(recallGap({cues:1,matched:0,sawPlan:broken.sawPlan,disconnected:true,dropped:false,published:false}),'disconnected');
+ assert.match(recallGapText('disconnected'),/换了话题/);
+ assert.equal(recallGap({cues:0,matched:0,sawPlan:true,disconnected:false,dropped:false,published:false}),'no_cue');
+ assert.equal((await history.find([],['下雨'])).sawPlan,false);
  assert.equal(planIntent('另起一个计划，改到周日'),null);db.close();
 });
 test('直接记住口语里的约定，同人同事的修复需要后来确实有人说过',()=>{

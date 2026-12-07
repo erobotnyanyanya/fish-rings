@@ -44,6 +44,23 @@ export function planCues(line:string){
  const tokens=Array.from(words.segment(raw)).filter(w=>w.isWordLike).map(w=>w.segment);
  return [...new Set([...aliasGroups.map(g=>g[0]).filter(t=>raw.includes(t)),...tokens].filter(t=>t.length>=2&&!['没有','那边','还有','可以','记错','纠正','明天','后天','一起','那件事'].includes(t)))];
 }
+export function recallGap({cues,matched,sawPlan,disconnected,dropped,published}:{cues:number;matched:number;sawPlan:boolean;disconnected:boolean;dropped:boolean;published:boolean}){
+ if(matched)return null;
+ if(!cues)return 'no_cue';
+ if(dropped)return 'unreadable';
+ if(disconnected)return 'disconnected';
+ if(sawPlan||published)return 'no_shared_words';
+ return 'none';
+}
+export function recallGapText(gap:string|null){
+ return ({
+  no_cue:'这句话里没有地点或活动这类能对上原话的词。',
+  no_shared_words:'有记下的安排，但这句话和那些原话没有共同用词。',
+  disconnected:'后面提到了线索，但已经换了话题，接不回原来的安排。',
+  unreadable:'有记录，但原话已经对不上，或那段聊天已经停用。',
+  none:'还没有记下可核对的安排。',
+ } as Record<string,string>)[gap??'']??'';
+}
 export function planMatch(quote:string,cues:string[]){
  const text=normalizeCue(quote);
  return cues.reduce((n,c)=>n+(text.includes(c)?1:0),0);

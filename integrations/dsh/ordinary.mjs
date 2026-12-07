@@ -12,7 +12,7 @@ import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
-import {planIntent,ownerPlanLine} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {planIntent,ownerPlanLine,recallGapText} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
@@ -588,7 +588,7 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        const count=hint.options.length,kind=hint.kind==='reschedule'?'改期':'纠正';
        const ask=!count?'你指的是哪个计划？请补一句原来的安排。':count===1&&!hint.overflow?(hint.options[0]?.origin?'找到了你在另一段聊天里提过的计划，要把这次':'找到了一个可能的原计划，要把这次')+kind+'记在它下面吗？':'你指的是哪个计划？请选原话相符的那一项，也可以都不选。';
        question='\n'+ask+(count?' 在「鱼的年轮 → 普通对话接入」点这轮的「核对计划变化」，可以对照两次原话，再决定是否保存。':'');
-       if(hint.kind==='recall')question=count?'\n你指的是哪个计划？这些是我找到的当时原话，可以选择或补充线索。':'\n还没有找到能核对的原计划。你还记得地点或当时发生了什么吗？';
+       if(hint.kind==='recall')question=count?'\n你指的是哪个计划？这些是我找到的当时原话，可以选择或补充线索。':'\n还没有找到能核对的原计划。'+recallGapText(hint.gap)+'你还记得地点或当时发生了什么吗？';
        if(count>1||count&&hint.kind==='recall')question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+(count===1?'\n也可以直接回复“第一个”。':'\n也可以直接回复选项编号。');
        save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1||hint.kind==='recall'?cited:[]});
       }

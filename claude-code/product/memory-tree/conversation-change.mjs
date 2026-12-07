@@ -9,7 +9,7 @@ import {organizationPages} from './organization-model.mjs';
 import {rankLocalPlans} from './local-perception.mjs';
 import {factStatus} from './fact-window.mjs';
 
-import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingOwner,ownerPeers} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,matchingOwner,ownerPeers,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const need=()=>{throw Error('ordinary_change_stale');};
 const limit=12;
@@ -134,7 +134,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   const recent=db.prepare("SELECT id FROM companion_evaluations WHERE json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 33").all(channel);
   const across=!!ownerPlans&&(looksBack(line)||kind==='recall'||/(?:上次|那次|之前|去年|几个月前)/u.test(line));
   const cues=looksBack(line)||kind==='recall'||across?planCues(line):[];
-  let overflow=!across&&recent.length>32;
+  let overflow=!across&&recent.length>32,scan={sawPlan:false,disconnected:false,strong:0};
   for(const row of across?[]:recent.slice(0,32)){
    const q=await heard(channel,row.id);
    if(q&&!covered.has(q.sourceId)&&planLine(q.quote)&&(!cues.length||planMatch(q.quote,cues)>0)){options.push({job:row.id});labels.push(q.quote);cited.add(q.sourceId);}
@@ -144,6 +144,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    const who=await binding(channel);
    const peers=matchingOwner(who,who)?[channel,...ownerPeers(db,channel,who)]:[];
    const model=process.env.FISH_RINGS_RECALL_MODEL, candidates=await ownerPlans.find(peers,cues,!!model),weak=[];
+   scan={sawPlan:!!candidates.sawPlan,disconnected:!!candidates.disconnected,strong:candidates.filter(c=>!c.weak).length};
    for(const {channel:origin,id:key,contextKey,trail,weak:isWeak} of candidates){
     await ownerPlans.settle(origin,key);
     const job=digest({channel:origin,turnKey:key}),q=await heard(origin,job,channel);
@@ -190,9 +191,10 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    const q=await publishedQuote(base,n,channel,across);
    if(q&&(!cues.length||planMatch(q.quote,cues)>0)){options.push({path:n.path});labels.push(n.experienceSource?n.title:q.quote);for(const id of n.sourceIds)cited.add(id);}
   }
+  const gap=kind==='recall'?recallGap({cues:cues.length,matched:options.length,sawPlan:scan.sawPlan,disconnected:scan.disconnected,dropped:scan.strong>0&&!options.some(o=>o.job),published:leaves.some(n=>n.experienceSource||planLine(n.text)||planLine(n.title))}):null;
   if(head!==await tree.head()||base!==((await tree.current())?.snapshotId??null)||bindingHash!==await bound(channel))need();
   for(const ref of options)if(ref.origin&&!(await sameOwner(channel,ref.origin)))need();
-  return {hint:{kind,bindingHash,head,base,options,overflow,across,lineHash:digest(line)},labels,cited:[...cited]};
+  return {hint:{kind,bindingHash,head,base,options,overflow,across,lineHash:digest(line),gap},labels,cited:[...cited]};
  }
  async function review({channel,receipt,hint,jobId,choice,selectedCandidate,candidateId,confirm}){
   if(!hint||hint.bindingHash!==await bound(channel))need();
@@ -218,7 +220,7 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    options.push({choice:i,title:n?.title??q.quote,quote:q,...(context?{context}:{}),...(trail.length?{trail}:{}),...(ref.semantic?{reason:'意思接近，是否同一件事需要本人确认'}:{})});
   }
   if(hint.head!==await tree.head()||hint.bindingHash!==await bound(channel))need();
-  if(choice===undefined&&confirm!==true)return {kind:hint.kind,options,now,overflow:hint.overflow,published:!!saved?.published};
+  if(choice===undefined&&confirm!==true)return {kind:hint.kind,options,now,overflow:hint.overflow,published:!!saved?.published,gap:hint.gap??null,gapText:recallGapText(hint.gap)};
   if(hint.kind==='recall'){
    if(confirm===true||!Number.isInteger(choice)||!options[choice])need();
    return {kind:'recall',before:options[choice].quote,context:options[choice].context,trail:options[choice].trail,after:now};
