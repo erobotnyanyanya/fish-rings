@@ -85,6 +85,15 @@ test('两件约定时，没点名的先放一放不猜是哪一件',async t=>{
  assert.match(f.sent[0].text,/拍照/);
  assert.match(f.sent[0].text,/打球/);
 });
+test('问海边时只翻看海那一件',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周日去东堤看海。');
+ f.say(2,70,'我们约好周日去公园拍照。',73);
+ f.say(3,70,'周日还去海边吗？');
+ await f.until(3,'cited');
+ assert.match(f.sent[0].text,/看海/);
+ assert.doesNotMatch(f.sent[0].text,/拍照/);
+});
 test('群约定只在原群核对，普通闲聊和其他来源保持安静',async t=>{
  const f=await fixture(t);
  f.say(1,70,'我们约好周日去河边看候鸟。',73);
