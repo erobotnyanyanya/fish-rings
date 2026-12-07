@@ -1,12 +1,12 @@
 // A rebuildable ranking of already-authorized records. It never creates facts,
 // joins two experiences, reads a second archive, or bypasses source controls.
+import {aliasGroups} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 const groups=[
- ['看海','海边','海滨','海滩'],['摄影','拍照','照相','相机','照片'],
+ ...aliasGroups,
  ['周日','星期日','星期天','礼拜天'],['周一','星期一','礼拜一'],
  ['周二','星期二','礼拜二'],['周三','星期三','礼拜三'],
  ['周四','星期四','礼拜四'],['周五','星期五','礼拜五'],['周六','星期六','礼拜六'],
- ['吃饭','用餐','吃东西'],['散步','走走','溜达'],['睡觉','休息','睡眠'],
- ['工作','上班'],['旅行','出游','旅游'],['约定','约好','计划']
+ ['约定','约好','计划']
 ];
 const fold=s=>String(s).normalize('NFKC').toLowerCase();
 const stop=new Set(['什么','怎么','时候','我们','你们','他们','那个','这个','记得','记忆','一下','以前','能否','可以','有关','想起','还有','哪里','哪些','是不是']);

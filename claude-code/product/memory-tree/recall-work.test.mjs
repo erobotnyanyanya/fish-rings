@@ -15,6 +15,8 @@ test('related recall finds paraphrases but preserves distinct dates and people; 
  assert.equal(r.items[0].path,'a');assert.deepEqual(new Set(r.items.map(x=>x.path)),new Set(['a','b']));
  assert.ok(r.items.every(x=>x.recall.caution.includes('分别')));
  assert.equal(relatedEntries(entries,'购买火车票').total,0);
+ assert.deepEqual(relatedEntries([entry('bird','我们去观察候鸟。'),entry('math','晚上做数学题。')],'上次观鸟').items.map(x=>x.path),['bird']);
+ assert.deepEqual(relatedEntries([entry('rain','那天大雨。'),entry('math','晚上做数学题。')],'雨天没去成').items.map(x=>x.path),['rain']);
 });
 test('高频背景词让位给能定位事件的线索，权限范围外的资料不参与排序',()=>{
  const entries=[entry('a','旅程 行程'),entry('b','旅程 赤槭'),entry('c','旅程'),entry('d','旅程')];
