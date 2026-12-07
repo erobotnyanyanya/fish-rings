@@ -754,7 +754,62 @@ function renderCalendar(){
  }historyRows.sort((a,b)=>b.generation-a.generation);}catch{if(view===current)$('historyStatus').textContent='读取这天的变化失败，请再选一次日期。';return;}}
  const focused=document.activeElement;$('changeDialog').classList.add('hidden');renderHistory();if(focused?.matches('.calendar-day,.activity-date')){const target=focused.matches('.activity-date')?$('historyCalendar').querySelector('.activity-date'):[...$('historyCalendar').querySelectorAll('.calendar-day')].find(b=>b.dataset.date===focused.dataset.date);target?.focus({preventScroll:true});}const match=historyRows.find(h=>(!historyPath||h.changes.some(c=>c.path===historyPath))&&(!date||FishHistoryCalendar.key(new Date(h.publishedAt))===date));if(match)showChange(match,false);}});
 }
+async function showArchiveChange(item){
+ reader('history');
+ for(const b of $('history').children)b.setAttribute('aria-current',String(b.dataset.path===item.path));
+ if(!$('graph').hidden)$('graph').fishCluster?.selection(item.path);
+ selected=item.path;
+ $('changeTitle').textContent=item.graphTitle||item.title;
+ $('changeCommit').textContent='';
+ const body=$('changeBody');body.replaceChildren();$('changeDialog').classList.remove('hidden');
+ if(item.noteId){
+  $('changeTime').textContent='对话里的随手记';
+  body.append(el('p','这条在图上，不写进已发布记忆的修改记录。'));
+  const open=el('button','打开这条对话记忆');open.onclick=()=>showNoteSelection({id:item.noteId});body.append(open);
+  return;
+ }
+ const id=item.kind==='event_evidence'?item.firstSource?.id:item.path;
+ if(!documents?.bundleId||!id){$('changeTime').textContent='';body.append(el('p','这条还没有单独的档案改动。'));return;}
+ $('changeTime').textContent='这份档案自己的改动';
+ body.append(el('p','正在读取这份档案的改动…','muted'));
+ try{
+  const page=await library('document-workspace-history',{bundleId:documents.bundleId,id,offset:0});
+  if(selected!==item.path)return;
+  body.replaceChildren();
+  if(!page.items?.length){body.append(el('p','这份档案还没有可查看的改动。'));return;}
+  const diff=el('div');
+  for(const entry of page.items){
+   const button=el('button',entry.kind+' · '+formatTime(entry.at),'history-item');
+   button.onclick=async()=>{
+    try{const change=await library('document-workspace-change',{bundleId:documents.bundleId,id,revision:entry.revision});if(selected===item.path)FishMemoryDiff.render(diff,change.before,change.after);}
+    catch(e){if(selected===item.path)diff.textContent=window.FishWorkspace.errorMessage(e.message);}
+   };
+   body.append(button);
+  }
+  body.append(diff);
+  const change=await library('document-workspace-change',{bundleId:documents.bundleId,id,revision:page.items[0].revision});
+  if(selected===item.path)FishMemoryDiff.render(diff,change.before,change.after);
+ }catch(e){if(selected===item.path)body.replaceChildren(el('p',window.FishWorkspace.errorMessage(e.message)));}
+}
+function renderArchiveHistory(){
+ calendarState=null;
+ $('historyCalendar').replaceChildren(el('p','这里跟着左边的档案图，不列出已发布记忆的活动日历。','muted'));
+ datedHistory.hidden=true;qqHistory.hidden=true;$('olderHistory').classList.add('hidden');scopeRow.hidden=true;
+ const items=documents.items??[];
+ $('history').replaceChildren();
+ $('historyStatus').textContent=items.length?`图上 ${items.length} 条，和左边是同一批。`:'图上还没有档案。';
+ for(const item of items){
+  const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.path=item.path;
+  b.setAttribute('aria-current',String(item.path===selected));
+  b.append(el('span',item.graphTitle||item.title),el('small',item.noteId?'对话记忆':item.kind==='event_evidence'?'串联预览':'档案'));
+  b.onclick=()=>showArchiveChange(item);$('history').append(b);
+ }
+}
 function renderHistory(){
+ if(mode==='archiveGraph'&&documents?.ready){
+  if(!$('historyPanel').classList.contains('hidden'))renderArchiveHistory();
+  return;
+ }
  renderCalendar();
  if($('historyPanel').classList.contains('hidden'))return;
  const scopeTitle=historyPath?(view?.items.find(i=>i.path===historyPath)?.title??'这条记忆'):'全部记忆';
@@ -769,5 +824,5 @@ function renderHistory(){
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
 
-$('completeActivity').onclick=async()=>{if(historyBusy||busy)return;reader('history');renderHistory();const key=view?.viewId;if(!key)return;$('completeActivity').disabled=true;try{if(!historyLoaded)await showHistory();for(let i=0;i<20&&historyNext!==null&&view?.viewId===key;i++){const before=historyNext;await showHistory(true);if(historyNext===before)break;}}finally{$('completeActivity').disabled=false;}if(view?.viewId===key)$('historyStatus').textContent=historyNext===null?'已载入这个浏览版本的全部可读变化。':'本次最多补入 60 个版本；可以继续补全，已读部分保留。';};
+$('completeActivity').onclick=async()=>{if(mode==='archiveGraph'&&documents?.ready){$('historyStatus').textContent='档案图的改动在每条档案自己的记录里。';return;}if(historyBusy||busy)return;reader('history');renderHistory();const key=view?.viewId;if(!key)return;$('completeActivity').disabled=true;try{if(!historyLoaded)await showHistory();for(let i=0;i<20&&historyNext!==null&&view?.viewId===key;i++){const before=historyNext;await showHistory(true);if(historyNext===before)break;}}finally{$('completeActivity').disabled=false;}if(view?.viewId===key)$('historyStatus').textContent=historyNext===null?'已载入这个浏览版本的全部可读变化。':'本次最多补入 60 个版本；可以继续补全，已读部分保留。';};
 load();
