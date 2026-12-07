@@ -30,6 +30,11 @@ test('约好两个日子又没有改期原话时，检查列出来并且不改�
  const report=await x.manager.doctor();
  assert.match(report.issues.find(issue=>issue.kind==='days').message,/周六、周日/);
  assert.equal((await x.tree.original(s.eventId)).text,text);
+ const titled=await candidate(x,'码头的安排。');
+ const titledPreview=await x.manager.preview({id:titled.j.id,nodes:titled.j.nodes.map(n=>({...n,title:'我们约好周六去码头，周日也去。',text:'码头的安排。'}))});
+ await x.manager.publish({id:titled.j.id,previewHash:titledPreview.previewHash,confirm:true});
+ const again=await x.manager.doctor();
+ assert.match(again.issues.find(issue=>issue.kind==='days'&&issue.path===titled.j.nodes[0].path).message,/周六、周日/);
 });
 test('同一段经历经两次整理、收起旧对话并重开，仍能翻完整原件并核对末页细节',async t=>{
  let x=await createOfflineExample();t.after(()=>x.close());
