@@ -35,6 +35,10 @@ test('点名只留下原话里有这个词的那一件',()=>{
  assert.equal(keepNamedPlan([photo,ball],'打羽毛球'),ball);
  assert.equal(keepNamedPlan([photo,ball],'周日'),null);
  assert.equal(keepNamedPlan([photo,ball],'游泳'),null);
+ const sea={text:'当时的约定：我们约好周六去看海。',planQuotes:[{quote:'我们约好周六去看海。'}]};
+ assert.equal(keepNamedPlan([sea,ball],'海边'),sea);
+ assert.equal(keepNamedPlan([sea,ball],'打球'),null);
+ assert.equal(keepNamedPlan([photo,ball],'相机'),photo);
  assert.deepEqual(weekdayFollowup({recorded:true,searchQuery:'周日还去吗？',turn:1},'我问的是打羽毛球。'),{query:'周日还去吗？',name:'打羽毛球'});
  assert.equal(weekdayFollowup({recorded:true,searchQuery:'今天天气很好',turn:1},'我问的是打羽毛球。'),null);
  assert.equal(weekdayFollowup({recorded:true,turn:1},'我问的是打羽毛球。'),null);
