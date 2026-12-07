@@ -19,6 +19,13 @@ function readOriginals(tree,ids,handle){
   eventId:r.eventId,text:Buffer.from(r.payload.bytesBase64,'base64').toString('utf8'),corrected:!!r.effective?.corrected
  })));
 }
+export function experienceClocks(publishedAt,dates){
+ const parts=[];
+ if(typeof publishedAt==='string'&&publishedAt)parts.push('修订 '+publishedAt.slice(0,10));
+ if(dates?.subjectDay)parts.push((dates.kind==='planned'?'原定 ':'发生 ')+dates.subjectDay);
+ if(dates?.learnedDay)parts.push('得知 '+dates.learnedDay);
+ return parts.join(' · ');
+}
 function ownerDates(value){
  if(value===undefined)return null;
  if(!value||typeof value!=='object'||!['happened','planned'].includes(value.kind))fail('experience_shape');
@@ -175,6 +182,8 @@ export function experienceDetail(tree,{snapshotId,path}){
   }
   for(const p of step.inputs){const s=await readSide(tree,base,p,handle);if(s)before.push(s.display);}
   for(const o of step.outputs){const s=await readSide(tree,{row,manifest},o.path,handle);if(s)after.push(s.display);}
-  return {kind:step.kind,generation:row.generation,publishedAt:JSON.parse(row.publication_info).at,current:side.display,before,after};
+  const publishedAt=JSON.parse(row.publication_info).at;
+  const dates=after.find(item=>item.dates)?.dates??side.display.dates??null;
+  return {kind:step.kind,generation:row.generation,publishedAt,clocks:experienceClocks(publishedAt,dates),current:side.display,before,after};
  });
 }

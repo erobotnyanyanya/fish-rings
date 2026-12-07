@@ -29,6 +29,7 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  tree.fault=s=>{if(s==='beforePublicationCommit')throw Error('synthetic_outage');};
  await assert.rejects(confirm(p),/synthetic_outage/);assert.equal((await tree.current()).generation,1);
  tree.fault=null;const [v2,duplicate]=await Promise.all([confirm(p),confirm(p)]);assert.deepEqual(v2,duplicate);
+ const clocks=(await detail(v2,path)).clocks;assert.match(clocks,/修订 /);assert.match(clocks,/原定 2026-11-22/);assert.match(clocks,/得知 2026-11-20/);
  const c=await source('更正一下，集合点是南门。'),d=await source('小组一先去测光。'),e=await source('小组二留在南门登记。'),f=await source('两组合回一队，到灯塔会合。');
  const stale=await preview('reschedule',[other],[out(b)]);
  const v3=await confirm(await preview('correct',[path],[out(c)]));await assert.rejects(confirm(stale),/base_changed|publication_conflict/);
