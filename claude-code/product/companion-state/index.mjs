@@ -393,7 +393,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   for(const [c,candidates]of groups){const affect=await context(c),recent=db.prepare('SELECT intent_id FROM agency_preparations WHERE channel=? AND at>? ORDER BY at DESC LIMIT 100').all(c,clock()-7*86400000);
    const jobs=db.prepare("SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.status')='completed' AND json_extract(data,'$.feedback.kind') IN ('helpful','not_useful','adjust') ORDER BY rowid DESC LIMIT 40").all(c).map(r=>JSON.parse(r.data));
    const outcomes=[];
-   for(const j of candidates){const hit=jobs.find(a=>Array.isArray(a.sourceIds)&&Array.isArray(j.sourceIds)&&a.sourceIds.some(id=>j.sourceIds.includes(id)));if(hit)outcomes.push({id:j.id,kind:hit.feedback.kind});}
+   for(const j of candidates){const matched=jobs.filter(a=>Array.isArray(a.sourceIds)&&Array.isArray(j.sourceIds)&&a.sourceIds.some(id=>j.sourceIds.includes(id))).reverse();if(matched.length)outcomes.push({id:j.id,kinds:matched.map(a=>a.feedback.kind)});}
    const selection=selectIntent(candidates,{at:clock(),affect,style:p.style,recent,outcomes});
    if(selection.selectedId&&(await prepare(selection.selectedId,c,selection)).reason==='ready')break;
    if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:['当前推进价值较低，五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();

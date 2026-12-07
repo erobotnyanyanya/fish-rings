@@ -6,25 +6,39 @@ export function motives(input={}){
  for(const [key,value]of Object.entries(defaults)){const v=input[key]===undefined?value:input[key];if(v===null&&key==='expectedProgress'){result[key]=null;continue;}if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>1)throw Error('motivation_invalid');result[key]=v;}
  return result;
 }
+const feedbackScore={helpful:1,adjust:.5,not_useful:0};
+// Older half against newer half. This follows the learning-progress idea of
+// comparing windows, using recorded feedback labels rather than a success rate.
+function feedbackProgress(kinds){
+ const cut=Math.floor(kinds.length/2);
+ const mean=xs=>xs.reduce((sum,kind)=>sum+feedbackScore[kind],0)/xs.length;
+ const delta=mean(kinds.slice(cut))-mean(kinds.slice(0,cut));
+ if(delta>0)return '最近记下的结果比更早几次更有推进。这是反馈次序的比较，不是测出来的学习进度';
+ if(delta<0)return '最近记下的结果没有比更早几次更有推进。这是反馈次序的比较，不是测出来的学习进度';
+ return '几次反馈差不多，看不出推进。这是反馈次序的比较，不是测出来的学习进度';
+}
 export function selectIntent(candidates,{at,affect,style='lively',recent=[],outcomes=[]}={}){
  if(!Array.isArray(outcomes))throw Error('motivation_invalid');
  const recorded=new Map();
  for(const item of outcomes){
-  if(!item||typeof item.id!=='string'||!['helpful','not_useful','adjust'].includes(item.kind))throw Error('motivation_invalid');
-  if(!recorded.has(item.id))recorded.set(item.id,item.kind);
+  const kinds=Array.isArray(item?.kinds)?item.kinds:item?.kind===undefined?null:[item.kind];
+  if(!item||typeof item.id!=='string'||!kinds||!kinds.length||kinds.length>40||kinds.some(kind=>!Object.hasOwn(feedbackScore,kind)))throw Error('motivation_invalid');
+  if(!recorded.has(item.id))recorded.set(item.id,kinds);
  }
  const ranked=candidates.map(j=>{
-  const m=motives(j.motives),prior=recent.filter(p=>p.intent_id===j.id).length,outcome=recorded.get(j.id)??null;
+  const m=motives(j.motives),prior=recent.filter(p=>p.intent_id===j.id).length,series=recorded.get(j.id)??null,outcome=series?.at(-1)??null;
   const challengeFit=4*m.challenge*(1-m.challenge);
   let learning=m.expectedProgress===null ? .25 : m.expectedProgress;
-  if(outcome==='helpful')learning=Math.max(learning,.55);
-  if(outcome==='not_useful')learning=.05;
-  if(outcome==='adjust')learning=Math.min(learning,.35);
+  const progress=series&&series.length>1?feedbackProgress(series):null;
+  if(!progress&&outcome==='helpful')learning=Math.max(learning,.55);
+  if(!progress&&outcome==='not_useful')learning=.05;
+  if(!progress&&outcome==='adjust')learning=Math.min(learning,.35);
   const interest=m.interest*challengeFit*(.5+learning);
   const reasons=[];let score=m.importance*2+interest-m.effort*.8-prior*.6;
   if(j.kind==='promise'&&j.confirmed!==false){score+=3;reasons.push('已经明确约好的事优先');}
   if(m.interest>=.6)reasons.push('对这个方向有持续兴趣');
-  if(outcome==='helpful')reasons.push('上次同来源反馈记下这次有帮助。这是一次反馈，不是测出来的学习进度');
+  if(progress){if(progress.startsWith('最近记下的结果比'))score+=.35;else if(progress.startsWith('最近记下的结果没有'))score-=.5;reasons.push(progress);}
+  else if(outcome==='helpful')reasons.push('上次同来源反馈记下这次有帮助。这是一次反馈，不是测出来的学习进度');
   else if(outcome==='not_useful'){score-=.6;reasons.push('上次同来源反馈记下这次没什么用，先不把它当成还能顺利往下推进');}
   else if(outcome==='adjust')reasons.push('上次同来源反馈记下了改法，效果还没再验证');
   else if(m.expectedProgress!==null&&m.expectedProgress>.2)reasons.push('预计有一些学习或推进空间，尚未验证效果');

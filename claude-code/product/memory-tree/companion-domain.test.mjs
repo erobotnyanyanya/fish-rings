@@ -36,6 +36,12 @@ test('motivation values interest and achievable learning, respects a commitment 
  assert.match(pick.candidates.find(c=>c.id==='stuck').reasons.join('\n'),/没什么用/);
  assert.match(selectIntent([candidate('open')],{at:1}).reasons.join('\n'),/尚未验证/);
  assert.throws(()=>selectIntent([helped],{at:1,outcomes:[{id:'helped',kind:'learned'}]}),/motivation_invalid/);
+ const rising=candidate('rising'),falling=candidate('falling'),flat=candidate('flat');
+ const curve=selectIntent([falling,rising,flat],{at:1,outcomes:[{id:'falling',kinds:['helpful','not_useful']},{id:'rising',kinds:['not_useful','helpful']},{id:'flat',kinds:['helpful','helpful']}]});
+ assert.equal(curve.selectedId,'rising');
+ assert.match(curve.candidates.find(c=>c.id==='rising').reasons.join('\n'),/更有推进/);
+ assert.match(curve.candidates.find(c=>c.id==='falling').reasons.join('\n'),/没有比更早/);
+ assert.match(curve.candidates.find(c=>c.id==='flat').reasons.join('\n'),/看不出推进/);
 });
 
 test('shared-source feedback from a finished activity changes the next choice in that conversation',async()=>{
@@ -53,6 +59,25 @@ test('shared-source feedback from a finished activity changes the next choice in
   assert.equal(chosen.id,helped.id);
   assert.match(chosen.selection.reasons.join('\n'),/有帮助/);
   assert.equal(items.find(x=>x.id===stuck.id).status,'waiting');
+ }finally{await state.close();db.close();}
+});
+
+test('two shared-source feedbacks compare later against earlier before the next choice',async()=>{
+ const db=new Database(':memory:'),at=Date.UTC(2026,10,17,6);
+ const records=new Map([['good',{text:'这个方向后来有帮助',corrected:false}],['bad',{text:'这个方向后来没什么用',corrected:false}]]);
+ const state=createCompanionState({db,clock:()=>at,sources:{head:async()=>'h',original:async id=>{const r=records.get(id);if(!r)throw Error('source_unavailable');return r;}}});
+ try{
+  const p=(await state.state()).settings;await state.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0});
+  const helped=await state.offer({channel:'A',operationId:'offer-rise',kind:'explore',title:'继续这个方向',note:'同来源',sourceIds:['good'],motives:{importance:.5,interest:.8,challenge:.5,effort:.3,expectedProgress:.7}});
+  await state.offer({channel:'A',operationId:'offer-fall',kind:'explore',title:'另一个方向',note:'同来源',sourceIds:['bad'],motives:{importance:.5,interest:.8,challenge:.5,effort:.3,expectedProgress:.7}});
+  const insert=(id,channel,source,kind)=>db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(id,channel,'topic-'+id,'anchor-'+id,JSON.stringify({id,channel,sourceIds:[source],status:'completed',feedback:{kind,note:'记下'}}));
+  insert('bad-old','A','bad','helpful');insert('bad-new','A','bad','not_useful');
+  insert('good-old','A','good','not_useful');insert('good-new','A','good','helpful');
+  insert('other-old','B','good','helpful');insert('other-new','B','good','not_useful');
+  await state.tick();
+  const chosen=(await state.state('A')).intents.find(x=>x.status==='ready');
+  assert.equal(chosen.id,helped.id);
+  assert.match(chosen.selection.reasons.join('\n'),/更有推进/);
  }finally{await state.close();db.close();}
 });
 
