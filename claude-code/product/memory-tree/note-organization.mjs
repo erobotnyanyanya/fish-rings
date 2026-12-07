@@ -94,7 +94,7 @@ export function noteOrganization(db,tree,maintenance,map){
   stored.id=hash([scope,channel,origin,boundary?.seq??randomUUID(),head,snapshot,[...keys],graph.links,current.doctorProgress,current.doctorFollowUps,current.doctorRelated]);
   if(origin==='doctor'){
    const checked=await maintenance.doctor();
-   stored.check={id:checked.id,integrity:checked.integrity};
+   stored.check={id:checked.id,integrity:checked.integrity,issues:(checked.issues??[]).filter(issue=>issue.kind!=='storage').map(issue=>({kind:issue.kind,path:issue.path??null,message:issue.message}))};
    if(checked.integrity!=='ok')throw Error('publication_corrupt');
   }
   const groups=new Map();

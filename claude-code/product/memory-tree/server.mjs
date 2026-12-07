@@ -460,7 +460,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   }
   if(input.action==='doctor'){
    const graph=await organization.run(ctx,'doctor');
-   return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,
+   return {status:'checked',runId:graph.lastRun.id,integrity:graph.lastRun.check?.integrity,检查:graph.lastRun.check?.issues??[],
     selected:graph.items.filter(i=>i.origin==='companion').length,items:graph.items.length,
     linked:graph.links.length,related:graph.related.length,drafts:graph.lastRun.jobs,可选择原话:await quoteChoices(graph),
     用法:'归类请用可选择原话的 id 调用 note-select。草稿任务编号不能当随手记编号。范围外的来源仍会拒绝。',published:false};

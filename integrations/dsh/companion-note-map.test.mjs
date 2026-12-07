@@ -115,7 +115,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  await ordinaryMessage(owner,'把我挑的几条重新整理一下。');
  assert.deepEqual(steps,['fish_rings_qq_companion','receipt']);
  const organized=await api('manage/companion-note-map');
- assert.equal(organized.lastRun.trigger,'manual');assert.equal(organized.lastRun.check.integrity,'ok');assert.ok(organized.lastRun.jobs.length);
+ assert.equal(organized.lastRun.trigger,'manual');assert.equal(organized.lastRun.check.integrity,'ok');assert.ok(Array.isArray(organized.lastRun.check.issues));assert.ok(organized.lastRun.jobs.length);
  const jobIds=new Set(organized.lastRun.jobs.map(job=>job.id));
  assert.ok(organized.可选择原话?.some(row=>row.id===turnSource&&row.摘录.includes('蓝玻璃钟展')));
  assert.ok(organized.可选择原话.every(row=>!jobIds.has(row.id)));
@@ -134,6 +134,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.deepEqual(reopened.links,organized.links);assert.equal(reopened.history.length,1);
  const checked=await tool('doctor');
  assert.equal(checked.published,false);
+ assert.ok(Array.isArray(checked.检查));
  assert.ok(checked.可选择原话?.some(row=>row.id===turnSource&&row.摘录.includes('蓝玻璃钟展')));
  assert.match(checked.用法,/note-select/);
  const draftJob=checked.drafts.find(row=>row.sourceIds.includes(turnSource));
