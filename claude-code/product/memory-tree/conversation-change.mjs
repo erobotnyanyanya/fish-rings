@@ -6,7 +6,6 @@ import {observedOriginal} from './observed-original.mjs';
 import {historySubject} from '../../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {experienceDetail,previewExperience,previewHeardPlan,confirmExperience} from './experience.mjs';
 import {organizationPages} from './organization-model.mjs';
-import {rankLocalPlans} from './local-perception.mjs';
 import {factStatus} from './fact-window.mjs';
 
 import {looksBack,planIntent,planCues,planMatch,planLine,ownerPlanLine,freshPlan,matchingOwner,ownerPeers,recallGap,recallGapText,unmarkedPlan} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
@@ -143,14 +142,15 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
   if(across){
    const who=await binding(channel);
    const peers=matchingOwner(who,who)?[channel,...ownerPeers(db,channel,who)]:[];
-   const model=process.env.FISH_RINGS_RECALL_MODEL, candidates=await ownerPlans.find(peers,cues,!!model),weak=[];
+   // Paraphrases outside the synonym table are not guessed with embeddings.
+   const candidates=await ownerPlans.find(peers,cues,false);
    scan={sawPlan:!!candidates.sawPlan,disconnected:!!candidates.disconnected,strong:candidates.filter(c=>!c.weak).length};
    for(const {channel:origin,id:key,contextKey,trail,weak:isWeak} of candidates){
     await ownerPlans.settle(origin,key);
     const job=digest({channel:origin,turnKey:key}),q=await heard(origin,job,channel);
     if(!q||covered.has(q.sourceId)||cited.has(q.sourceId)||!ownerPlans.attests(origin,key,job)||!ownerPlanLine(q.quote))continue;
     const ref=origin===channel?{job}:{job,origin};let context=null;
-    if(isWeak){weak.push({ref,q});continue;}
+    if(isWeak)continue;
     if(trail?.length){
      const jobs=[],quotes=[];
      for(const k of trail){
@@ -171,17 +171,6 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
     if(options.length>=limit){overflow=true;break;}
     options.push(ref);labels.push((origin===channel?'':'另一段自己的聊天 · ')+q.quote+(context?'（随后说：'+context.quote+'）':''));
     cited.add(q.sourceId);if(context)cited.add(context.sourceId);
-   }
-   if(weak.length&&options.length<limit){
-    let scores=[];try{scores=await rankLocalPlans(model,cues.length?cues.join(' '):line,weak.map(x=>x.q.quote));}catch{}
-    const floor=model.split(':')[0]==='embeddinggemma'?0.32:0.68;
-    const ranked=weak.map((x,i)=>({...x,score:scores[i]})).filter(x=>x.score>=floor).sort((a,b)=>b.score-a.score);
-    for(const {ref,q} of ranked.filter(x=>x.score>=ranked[0].score-0.07).slice(0,3)){
-     if(options.length===limit){overflow=true;break;}
-     const current=await heard(ref.origin??channel,ref.job,channel);
-     if(!current||current.sourceId!==q.sourceId)continue;
-     options.push({...ref,semantic:true});labels.push('意思可能相近，待核对 · '+q.quote);cited.add(q.sourceId);
-    }
    }
   }
   const leaves=nodes.filter(n=>n.path!=='identity/companion.md'&&n.provenance?.kind!=='role_card'&&(n.experienceSource||planLine(n.text)||planLine(n.title)));
