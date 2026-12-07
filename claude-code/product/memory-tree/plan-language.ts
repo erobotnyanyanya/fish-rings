@@ -56,11 +56,12 @@ export function planCues(line:string){
 }
 export function unresolvedDays(text:string){
  if(typeof text!=='string'||text.length>2000||/改成|改到|改为|挪到|推迟到|提前到|延期到/.test(text)||!/约好|原定|定在|约定/.test(text))return [];
- const days=[...new Set([...text.matchAll(/(本|这|下下|下|上)?(?:周|星期|礼拜)([一二三四五六日天])/gu)].map(m=>{
+ const days=new Set([...text.matchAll(/(本|这|下下|下|上)?(?:周|星期|礼拜)([一二三四五六日天])/gu)].map(m=>{
   const prefix=m[1]==='这'?'本':(m[1]??'');
   return prefix+'周'+m[2].replace('天','日');
- }))];
- return days.length>1?days:[];
+ }));
+ for(const day of days)if(day.startsWith('本')&&days.has(day.slice(1)))days.delete(day.slice(1));
+ return days.size>1?[...days]:[];
 }
 export function recallGap({cues,matched,sawPlan,disconnected,dropped,published}:{cues:number;matched:number;sawPlan:boolean;disconnected:boolean;dropped:boolean;published:boolean}){
  if(matched)return null;
