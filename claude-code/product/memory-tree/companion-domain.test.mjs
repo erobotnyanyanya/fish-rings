@@ -42,15 +42,17 @@ test('motivation values interest and achievable learning, respects a commitment 
  assert.match(curve.candidates.find(c=>c.id==='rising').reasons.join('\n'),/更有推进/);
  assert.match(curve.candidates.find(c=>c.id==='falling').reasons.join('\n'),/没有比更早/);
  assert.match(curve.candidates.find(c=>c.id==='flat').reasons.join('\n'),/看不出推进/);
- const space=selectIntent([candidate('explore')],{at:1,affect:{basis:[{judgment:{coping:'make_space'}}]}});
+ const felt=coping=>({emotion:'挂念',basis:[{judgment:{coping}}]});
+ const space=selectIntent([candidate('explore')],{at:1,affect:felt('make_space')});
  assert.equal(space.decision,'defer');
  assert.match(space.reasons.join('\n'),/先放一放/);
  const repair=candidate('repair',{kind:'repair'}),explore=candidate('explore');
- assert.equal(selectIntent([explore,repair],{at:1,affect:{basis:[{judgment:{coping:'clarify'}}]}}).selectedId,'repair');
- assert.equal(selectIntent([explore,candidate('promise',{kind:'promise'})],{at:1,affect:{basis:[{judgment:{coping:'make_space'}}]}}).selectedId,'promise');
- const plain=selectIntent([candidate('savour')],{at:1}),savoured=selectIntent([candidate('savour')],{at:1,affect:{basis:[{judgment:{coping:'savour'}}]}});
+ assert.equal(selectIntent([explore,repair],{at:1,affect:felt('clarify')}).selectedId,'repair');
+ assert.equal(selectIntent([explore,candidate('promise',{kind:'promise'})],{at:1,affect:felt('make_space')}).selectedId,'promise');
+ const plain=selectIntent([candidate('savour')],{at:1}),savoured=selectIntent([candidate('savour')],{at:1,affect:felt('savour')});
  assert.ok(savoured.candidates[0].score<plain.candidates[0].score);
- assert.equal(selectIntent([explore],{at:1,affect:{basis:[{judgment:{coping:'unknown'}}]}}).selectedId,'explore');
+ assert.equal(selectIntent([explore],{at:1,affect:{emotion:'逐渐平静',basis:[{judgment:{coping:'make_space'}}]}}).selectedId,'explore');
+ assert.equal(selectIntent([explore],{at:1,affect:felt('unknown')}).selectedId,'explore');
 });
 
 test('shared-source feedback from a finished activity changes the next choice in that conversation',async()=>{
@@ -102,6 +104,26 @@ test('making space defers a new exploration while an agreement in that conversat
   const items=(await module.state('A')).intents;
   assert.equal(items.find(i=>i.id===agreed.id).status,'ready');
   assert.equal(items.find(i=>i.title==='再开一个方向').status,'waiting');
+ }finally{await module.close();db.close();}
+});
+
+test('after the short reaction fades, the same coping no longer blocks exploration',async()=>{
+ const db=new Database(':memory:');let at=Date.UTC(2026,10,17,6);
+ const module=createCompanionState({db,clock:()=>at,sources:{head:async()=>'h',original:async()=>({text:'synthetic'})}});
+ try{
+  const p=(await module.state()).settings;await module.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0});
+  await module.record({channel:'A',operationId:'space',kind:'concern',confidence:'medium',note:'先留出空间',sourceIds:[],judgment:{method:'post-turn-model-v1',coping:'make_space'}});
+  const early=await module.context('A');
+  assert.equal(early.emotion,'挂念');
+  const opened=await module.offer({channel:'A',operationId:'explore-later',kind:'explore',title:'等反应过去再看',note:'探索',sourceIds:[],motives:{interest:.8,expectedProgress:.7}});
+  await module.tick();
+  assert.equal((await module.state('A')).intents.find(i=>i.id===opened.id).status,'waiting');
+  at+=3*3600000;
+  const later=await module.context('A');
+  assert.equal(later.emotion,'逐渐平静');
+  assert.equal(later.mood,'挂念');
+  await module.tick();
+  assert.equal((await module.state('A')).intents.find(i=>i.id===opened.id).status,'ready');
  }finally{await module.close();db.close();}
 });
 

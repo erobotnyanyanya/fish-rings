@@ -44,7 +44,8 @@ export function selectIntent(candidates,{at,affect,style='lively',recent=[],outc
   else if(m.expectedProgress!==null&&m.expectedProgress>.2)reasons.push('预计有一些学习或推进空间，尚未验证效果');
   if(prior)reasons.push('已经准备过，避免反复围着同一件事打转');
   if(m.challenge<=.1||m.challenge>=.9)reasons.push('可能过于熟悉或暂时太难，降低探索优先级');
-  const coping=['none','clarify','work_on_it','make_space','savour','explore'].includes(affect?.basis?.[0]?.judgment?.coping)?affect.basis[0].judgment.coping:null;
+  const emotion=affect?.emotion,copingLive=!!emotion&&emotion!=='平静'&&emotion!=='逐渐平静';
+  const coping=copingLive&&['none','clarify','work_on_it','make_space','savour','explore'].includes(affect?.basis?.[0]?.judgment?.coping)?affect.basis[0].judgment.coping:null;
   if(j.kind!=='promise'){
    if(coping==='make_space'&&['interest','explore'].includes(j.kind)){score-=8;reasons.push('当前倾向是先放一放，不另开探索');}
    else if(coping==='clarify'&&['followup','repair'].includes(j.kind)){score+=1.2;reasons.push('当前先想弄清楚，接着问或补救优先');}
