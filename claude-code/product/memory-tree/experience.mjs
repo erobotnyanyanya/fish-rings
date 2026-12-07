@@ -167,14 +167,25 @@ export function experienceOriginal(tree,{snapshotId,path,sourceId,ref,page}){
  });
 }
 
+function pathsNow(tree,record,path,guard=new Set()){
+ if(guard.has(path)||guard.size>8)return [];
+ guard.add(path);
+ if(record.manifest.nodes.some(n=>n.path===path))return [path];
+ const rows=tree.db.prepare('SELECT * FROM publications WHERE generation<=? ORDER BY generation DESC').all(record.row.generation);
+ for(const row of rows){
+  const change=tree.manifest(row,{allFiles:false}).experienceChange;
+  if(!change?.inputs?.includes(path))continue;
+  return [...new Set((change.outputs??[]).flatMap(out=>pathsNow(tree,record,out.path,guard)))];
+ }
+ return [];
+}
 export function experienceDetail(tree,{snapshotId,path}){
  return tree.run(async()=>{
   if(!versionPattern.test(snapshotId)||typeof path!=='string'||!pathPattern.test(path))fail('experience_missing');
   const record=readVersion(tree,snapshotId),handle=(await tree.pin()).readHandle;
-  const here=record.manifest.nodes.some(n=>n.path===path),change=record.manifest.experienceChange;
-  if(!here&&change?.inputs?.includes(path)){
-   const to=(change.outputs??[]).map(o=>o.path).filter(p=>record.manifest.nodes.some(n=>n.path===p));
-   if(to.length)return {kind:'redirect',from:path,to,change:change.kind,generation:record.row.generation,publishedAt:JSON.parse(record.row.publication_info).at};
+  if(!record.manifest.nodes.some(n=>n.path===path)){
+   const to=pathsNow(tree,record,path);
+   if(to.length)return {kind:'redirect',from:path,to,generation:record.row.generation,publishedAt:JSON.parse(record.row.publication_info).at};
   }
   const side=await readSide(tree,record,path,handle);
   if(!side)fail('experience_missing');

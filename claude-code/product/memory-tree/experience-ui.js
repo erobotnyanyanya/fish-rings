@@ -36,7 +36,7 @@
   const out=$('expTrace');out.replaceChildren(el('h3',kinds[frame.kind]));
   if(trail.length>1)out.append(button('回到上一步',async()=>{trail.pop();await trace(trail.at(-1),true);}));
   if(frame.kind==='redirect'){
-   out.append(el('p','这条旧路径在第 '+frame.generation+' 次发布改去了这些记录。'));
+   out.append(el('p','这条旧路径现在在这些记录里。'));
    for(const path of frame.to)out.append(button(path,()=>trace({snapshotId:ref.snapshotId,path})));
    return;
   }
