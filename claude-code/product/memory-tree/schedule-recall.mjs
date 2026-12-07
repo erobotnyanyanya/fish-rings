@@ -1,9 +1,23 @@
 import {experienceDetail} from './experience.mjs';
 import {indexedCandidates} from './recall-index.mjs';
 import {factStatus} from './fact-window.mjs';
-import {ownerPlanLine} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {ownerPlanLine,planCues,planMatch} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 
 // Only short questions with an unspecified activity ask for this kind of lookup.
+export function planPick(line){
+ if(typeof line!=='string'||line.length>40||/[?？]|他说|她说|转述/.test(line))return null;
+ const named=/^我问的是(.{1,20}?)[。！!]?$/u.exec(line.trim());
+ return named?.[1]??null;
+}
+export function keepNamedPlan(memories,name){
+ if(!name||!Array.isArray(memories)||memories.length<2)return null;
+ const cues=planCues(name);
+ const hits=memories.filter(memory=>{
+  const quotes=[memory.text??'',...(memory.planQuotes??[]).map(quote=>quote.quote)];
+  return quotes.some(quote=>quote.includes(name)||cues.length>0&&planMatch(quote,cues)>0);
+ });
+ return hits.length===1?hits[0]:null;
+}
 export function planDay(question){
  const match=/^(?:那|所以|我们)?(?:这(?:个)?|本)?(?:周|星期|礼拜)([一二三四五六日天])(?:我们)?(?:还去(?:不去)?|还要去|还照旧|还一起去|还按原计划)(?:吗|么|嘛|呀|吧)?[？?。！!\s]*$/u.exec(question.trim());
  return match?.[1].replace('天','日')??null;

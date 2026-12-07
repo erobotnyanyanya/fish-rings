@@ -13,6 +13,7 @@ import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {planIntent,freshPlan,ownerPlanLine,recallGapText} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {keepNamedPlan,planDay,planPick} from '../../claude-code/product/memory-tree/schedule-recall.mjs';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
@@ -331,6 +332,11 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       const query=localReading?(clarified?.question??reading.query.replace(/^沿出处查[：:]\s*/u,'')):recallQuery;
       queries.set(agent.id,query.slice(0,200));
      }
+     const named=planPick(input);
+     if(named&&previous?.recorded&&previous.turn+1===turn&&planDay(previous.searchQuery??'')){
+      queries.set(agent.id,previous.searchQuery);
+      frame.planPick=named;
+     }
     }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
@@ -345,6 +351,10 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       frame.window={...frame.window,validUntil:deadlines.length?Math.min(...deadlines):null};
      }
      frame.language=material.language??[];if(frame.wordChoice&&!frame.language.some(w=>w.selectedForTurn))delete frame.wordChoice;frame.languageRevision=material.languageRevision;frame.materialStatus=material.status;frame.memories=material.status==='ready'?material.memories:[];
+     if(frame.planPick&&material.retrieval?.planCheck==='clarify'){
+      const kept=keepNamedPlan(frame.memories,frame.planPick);
+      if(kept){frame.memories=[kept];material.retrieval={...material.retrieval,planCheck:'found',namedPlan:frame.planPick};}
+     }
      if(material.status==='ready'){frame.snapshotId=material.snapshotId;frame.controlHead=material.controlHead;frame.retrieval=material.retrieval;await app.validateMemory(binding.workspace,frame.snapshotId,frame.controlHead,agent.id,frame.languageRevision,frame.window);}
      if(app.companionContext){
       await Promise.all([...observationWrites.values()].filter(w=>w.workspace===binding.workspace).map(w=>w.delivery));
