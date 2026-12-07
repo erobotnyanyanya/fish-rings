@@ -19,7 +19,7 @@
 | 本人旧约定、共享执行次数、外部原件 | [P0-70](P0-70-RECALL-WORK-ARCHIVE.md)、[P0-71](P0-71-OWNER-FEATURES.md) | 见下方半成品里的七组缺口 |
 | 记忆浏览、活动日期、逐行差异 | [P0-20](P0-20-MEMORY-BROWSING.md)、[P0-21](P0-21-MEMORY-WORKSTATION.md) | 原话关系图对着已发布记忆；档案图对着图上这些档案自己的改动 |
 | 手记、心情、兴趣等 JOURNAL 篇 | `docs/JOURNAL-*.md` | 这些是已采纳的试验记录，不是新的未写模块。长期自然程度仍按总表 A04、A11 另计 |
-| 同一段私聊里的两件误会 | [P0-71](P0-71-OWNER-FEATURES.md)；`ordinary.test.mjs`、`owner-services.test.mjs` | 排练可先放一放，照片仍开着。两个人的话互不覆盖。没点名哪一件的重谈留着不归并。真实模型的自然说法还没当通过 |
+| 同一段私聊里的两件误会 | [P0-71](P0-71-OWNER-FEATURES.md)；`ordinary.test.mjs`、`owner-services.test.mjs` | 排练可先放一放，照片仍开着。两个人的话互不覆盖。没点名哪一件的重谈留着不归并。草稿里确有其文的归属错误会改，两次仍核不过就停。这是夹具，不是开放表达的归人验收。真实模型的自然说法还没当通过 |
 | 群里先放一放 | `group-plan-recorder.test.mjs` | 点了名，或群里只有一件约定时，先放一放之后不复述；现在可以聊之后再翻。两件都在、又没点名时，仍列出两件，不猜 |
 | 模型费用一本账 | `owner-services.test.mjs` 里的限额和核销 | 每笔显示预留、估价、实付和币种。人民币和美元不混加。迟到补账记在原来那天 |
 
