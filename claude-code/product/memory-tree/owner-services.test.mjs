@@ -55,6 +55,9 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.equal(unmarkedPlan('我们约好周日去西堤打球。',prior),null);
  assert.equal(unmarkedPlan('我们约好周日去东堤拍照。',[]),null);
  assert.equal(unmarkedPlan('他说我们约好周日去东堤拍照。',prior),null);
+ assert.ok(planCues('上次去海边的那个，还记得吗？').includes('看海'));
+ assert.match(unmarkedPlan('我们约好周日去海边。',['我们约好周六去看海。']),/没有写明是另起一件/);
+ assert.equal(unmarkedPlan('我们约好周日去西堤打球。',['我们约好周六去看海。']),null);
  db.close();
  const published=new Database(':memory:');
  published.exec('CREATE TABLE companion_evaluations(id TEXT, data TEXT)');
