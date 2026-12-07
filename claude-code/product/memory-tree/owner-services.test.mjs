@@ -12,7 +12,7 @@ import {accountReading,readRequestAllowed} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {ownerPlanHistory} from '../../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {createConversationChanges} from './conversation-change.mjs';
-import {ownerPlanLine,planCues,planIntent,freshPlan,unmarkedPlan,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {ownerPlanLine,planCues,planIntent,freshPlan,unmarkedPlan,unresolvedDays,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 
 test('旧约定可以经多轮本人补充找到，另起话题即断开',async()=>{
  const db=new Database(':memory:');
@@ -58,6 +58,9 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.ok(planCues('上次去海边的那个，还记得吗？').includes('看海'));
  assert.match(unmarkedPlan('我们约好周日去海边。',['我们约好周六去看海。']),/没有写明是另起一件/);
  assert.equal(unmarkedPlan('我们约好周日去西堤打球。',['我们约好周六去看海。']),null);
+ assert.deepEqual(unresolvedDays('我们约好周六去码头，周日也去。'),['周六','周日']);
+ assert.deepEqual(unresolvedDays('我们约好周六去码头，后来改到周日。'),[]);
+ assert.deepEqual(unresolvedDays('周六出发，周日回来。'),[]);
  db.close();
  const published=new Database(':memory:');
  published.exec('CREATE TABLE companion_evaluations(id TEXT, data TEXT)');

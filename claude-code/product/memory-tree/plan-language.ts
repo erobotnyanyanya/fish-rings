@@ -54,6 +54,11 @@ export function planCues(line:string){
  const tokens=Array.from(words.segment(raw)).filter(w=>w.isWordLike).map(w=>w.segment);
  return [...new Set([...aliasGroups.map(g=>g[0]).filter(t=>raw.includes(t)),...tokens].filter(t=>t.length>=2&&!['没有','那边','还有','可以','记错','纠正','明天','后天','一起','那件事'].includes(t)))];
 }
+export function unresolvedDays(text:string){
+ if(typeof text!=='string'||text.length>2000||/改成|改到|改为|挪到|推迟到|提前到|延期到/.test(text)||!/约好|原定|定在|约定/.test(text))return [];
+ const days=[...new Set([...text.matchAll(/(?:周|星期|礼拜)([一二三四五六日天])/gu)].map(m=>'周'+m[1].replace('天','日')))];
+ return days.length>1?days:[];
+}
 export function recallGap({cues,matched,sawPlan,disconnected,dropped,published}:{cues:number;matched:number;sawPlan:boolean;disconnected:boolean;dropped:boolean;published:boolean}){
  if(matched)return null;
  if(!cues)return 'no_cue';

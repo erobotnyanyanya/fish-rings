@@ -22,6 +22,15 @@ test('sleep binds selected originals, preserves all leaves and identity, publish
  const a=await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true}),b=await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true});assert.deepEqual(a.publication,b.publication);assert.equal(b.repeated,true);
  assert.equal((await x.tree.original(s.eventId)).text,j.nodes[0].text);assert.equal((await x.tree.publishedProfile()).status,'ready');assert.equal((await x.manager.state()).pending,0);assert.equal((await x.manager.doctor({query:'旧书店',expectedSourceId:s.eventId})).replay.status,'found');proof(x,'sleep',{j,p,a,b});
 });
+test('约好两个日子又没有改期原话时，检查列出来并且不改写',async t=>{
+ const x=await fixture(t),text='我们约好周六去码头，周日也去。';
+ const {s,j}=await candidate(x,text);
+ const p=await x.manager.preview({id:j.id,nodes:j.nodes});
+ await x.manager.publish({id:j.id,previewHash:p.previewHash,confirm:true});
+ const report=await x.manager.doctor();
+ assert.match(report.issues.find(issue=>issue.kind==='days').message,/周六、周日/);
+ assert.equal((await x.tree.original(s.eventId)).text,text);
+});
 test('同一段经历经两次整理、收起旧对话并重开，仍能翻完整原件并核对末页细节',async t=>{
  let x=await createOfflineExample();t.after(()=>x.close());
  x.manager=createMaintenance(x.tree,x.db);
