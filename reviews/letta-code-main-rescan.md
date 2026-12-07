@@ -18,6 +18,23 @@
 
 没有读取 Letta 的私有聊天，也没有调用它的模型。
 
+## 和设计文档的出入
+
+Letta 写功能时按它自己的架构走。`docs/MEMORY-MANAGEMENT.md` 的命令表是鱼的年轮早期的快捷入口说明，不能当成 Letta 源码的规格，也不能反过来要求源码改回那张表。
+
+| 入口 | 设计文档那张表 | Letta 源码 main `56f1f0d` |
+| --- | --- | --- |
+| `/dream` | 打开和 `/sleep` 相同的本地整理流程 | `letta dream <目录>`：新建 agent，可带美元预算，从旧轨迹写记忆 |
+| `/sleep` | 选原话、出候选、核对后发布 | 源码里对应的是 reflection，不是一条同名 sleep。合并成功会写入记忆库 |
+| `/reflect` | 按原话做人工理解，没有自动反思 | 自动子任务。按 assistant 行计数。`merged` 或 `no_changes` 才把进度往前推 |
+| `/doctor` | 完整性、来源、可选召回回放。不做模型语义深检查 | 当前对话加载 `context-doctor`，用模型和普通工具调查 |
+| `/sleeptime` | 打开页面时提醒积压。自动模型调度未接入 | reflection 用步数阈值触发，设置里是 `min_turn_count` |
+| `/recompile` | 重建并校验目录，写明不等于 Letta 的 agent 重编译 | 只有记忆合并成功才重编译系统提示。`no_changes` 不重编译 |
+
+同页后文已经写过：Letta 把 reflect、sleeptime、compact、memfs、recompile 分成不同职责，dreaming 依赖模型工作器，本项目不声称命令兼容。表里「dream 等于 sleep」和这段后文、也和 Letta 源码，都不在同一层。
+
+鱼的年轮后来落地的口径在总表 E，不在那张旧表。`/sleep` 只出候选，确认才发布。`/dream` 是试想页。`/doctor` 只报告。计数是完成的一轮聊天。这三处靠近鱼的年轮自己的规则。doctor 不做模型深查，这一点靠近设计文档，离开了 Letta 的 `context-doctor`。
+
 ## 和本分支怎么对
 
 本分支的整理在 `claude-code/product/memory-tree/organize-enhancement.mjs`。

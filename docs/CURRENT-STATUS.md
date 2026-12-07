@@ -69,6 +69,8 @@
 
 故意不一样的地方：Letta 按 assistant 行计数，状态格式是 `v3_assistant_steps`。本分支按已经交出的一轮聊天计数，一轮是主人原话加完成的回复。Letta 在 reflection 合并成功时会把记忆写进库；本分支要主人确认才发布。
 
+Letta 是按它自己的架构写的，和 `MEMORY-MANAGEMENT.md` 那张命令表有出入。那张表把 `/dream` 写成和 `/sleep` 同一条本地整理，把 `/reflect` 写成没有自动反思，把 `/doctor` 写成不做模型深检查。源码里 dream 是带预算的新 agent，reflection 会自动跑并在合并成功时写入记忆，doctor 会加载 `context-doctor`。本分支后来的口径以总表 E 为准：sleep 出候选，dream 仍是试想，doctor 只报告。不把旧表改成 Letta，也不把 Letta 改成旧表。
+
 ## 未开始或只在设计里
 
 | 主题 | 依据 |
