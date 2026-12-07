@@ -23,6 +23,10 @@ export function changeKind(line: string){
  if(/(?:改到|挪到|推迟到|提前到|延期到|改成|改为|调整到)\s*(?:下下|这|下|本)?(?:周[一二三四五六日天末]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|明天|后天|今天|下月|\d{1,4}[月日号点时:/-]|(?:早|中|晚)上|下午|上午)/u.test(line))return 'reschedule';
  return null;
 }
+export function freshPlan(line:string){
+ if(typeof line!=='string'||line.length>400||uncertain.test(line)||/转述|他说|她说/.test(line))return false;
+ return /另起|另开|新的(?:计划|约定|活动)|再约一次|另一次|不是(?:说|指)?上次|另约|另外约/.test(line);
+}
 // A question can recall a commitment without proposing to change it.
 export function planIntent(line:string){
  const change=changeKind(line);

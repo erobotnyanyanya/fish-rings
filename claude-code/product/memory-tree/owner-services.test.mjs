@@ -11,7 +11,7 @@ import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {ownerPlanHistory} from '../../../dist/plugin/integrations/dsh/owner-plan-history.js';
-import {ownerPlanLine,planCues,planIntent,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {ownerPlanLine,planCues,planIntent,freshPlan,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 
 test('旧约定可以经多轮本人补充找到，另起话题即断开',async()=>{
  const db=new Database(':memory:');
@@ -40,7 +40,14 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  write('m','k','他说云太厚，所以不去了。');
  const reported=await history.find(['self'],['云太厚']);
  assert.equal(reported[0].contextKey,'k');
- assert.equal(planIntent('另起一个计划，改到周日'),null);db.close();
+ assert.equal(planIntent('另起一个计划，改到周日'),null);
+ assert.equal(freshPlan('另起一个计划，周日去打球。'),true);
+ assert.equal(planIntent('另起一个计划，周日去打球。'),null);
+ assert.equal(freshPlan('还是上次那件事，改到周三下午。'),false);
+ assert.equal(planIntent('还是上次那件事，改到周三下午。'),'reschedule');
+ assert.equal(freshPlan('如果另起一个计划呢？'),false);
+ assert.equal(freshPlan('他说另起一个计划。'),false);
+ db.close();
 });
 test('直接记住口语里的约定，同人同事的修复需要后来确实有人说过',()=>{
  const event=(id,quote,participant='甲')=>({id,quote,participant});

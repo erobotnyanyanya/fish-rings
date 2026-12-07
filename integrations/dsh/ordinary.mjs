@@ -12,7 +12,7 @@ import {LlmAdapter,createUserMessage} from '@deepseek-ai/dsh-llm';
 import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
-import {planIntent,ownerPlanLine,recallGapText} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {planIntent,freshPlan,ownerPlanLine,recallGapText} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
@@ -592,6 +592,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
        if(count>1||count&&hint.kind==='recall')question+='\n'+labels.map((label,i)=>(i+1)+'、'+label.slice(0,80)).join('\n')+(count===1?'\n也可以直接回复“第一个”。':'\n也可以直接回复选项编号。');
        save(frame,'recorded',{...receipt,changeHint:hint,changeSources:count>1||hint.kind==='recall'?cited:[]});
       }
+     }else if(personal&&!frame.reminderReply&&freshPlan(line)){
+      question='\n这句是在另起一件，不会改原来的安排。若要改上次那件，请说明还是那件事，并说改到什么时候。';
      }
      if(personal&&/^(?:选)?第?([一二三四五六七八九十]|1[012]|[1-9])(?:个|项|条)?[。！!]?$/u.test(line.trim())){
       const last=db.prepare('SELECT data FROM ordinary_completed_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1').get(agent.id);
