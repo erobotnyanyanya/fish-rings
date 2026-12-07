@@ -23,6 +23,19 @@ test('mood is scoped, deduplicated, decays without inventing an experience; sile
  x.denied.add('b');x.control();assert.equal((await x.agency.context('A')).basis.length,0);assert.equal((await x.agency.state('A')).history[0].contentUnavailable,true);await assert.rejects(x.agency.validate(a),/agency_stale/);
 });
 
+test('同一件事被重新理解后，旧心情不再驱动',async t=>{
+ const x=fixture(t);
+ x.records.set('c',{text:'后来知道那次没去成是误会',corrected:false});
+ const old=await x.agency.record(event({kind:'concern',note:'以为约定黄了',sourceIds:['a'],confidence:'high'}));
+ assert.equal((await x.agency.context('A')).mood,'挂念');
+ await x.agency.record(event({kind:'joy',note:'后来知道是误会',sourceIds:['c'],confidence:'high',revises:old.id}));
+ const now=await x.agency.context('A');
+ assert.equal(now.mood,'轻快');
+ assert.ok(now.basis.every(item=>item.note!=='以为约定黄了'));
+ assert.ok(now.basis.some(item=>item.note==='后来知道是误会'));
+ await assert.rejects(x.agency.record(event({kind:'settled',note:'再改一次',sourceIds:['c'],revises:old.id})),/agency_invalid/);
+});
+
 test('corrected source vanishes from mood, intent and draft inspection, with original evidence preserved',async t=>{
  const x=fixture(t),e=await x.agency.record(event({sourceIds:['a']})),j=await x.agency.offer(offer());await x.agency.prepare(j.id);
  x.records.get('a').corrected=true;assert.equal((await x.agency.context('A')).goals.length,0);

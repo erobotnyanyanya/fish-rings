@@ -107,7 +107,18 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const appraisal=b.assessment?assess(b.assessment):null,effect=appraisal?(appraisal.effect??{kind:'appraisal_observation',components:[],strength:0}):{kind:b.kind,...moodDetails(b)};
   const judgment=b.judgment??null;if(judgment&&(!['none','clarify','work_on_it','make_space','savour','explore'].includes(judgment.coping)||judgment.method!=='post-turn-model-v1'))fail('agency_invalid');
   const observedAt=b.observedAt??clock();if(!Number.isSafeInteger(observedAt)||observedAt<0||observedAt>clock())fail('agency_invalid');
-  return {id:randomUUID(),channel:resolve(b.channel),originChannel:channel(b.channel),...effect,appraisal,judgment,note:text(b.note,400),sourceIds:ids,confidence:b.confidence??'low',origin,createdAt:observedAt,causedBy:text(b.causedBy??b.operationId,160),subjectiveFeeling:false};
+  const revises=b.revises??null;
+  if(revises!==null&&(typeof revises!=='string'||!revises||revises.length>80))fail('agency_invalid');
+  return {id:randomUUID(),channel:resolve(b.channel),originChannel:channel(b.channel),...effect,appraisal,judgment,note:text(b.note,400),sourceIds:ids,confidence:b.confidence??'low',origin,createdAt:observedAt,causedBy:text(b.causedBy??b.operationId,160),...(revises?{revises}:{}),subjectiveFeeling:false};
+ }
+ function supersede(e){
+  if(!e.revises)return;
+  const row=db.prepare('SELECT data FROM agency_events WHERE id=? AND channel=?').get(e.revises,e.channel);
+  if(!row)fail('agency_invalid');
+  const prior=JSON.parse(row.data);
+  if(prior.supersededBy||prior.revises===e.id)fail('agency_invalid');
+  prior.supersededBy=e.id;prior.supersededAt=e.createdAt;
+  db.prepare('UPDATE agency_events SET data=? WHERE id=?').run(JSON.stringify(prior),prior.id);
  }
  function intentInput(b,origin){
   if(!intentKinds.includes(b.kind))fail('agency_invalid');
@@ -116,7 +127,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const sourceIds=refs(b.sourceIds??[]);if(origin==='model'&&!sourceIds.length)fail('agency_invalid');
   return {id:randomUUID(),channel:resolve(b.channel),originChannel:channel(b.channel),kind:b.kind,title:text(b.title,100),note:text(b.note,400),motives:motives(b.motives),sourceIds,origin,confirmed:origin==='owner'||b.kind!=='promise',status:'waiting',dueAt,expiresAt,createdAt:clock(),preparedAt:null,draft:null,sent:false};
  }
- async function record(b){const op=operation(b);if(op.result)return op.result;const e=eventInput(b,'owner');await verifiedSources(e.sourceIds);db.transaction(()=>{db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));bump(e.channel);remember(op,{id:e.id});})();return {id:e.id};}
+ async function record(b){const op=operation(b);if(op.result)return op.result;const e=eventInput(b,'owner');await verifiedSources(e.sourceIds);db.transaction(()=>{supersede(e);db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));bump(e.channel);remember(op,{id:e.id});})();return {id:e.id};}
  async function offer(b){const op=operation(b);if(op.result)return op.result;const j=intentInput(b,'owner');await verifiedSources(j.sourceIds);db.transaction(()=>{put(j);bump(j.channel);remember(op,{id:j.id});})();return {id:j.id};}
  // Called only with validated cognition output. One transaction commits both
  // state and proposal, so replaying a received model result cannot grow it twice.
@@ -157,7 +168,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
     const record={kind:'intent_action',action:feedback.action,intentId:target.id,channel:target.channel,createdAt:observedAt,note:feedback.quote,sourceIds:[...new Set([...target.sourceIds,...b.sourceIds])]};
     db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(randomUUID(),target.channel,JSON.stringify(record));
    }
-   if(e)db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length||target)bump(resolve(b.channel));remember(op,result);})();if(!deferActivities)await proposeActivities(b.channel);return result;
+   if(e){supersede(e);db.prepare('INSERT INTO agency_events(id,channel,data) VALUES(?,?,?)').run(e.id,e.channel,JSON.stringify(e));}if(j)put(j);if(updates.length)result.interestIds=interests.append({channel:resolve(b.channel),sourceIds:b.sourceIds,operationId:b.operationId,updates,origin:b.simulated?'rehearsal':'model',observedAt});if(e||j||updates.length||target)bump(resolve(b.channel));remember(op,result);})();if(!deferActivities)await proposeActivities(b.channel);return result;
  }
  function quiet(p){const h=Math.floor(((clock()+p.utcOffsetMinutes*60000)%86400000+86400000)%86400000/3600000);return p.quietStart!==p.quietEnd&&(p.quietStart<p.quietEnd?h>=p.quietStart&&h<p.quietEnd:h>=p.quietStart||h<p.quietEnd);}
  function gate(j,p){
@@ -176,7 +187,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   // Page through stale/low-confidence records too: neither can evict a still
   // usable observation simply by filling the last 32 rows.
   while(true){const rows=db.prepare("SELECT seq,data FROM agency_events WHERE channel=? AND seq<? AND json_extract(data,'$.kind') IN ('joy','concern','friction','curiosity','settled','mixed') AND json_extract(data,'$.createdAt')>=? ORDER BY seq DESC LIMIT 32").all(c,before,clock()-p.moodHalfLifeHours*5*3600000);if(!rows.length)break;
-   for(const row of rows){before=row.seq;const e=JSON.parse(row.data);if((observed||moodEligible(e,p))&&await usable(e))events.push(e);if(events.length===32)break;}
+   for(const row of rows){before=row.seq;const e=JSON.parse(row.data);if(e.supersededBy)continue;if((observed||moodEligible(e,p))&&await usable(e))events.push(e);if(events.length===32)break;}
    if(rows.length<32||events.length===32)break;
   }return events;
  }
