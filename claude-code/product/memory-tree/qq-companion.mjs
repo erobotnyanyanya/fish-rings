@@ -84,7 +84,8 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
   const terms=!view.paused&&origin?.scope&&(asksOwnIdea(input.query)||/喜欢|偏爱|喜好|好奇|默契|约好|约定|说好|介意|分歧|和好|说开/u.test(input.query??''))?chatSubjectTerms(input.query):[];
   const privateNotes=terms.length?await notes.act(channel,{action:'notes'},origin,guard,terms):null;
   return {...(privateNotes?.条目.length?{自己私下记过:privateNotes}:{}),主人确认的初始身份:initialSource,当前心情:view.mood,此刻反应:view.emotion,延续心境:mood?.longMood??null,
-   心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests.filter(i=>!i.当时自己的原话),
+   心情依据:view.basis.slice(0,5).map(b=>({说明:b.note,来源:b.origin})),已采用兴趣:view.interests.filter(i=>!i.当时自己的原话&&!i.growthCandidate),
+   ...(view.interestCandidates?.length?{长期兴趣候选:view.interestCandidates.map(i=>({名称:i.title,轮次:i.observedTurns,天数:i.observedDays,尚未采用:true}))}:{}),
    ...(view.interests.some(i=>i.当时自己的原话)?{聊天中自己说过的兴趣:view.interests.filter(i=>i.当时自己的原话)}:{}),
    近期可核私聊:exchange.slice(-6).map(m=>({说话方:m.role==='assistant'?'我':'主人',原话:m.text.slice(0,460),时间:m.when})),回顾说明:reflectionGuide};
  }

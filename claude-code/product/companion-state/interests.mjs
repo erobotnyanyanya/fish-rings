@@ -51,7 +51,9 @@ export function createInterests(db,{usable,clock}){
    if(!events.length){items.push({key:topic,contentUnavailable:true,choice:decision});continue;}
    const turns=new Set(useful.map(e=>e.operationId)),days=new Set(useful.map(e=>Math.floor((e.createdAt+8*3600000)/86400000)));
    const stage=!last?'uncertain':['pause','cooling'].includes(last.signal)?'resting':turns.size>=3&&days.size>=2?'sustained':turns.size>=2?'exploring':'seed';
-   items.push({key:topic,title:(last??events[0]).title,stage,choice:decision,affectsResponse:decision.status==='adopted'&&!!last&&!['resting'].includes(stage),observedTurns:turns.size,observedDays:days.size,evidenceWindow:64,note:last?.note??'把握不足，先留作观察。',lastSignal:last?.signal??null,sourceIds:[...new Set(useful.flatMap(e=>e.sourceIds))],history:events.slice(0,12),moreEvidence:events.length>12,progressIsReported:true});
+   const sourceIds=[...new Set(useful.flatMap(e=>e.sourceIds))];
+   const growthCandidate=decision.status==='candidate'&&stage==='sustained'&&sourceIds.length>0;
+   items.push({key:topic,title:(last??events[0]).title,stage,choice:decision,growthCandidate,affectsResponse:decision.status==='adopted'&&!!last&&!['resting'].includes(stage),observedTurns:turns.size,observedDays:days.size,evidenceWindow:64,note:last?.note??'把握不足，先留作观察。',lastSignal:last?.signal??null,sourceIds,history:events.slice(0,12),moreEvidence:events.length>12,progressIsReported:true});
   }
   return {items,next:topics.length>limit?topics[limit-1].topic:null};
  }
@@ -73,6 +75,19 @@ export function createInterests(db,{usable,clock}){
   }while(before);
   return [...adopted,...emerging].slice(0,5);
  }
+ async function growth(c){
+  const items=[];let before=null;
+  do{
+   const page=await list(c,{before,limit:20});
+   for(const item of page.items){
+    if(!item.growthCandidate)continue;
+    items.push({key:item.key,title:item.title,stage:item.stage,note:item.note,observedTurns:item.observedTurns,observedDays:item.observedDays,sourceIds:item.sourceIds,growthCandidate:true,affectsResponse:false,progressIsReported:true});
+    if(items.length===3)return items;
+   }
+   before=page.next;
+  }while(before);
+  return items;
+ }
  async function find(c,key){return (await list(c,{limit:1},key)).items[0]??null;}
  async function change({channel,key,action,expectedRevision,originChannel}){
   if(!/^[a-z0-9][a-z0-9-]{0,59}$/.test(key??'')||!['adopt','pause','dismiss'].includes(action))throw Error('interest_invalid');
@@ -82,5 +97,5 @@ export function createInterests(db,{usable,clock}){
   const result={status:{adopt:'adopted',pause:'paused',dismiss:'dismissed'}[action],revision:old.revision+1};
   db.transaction(()=>{db.prepare('INSERT INTO companion_interest_choices VALUES(?,?,?) ON CONFLICT(channel,topic) DO UPDATE SET data=excluded.data').run(channel,key,JSON.stringify({...result,originChannel}));db.prepare('INSERT INTO companion_interest_choices_log(data) VALUES(?)').run(JSON.stringify({channel,key,...result,at:clock()}));})();return result;
  }
- return {append,list,find,active,change};
+ return {append,list,find,active,growth,change};
 }

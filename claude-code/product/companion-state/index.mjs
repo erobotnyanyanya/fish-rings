@@ -200,8 +200,9 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   const spoken=bound.audience?.kind==='private'&&!p.paused
    ?item=>interestInHerWords(db,tree,id=>({hash:hash(binding(id))}),requested,item):null;
   const grown=await interests.active(c,spoken);for(const i of grown)for(const id of i.sourceIds)sourceIds.add(id);
+  const interestCandidates=p.paused?[]:await interests.growth(c);for(const i of interestCandidates)for(const id of i.sourceIds)sourceIds.add(id);
   const activityView=p.paused?[]:await activities.context(requested);for(const j of activityView)for(const id of j.sourceIds)sourceIds.add(id);
-  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
+  const body={channel:requested,stateChannel:c,bindingRevision:hash(bound),partnerId:bound.partnerId,actionRevision,...mood,interests:grown,interestCandidates,activities:activityView,goals:p.paused?[]:goals,style:p.style,paused:p.paused,subjectiveFeeling:false,sendPermission:false,sourceIds:[...sourceIds],policyRevision:policy(p),diaryPolicyRevision:diaryPolicy(p),controlHead:await tree.head()};
   return {...body,stateRevision:hash(body)};
  }
  const alreadyShared=id=>!!db.prepare('SELECT 1 FROM agency_chat_shares WHERE intent_id=?').get(id);

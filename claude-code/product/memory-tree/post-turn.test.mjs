@@ -350,6 +350,32 @@ test('interest grows across distinct observations, needs adoption, can cool and 
  const state=await x.agency.state('B');assert.equal(state.interests.items[0].choice.status,'paused');assert.equal(state.interests.items[0].progressIsReported,true);x.records.get('a').corrected=true;assert.equal((await x.agency.state('B')).interests.items[0].contentUnavailable,true);
 });
 
+test('多日延续的兴趣先作为候选，采用前不进入回复',async t=>{
+ const x=fixture(t);x.records.set('a',{text:'有依据的演练原话',corrected:false});
+ await register(x.agency,'A');
+ const offer=op=>x.agency.acceptModel({channel:'A',operationId:op,sourceIds:['a'],interestUpdates:[turnInterest('photography','continue')],simulated:true});
+ await offer('one');await offer('two');
+ assert.equal((await x.agency.context('A')).interestCandidates.length,0,'同一天的两次接触还不是长期兴趣');
+ x.advance(86400000);await offer('three');
+ const view=await x.agency.context('A');
+ assert.equal(view.interests.length,0);assert.equal(view.interestCandidates.length,1);
+ assert.equal(view.interestCandidates[0].affectsResponse,false);
+ assert.ok(view.interestCandidates[0].observedDays>=2);
+ const settings=await x.agency.state('A');
+ await x.agency.configure({...settings.settings,expectedRevision:settings.settings.revision,paused:true});
+ assert.equal((await x.agency.context('A')).interestCandidates.length,0);
+ const paused=await x.agency.state('A');
+ await x.agency.configure({...paused.settings,expectedRevision:paused.settings.revision,paused:false});
+ await x.agency.interestChoice({channel:'A',key:'photography',action:'dismiss',expectedRevision:0});
+ assert.equal((await x.agency.context('A')).interestCandidates.length,0);
+ await x.agency.interestChoice({channel:'A',key:'photography',action:'adopt',expectedRevision:1});
+ const adopted=await x.agency.context('A');
+ assert.equal(adopted.interestCandidates.length,0);assert.equal(adopted.interests[0].stage,'sustained');
+ x.records.get('a').corrected=true;
+ assert.equal((await x.agency.state('A')).interests.items[0].contentUnavailable,true);
+ assert.equal((await x.agency.context('A')).interestCandidates.length,0);
+});
+
 test('interest pagination and uncertain evidence never silently grant adoption',async t=>{
  const x=fixture(t);x.records.set('a',{text:'synthetic',corrected:false});for(let i=0;i<24;i++)await x.agency.acceptModel({channel:'A',operationId:'topic-'+i,sourceIds:['a'],interestUpdates:[turnInterest('topic-'+String(i).padStart(2,'0'),'spark',i===0?'low':'medium')],simulated:true});
  const first=await x.agency.interestPage({channel:'A'}),second=await x.agency.interestPage({channel:'A',before:first.next});assert.equal(first.items.length,20);assert.equal(second.items.length,4);assert.equal(new Set([...first.items,...second.items].map(x=>x.key)).size,24);

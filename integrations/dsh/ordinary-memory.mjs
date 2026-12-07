@@ -141,7 +141,7 @@ export function memoryContext(frame){
  const hold=!!timing&&(timing.action!=='respond'||!timing.fresh);
  const goals=timing?a?.goals?.filter(g=>!hold&&frame.addressedGoals?.includes(g.id)).slice(0,2):a?.goals?.slice(0,2);
  const companion=p?{tone:p.tone,note:p.note,...(p?.relationsView?{currentSpeakerConcerns:p.relationsView.incidents.map(({phase,topic})=>({phase,topic}))}:{}),...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),interests:hold?undefined:p.interests,explorations:hold?undefined:p.explorations,mood:a?.mood,style:a?.style,paused:a?.paused,
-  basis:a?.basis,signals:a?.signals,ongoingInterests:hold?undefined:a?.interests?.slice(0,3),activities:hold?undefined:a?.activities?.slice?.(0,2),goals}:null;
+  basis:a?.basis,signals:a?.signals,ongoingInterests:hold?undefined:a?.interests?.slice(0,3),interestCandidates:hold?undefined:a?.interestCandidates?.slice(0,3),activities:hold?undefined:a?.activities?.slice?.(0,2),goals}:null;
  const state=JSON.stringify(companion);
  const compact=state.length<=2000?companion:{tone:p?.tone,note:p?.note,...(p?.relationsView?{currentSpeakerConcerns:p.relationsView.incidents.map(({phase,topic})=>({phase,topic}))}:{}),...(disagreement?{disagreement}:{}),...(support?{lastTurnRequest:support}:{}),mood:a?.mood,style:a?.style,paused:a?.paused,
   goals:goals?.map(g=>({id:g.id,kind:g.kind,title:g.title,topicRevision:g.topicRevision})),
