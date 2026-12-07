@@ -23,6 +23,9 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  write('e','d','我们计划周三学陶艺');write('f','e','换个话题，说说旅行');write('g','f','那次暴雨把衣服淋湿了');
  assert.deepEqual((await history.find(['self'],['下雨'])).map(x=>[x.id,x.trail,x.contextKey]),[['a',['b','c'],'d']]);
  assert.equal((await history.find(['self'],planCues('上回数候鸟的那个，还记得吗？')))[0].id,'a');
+ db.prepare('INSERT INTO bindings VALUES(?,?,1)').run('group','onebot:group:8');
+ db.prepare('INSERT INTO ordinary_completed_turns VALUES(?,?,?)').run('grp','group',JSON.stringify({workspace:'onebot:group:8',status:'accepted',request:{input:{assistantKind:'recorder_ack',dialogue:[{text:'我们计划周日到公园观鸟'}]}}}));
+ assert.equal((await history.find(['self','group'],planCues('上回数候鸟的那个，还记得吗？'))).some(row=>row.id==='grp'),false);
  const missed=await history.find(['self'],['星空']);
  assert.equal(missed.length,0);assert.equal(missed.sawPlan,true);assert.equal(missed.disconnected,false);
  assert.equal(recallGap({cues:1,matched:0,sawPlan:missed.sawPlan,disconnected:false,dropped:false,published:false}),'no_shared_words');
