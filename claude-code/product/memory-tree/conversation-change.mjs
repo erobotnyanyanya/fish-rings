@@ -312,6 +312,12 @@ export function createConversationChanges(tree,db,binding,ownerPlans=null,invite
    const q=await heard(channel,row.id);
    if(q&&planLine(q.quote))quotes.push(q.quote);
   }
+  const {nodes}=await catalog();
+  for(const n of nodes.slice(0,32)){
+   if(n.path==='identity/companion.md'||n.provenance?.kind==='role_card')continue;
+   if(planLine(n.text))quotes.push(n.text);
+   else if(planLine(n.title))quotes.push(n.title);
+  }
   const text=unmarkedPlan(line,quotes);
   return text?{说明:text}:null;
  }

@@ -11,6 +11,7 @@ import {checkedAction,actionWindow} from './local-perception.mjs';
 import {accountReading,readRequestAllowed} from './account-reading.mjs';
 import {qqDelivery} from '../../../integrations/dsh/onebot-delivery.mjs';
 import {ownerPlanHistory} from '../../../dist/plugin/integrations/dsh/owner-plan-history.js';
+import {createConversationChanges} from './conversation-change.mjs';
 import {ownerPlanLine,planCues,planIntent,freshPlan,unmarkedPlan,recallGap,recallGapText} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
 
 test('旧约定可以经多轮本人补充找到，另起话题即断开',async()=>{
@@ -55,6 +56,16 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.equal(unmarkedPlan('我们约好周日去东堤拍照。',[]),null);
  assert.equal(unmarkedPlan('他说我们约好周日去东堤拍照。',prior),null);
  db.close();
+ const published=new Database(':memory:');
+ published.exec('CREATE TABLE companion_evaluations(id TEXT, data TEXT)');
+ const changes=createConversationChanges({
+  async run(fn){return fn();},
+  latest(){return {snapshot_id:'s'};},
+  manifest(){return {nodes:[{path:'plans/dock.md',text:'我们约好周六去东堤拍照。',title:'拍照'}]};},
+ },published,async()=>({audience:{kind:'private',key:'local-owner'},hash:'h'}));
+ assert.match((await changes.overlap({channel:'c',line:'我们约好周日去东堤拍照。'})).说明,/没有写明是另起一件/);
+ assert.equal(await changes.overlap({channel:'c',line:'另起一个计划，周日去东堤拍照。'}),null);
+ published.close();
 });
 test('直接记住口语里的约定，同人同事的修复需要后来确实有人说过',()=>{
  const event=(id,quote,participant='甲')=>({id,quote,participant});
