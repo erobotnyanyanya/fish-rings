@@ -41,8 +41,8 @@ function turnKind(text:string):Kind|null {
   if(/[?？]|也许|要不要|如果|要是|可能/.test(text))return null;
   if(/取消|改到|挪到|推迟|延期|改期|改成|改为|暂缓|先不去|不去了|别去了|作废|另约/.test(text))return 'change';
   const repair=relationStep(text);
-  if(repair?.topic&&repair.step==='paused')return 'hold';
-  if(repair?.topic&&(repair.step==='invited'||repair.step==='resolved'))return 'release';
+  if(repair?.step==='paused')return 'hold';
+  if(repair?.step==='invited'||repair?.step==='resolved')return 'release';
   // Only shared arrangements can supply an answer to the group.
   if(/^(?:我(?!们|俩)|他|她|小\S{1,3}说)|不想|不准备|不打算|没约|暂定|可能|不一定|打个比方|原本|本来|不是去/.test(text))return null;
   if(ownerPlanLine(text) || /^(?:群里|大家|本群).{0,12}(?:约好|约定|说好|定在|一起去)/u.test(text))return 'plan';
@@ -212,11 +212,15 @@ export function groupPlanRecorder(db:Database.Database) {
     }
     const marks=db.prepare(`SELECT id,kind FROM qq_group_turn WHERE bot=@bot AND room=@room AND seq<@seq AND kind IN ('hold','release') AND ${members} ORDER BY seq`).all(params) as {id:string;kind:string}[];
     const paused=new Set<string>();
+    let bareHold=false;
     for(const mark of marks){
      const step=relationStep((await read(mark.id)).trim());
-     if(!step?.topic)continue;
-     if(mark.kind==='hold')paused.add(step.topic);else paused.delete(step.topic);
+     if(!step)continue;
+     if(step.topic){
+      if(mark.kind==='hold')paused.add(step.topic);else paused.delete(step.topic);
+     }else bareHold=mark.kind==='hold';
     }
+    if(!paused.size&&bareHold&&quotes.length===1)return ask('held','这件事先放着。你说现在可以聊，我再翻那条约定。');
     if(paused.size){
      const open=quotes.filter(q=>![...paused].some(topic=>q.text.includes(topic)));
      if(!open.length)return ask('held','「'+[...paused].join('、')+'」还先放着。你说现在可以聊，我再翻那条约定。');

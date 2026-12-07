@@ -63,6 +63,28 @@ test('点名先放一放的约定先不复述，说现在可以聊再翻',async 
  await f.until(5,'cited');
  assert.match(f.sent.at(-1).text,/河边拍照/);
 });
+test('只有一件约定时，没点名的先放一放也不复述',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周日去河边拍照。');
+ f.say(2,70,'先放一放。');
+ f.say(3,70,'周日还去吗？');
+ await f.until(3,'held');
+ assert.doesNotMatch(f.sent[0].text,/河边/);
+ f.say(4,70,'现在可以聊。');
+ f.say(5,70,'周日还去吗？');
+ await f.until(5,'cited');
+ assert.match(f.sent.at(-1).text,/河边拍照/);
+});
+test('两件约定时，没点名的先放一放不猜是哪一件',async t=>{
+ const f=await fixture(t);
+ f.say(1,70,'我们约好周日去公园拍照。');
+ f.say(2,70,'我们约好周日去室内打球。',73);
+ f.say(3,70,'先放一放。');
+ f.say(4,70,'星期天还去吗？');
+ await f.until(4,'choices');
+ assert.match(f.sent[0].text,/拍照/);
+ assert.match(f.sent[0].text,/打球/);
+});
 test('群约定只在原群核对，普通闲聊和其他来源保持安静',async t=>{
  const f=await fixture(t);
  f.say(1,70,'我们约好周日去河边看候鸟。',73);
