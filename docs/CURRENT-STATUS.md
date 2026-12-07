@@ -55,6 +55,20 @@
 - 说明里的页面高度和 `100dvh`，包内没有样式文件，这次对不上。
 - 六组词的例子比代码短。代码里「吃的东西」还有吃东西、用餐、零食，「夜里」还有夜里、失眠，「安排」和「下雨」都含「码头」，先碰到的组先算。
 
+## 底座：letta-code main 再扫
+
+2026-12-07 读的是 [letta-ai/letta-code](https://github.com/letta-ai/letta-code) 的 main `56f1f0d643a364b7c9bb3be2cb1383ea59cccc58`。仓库自己的版本号是 0.34.93。2026-11-18 那次钉的 `69a7a15` 仍留在 [LETTA-MEMORY-PROMPT-20261118.md](LETTA-MEMORY-PROMPT-20261118.md)，不当成现在的源码。详细对照在 [reviews/letta-code-main-rescan.md](../reviews/letta-code-main-rescan.md)。
+
+现在仍对得上、并且本分支继续这么做的：
+
+- 进度只在整理结果可消费时往前。Letta 的 `reflectionIntegrationConsumesTranscript` 只认 `merged` 和 `no_changes`。失败、父库脏、冲突、没提交干净，都不消费这段记录。本分支的「无变更」会把进度推过这批；失败待重试留在原地；待预览不发布。
+- 注入模型的记忆来自已提交版本。`getCommittedMemfsRevision` 读的是 `HEAD`，再用 `git show <修订>:<路径>`。工作区里还没提交的文字不进编译。
+- `/doctor` 仍是单独入口，不接在 dream 后面。它让当前对话加载 `context-doctor` 去查，不是本仓库这种只报告的三层核对。本分支不移植它。
+- `/memory` 列出的是记忆文件，需要时再解析文件之间的链接。它不返回某句话来自哪条消息。
+- `letta dream <目录>` 会新建一个 agent，带着预算去从旧轨迹写记忆。本分支的 `/dream` 仍是试想页，不接这个命令。
+
+故意不一样的地方：Letta 按 assistant 行计数，状态格式是 `v3_assistant_steps`。本分支按已经交出的一轮聊天计数，一轮是主人原话加完成的回复。Letta 在 reflection 合并成功时会把记忆写进库；本分支要主人确认才发布。
+
 ## 未开始或只在设计里
 
 | 主题 | 依据 |
@@ -89,3 +103,5 @@
 群里说「关于拍照这件事，先放一放」之后，再问周日还去吗，不复述那条。说「关于拍照这件事，现在可以聊」之后再翻。只有一件约定时，没点名的「先放一放」也不复述；两件都在又不点名，仍把两件都列出来。`group-plan-recorder.test.mjs` 19 项通过。
 
 0.62.0-preview.1 的扫描包已对照过，结论写在上面「另包」一节。没有并进本分支。
+
+letta-code 的 main 又对过一次。整理进度、已提交记忆、doctor 与 dream 分开，这几条底座还在。没有把 Letta 的模型 doctor 或付费 dream 搬过来。

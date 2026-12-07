@@ -4,7 +4,7 @@
 
 ## 核对范围
 
-2026-11-18 核对官方源码 `letta-ai/letta-code`，修订 `69a7a1518420eaff46a7a3f39f1c6cb6890f52fd`。官方 `letta-ai/letta` 的 main README 已说明现行代码迁至 letta-code，旧 V1 服务在 archive；不能把旧版 memory-block 文档当成所有新版 MemFS 的实现。未读取用户的 Letta 私有聊天或配置，未调用其模型。
+2026-11-18 核对官方源码 `letta-ai/letta-code`，修订 `69a7a1518420eaff46a7a3f39f1c6cb6890f52fd`。2026-12-07 又对过 main `56f1f0d643a364b7c9bb3be2cb1383ea59cccc58`（版本号 0.34.93），整理入口的对照写在 [reviews/letta-code-main-rescan.md](../reviews/letta-code-main-rescan.md)。下面这一节仍是当时那次核对，不改写成新的结论。官方 `letta-ai/letta` 的 main README 已说明现行代码迁至 letta-code，旧 V1 服务在 archive；不能把旧版 memory-block 文档当成所有新版 MemFS 的实现。未读取用户的 Letta 私有聊天或配置，未调用其模型。
 
 ## 输入如何组成
 
