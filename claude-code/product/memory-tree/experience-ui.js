@@ -1,5 +1,5 @@
 (()=>{
- const kinds={reschedule:'改期',correct:'纠正',split:'拆分',merge:'合并',reinterpret:'重新理解',origin:'最初记下的内容'};
+ const kinds={reschedule:'改期',correct:'纠正',split:'拆分',merge:'合并',reinterpret:'重新理解',supplement:'补了一句',origin:'最初记下的内容',redirect:'旧路径'};
  const speakers={user:'对话中用户的原话',assistant:'对话中伙伴的原话',source:'保存的原话'};
  const sources=[],chosen=new Map();
  let base=null,nextMemory=null,nextSource=null,loaded=false,trail=[];
@@ -59,7 +59,7 @@
  }
  function hint(){
   const kind=$('expKind').value;
-  $('expHint').textContent=(kind==='merge'?'选择要合并的几条旧记忆。':kind==='split'?'选择一条旧记忆，为每个分支分别指出原话。':'选择要更新的一条记忆。')+
+  $('expHint').textContent=(kind==='merge'?'选择要合并的几条旧记忆。':kind==='split'?'选择一条旧记忆，为每个分支分别指出原话。':kind==='supplement'?'选择要续写的一条记忆。新的一句会接在原来的正文后面。':'选择要更新的一条记忆。')+
    (chosen.size?' 已选：'+[...chosen.values()].join('、'):'');
  }
  function addOption(select,unit,index){

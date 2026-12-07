@@ -6,7 +6,7 @@ const fail=code=>{throw Error(code);};
 const unique=items=>[...new Set(items)];
 const pathPattern=/^[a-z0-9-]+\/[a-z0-9-]+\.md$/;
 const versionPattern=/^[a-f0-9]{64}$/;
-const kinds=new Set(['reschedule','correct','split','merge','reinterpret']);
+const kinds=new Set(['reschedule','correct','split','merge','reinterpret','supplement']);
 const cap=8;
 
 function readVersion(tree,snapshotId){
@@ -111,6 +111,10 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
    if(kind==='reinterpret'){
     if(typeof o.reading!=='string'||!o.reading.trim()||o.reading.length>1500)fail('experience_reading');
     verified.push({title:o.title.trim(),...selected,reading:o.reading.trim()});
+   }else if(kind==='supplement'){
+    const body=parents[0].node.text??'';
+    if(!body||body.includes(selected.quote))fail('experience_unchanged');
+    verified.push({title:o.title.trim(),...selected,body:body+'\n'+selected.quote});
    }else verified.push({title:o.title.trim(),...selected});
   }
   if(unique(verified.map(o=>JSON.stringify([o.sourceId,o.ref,o.start,o.quote]))).length!==verified.length)fail('experience_evidence');
@@ -124,7 +128,7 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
   const preserved=record.manifest.nodes.filter(n=>firstReading||!paths.includes(n.path)).map(({sha256,...n})=>n);
   const outputsInfo=verified.map((o,i)=>({...o,path:(heard||['split','merge'].includes(kind))?'experiences/'+seed+'-'+(i+1)+'.md':readingPath??paths[0]}));
   const inherited=heard?[origin.sourceId]:parents.flatMap(p=>p.node.sourceIds);
-  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.reading??o.quote,...(readingRoot?{provenance:{kind:'manual_interpretation',readingRoot,transformation:'推测，需与当时的原话分别核对'}}:{}),topic:parents[0]?.node.topic??'计划与约定',
+  const nodes=outputsInfo.map(o=>({path:o.path,title:o.title,text:o.body??o.reading??o.quote,...(readingRoot?{provenance:{kind:'manual_interpretation',readingRoot,transformation:'推测，需与当时的原话分别核对'}}:{}),topic:parents[0]?.node.topic??'计划与约定',
    sourceIds:unique(readingRoot?[o.sourceId,...inherited]:[...inherited,o.sourceId]),...(validity?{validity}:{}),experienceBase:baseSnapshotId??'first-publication',experienceSource:o.sourceId}));
   const change={kind,base:baseSnapshotId,inputs:paths,outputs:outputsInfo,...(origin?{heardOrigin:origin}:{})};
   const draft=tree.saveDraft([...preserved,...nodes],baseSnapshotId,{experienceChange:change,editedPaths:nodes.map(n=>n.path)});
