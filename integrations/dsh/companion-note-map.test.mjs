@@ -116,6 +116,10 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.deepEqual(steps,['fish_rings_qq_companion','receipt']);
  const organized=await api('manage/companion-note-map');
  assert.equal(organized.lastRun.trigger,'manual');assert.equal(organized.lastRun.check.integrity,'ok');assert.ok(organized.lastRun.jobs.length);
+ const jobIds=new Set(organized.lastRun.jobs.map(job=>job.id));
+ assert.ok(organized.可选择原话?.some(row=>row.id===turnSource&&row.摘录.includes('蓝玻璃钟展')));
+ assert.ok(organized.可选择原话.every(row=>!jobIds.has(row.id)));
+ assert.match(organized.用法,/草稿任务编号/);
  const draft=await api('manage/inspect',{id:organized.lastRun.jobs.find(j=>j.group==='我想接着了解').id});
  assert.ok(draft.organization.choices.some(n=>n.reason==='想留下这次观察0'));
  for(const kind of ['progress','follow-up']){

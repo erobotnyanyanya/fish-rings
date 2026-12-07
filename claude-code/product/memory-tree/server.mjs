@@ -472,7 +472,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     说明:'这个编号是整理草稿的任务，不是一条原话。请改用可选择原话里的 id 调用 note-select。这次没有写入归类。',
     可选择原话:await Promise.all((job.sourceIds??[]).map(id=>quoteChoice(id,job.group,job.id)))};
   }
-  if(input.action==='note-map')return organization.view(ctx,null,input.runId);
+  if(input.action==='note-map'){
+   const graph=await organization.view(ctx,null,input.runId);
+   return {...graph,可选择原话:await quoteChoices(graph),用法:'归类请用可选择原话的 id。草稿任务编号不能当随手记编号。'};
+  }
   return organization.change(ctx,input);
  }
  const privateQuestions=createQqInterestQuestions(db,tree,qqNotes);
