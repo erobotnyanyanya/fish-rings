@@ -397,7 +397,7 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    for(const j of candidates){const matched=jobs.filter(a=>Array.isArray(a.sourceIds)&&Array.isArray(j.sourceIds)&&a.sourceIds.some(id=>j.sourceIds.includes(id))).reverse();if(matched.length)outcomes.push({id:j.id,kinds:matched.map(a=>a.feedback.kind)});}
    const selection=selectIntent(candidates,{at:clock(),affect,style:p.style,recent,outcomes});
    if(selection.selectedId&&(await prepare(selection.selectedId,c,selection)).reason==='ready')break;
-   if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:['当前推进价值较低，五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();
+   if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:[...(selection.reasons??[]),'五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();
   }
  }
  return {registerChannel:serial(b=>continuity.register(b)),binding:serial(c=>({...binding(c),hash:hash(binding(c))})),continuity:serial(c=>continuity.state(channel(c))),createPartner:serial(b=>continuity.create(b)),bindPartner:serial(b=>continuity.bind(b)),interestPage:serial(b=>interests.list(resolve(b.channel),b)),interestInspect:serial(inspectInterest),interestChoice:serial(async b=>{const c=resolve(b.channel),r=await interests.change({...b,channel:c,originChannel:channel(b.channel)});bump(c);await proposeActivities(b.channel,b.key);return r;}),

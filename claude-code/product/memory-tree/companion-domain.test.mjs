@@ -42,6 +42,15 @@ test('motivation values interest and achievable learning, respects a commitment 
  assert.match(curve.candidates.find(c=>c.id==='rising').reasons.join('\n'),/更有推进/);
  assert.match(curve.candidates.find(c=>c.id==='falling').reasons.join('\n'),/没有比更早/);
  assert.match(curve.candidates.find(c=>c.id==='flat').reasons.join('\n'),/看不出推进/);
+ const space=selectIntent([candidate('explore')],{at:1,affect:{basis:[{judgment:{coping:'make_space'}}]}});
+ assert.equal(space.decision,'defer');
+ assert.match(space.reasons.join('\n'),/先放一放/);
+ const repair=candidate('repair',{kind:'repair'}),explore=candidate('explore');
+ assert.equal(selectIntent([explore,repair],{at:1,affect:{basis:[{judgment:{coping:'clarify'}}]}}).selectedId,'repair');
+ assert.equal(selectIntent([explore,candidate('promise',{kind:'promise'})],{at:1,affect:{basis:[{judgment:{coping:'make_space'}}]}}).selectedId,'promise');
+ const plain=selectIntent([candidate('savour')],{at:1}),savoured=selectIntent([candidate('savour')],{at:1,affect:{basis:[{judgment:{coping:'savour'}}]}});
+ assert.ok(savoured.candidates[0].score<plain.candidates[0].score);
+ assert.equal(selectIntent([explore],{at:1,affect:{basis:[{judgment:{coping:'unknown'}}]}}).selectedId,'explore');
 });
 
 test('shared-source feedback from a finished activity changes the next choice in that conversation',async()=>{
@@ -79,6 +88,21 @@ test('two shared-source feedbacks compare later against earlier before the next 
   assert.equal(chosen.id,helped.id);
   assert.match(chosen.selection.reasons.join('\n'),/更有推进/);
  }finally{await state.close();db.close();}
+});
+
+test('making space defers a new exploration while an agreement in that conversation still prepares',async()=>{
+ const db=new Database(':memory:'),at=Date.UTC(2026,10,17,6);
+ const module=createCompanionState({db,clock:()=>at,sources:{head:async()=>'h',original:async()=>({text:'synthetic'})}});
+ try{
+  const p=(await module.state()).settings;await module.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0});
+  await module.record({channel:'A',operationId:'space',kind:'concern',confidence:'medium',note:'先留出空间',sourceIds:[],judgment:{method:'post-turn-model-v1',coping:'make_space'}});
+  await module.offer({channel:'A',operationId:'explore-a',kind:'explore',title:'再开一个方向',note:'探索',sourceIds:[],motives:{interest:.8,expectedProgress:.7}});
+  const agreed=await module.offer({channel:'A',operationId:'promise-a',kind:'promise',title:'已经约好的事',note:'先做',sourceIds:[]});
+  await module.tick();
+  const items=(await module.state('A')).intents;
+  assert.equal(items.find(i=>i.id===agreed.id).status,'ready');
+  assert.equal(items.find(i=>i.title==='再开一个方向').status,'waiting');
+ }finally{await module.close();db.close();}
 });
 
 test('independent module works without a host: fast emotion, slower mood, durable choices and corrected evidence',async()=>{
