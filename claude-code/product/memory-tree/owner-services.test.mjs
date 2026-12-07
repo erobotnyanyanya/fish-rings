@@ -61,6 +61,11 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.ok(planCues('上次去海边的那个，还记得吗？').includes('看海'));
  assert.match(unmarkedPlan('我们约好周日去海边。',['我们约好周六去看海。']),/没有写明是另起一件/);
  assert.equal(unmarkedPlan('我们约好周日去西堤打球。',['我们约好周六去看海。']),null);
+ assert.ok(planCues('我们约好周日带相机。').includes('拍照'));
+ assert.match(unmarkedPlan('我们约好周日带相机。',prior),/没有写明是另起一件/);
+ assert.match(unmarkedPlan('我们约好周日去看照片。',['我们约好周六去摄影。']),/没有写明是另起一件/);
+ assert.match(unmarkedPlan('我们约好周日休息。',['我们约好周六睡觉。']),/没有写明是另起一件/);
+ assert.equal(unmarkedPlan('我们约好周日去西堤打球。',['我们约好周六睡觉。']),null);
  assert.deepEqual(unresolvedDays('我们约好周六去码头，周日也去。'),['周六','周日']);
  assert.deepEqual(unresolvedDays('我们约好周六去码头，后来改到周日。'),[]);
  assert.deepEqual(unresolvedDays('周六出发，周日回来。'),[]);
