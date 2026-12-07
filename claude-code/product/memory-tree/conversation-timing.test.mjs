@@ -28,7 +28,9 @@ test('话题在同一私聊内选用一次，重开及冷却结束后也不会�
  try{
   await agency.registerChannel({channel,audience:{kind:'private',key:'合成私聊'},identityKey:'test'});
   const less=await add('稍后分享',.3),more=await add('先分享',.95,['s']);
-  const a=await view(),selected=await agency.chatShare(a);assert.equal(selected.offer.id,more.id);
+  const a=await view();
+  assert.equal((await agency.chatShare(a,undefined,[],['先分享'])).offer.id,less.id);
+  const selected=await agency.chatShare(a);assert.equal(selected.offer.id,more.id);
   assert.equal((await agency.chatShare(a,{...selected.offer,receipt:'r1'})).offer.id,more.id);
   assert.equal((await agency.chatShare(a)).offer,null);
   await agency.close();agency=open();now+=2*3600000;

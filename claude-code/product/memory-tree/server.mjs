@@ -1264,14 +1264,16 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   relationshipContext:relations,
   async directReminder(workspace,request){return (await agencyFor({workspace})).directReminder(request);},
   async chatShare(workspace,view,claim){
+   let cases=null;
    if(workspace==='own'){
     if(!view.paused&&view.moodMode!=='off'&&(await journal.expression(view.channel))?.phase==='想独处')return {offer:null,reason:'她这会儿想独处，先把主动话题留着。'};
-    const cases=await relationView(view.channel);
+    cases=await relationView(view.channel);
     if(cases?.incidents.some(c=>c.phase==='paused'&&!c.topic))return {offer:null,reason:'你希望先缓缓。等你明确表示愿意再聊时，我再参与。'};
    }
    const a=await agencyFor({workspace});
    const readings=workspace==='own'&&!view.paused?await exploration.shareCandidates(view.channel):[];
-   return a.chatShare(view,claim,readings);
+   const held=(cases?.incidents??[]).filter(c=>c.phase==='paused'&&c.topic).map(c=>c.topic);
+   return a.chatShare(view,claim,readings,held);
   },
   validateCompanion,
   validateReadings,

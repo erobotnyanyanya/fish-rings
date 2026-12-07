@@ -236,7 +236,8 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   db.transaction(()=>{put(j);bump(j.channel);})();
   return j.worksheet;
  }
- async function chatShare(view,claim,readings=[]){
+ async function chatShare(view,claim,readings=[],heldTopics=[]){
+  const held=item=>heldTopics.some(topic=>typeof topic==='string'&&topic&&((item.title??'').includes(topic)||(item.note??'').includes(topic)));
   const c=view.channel,p=settings(),at=clock();
   const none=reason=>({reason,offer:null});
   if(binding(c).audience?.kind!=='private'||p.paused||p.style==='quiet'||quiet(p))return none('当前是暂停或安静时段。');
@@ -257,12 +258,12 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
     // Preparing a local draft does not mean somebody has already heard it.
     // The limit above counts conversational shares, independently of preparation.
     if(item.confirmed===false||item.topicHoldUntil>at||item.considerAfter>at)continue;
-    if(await usable(item))candidates.push(item);
+    if(await usable(item)&&!held(item))candidates.push(item);
     if(candidates.length===32)break;
    }
    if(batch.length<32)break;
   }
-  for(const reading of readings)if(!alreadyShared(reading.id))candidates.push(reading);
+  for(const reading of readings)if(!alreadyShared(reading.id)&&!held(reading))candidates.push(reading);
   const choice=selectIntent(candidates,{at,affect:view,style:p.style}),item=candidates.find(j=>j.id===choice.selectedId);
   if(!item)return none('当前没有合适的待分享事项。');
   await verifiedSources(item.sourceIds);
