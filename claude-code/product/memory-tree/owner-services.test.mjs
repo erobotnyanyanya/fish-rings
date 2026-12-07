@@ -265,6 +265,10 @@ test('本地视频界面只提交连续三帧，能回查本机判断并保留�
 test('专用登录逐站逐人授权，过滤站外原话、付款、发帖和已撤回的阅读',async()=>{
  assert.equal(readRequestAllowed('goofish','POST','https://www.goofish.com/item?id=5','document'),false);
  assert.equal(readRequestAllowed('taobao','GET','https://item.taobao.com/order','document'),false);
+ assert.equal(readRequestAllowed('weibo','POST','https://weibo.com/','document'),false);
+ assert.equal(readRequestAllowed('weibo','GET','https://weibo.com/ajax/statuses/update','document'),false);
+ assert.equal(readRequestAllowed('weibo','GET','https://evil.example/','document'),false);
+ assert.equal(readRequestAllowed('weibo','GET','https://weibo.com/','document'),true);
  const pages=[{quote:'摄影 镜头样片',url:'https://www.goofish.com/item?id=5&tracking=secret'},{quote:'摄影',url:'https://bad.example.com/test'}];
  const loc={first(){return this;},async waitFor(){},async evaluateAll(){return pages;}};
  const page={async goto(){},url:()=>'https://www.goofish.com/search?q=test',locator:()=>loc};
