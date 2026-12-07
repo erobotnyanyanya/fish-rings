@@ -70,6 +70,7 @@ test('旧约定可以经多轮本人补充找到，另起话题即断开',async(
  assert.deepEqual(unresolvedDays('我们约好本周六去码头，下周六也去。'),['本周六','下周六']);
  assert.deepEqual(unresolvedDays('我们约好这周六去码头，本周六也去。'),[]);
  assert.deepEqual(unresolvedDays('我们约好这周日去码头，周日也去。'),[]);
+ assert.deepEqual(unresolvedDays('我们约好上上周六去码头，下周六也去。'),['上上周六','下周六']);
  assert.deepEqual(unresolvedDays('我们约好周六去码头，后来改到周日。'),[]);
  assert.deepEqual(unresolvedDays('周六出发，周日回来。'),[]);
  db.close();
