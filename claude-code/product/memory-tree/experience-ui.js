@@ -13,6 +13,7 @@
    if(v.learnedDay)box.append(el('p','得知日期 · '+v.learnedDay+'（手动标注）'));
   }
   if(side.reading==='guess')box.append(el('p','当时的猜测：'+side.body));
+  else if(side.body&&!(side.quotes.length===1&&side.body===side.quotes[0].quote))box.append(el('p',side.body));
   for(const q of side.quotes){
    box.append(el('small',speakers[q.speaker]??'原话'),el('blockquote',q.quote));
    if(!side.snapshotId)continue;
