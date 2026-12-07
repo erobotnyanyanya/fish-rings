@@ -40,6 +40,16 @@ test('约好两个日子又没有改期原话时，检查列出来并且不改�
  await x.manager.publish({id:moved.j.id,previewHash:movedPreview.previewHash,confirm:true});
  const afterMove=await x.manager.doctor();
  assert.equal(afterMove.issues.find(issue=>issue.kind==='days'&&issue.path===moved.j.nodes[0].path),undefined);
+ const sourced=await candidate(x,'我们约好周六去码头，周日也去。');
+ const sourcedPreview=await x.manager.preview({id:sourced.j.id,nodes:sourced.j.nodes.map(n=>({...n,title:'码头的安排',text:'码头的安排。'}))});
+ await x.manager.publish({id:sourced.j.id,previewHash:sourcedPreview.previewHash,confirm:true});
+ const fromSource=await x.manager.doctor();
+ assert.match(fromSource.issues.find(issue=>issue.kind==='days'&&issue.path===sourced.j.nodes[0].path).message,/周六、周日/);
+ const quotedMove=await candidate(x,'后来改到周日。');
+ const quotedPreview=await x.manager.preview({id:quotedMove.j.id,nodes:quotedMove.j.nodes.map(n=>({...n,title:'码头',text:'我们约好周六去码头，周日也去。'}))});
+ await x.manager.publish({id:quotedMove.j.id,previewHash:quotedPreview.previewHash,confirm:true});
+ const hidden=await x.manager.doctor();
+ assert.equal(hidden.issues.find(issue=>issue.kind==='days'&&issue.path===quotedMove.j.nodes[0].path),undefined);
 });
 test('同一段经历经两次整理、收起旧对话并重开，仍能翻完整原件并核对末页细节',async t=>{
  let x=await createOfflineExample();t.after(()=>x.close());

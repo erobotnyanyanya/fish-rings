@@ -193,13 +193,23 @@ export function createMaintenance(tree,db,{fault=()=>{}}={}){
    ]};
   });
  }
+ function unsettledDays(entry){
+  const pieces=[entry.title,entry.body,...(entry.originals??[]).map(item=>item?.text)].filter(part=>typeof part==='string');
+  if(/改成|改到|改为|挪到|推迟到|提前到|延期到/.test(pieces.join('\n')))return [];
+  const fromBody=unresolvedDays(entry.body);
+  if(fromBody.length)return fromBody;
+  const fromTitle=unresolvedDays(entry.title??'');
+  if(fromTitle.length)return fromTitle;
+  for(const item of entry.originals??[]){const days=unresolvedDays(item?.text);if(days.length)return days;}
+  return [];
+ }
  async function doctor({query='',expectedSourceId='',expectedQuote=''}={}){
   if(typeof query!=='string'||typeof expectedQuote!=='string'||expectedQuote.length>600||(expectedQuote.trim()&&(!expectedSourceId||!query.trim())))fail('maintenance_invalid');
   if(typeof query!=='string'||query.length>200||typeof expectedSourceId!=='string')fail('maintenance_invalid');
   const s=await snapshot(),issues=[];let integrity='ok';
   try{await tree.run(()=>{if(tree.db.pragma('integrity_check',{simple:true})!=='ok')fail('publication_corrupt');tree.git(['fsck','--no-reflogs']);});}catch{integrity='failed';issues.push({kind:'storage',message:'发布索引或记忆版本校验未通过，保留现场后检查。'});}
   for(const n of s.entries)if(n.status==='needs_revision')issues.push({kind:'corrected',path:n.path,message:'来源已更正，这条旧理解需要修订。'});
-  const ready=s.entries.filter(n=>n.status==='ready'),groups=new Map();for(const n of ready){const h=hash({body:n.body,sourceIds:n.originals.map(o=>o.eventId).sort()});if(groups.has(h))issues.push({kind:'duplicate',paths:[groups.get(h),n.path],message:'相同来源与文字重复整理，未自动删除。'});else groups.set(h,n.path);const moved=/改成|改到|改为|挪到|推迟到|提前到|延期到/.test((n.body??'')+(n.title??'')),days=unresolvedDays(n.body),titled=days.length||moved?[]:unresolvedDays(n.title??''),listed=days.length?days:titled;if(listed.length)issues.push({kind:'days',path:n.path,message:'这条约好了'+listed.join('、')+'，没有改期原话。这次不选哪一天算数。'});}
+  const ready=s.entries.filter(n=>n.status==='ready'),groups=new Map();for(const n of ready){const h=hash({body:n.body,sourceIds:n.originals.map(o=>o.eventId).sort()});if(groups.has(h))issues.push({kind:'duplicate',paths:[groups.get(h),n.path],message:'相同来源与文字重复整理，未自动删除。'});else groups.set(h,n.path);const listed=unsettledDays(n);if(listed.length)issues.push({kind:'days',path:n.path,message:'这条约好了'+listed.join('、')+'，没有改期原话。这次不选哪一天算数。'});}
   let replay=null;
   if(query.trim()){
    const expected=s.originals.find(o=>o.eventId===expectedSourceId);if(expectedSourceId&&!expected)fail('source_unavailable');
