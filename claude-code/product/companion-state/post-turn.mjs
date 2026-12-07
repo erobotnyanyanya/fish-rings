@@ -96,8 +96,10 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
    signal.throwIfAborted();await guard(j);await consent();
    if(!j.sourceId)j.sourceId=await archiveDialogue(j);
    await guard(j);signal.throwIfAborted();
-   if(j.assessmentSkipped){
-    j.status='no_change';j.finishedAt=clock();save(j);return;
+   if(j.assessmentSkipped||['tool','schedule'].includes(j.input.causedBy)){
+    j.status='no_change';j.finishedAt=clock();
+    if(['tool','schedule'].includes(j.input.causedBy))j.result={summary:'这一轮由工具或定时任务引起，不写入心情。',uncertainties:[],appraisal:null,initiative:null,interestUpdates:[]};
+    save(j);return;
    }
    let a=attempts(id).findLast(a=>['received','validated'].includes(a.status));
    if(!a){
@@ -149,8 +151,9 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
   let users=0,assistants=0;const dialogue=input.dialogue.map(m=>{if(!['user','assistant'].includes(m.role))throw Error('post_turn_invalid');return {ref:(m.role==='user'?'U'+users++:'A'+assistants++),role:m.role,text:str(m.text,8000)};});
   if(!users||!assistants||JSON.stringify(dialogue).length>28000)throw Error('post_turn_invalid');
   if(input.participant!==undefined&&(typeof input.participant!=='string'||!/^qq:[1-9][0-9]{0,15}:(group|private):[1-9][0-9]{0,15}:user:[1-9][0-9]{0,15}$/.test(input.participant)))throw Error('post_turn_invalid');
+  if(input.causedBy!==undefined&&!['user','companion','tool','schedule'].includes(input.causedBy))throw Error('post_turn_invalid');
   if(b.observedAt!==undefined&&(!Number.isSafeInteger(b.observedAt)||b.observedAt<0||b.observedAt>clock()))throw Error('post_turn_invalid');
-  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
+  return {channel:str(b.channel,200),turnKey:str(b.turnKey,240),...(b.activityParentHash===undefined?{}:{activityParentHash:str(b.activityParentHash,64)}),...(b.previousPrivateTurnKey===undefined?{}:{previousPrivateTurnKey:str(b.previousPrivateTurnKey,240)}),bindingHash:str(b.bindingHash,64),...(b.observedAt===undefined?{}:{observedAt:b.observedAt}),input:{dialogue,...(input.participant?{participant:input.participant}:{}),...(input.causedBy?{causedBy:input.causedBy}:{}),...(input.topicChoices===undefined?{}:{topicChoices:copyChoices(input.topicChoices)}),identity:typeof input.identity==='string'?input.identity.slice(0,12000):'',identityTruncated:(input.identity?.length??0)>12000,assistantKind:input.assistantKind,rehearsal:input.rehearsal??'none',synthetic:input.assistantKind==='synthetic_reply'}};
  }
  async function submit(b,epoch,{skipAssessment=false}={}){if(closed)throw Error('evaluation_closed');const normalized=normalize(b),id=hash({channel:normalized.channel,turnKey:normalized.turnKey}),signature=hash(normalized),row=db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id);
   if(db.prepare('SELECT 1 FROM erased_turn_jobs WHERE id=?').get(id))throw Error('source_erased');

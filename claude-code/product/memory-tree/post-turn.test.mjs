@@ -6,7 +6,7 @@ import {createCompanionState} from '../companion-state/index.mjs';
 import {createPostTurn} from '../companion-state/post-turn.mjs';
 import {relationshipCases,hasPersonalObservation} from '../companion-state/relationship-cases.mjs';
 import {readDiary,turnDiary,activityDiary} from '../../../dist/plugin/claude-code/product/companion-state/diary.js';
-import {parseEvaluation,evaluationRequest} from '../companion-state/post-turn-model.mjs';
+import {parseEvaluation,evaluationRequest,turnCause} from '../companion-state/post-turn-model.mjs';
 
 function fixture(t,evaluate,options={}){
  const db=new Database(':memory:'),records=new Map(),operations=new Map();let now=Date.UTC(2026,10,17,6),sourceWrites=0;
@@ -37,6 +37,34 @@ test('上一轮还在评估时，可以保存下一轮的聊天原话，重试�
   release();await x.flow.wait(first.id);
   assert.equal((await x.flow.wait(next.id)).sourceId,left);assert.equal(x.records.size,2);
  }finally{release();}
+});
+
+test('轮后评估沿用同一套关系判断，模型写下的应对词不覆盖',async t=>{
+ const assessment={trigger:'outcome',subject:'self',concern:'摄影练习没完成',relevance:.9,congruence:-.7,certainty:.8,control:.8,novelty:.1};
+ const x=fixture(t,async()=>result(answer({affect:{...answer().affect,kind:'joy',coping:'savour',assessment}})));
+ const done=await x.flow.wait((await x.flow.submit(await x.input())).id);
+ assert.equal(done.result.appraisal.kind,'friction');
+ assert.equal(done.result.appraisal.judgment.coping,'work_on_it');
+ assert.equal((await x.agency.context('A')).mood,'有些不快');
+ const input={dialogue:[{ref:'U0',role:'user',text:'今天的摄影计划失败了。'},{ref:'A0',role:'assistant',text:'我想换一种办法。'}],assistantKind:'model_reply'};
+ const silence={trigger:'silence',subject:'self',concern:'还没回话',relevance:.9,congruence:-.7,certainty:.8,control:.2,novelty:.1};
+ assert.equal(parseEvaluation(JSON.stringify(answer({affect:{...answer().affect,assessment:silence}})),input).appraisal,null);
+ assert.equal(parseEvaluation(JSON.stringify(answer({affect:{...answer().affect,assessment:{...assessment,subject:'user'}}})),input).appraisal,null);
+ assert.equal(turnCause({dialogue:[{role:'user'}]}),'user');
+ assert.equal(turnCause({dialogue:[{role:'assistant'},{role:'user'}]}),'companion');
+ assert.equal(turnCause({dialogue:[{role:'user'}],toolBeforeHuman:true}),'tool');
+});
+
+test('工具或定时任务引起的一轮不写入心情',async t=>{
+ const x=fixture(t,async()=>result(answer()));
+ for(const causedBy of ['tool','schedule']){
+  const turn=await x.input('A',causedBy,'spark');turn.input.causedBy=causedBy;
+  const done=await x.flow.wait((await x.flow.submit(turn)).id);
+  assert.equal(done.status,'no_change');
+  assert.equal(done.result.appraisal,null);
+ }
+ assert.equal((await x.agency.context('A')).mood,'平静');
+ assert.equal((await x.agency.state('A')).history.length,0);
 });
 
 test('evaluation rejects observed string strength and mismatched mixed feelings without coercion',()=>{

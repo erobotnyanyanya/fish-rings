@@ -21,7 +21,7 @@ import {chooseMeaning,meaningQuestion} from '../../dist/plugin/claude-code/produ
 import {registerOrdinaryNotes} from './note-map-tool.mjs';
 import {prepareReplyContext,registerMemoryTools} from './ordinary-memory.mjs';
 import {groupOutingReport,privateOutingContext} from './outing-witnesses.mjs';
-import {rehearsalModes,rehearsalReply} from '../../claude-code/product/companion-state/post-turn-model.mjs';
+import {rehearsalModes,rehearsalReply,turnCause} from '../../claude-code/product/companion-state/post-turn-model.mjs';
 
 import {visibleReflectionDialogue} from '../../claude-code/product/companion-state/self-reflection.mjs';
 import {asksDecision,earlierChoiceTiming,tasteContext} from '../../claude-code/product/companion-state/decision-sources.mjs';
@@ -200,8 +200,9 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
    if(closed||!app.recordOrdinaryTurn||!get(session.id))return;
    const organizingEvent=['step/end','compaction/end','turn/end'].includes(event.type)&&privateNotesAllowed(session.id);
    if(organizingEvent&&event.type!=='turn/end')scheduleOrganization(session.id,event);
-   if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false});return;}
+   if(event.type==='turn/start'){app.chatActivity?.(session.id,true);turnInputs.set(session.id,{turn:event.data.turn,dialogue:[],size:0,overflow:false,toolBeforeHuman:false});return;}
    const captured=turnInputs.get(session.id);if(!captured)return;
+   if(event.type==='tool/result'){if(!captured.dialogue.some(m=>m.role==='user'))captured.toolBeforeHuman=true;return;}
    if((event.type==='user/message'&&isHuman(event.data))||(event.type==='assistant/message'&&!event.data.interrupted)){
     const body=text(event.type==='user/message'?event.data:event.data.message);if(!body.trim())return;captured.size+=body.length;
     if(body.length>8000||captured.size>28000||captured.dialogue.length>=12){captured.overflow=true;return;}
@@ -242,7 +243,8 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
       (frame.speaker?.relation==='owner-private'||frame.workspace==='own'&&!channelBinding)){
     priorQuoteTurn.set(session,{id,turn:frame.turn,message:captured.userMessageId,hash:sha(dialogue.find(m=>m.role==='user').text),replyHash:sha(dialogue.findLast(m=>m.role==='assistant').text),binding:bindingHash,owner:frame.speaker?.participantId??'local-owner'});
    }
-   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);const delivered=deliver(t);if(organizingEvent)scheduleOrganization(session.id,event,delivered);
+   const causedBy=turnCause({dialogue,toolBeforeHuman:captured.toolBeforeHuman});
+   const t={id,sessionId:session.id,workspace:frame.workspace,status:'pending',...(frame.quoteInstruction?{quoteOwner:frame.speaker??'local-owner',quoteParent:frame.quoteParent}:{}),request:{channel:session.id,turnKey:id,...(activityParentHash?{activityParentHash}:{}),...(continues?{previousPrivateTurnKey:previous.key}:{}),observedAt:frame.observedAt,bindingHash:frame.companionState.agency.bindingRevision,input:{dialogue,...(frame.speaker?{participant:frame.speaker.participantId}:{}),causedBy,...(frame.topicChoices?.length?{topicChoices:frame.topicChoices}:{}),identity:frame.identity??'',assistantKind,rehearsal:frame.rehearsal}},createdAt:new Date().toISOString()};saveTurn(t);const delivered=deliver(t);if(organizingEvent)scheduleOrganization(session.id,event,delivered);
   }));
   disposers.push(ctx.on('agent/pre-step',async(payload,next)=>{
    const {agent,turn,step,signal,modelSelection}=payload;
