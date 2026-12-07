@@ -8,8 +8,8 @@
  let calls=[];
  async function bills(op='state',fields={}){
   const s=await api('library/model-cost',{op,...fields});calls=s.calls;
-  area('billResult',s.limits.length?s.limits.map(l=>l.currency+' · 今日已核销及预留 '+l.committed/1e6+' / '+l.cap/1e6):['尚未设置报价。']);
-  $('billCall').replaceChildren();for(const c of calls)option($('billCall'),c.day+' · '+c.provider+' / '+c.model+' · '+(c.actual===null?(c.currency?'待核销，预留 '+c.reserved/1e6:'待补账单和币种'):'已核销 '+c.actual/1e6)+' '+c.currency+' · '+c.id,c.id);
+  area('billResult',[...(s.limits.length?s.limits.map(l=>l.currency+' · 今日已核销及预留 '+l.committed/1e6+' / '+l.cap/1e6):['尚未设置报价。']),...(s.lines??[])]);
+  $('billCall').replaceChildren();for(const [i,c] of calls.entries())option($('billCall'),(s.lines?.[i]??c.id)+' · '+c.id,c.id);
  }
  bind('billRefresh',()=>bills());
  bind('billSet',()=>bills('configure',{confirm:true,provider:val('billProvider'),model:val('billModel'),currency:val('billCurrency'),input:money('billInput'),output:money('billOutput'),maxInput:Number(val('billContext')),cap:money('billCap')}));

@@ -60,6 +60,8 @@ export function modelBilling(db, clock = Date.now) {
  async function dispatch(request,send){
   reserve.immediate(request);const receipt=await send(request);observe(request.attemptId,receipt);return receipt;
  }
- function state(){const day=dayKey(clock());return {day,rates:db.prepare('SELECT * FROM bill_rates').all(),limits:db.prepare('SELECT * FROM bill_caps').all().map(r=>({...r,committed:total(day,r.currency)})),calls:db.prepare('SELECT c.*,u.input_tokens,u.output_tokens FROM bill_calls c LEFT JOIN bill_units u USING(id) ORDER BY c.rowid DESC LIMIT 100').all()};}
+ const shown=n=>n==null?'—':String(n/1e6);
+ function line(c){return c.day+' · '+c.provider+' / '+c.model+' · 预留 '+shown(c.reserved)+' · 估价 '+shown(c.estimated)+' · '+(c.actual==null?'未核销':'实付 '+shown(c.actual))+' '+(c.currency||'未定币种');}
+ function state(){const day=dayKey(clock()),calls=db.prepare('SELECT c.*,u.input_tokens,u.output_tokens FROM bill_calls c LEFT JOIN bill_units u USING(id) ORDER BY c.rowid DESC LIMIT 100').all();return {day,rates:db.prepare('SELECT * FROM bill_rates').all(),limits:db.prepare('SELECT * FROM bill_caps').all().map(r=>({...r,committed:total(day,r.currency)})),calls,lines:calls.map(line)};}
  return {configure,reconcile,dispatch,observe,state};
 }

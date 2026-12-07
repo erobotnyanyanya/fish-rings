@@ -192,6 +192,9 @@ test('限额先预留。未知结果保留额度，次日补账回到原日，�
  ledger.observe('1',{usage:{inputTokens:15}});ledger.observe('1',{usage:{outputTokens:4,charge:{currency:'CNY',amountMicros:19}}});
  assert.equal(ledger.state().calls.find(c=>c.id==='1').actual,38);assert.equal(ledger.state().calls.find(c=>c.id==='1').estimated,19);
  assert.equal(ledger.state().limits[0].committed,0);assert.equal(ledger.state().calls.find(c=>c.id==='q1').estimated,20);
+ const late=ledger.state().lines.find(s=>s.startsWith('2026-01-01 · p / m'));
+ assert.match(late,/预留 0\.00021 · 估价 0\.000019 · 实付 0\.000038 CNY/);
+ assert.ok(ledger.state().lines.some(s=>s.includes('USD')));
  await assert.rejects(ledger.dispatch({...req,attemptId:'3',provider:'unknown'},failed),/rate_missing/);db.close();
 });
 test('核销认供应商的明确金额，普通回执与迟到回执只结同一笔',async()=>{
