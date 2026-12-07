@@ -78,6 +78,14 @@ export async function experienceSources(tree,{cursor=null}){
  return {next:page.next,items:page.items.filter(s=>!s.corrected).flatMap(s=>organizationPages(s).flatMap(p=>p.units))};
 }
 
+function carriedDates(kind,parents,dates){
+ if(dates||kind==='reschedule')return dates;
+ const known=parents.map(p=>p.display?.dates).filter(Boolean);
+ if(!known.length||known.length!==parents.length)return null;
+ const first=JSON.stringify(known[0]);
+ if(!known.every(item=>JSON.stringify(item)===first))return null;
+ return {...known[0]};
+}
 export function previewExperience(tree,request){return previewChange(tree,request,null);}
 
 // Only the ordinary conversation service supplies an attested, previously unpublished parent.
@@ -106,7 +114,7 @@ function previewChange(tree,{baseSnapshotId,kind,paths,outputs},heard){
    if(!o||typeof o.title!=='string'||!o.title.trim()||o.title.length>120||typeof o.sourceId!=='string'||o.sourceId.length>160)fail('experience_shape');
    const [original]=await readOriginals(tree,[o.sourceId],handle);
    if(original.corrected)fail('source_corrected_needs_revision');
-   const selected=proof(original,o),dates=ownerDates(o.dates);
+   const selected=proof(original,o),dates=carriedDates(kind,parents,ownerDates(o.dates));
    if(dates)selected.dates=dates;
    if(kind==='reinterpret'){
     if(typeof o.reading!=='string'||!o.reading.trim()||o.reading.length>1500)fail('experience_reading');

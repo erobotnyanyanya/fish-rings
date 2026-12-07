@@ -45,8 +45,10 @@ test('经历的改期、纠正、拆分与合并保留逐步证据，发布中�
  const latest=await detail(v5,merge.after[0].path);assert.equal(latest.kind,'merge');
  assert.deepEqual(latest.before.map(s=>s.quotes[0].quote),[d.text,e.text]);assert.equal(latest.after[0].quotes[0].quote,f.text);
  for(const branch of latest.before){const step=await experienceDetail(tree,branch);assert.equal(step.kind,'split');assert.equal(step.before[0].quotes[0].quote,c.text);assert.deepEqual(step.after.map(o=>o.path),branches);}
- const prior=(await detail(v3,path)).before[0];assert.equal(prior.quotes[0].quote,bQuote);assert.deepEqual(prior.dates,{basis:'owner-note',...dates});
- assert.equal((await detail(v3,path)).current.dates,undefined);
+ const corrected=await detail(v3,path);
+ const prior=corrected.before[0];assert.equal(prior.quotes[0].quote,bQuote);assert.deepEqual(prior.dates,{basis:'owner-note',...dates});
+ assert.deepEqual(corrected.current.dates,{basis:'owner-note',...dates});
+ assert.match(corrected.clocks,/原定 2026-11-22/);assert.match(corrected.clocks,/得知 2026-11-20/);
  assert.equal((await detail(v2,path)).before[0].quotes[0].quote,a.text);
  assert.equal((await detail(v1,path)).kind,'origin');assert.equal((await detail(v5,other)).kind,'supplement');
  const moved=await detail(v4,path);assert.equal(moved.kind,'redirect');assert.deepEqual(moved.to,branches);
