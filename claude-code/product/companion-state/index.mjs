@@ -384,14 +384,14 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
    for(const origin of origins)await activities.maintainSchedule(origin);
    if(rows.length<16)activityCursor=0;activitySweepAt=clock()+30000;
   }
-  await activities.tick();
+  const held=await activities.tick();
   const p=settings();if(p.paused||quiet(p))return;
   const rows=db.prepare("SELECT data FROM agency_intents AS i WHERE json_extract(data,'$.status')='waiting' AND json_extract(data,'$.dueAt')<=? AND json_extract(data,'$.expiresAt')>? AND COALESCE(json_extract(data,'$.considerAfter'),0)<=? AND json_extract(data,'$.confirmed') IS NOT 0 AND json_extract(data,'$.companionProposal') IS NOT 1 AND (?!='quiet' OR json_extract(data,'$.kind')='promise') AND NOT EXISTS(SELECT 1 FROM agency_preparations AS q WHERE q.channel=i.channel AND q.at>?) ORDER BY json_extract(data,'$.dueAt'),rowid LIMIT 100").all(clock(),clock(),clock(),p.style,clock()-p.cooldownMinutes*60000);
   const groups=new Map();
   for(const row of rows){const j=JSON.parse(row.data);if(gate(j,p)!=='eligible')continue;if(!await usable(j)){j.status='source_unavailable';db.transaction(()=>{put(j);bump(j.channel);})();continue;}if(!groups.has(j.channel))groups.set(j.channel,[]);groups.get(j.channel).push(j);}
   // Select within a conversation; do not let another channel's mood or private
   // evidence influence this conversation. Scheduling across channels is FIFO.
-  for(const [c,candidates]of groups){const affect=await context(c),recent=db.prepare('SELECT intent_id FROM agency_preparations WHERE channel=? AND at>? ORDER BY at DESC LIMIT 100').all(c,clock()-7*86400000);
+  for(const [c,candidates]of groups){if(held&&held.channel===c)continue;const affect=await context(c),recent=db.prepare('SELECT intent_id FROM agency_preparations WHERE channel=? AND at>? ORDER BY at DESC LIMIT 100').all(c,clock()-7*86400000);
    const jobs=db.prepare("SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.status')='completed' AND json_extract(data,'$.feedback.kind') IN ('helpful','not_useful','adjust') ORDER BY rowid DESC LIMIT 40").all(c).map(r=>JSON.parse(r.data));
    const outcomes=[];
    for(const j of candidates){const matched=jobs.filter(a=>Array.isArray(a.sourceIds)&&Array.isArray(j.sourceIds)&&a.sourceIds.some(id=>j.sourceIds.includes(id))).reverse();if(matched.length)outcomes.push({id:j.id,kinds:matched.map(a=>a.feedback.kind)});}

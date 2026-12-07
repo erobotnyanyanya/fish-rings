@@ -356,7 +356,7 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
     const result = receipt(job), p = digest(settings());
     try { db.transaction(() => { if(job.attempts===1&&job.originChannel===(input.channel??'local')) schedules.started(scheduleScope(job.originChannel),job.id,calendarDay(clock())); put(job); log(job, 'started'); reserve(job); bump(job.channel); remember(op, result); })(); } catch (error) { ticket?.(false); throw error; }
     const controller = new AbortController();
-    const running = {id: job.id, controller, promise: null}; active = running;
+    const running = {id: job.id, channel: job.channel, controller, promise: null}; active = running;
     running.promise = run(job, p, controller, input.rehearsal ?? 'normal').finally(() => { ticket?.(job.status === 'completed'); if (active === running) active = null; });
     return result;
   }
@@ -695,7 +695,8 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
 
   async function tick() {
     await reviewDue();
-    if (closed || active || !settings().localActivities) return;
+    const busy = () => active ? {channel: active.channel, id: active.id} : null;
+    if (closed || active || !settings().localActivities) return busy();
     const rows = db.prepare("SELECT rowid,channel,json_extract(data,'$.originChannel') AS origin FROM companion_activities WHERE rowid>? AND json_extract(data,'$.status')='suggested' ORDER BY rowid LIMIT 100").all(automaticCursor);
     const considered = new Set();
     for (const row of rows) {
@@ -710,9 +711,10 @@ export function createActivities({db, scheduler, clock, sources, binding, intere
       await choose(row.origin,comparison);
       const job = get(due.id);
       await start({id:job.id,channel:row.origin,expectedRevision:job.revision,operationId:'auto-activity-'+job.id});
-      automaticCursor=0; return;
+      automaticCursor=0; return busy();
     }
     if(rows.length<100)automaticCursor=0;
+    return null;
   }
   return {journalCardReceipt, adoptJournalPage, previewDraft, acceptDraft, propose, choose, book, calendar, maintainSchedule, scheduleHistory, list, inspect, context, start, cancel, feedback, tick,
     async wait(id) { if (active?.id === id) await active.promise; return receipt(get(id)); },

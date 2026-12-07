@@ -34,6 +34,20 @@ function fixture(t, options = {}) {
   };
 }
 
+test('a running activity holds that conversation, including an agreed item; another conversation can still prepare', async t => {
+  const x = fixture(t, {activityExecutor: () => new Promise(() => {}), activityTimeoutMs: 60000});
+  const p = (await x.agency.state()).settings;
+  await x.agency.configure({...p, expectedRevision: p.revision, quietStart: 0, quietEnd: 0});
+  await x.interest();
+  const job = await x.adopt();
+  await x.agency.offer({channel:'A', operationId:'promise-a', kind:'promise', title:'已经约好的事', note:'等这次整理完', sourceIds:['S1']});
+  await x.agency.offer({channel:'B', operationId:'intent-b', kind:'explore', title:'另一会话', note:'可以准备', sourceIds:['S1'], motives:{interest:.8}});
+  await x.agency.activityStart({channel:'A', id:job.id, expectedRevision:0, operationId:'hold'});
+  await x.agency.tick();
+  assert.equal((await x.agency.state('A')).intents.find(i => i.title === '已经约好的事').status, 'waiting');
+  assert.equal((await x.agency.state('B')).intents.find(i => i.title === '另一会话').status, 'ready');
+});
+
 test('an adopted interest proposes a real local worksheet once; actual output and owner feedback reach the next context', async t => {
   const x = fixture(t); await x.interest();
   assert.equal((await x.agency.activityPage({channel: 'A'})).items.length, 0);
