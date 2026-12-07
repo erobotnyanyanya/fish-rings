@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createOfflineExample} from './offline-example.mjs';
 import {previewExperience,confirmExperience} from './experience.mjs';
-import {checkPlans,keepNamedPlan,planDay,planPick} from './schedule-recall.mjs';
+import {checkPlans,keepNamedPlan,planDay,planPick,weekdayFollowup} from './schedule-recall.mjs';
 
 test('按旧日期问约定，从已确认的改期找回两段原话，权限与注入预算仍有效',async t=>{
  const x=await createOfflineExample();t.after(()=>x.close());
@@ -35,4 +35,7 @@ test('点名只留下原话里有这个词的那一件',()=>{
  assert.equal(keepNamedPlan([photo,ball],'打羽毛球'),ball);
  assert.equal(keepNamedPlan([photo,ball],'周日'),null);
  assert.equal(keepNamedPlan([photo,ball],'游泳'),null);
+ assert.deepEqual(weekdayFollowup({recorded:true,searchQuery:'周日还去吗？',turn:1},'我问的是打羽毛球。'),{query:'周日还去吗？',name:'打羽毛球'});
+ assert.equal(weekdayFollowup({recorded:true,searchQuery:'今天天气很好',turn:1},'我问的是打羽毛球。'),null);
+ assert.equal(weekdayFollowup({recorded:true,turn:1},'我问的是打羽毛球。'),null);
 });

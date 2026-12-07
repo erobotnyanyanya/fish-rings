@@ -13,7 +13,7 @@ import {installModelSelection} from '@deepseek-ai/dsh-agent';
 import {choiceClarification} from './choice-clarification.mjs';
 import {ownerPlanHistory} from '../../dist/plugin/integrations/dsh/owner-plan-history.js';
 import {planIntent,freshPlan,ownerPlanLine,recallGapText} from '../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
-import {keepNamedPlan,planDay,planPick} from '../../claude-code/product/memory-tree/schedule-recall.mjs';
+import {keepNamedPlan,weekdayFollowup} from '../../claude-code/product/memory-tree/schedule-recall.mjs';
 import {readingRequest,historySubject} from '../../dist/plugin/claude-code/product/memory-tree/recall-reading.js';
 import {storyReply} from '../../dist/plugin/claude-code/product/memory-tree/exploration-share.js';
 import {conversationTiming,namedTopicInstruction,lastReminderInstruction} from '../../dist/plugin/claude-code/product/companion-state/conversation-timing.js';
@@ -331,11 +331,13 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
      if(!followUp){
       const query=localReading?(clarified?.question??reading.query.replace(/^沿出处查[：:]\s*/u,'')):recallQuery;
       queries.set(agent.id,query.slice(0,200));
+      if(!continuing)frame.searchQuery=query.slice(0,200);
      }
-     const named=planPick(input);
-     if(named&&previous?.recorded&&previous.turn+1===turn&&planDay(previous.searchQuery??'')){
-      queries.set(agent.id,previous.searchQuery);
-      frame.planPick=named;
+     const follow=weekdayFollowup(previous,input);
+     if(follow&&previous.turn+1===turn){
+      queries.set(agent.id,follow.query);
+      frame.searchQuery=follow.query;
+      frame.planPick=follow.name;
      }
     }
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');

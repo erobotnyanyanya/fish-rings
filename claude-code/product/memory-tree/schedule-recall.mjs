@@ -9,6 +9,11 @@ export function planPick(line){
  const named=/^我问的是(.{1,20}?)[。！!]?$/u.exec(line.trim());
  return named?.[1]??null;
 }
+export function weekdayFollowup(previous,line){
+ const name=planPick(line);
+ if(!name||!previous?.recorded||!planDay(previous.searchQuery??''))return null;
+ return {query:previous.searchQuery,name};
+}
 export function keepNamedPlan(memories,name){
  if(!name||!Array.isArray(memories)||memories.length<2)return null;
  const cues=planCues(name);
