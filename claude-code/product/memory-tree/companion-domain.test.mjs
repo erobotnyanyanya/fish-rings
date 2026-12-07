@@ -29,6 +29,31 @@ test('motivation values interest and achievable learning, respects a commitment 
  assert.equal(selectIntent([learn],{at:1,style:'quiet'}).decision,'defer');
  assert.equal(selectIntent([learn],{at:1,recent:Array.from({length:10},()=>({intent_id:'learn'}))}).decision,'defer');
  assert.equal(selectIntent([],{at:1}).selectedId,null);
+ const helped=candidate('helped'),stuck=candidate('stuck');
+ const pick=selectIntent([stuck,helped],{at:1,outcomes:[{id:'stuck',kind:'not_useful'},{id:'helped',kind:'helpful'}]});
+ assert.equal(pick.selectedId,'helped');
+ assert.match(pick.candidates.find(c=>c.id==='helped').reasons.join('\n'),/有帮助/);
+ assert.match(pick.candidates.find(c=>c.id==='stuck').reasons.join('\n'),/没什么用/);
+ assert.match(selectIntent([candidate('open')],{at:1}).reasons.join('\n'),/尚未验证/);
+ assert.throws(()=>selectIntent([helped],{at:1,outcomes:[{id:'helped',kind:'learned'}]}),/motivation_invalid/);
+});
+
+test('shared-source feedback from a finished activity changes the next choice in that conversation',async()=>{
+ const db=new Database(':memory:'),at=Date.UTC(2026,10,17,6);
+ const records=new Map([['good',{text:'这次练习有帮助',corrected:false}],['bad',{text:'这次练习没什么用',corrected:false}]]);
+ const state=createCompanionState({db,clock:()=>at,sources:{head:async()=>'h',original:async id=>{const r=records.get(id);if(!r)throw Error('source_unavailable');return r;}}});
+ try{
+  const p=(await state.state()).settings;await state.configure({...p,expectedRevision:0,quietStart:0,quietEnd:0});
+  const helped=await state.offer({channel:'A',operationId:'offer-help',kind:'explore',title:'继续这个方向',note:'同来源',sourceIds:['good'],motives:{importance:.5,interest:.8,challenge:.5,effort:.3,expectedProgress:.7}});
+  const stuck=await state.offer({channel:'A',operationId:'offer-stuck',kind:'explore',title:'另一个方向',note:'同来源',sourceIds:['bad'],motives:{importance:.5,interest:.8,challenge:.5,effort:.3,expectedProgress:.7}});
+  const insert=(id,channel,source,kind)=>db.prepare('INSERT INTO companion_activities VALUES(?,?,?,?,?)').run(id,channel,'topic-'+id,'anchor-'+id,JSON.stringify({id,channel,sourceIds:[source],status:'completed',feedback:{kind,note:'记下'}}));
+  insert('act-bad','A','bad','not_useful');insert('act-good','A','good','helpful');insert('act-other','B','good','not_useful');
+  await state.tick();
+  const items=(await state.state('A')).intents,chosen=items.find(x=>x.status==='ready');
+  assert.equal(chosen.id,helped.id);
+  assert.match(chosen.selection.reasons.join('\n'),/有帮助/);
+  assert.equal(items.find(x=>x.id===stuck.id).status,'waiting');
+ }finally{await state.close();db.close();}
 });
 
 test('independent module works without a host: fast emotion, slower mood, durable choices and corrected evidence',async()=>{

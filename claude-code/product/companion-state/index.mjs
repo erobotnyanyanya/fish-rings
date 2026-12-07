@@ -390,7 +390,11 @@ export function createCompanionState({sources:tree,db,clock=()=>Date.now(),activ
   for(const row of rows){const j=JSON.parse(row.data);if(gate(j,p)!=='eligible')continue;if(!await usable(j)){j.status='source_unavailable';db.transaction(()=>{put(j);bump(j.channel);})();continue;}if(!groups.has(j.channel))groups.set(j.channel,[]);groups.get(j.channel).push(j);}
   // Select within a conversation; do not let another channel's mood or private
   // evidence influence this conversation. Scheduling across channels is FIFO.
-  for(const [c,candidates]of groups){const affect=await context(c),recent=db.prepare('SELECT intent_id FROM agency_preparations WHERE channel=? AND at>? ORDER BY at DESC LIMIT 100').all(c,clock()-7*86400000),selection=selectIntent(candidates,{at:clock(),affect,style:p.style,recent});
+  for(const [c,candidates]of groups){const affect=await context(c),recent=db.prepare('SELECT intent_id FROM agency_preparations WHERE channel=? AND at>? ORDER BY at DESC LIMIT 100').all(c,clock()-7*86400000);
+   const jobs=db.prepare("SELECT data FROM companion_activities WHERE channel=? AND json_extract(data,'$.status')='completed' AND json_extract(data,'$.feedback.kind') IN ('helpful','not_useful','adjust') ORDER BY rowid DESC LIMIT 40").all(c).map(r=>JSON.parse(r.data));
+   const outcomes=[];
+   for(const j of candidates){const hit=jobs.find(a=>Array.isArray(a.sourceIds)&&Array.isArray(j.sourceIds)&&a.sourceIds.some(id=>j.sourceIds.includes(id)));if(hit)outcomes.push({id:j.id,kind:hit.feedback.kind});}
+   const selection=selectIntent(candidates,{at:clock(),affect,style:p.style,recent,outcomes});
    if(selection.selectedId&&(await prepare(selection.selectedId,c,selection)).reason==='ready')break;
    if(!selection.selectedId)db.transaction(()=>{for(const j of candidates){j.considerAfter=clock()+5*60000;j.selection={version:selection.version,decision:'defer',reasons:['当前推进价值较低，五分钟后重新考虑；不会自动发送']};put(j);}bump(c);})();
   }
