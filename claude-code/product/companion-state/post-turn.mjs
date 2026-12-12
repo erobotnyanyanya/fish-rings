@@ -21,6 +21,26 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
  let tail=Promise.resolve(),closed=false;const running=new Map();
  db.exec("UPDATE companion_evaluation_attempts SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status')='evaluating'; UPDATE companion_evaluations SET data=json_set(data,'$.status','interrupted') WHERE json_extract(data,'$.status') IN ('queued','evaluating','received','applying');");
  async function guardSource(j,diary=false){if((await agency.binding(j.channel)).hash!==j.bindingHash)throw Error('continuity_stale');if(j.sourceId){const o=await sources.original(j.sourceId);if(o.corrected)throw Error('source_unavailable');}if(j.previous){const previous=diary&&j.diaryRecheckedHead?{...j.previous,controlHead:j.diaryRecheckedHead}:j.previous;await agency.validate(previous,{current:false,diary});}}
+ // Offer at most the immediately preceding private judgment. Never let the
+ // evaluator name a database id or carry a correction across conversations.
+ async function previousJudgment(j){
+  if(j.input.assistantKind!=='model_reply'||j.input.rehearsal!=='none'||j.previous?.paused||
+    (await agency.binding(j.channel)).audience?.kind!=='private')return null;
+  const row=db.prepare("SELECT data FROM companion_evaluations WHERE rowid<(SELECT rowid FROM companion_evaluations WHERE id=?) AND json_extract(data,'$.channel')=? ORDER BY rowid DESC LIMIT 1").get(j.id,j.channel);
+  if(!row)return null;
+  const prior=JSON.parse(row.data);
+  if(prior.status!=='completed'||prior.bindingHash!==j.bindingHash||prior.mode!==j.mode||prior.epoch!==j.epoch||
+    prior.input.participant!==j.input.participant||prior.input.assistantKind!=='model_reply'||prior.createdAt>j.createdAt||
+    !prior.sourceId||!prior.effects?.eventId||!prior.result?.appraisal||prior.result.appraisal.confidence==='low')return null;
+  const event=db.prepare("SELECT data FROM agency_events WHERE id=?").get(prior.effects.eventId);
+  if(!event)return null;
+  const e=JSON.parse(event.data);
+  if(e.supersededBy||e.originChannel!==j.channel||!e.sourceIds?.includes(prior.sourceId))return null;
+  try{if((await sources.original(prior.sourceId)).corrected)return null;}catch{return null;}
+  const quote=prior.input.dialogue.filter(line=>line.role==='user').at(-1)?.text;
+  if(!quote||quote.length>400)return null;
+  return {id:e.id,sourceId:prior.sourceId,context:{quote,judgment:e.note}};
+ }
  async function repairFor(channel,id=null,withSteps=false){
   const bound=await agency.binding(channel);if(bound.audience?.kind!=='private')return null;
   const row=id?db.prepare('SELECT data FROM companion_evaluations WHERE id=?').get(id):
@@ -112,7 +132,9 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
     const active=repairEnabled?await repairFor(j.channel,null,true):null;
     const prior=active?.phase==='close'?null:active;
     j.repairBaseId=prior?.id??null;j.repairPhase=prior?.phase??null;j.repairEnabled=repairEnabled;save(j);
-    const input={...j.input,repairEnabled,repairPhase:j.repairPhase,repairContext:prior?{phase:prior.phase,topic:prior.steps[0].quote}:null};
+    const target=repairEnabled?await previousJudgment(j):null;
+    j.revisionTarget=target?.id??null;save(j);
+    const input={...j.input,...(target?{priorJudgment:target.context}:{}),repairEnabled,repairPhase:j.repairPhase,repairContext:prior?{phase:prior.phase,topic:prior.steps[0].quote}:null};
     const request=evaluationRequest({...input,topicChoices:currentChoices(j.input.topicChoices,j.previous.goals)},j.previous);
     if(live)request.mode=j.mode;
     a={id:randomUUID(),jobId:id,status:'evaluating',createdAt:clock(),request,inputSha256:hash(request),mode:j.mode,usage:null};put(a);
@@ -123,6 +145,10 @@ export function createPostTurn({db,sources,agency,scheduler,evaluate=localEvalua
    }
    signal.throwIfAborted();await guard(j);await consent();let parsed;
    try{parsed=parseEvaluation(a.raw,{...j.input,repairEnabled:j.repairEnabled,repairPhase:j.repairPhase,topicChoices:currentChoices(j.input.topicChoices,j.previous?.goals)});}catch(e){a.status='invalid';a.error=e.message;put(a);throw e;}
+   if(j.revisionTarget&&parsed.appraisal?.reconsider){
+    const target=await previousJudgment(j);
+    if(target?.id===j.revisionTarget)parsed.appraisal.revises=target.id;
+   }
    if(parsed.repair){
     const latest=await repairFor(j.channel);
     const laterAtSameTime=latest?.at===j.createdAt&&db.prepare('SELECT 1 FROM companion_evaluations a,companion_evaluations b WHERE a.id=? AND b.id=? AND a.rowid>b.rowid').get(latest.id,j.id);

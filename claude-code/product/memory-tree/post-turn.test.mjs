@@ -490,3 +490,31 @@ test('省略书签名称的选择结果只接在已核对的上一轮实答后�
  x.records.get(linked.sourceId).corrected=true;
  assert.deepEqual((await notes()).map(n=>n.quote),[promise]);
 });
+
+test('只有同一私聊中可核对的明确纠正能更新上一轮判断，模型不能指定其他事件',async t=>{
+ const clarification='那天我只是累了，没有生你的气。';
+ const seen=[];
+ const x=fixture(t,async({request})=>{
+  const input=JSON.parse(request.messages.at(-1).content);seen.push(input.priorJudgment);
+  const a=answer();
+  if(seen.length===1)Object.assign(a.affect,{kind:'concern',note:'我误以为对方在生我的气。',coping:'clarify'});
+  else Object.assign(a.affect,{note:'原来是我误会了。',revises:'untrusted-event',reconsider:{target:'previous',sourceRef:'U0',quote:clarification}});
+  return result(a);
+ });
+ await register(x.agency,'A');await register(x.agency,'B');
+ const say=async(c,key,line)=>{
+  const data=await x.input(c,key,'none','model_reply');data.input.dialogue[0].text=line;
+  const j=await x.flow.wait((await x.flow.submit(data)).id);
+  assert.equal(j.status,'completed',j.error);return j;
+ };
+ const first=await say('A','1','我今天不想说话。');
+ const foreign=await say('B','1',clarification);
+ assert.equal(seen[1],undefined);assert.equal(foreign.result.appraisal.revises,undefined);
+ const changed=await say('A','2',clarification);
+ assert.equal(seen[2].quote,'我今天不想说话。');
+ assert.equal(changed.result.appraisal.revises,first.effects.eventId);
+ const unrelated=await say('A','3','今天去看看海。');
+ assert.equal(unrelated.result.appraisal.revises,undefined);
+ const old=x.db.prepare("SELECT data FROM agency_events WHERE id=?").get(first.effects.eventId);
+ assert.equal(JSON.parse(old.data).supersededBy,changed.effects.eventId);
+});
