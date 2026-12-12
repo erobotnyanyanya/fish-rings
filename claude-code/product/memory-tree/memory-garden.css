@@ -258,6 +258,11 @@
 .memory-library .viewbar .switch{flex-wrap:wrap;justify-content:flex-end}
 .archive-file-group { min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px; }
 .archive-file-row { display:block;width:100%;margin:0 0 5px;text-align:left;overflow-wrap:anywhere; }
+.volume-row { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-block:8px }
+.volume-row blockquote { flex:1 1 200px;margin:0;overflow-wrap:anywhere }
+.garden .volume-row .file-history-button { float:none;margin:0;flex:none }
+.map-legend [data-line-kind="reviewed_relation"]::before { border-color:#f4ce82 }
+.map-legend [data-line-kind="archive_source"]::before { border-color:#9ecaff }
 .archive-editor { min-height:260px;max-height:65vh;font-family:Consolas,'Microsoft YaHei UI',monospace;line-height:1.55; }
 .archive-editor-tabs { display:flex;flex-wrap:wrap;gap:8px;margin:12px 0; }
 .archive-history-row { display:flex;justify-content:space-between;gap:10px;width:100%;margin-bottom:5px;text-align:left; }

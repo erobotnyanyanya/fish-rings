@@ -329,7 +329,7 @@
   }
   // Dense shared-source groups can contain hundreds of nearly identical lines.
   // Keep real endpoints visible, and expose every incident link when its memory is selected.
-  const dense=model.edges.length>Math.max(100,Math.min(240,model.nodes.length*2));
+  const dense=!view.volume&&model.edges.length>Math.max(100,Math.min(240,model.nodes.length*2));
   const incident=new Map(),pairCounts=new Map();
   const distance=e=>Math.hypot(e.a.x-e.b.x,e.a.y-e.b.y);
   const priority=e=>e.kind==='reviewed_relation'?0:e.kind==='preview_topic'?1:e.a.group!==e.b.group?2:3;
@@ -351,7 +351,7 @@
   let selectedEdge=null;
   const edgeElements=new Map();
   function attachEdge(e){
-   const label=e.a.title+' 与 '+e.b.title+' · '+(e.kind==='archive_suggestion'?'待核对的跨档案建议':e.kind==='archive_source'?e.reason:relationDescription(e));
+   const label=e.proof?.volume?e.reason:e.a.title+' 与 '+e.b.title+' · '+(e.kind==='archive_suggestion'?'待核对的跨档案建议':e.kind==='archive_source'?e.reason:relationDescription(e));
    const event=e.proof?.reviewId;
    const line=s('line',{class:'memory-reference '+e.kind+(event?' reviewed-event':'')});
    const hit=s(e.proof?.plan?'rect':'line',{class:'inspect-edge'+(event?' reviewed-event-hit':''),role:'button',tabindex:0,'aria-label':'核对依据：'+(event?e.proof.title:label)});
@@ -647,9 +647,9 @@
    }
    for(const {e} of edgeElements.values()){
     const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation',preview=e.kind==='preview_topic',strong=e.kind==='preview_content'||e.kind==='plan_change';
-    ink.globalAlpha=e.proof?.reviewId ? (lit ? .78 : .55) : lit ? .9 : connected.size ? .17 : strong ? .54 : preview ? .34 : similar ? .32 : .54;
+    ink.globalAlpha=e.proof?.volume&&!connected.size?(reviewed ? .96 : preview ? .69 : .78):e.proof?.reviewId ? (lit ? .78 : .55) : lit ? .9 : connected.size ? .17 : strong ? .54 : preview ? .34 : similar ? .32 : .54;
     ink.strokeStyle=e===selectedEdge?'#ffdaa2':strong?'#f4ce82':e.kind==='archive_source'?'#9ecaff':e.kind==='archive_suggestion'?'#c8acff':reviewed?'#d6bd88':preview?'#80dfde':similar?'#b5a477':'#91bbec';
-    ink.lineWidth=e===selectedEdge?2.5:strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(e.kind==='plan_question'?[5,4]:e.kind==='archive_suggestion'?[3,3]:preview?[5,3]:similar?[4,5]:[]);
+    ink.lineWidth=e===selectedEdge?2.5:e.proof?.volume?(reviewed?2.6:preview?1.45:1.8):strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(e.kind==='plan_question'?[5,4]:e.kind==='archive_suggestion'?[3,3]:preview?[5,3]:similar?[4,5]:[]);
     ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
    }
    ink.setLineDash([]);ink.globalAlpha=1;
@@ -828,10 +828,10 @@
   if(dense){
    const coverage=document.createElement('small');coverage.textContent='总图显示 '+baseEdges.length+' / '+model.edges.length+' 条连线，点记忆看全部关联';legend.append(coverage);
   }
-  if(model.nodes.some(n=>n.filingLine)){
+  if(view.volume||model.nodes.some(n=>n.filingLine)){
    const kinds=new Set(model.edges.map(edge=>edge.kind));
-   for(const [kind,label] of [['companion','她的联系'],['progress','事项进展'],['follow-up','原话追问'],['archive-filing','档案归属'],['archive_source','档案引文'],['archive_suggestion','跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
-    if(kind!=='archive-filing'&&!kinds.has(kind))continue;
+   for(const [kind,label] of [['companion','她的联系'],['progress','事项进展'],['follow-up','原话追问'],['archive-filing','档案归属'],['reviewed_relation','关联依据'],['archive_source',view.volume?'目录与出处':'档案引文'],['archive_suggestion','跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
+    if((view.volume||kind!=='archive-filing')&&!kinds.has(kind))continue;
     const sample=document.createElement('span');sample.dataset.lineKind=kind;sample.textContent=label;legend.append(sample);
    }
   }

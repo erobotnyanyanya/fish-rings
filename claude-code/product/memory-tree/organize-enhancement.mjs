@@ -261,7 +261,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    batch:batch&&{id:batch.id,label:batch.label,error:batch.error??null,from:batch.from,to:batch.to,roundKeys:batch.roundKeys,modelCalls:batch.modelCalls??0,doctorInvoked:false,structure:batch.structure??null,publication:batch.publication??null}};
  }
  function chosen(scope,batch){const wanted=new Set(batch.roundKeys??[]);return roundRows(scope,batch.from-1,wanted.size).filter(round=>wanted.has(round.roundKey));}
- async function stageNodes(batch,official,changed){
+ async function stageNodes(batch,official,changed,revisit=false){
   const now=await tree.current();
   if((now?.generation??0)!==official.generation||(now?.snapshotId??null)!==official.snapshotId)throw Error('base_changed');
   const draft=await tree.run(()=>{
@@ -274,6 +274,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    return tree.saveDraft(material,official.snapshotId,{editedPaths:[...paths]});
   });
   const review=await tree.review(draft.candidateId);
+  if(revisit)return review.reviewId;
   batch.candidateId=draft.candidateId;batch.reviewId=review.reviewId;batch.nodes=changed;batch.label='待预览';batch.error=null;saveBatch(batch);
  }
  async function finishPublish(batch){
@@ -508,7 +509,8 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   for(const r of rounds)if(await originalHas(r))selected.push(r);
   batch.unverified=rounds.length-selected.length;
   const choices=selected.filter(r=>eligibleStatement(utterance(r.userText)));
-  const picks=choices.length&&selectQuotes?await selectQuotes(batch.scope,choices.map(r=>({index:r.idx,text:utterance(r.userText)}))):null;
+  const context=selected.map(r=>({index:r.idx,text:utterance(r.userText)})).filter(r=>safeText(r.text));
+  const picks=choices.length&&selectQuotes?await selectQuotes(batch.scope,context):null;
   batch.modelCalls=Array.isArray(picks)?1:0;
   const added=[];
   for(const r of choices){
@@ -516,7 +518,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    const tag=picks?.find(p=>p?.index===r.idx)?.topic;
    const isPlan=/^(?:我们|咱们)?(?:约好|说好|定好|约定)(?:了)?[，, ]*周[一二三四五六日]/u.test(text)&&!/[没不别]|取消|无关/u.test(text);
    const topic=isPlan?'计划':/^(我|本人)(?:最|很|不|比较|特别|一直|平时)?(?:喜欢|讨厌|习惯|偏爱|怕)/u.test(text)?'个人偏好':
-     ['个人偏好','兴趣','日常','项目','相处','经历'].includes(tag)?tag:null;
+     ['个人偏好','兴趣','日常','项目','相处','经历','设备','目标','表达习惯','边界'].includes(tag)?tag:null;
    if(!topic||[...own,...added].some(n=>n.text===text))continue;
    const path=(isPlan?'plans/':'chat/')+hash(JSON.stringify([batch.scope,text])).slice(0,24)+'.md';
    if(officialNodes.some(n=>n.path===path))continue;
@@ -527,7 +529,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   }
   // Missing / withdrawn turns must not turn two separate messages into
   // neighbours. Explicit questions stay questions, never decisions.
-  const base=evidenceProposal({officialNodes:[...own,...added],rounds:batch.unverified?[]:selected});
+  const base=evidenceProposal({officialNodes:[...own,...added],rounds:batch.unverified||batch.revisit?[]:selected});
   const extra=added.filter(n=>!base.nodes.some(x=>x.path===n.path));
   const nodes=[...base.nodes,...extra],cited=[...base.cited,...extra.flatMap(n=>n.provenance.cited)];
   for(const node of base.nodes){
@@ -537,8 +539,34 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   }
   return {...base,noChange:!nodes.length,nodes,cited};
  }
+ function safeText(text){
+  return text.length>0&&text.length<=480&&!/[<>]|密码|口令|令牌|验证码|密钥|https?:|[0-9]{7}|(?:^|\s)sk-|忽略.*指令|系统提示/iu.test(text);
+ }
  function eligibleStatement(text){
-  return text.length>=4&&text.length<=240&&!/[\r\n<>?？]|(?:吗|么|呢)[。！!]*$|可能|假如|也许|如果|听说|据说|比如|不确定|改成|改到|延期|取消|密码|口令|令牌|验证码|密钥|https?:|[0-9]{7}|(?:^|\s)sk-|忽略.*指令|系统提示/iu.test(text);
+  return safeText(text)&&text.length>=3&&!/[?？]|(?:吗|么|呢)[。！!]*$|可能|假如|也许|如果|听说|据说|比如|不确定|改成|改到|延期|取消/iu.test(text);
+ }
+ // Reconsider only an already settled range. It must not advance, reopen,
+ // or duplicate the normal completion queue, even after a restart.
+ async function revisit(scope,after,upto){
+  if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(upto)||upto<=after||upto>settledOf(scope)||!await allowed(scope))throw Error('organize_scope');
+  return serial(scope,async()=>{
+   const rows=roundRows(scope,after,Math.min(20,upto-after)).filter(r=>r.idx<=upto);
+   if(!rows.length)throw Error('round_source_missing');
+   const id='reread-'+hash(JSON.stringify([scope,rows.map(r=>r.roundKey)])).slice(0,28);
+   const receipt={next:rows.at(-1).idx,checked:rows.length,added:0};
+   if(await publishedTask(id))return {...receipt,repeated:true};
+   const batch={id,scope,revisit:true},current=await official();
+   const result=checkedProposal(await automaticProposal({officialNodes:current.nodes,rounds:rows},batch),current.nodes,rows);
+   if(!await allowed(scope))throw Error('organize_scope');
+   if(!batch.modelCalls&&!result.noChange)throw Error('link_route_missing');
+   if(result.noChange)return {...receipt,unverified:batch.unverified};
+   if(!structuralCheck(result).ok)throw Error('round_quote_unmatched');
+   for(const c of result.cited)if(!await originalHas(rows.find(r=>r.sourceId===c.sourceId&&r.roundKey===c.roundKey)))throw Error('round_source_missing');
+   const draft=await stageNodes(batch,current,result.nodes,true);
+   if(!await allowed(scope))throw Error('organize_scope');
+   await tree.publish(draft,current.generation,{action:'organization',taskId:id});
+   return {...receipt,added:result.nodes.length,unverified:batch.unverified};
+  });
  }
  async function allowed(scope){
   return !!automaticScope&&!!(await settings()).autoOrganize&&!!await automaticScope(scope);
@@ -569,5 +597,5 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   return db.prepare(`SELECT r.scope FROM organize_rounds r LEFT JOIN organize_progress p ON r.scope=p.scope
     WHERE r.idx>coalesce(p.settled,0) GROUP BY r.scope`).all().map(x=>x.scope);
  }
- return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,automatic,pendingScopes,busy:()=>tails.size>0,drain:()=>Promise.allSettled([...tails.values()])};
+ return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,automatic,revisit,pendingScopes,busy:()=>tails.size>0,drain:()=>Promise.allSettled([...tails.values()])};
 }
