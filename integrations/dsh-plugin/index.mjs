@@ -13,6 +13,7 @@ import {attachOrdinary} from '../dsh/ordinary.mjs';
 import {registerPanelRoutes} from '../dsh/panel-routes.mjs';
 import {nativeLink} from './native-link.mjs';
 import {installQqOwnerRecall} from '../dsh/qq-owner-recall.mjs';
+import {installGroupRecall} from '../dsh/qq-group-recall.mjs';
 import {attachQqKeepsakes} from '../dsh/qq-keepsake-tool.mjs';
 
 export {nativeLink};
@@ -24,7 +25,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
  // all originals and receipts. No chat directories or provider config are read.
  dataHome=resolve(dataHome);
  const bridge=await startBridge(ctx.llm,{port:0,pairCode:randomBytes(32).toString('hex'),listen:false,timeoutMs:120000,maxOutputTokens:8192});
- const registry=libraryRegister(dataHome);let app,ordinary,dispose,qqRecall,lease,closed=false,switching=false,inflight=0;
+ const registry=libraryRegister(dataHome);let app,ordinary,dispose,qqRecall,detachGroup,lease,closed=false,switching=false,inflight=0;
  let detachQq;
  async function openStore(home){
   lease??=libraryLease(home);
@@ -83,6 +84,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
   await openStore(registry.pathFor(registry.active()));
   qqRecall=installQqOwnerRecall(ctx,qqOwnerRecall,()=>closed||switching?null:app);
   await qqRecall?.sync();
+  detachGroup=installGroupRecall(ctx,qqOwnerRecall,()=>switching?null:app);
   detachQq=attachQqKeepsakes(ctx,qqOwnerRecall,()=>closed||switching?null:app);
   dispose=registerPanelRoutes(ctx,async(endpoint,payload,signal)=>{
    if(closed)return {ok:false,error:{code:'fish-rings/denied',message:'记忆插件已停用。',details:{}}};
@@ -112,7 +114,7 @@ export async function activate(ctx,{dataHome=join(homedir(),process.platform==='
     return {ok:true,value};
    }catch(e){return {ok:false,error:{code:'fish-rings/operation_failed',message:app?.publicError(e.message)??'资料库尚未开放。请重新打开插件，它会先接着完成清理。',details:{}}};}
   });
-  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;detachQq?.();await qqRecall?.dispose();await dispose?.();while(inflight||switching||app?.qqKeepsakes.busy())await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
- }catch(e){detachQq?.();await qqRecall?.dispose();await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
+  return {get app(){return app;},erase,bridge,get ordinary(){return ordinary;},async close(){if(closed)return;closed=true;detachQq?.();await detachGroup?.();await qqRecall?.dispose();await dispose?.();while(inflight||switching||app?.qqKeepsakes.busy())await new Promise(r=>setTimeout(r,10));await stopStore();registry.close();await bridge.close();}};
+ }catch(e){detachQq?.();await detachGroup?.();await qqRecall?.dispose();await dispose?.();await stopStore();registry.close();await bridge.close();throw e;}
 }
 export async function apply(ctx,config){const plugin=await activate(ctx,config);ctx.effect(()=>()=>plugin.close());}

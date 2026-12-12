@@ -56,6 +56,7 @@ import {createTopicSummaries} from './topic-summaries.mjs';
 import {createTopicDocuments} from './topic-documents.mjs';
 import {createDocumentRefinement} from './document-refinement.mjs';
 import {noteOrganization} from './note-organization.mjs';
+import {groupArchive} from '../../../dist/plugin/integrations/dsh/group-archive.js';
 import {createOrganizeEnhancement} from './organize-enhancement.mjs';
 import {createCompanionNoteMap,ordinaryNoteScope} from './companion-note-map.mjs';
 import {createQqNoteReview} from './qq-note-review.mjs';
@@ -1182,7 +1183,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const pages={'/':visualPage,'/memory':visualPage,'/talk':talkPage,'/companion':companionPage,'/agency':agencyPage,'/manage':maintenancePage,'/workbench':page,'/init':pageShell(readFileSync(join(import.meta.dirname,'workbench.html'),'utf8'),'/init').replaceAll('__TOKEN__',token).replace('__CSRF__',token),'/dsh':dshPage,'/offline':offlinePage,'/ordinary':ordinaryPage};
  function stopBackground(){background.stop();clearInterval(ticker);return background.drain();}
  await organizeEnhance.resume();
- return {origin,root,close,stopBackground,server,qqKeepsakes,panelToken:token,
+ return {origin,root,close,stopBackground,server,qqKeepsakes,groupArchive:groupArchive(db),panelToken:token,
   preparePermanent:b=>knowledge.removalSources({planId:b.id,previewHash:b.previewHash},'permanent'),switchBusy:()=>qqKeepsakes.busy()||momentInvites.size>0||journal.busy()||accounts.busy()||!!externalSave||!!activeSpeech||!!activeChats.size||daily?.busy()||background.busy()||learning.busy()||wholeReview.busy()||topicSummaries.busy()||exploration.busy(),
   admitChat:(signal,refs)=>scheduler.chat(signal,refs),
   chatActivity(id,active){if(active)activeChats.add(id);else activeChats.delete(id);},

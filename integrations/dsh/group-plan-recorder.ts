@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import {planCues, planMatch, ownerPlanLine} from '../../claude-code/product/memory-tree/plan-language.js';
-import {relationStep} from '../../claude-code/product/companion-state/relationship-cases.mjs';
+import {relationStep} from '../../claude-code/product/companion-state/relationship-step.js';
 
 type Kind = 'plan' | 'change' | 'question' | 'choice' | 'hold' | 'release';
 type Entry = {id:string; kind:Kind; seq:number; speaker:number; room:string; bot:number; day:string; created:number};
