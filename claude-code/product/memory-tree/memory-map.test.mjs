@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './memory-map.js';
+test('竖向单组计划抬高当前项，保留从左往右的顺序与两条依据',()=>{
+ const items=['原约定','当前计划','待确认'].map((planRole,i)=>({path:String(i),topic:'码头',planRole}));
+ const links=[{from:'0',to:'1',kind:'plan_change'},{from:'1',to:'2',kind:'plan_question'}];
+ const tall=FishMemoryMap.clusters({items:[...items].reverse(),links},.55);
+ const wide=FishMemoryMap.clusters({items,links},1.6);
+ const [old,current,question]=tall.nodes;
+ assert.ok(old.x<current.x&&current.x<question.x);
+ assert.ok(current.y<old.y&&current.y<question.y);
+ const labels=FishMemoryMap.placeNames(current.group,12,t=>t.length,2,current.group.y+36,new Set());
+ assert.ok(labels.get(current.id).baseline<0);
+ assert.ok(labels.get(old.id).baseline>0&&labels.get(question.id).baseline>0);
+ assert.ok(tall.groups[0].height>wide.groups[0].height);
+ assert.ok(wide.nodes.every(n=>n.y===wide.nodes[0].y));
+ assert.deepEqual(tall.edges.map(e=>[e.a.id,e.b.id,e.kind]),links.map(e=>[e.from,e.to,e.kind]));
+ for(const n of tall.nodes)assert.ok(n.y>n.group.y+n.radius&&n.y+n.radius<n.group.y+n.group.height);
+});
 test('按空间保留完整短名，缩放展开拥挤的名字，选中连线优先显示端点',()=>{
  const group={x:0,y:0,width:340,height:230,members:[
   {id:'a',x:55,y:66,title:'等退潮',radius:7},

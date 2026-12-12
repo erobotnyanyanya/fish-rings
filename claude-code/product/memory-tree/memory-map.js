@@ -156,7 +156,8 @@
      left:x-n.x,top:y-n.y,width,height});
     occupied.add(rect);return true;
    }
-   for(const y of [n.y+clearance,n.y-clearance-height]){
+   const below=n.y+clearance,above=n.y-clearance-height;
+   for(const y of n.preferAbove?[above,below]:[below,above]){
     for(const dx of [0,-maxShift,maxShift]){
      const x=Math.max(left,Math.min(right-width,n.x+dx-width/2));
      if(Math.abs(x+width/2-n.x)<=maxShift+.01&&reserve(x,y))break;
@@ -221,9 +222,13 @@
    if(timeline)g.pitch=145;
    g.heading=(g.family&&g.family!==g.name?g.family+' · ':'')+g.name;
    g.width=Math.max(150,Math.min(24,Array.from(g.heading).length)*15+56,(Math.max(...rowSizes)+.2)*g.pitch+20);
-   g.height=78+rows*62;
    const stage={'原约定':0,'当前计划':1,'待确认':2};
    const ordered=g.items.sort((a,b)=>timeline?stage[a.planRole]-stage[b.planRole]||a.at-b.at:a.path.localeCompare(b.path));
+   // Give a single plan room to breathe in portrait view without changing
+   // the reading order or spreading apart unrelated groups.
+   const singlePlan=groups.length===1&&timeline&&g.count===3&&ordered.every((n,i)=>stage[n.planRole]===i);
+   const rise=singlePlan?Math.round(Math.min(1,Math.max(0,(1.3-aspect)/.6))*100):0;
+   g.height=78+rows*62+rise;
    let index=0;
    for(const [row,rowCount] of rowSizes.entries())for(let col=0;col<rowCount;col++){
     const item=ordered[index++],jitter=phase(item.path);
@@ -233,9 +238,10 @@
      g.family==='技能与做法'||item.topic?.split('/')[0]==='技能'?'skill':'memory';
     const offset=!timeline&&rowCount>1?((row%2-.5)*.19+(jitter-.5)*.1)*g.pitch:0;
     const tx=g.width/2+(col-(rowCount-1)/2)*g.pitch+offset;
-    const ty=84+row*62+(timeline?0:(phase('y'+item.path)-.5)*18);
+    const preferAbove=rise>0&&col===1;
+    const ty=84+row*62+(timeline?(preferAbove?0:rise):(phase('y'+item.path)-.5)*18);
     const title=(item.graphTitle??item.title)?.trim()||item.path.split('/').at(-1);
-    const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,vx:0,vy:0};
+    const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,preferAbove,vx:0,vy:0};
     g.members.push(n);nodes.push(n);
    }
   }
@@ -357,6 +363,8 @@
    if(e.proof?.plan){
     hit.classList.add('plan-hit');
     e.caption=s('text',{class:'plan-caption '+e.kind,'text-anchor':'middle','aria-hidden':true},e.proof.label);
+    e.caption.onpointerdown=ev=>ev.stopPropagation();
+    e.caption.onclick=hit.onclick;
     connections.append(e.caption);
    }
    edgeElements.set(e,{e,line,hit});paintEdge(e,line,hit);
@@ -365,7 +373,9 @@
    if(e.caption){
     const wide=Math.abs(e.a.x-e.b.x)>76;
     e.caption.setAttribute('x',(e.a.x+e.b.x)/2);
-    e.caption.setAttribute('y',(e.a.y+e.b.y)/2-6);
+    const slope=Math.abs(e.a.y-e.b.y)/Math.max(1,Math.abs(e.a.x-e.b.x));
+    const clearance=Math.min(18,slope*e.caption.textContent.length*5);
+    e.caption.setAttribute('y',(e.a.y+e.b.y)/2-6-clearance);
     e.caption.setAttribute('visibility',wide?'visible':'hidden');
    }
    if(e.caption){
