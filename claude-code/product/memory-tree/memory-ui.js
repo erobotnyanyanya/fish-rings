@@ -92,27 +92,30 @@ let reviewingRelations=false;
 function relationControl(){
  const channel=view?.ownerRounds?.relationChannel;
  if(!channel||workspace!=='own'||!['all','owner'].includes($('documentScope').value)||mode!=='volumes')return;
- const button=el('button',reviewingRelations?'正在核对…':'用模型查找后续');
- button.title='只比较主人原话。每批最多 8 对，使用当前模型 1–2 次。结果仅作线索。';
+ const context=documents.contextPending>0;
+ const label=context?'结合上下文找后续':'用模型查找后续';
+ const button=el('button',reviewingRelations?'正在核对…':label);
+ button.title=context?'按顺序读主人原话，每批最多 12 段、900 字，使用当前模型 1–2 次。只加线索。':'只比较主人原话。每批最多 8 对，使用当前模型 1–2 次。结果仅作线索。';
  const current=view,box=$('linkSummary');
  button.onclick=async()=>{
   if(busy||reviewingRelations||view!==current||workspace!=='own')return;
   reviewingRelations=true;button.disabled=true;button.textContent='正在核对…';
   try{
-   const r=await api('volume-review',{channel,action:'relations'});
+   const r=await api('volume-review',{channel,action:context?'context':'relations'});
    if(view!==current||workspace!=='own'||!volumeMode())return;
    reviewingRelations=false;
-   if(r.found){$('contentLinks').checked=true;await load();}
-   if(workspace==='own'&&volumeMode())box.append(el('span',r.checked?'已比较 '+r.checked+' 对，新增 '+r.found+' 条线索':'暂时没有可比较的新原话'));
+   if(r.found)$('contentLinks').checked=true;
+   if(r.found||context)await load();
+   if(workspace==='own'&&volumeMode())box.append(el('span',r.checked?(context?'已读 '+r.checked+' 段、'+r.lines+' 句':'已比较 '+r.checked+' 对')+'，新增 '+r.found+' 条线索':'暂时没有可比较的新原话'));
   }catch{
    if(view===current)box.append(el('span','未完成核对，请稍后重试'));
   }finally{
    reviewingRelations=false;
    const shown=box.querySelector('[data-review-relations]');
-   if(shown){shown.disabled=busy;shown.textContent='用模型查找后续';}
+   if(shown){shown.disabled=busy;shown.textContent=shown.dataset.reviewRelations;}
   }
  };
- button.dataset.reviewRelations='';box.append(button);
+ button.dataset.reviewRelations=label;box.append(button);
 }
 async function load(){
  if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();qqHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
@@ -189,6 +192,7 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
    $('results').textContent=documents.records+' 条记忆 · '+documents.books+' 份主题总览 · '+(documents.total-documents.books)+' 章';
    if(view.diagnosticsHidden)$('results').textContent+=' · 已收起 '+view.diagnosticsHidden+' 条系统报错，原件保留';
    $('linkSummary').textContent='金线 '+documents.pairs+' 组关联'+(documents.suggestions?' · 紫色虚线 '+documents.suggestions+' 条模型线索':'')+' · 蓝线为目录 · 青色虚线为共同话题';
+   if(documents.contextRows)$('linkSummary').textContent+=' · '+documents.contextRows+' 条可看前后文';
    relationControl();
   }
   $('empty').classList.toggle('hidden',documents.items.length>0);
@@ -640,7 +644,29 @@ async function openVolume(target){
    const section=el('section',undefined,'edge-side volume-row');
    const open=el('button',row.label==='导入摘录'?'核对导入摘录':'核对来源','file-history-button');
    open.onclick=()=>showDetail(row.path);
-   section.append(el('blockquote',row.quote),open);p.append(section);
+   section.append(el('blockquote',row.quote),open);
+   if(row.hasContext){
+    const nearby=el('button','看前后文'),box=el('div');
+    nearby.title='只读当前可见的主人原话，不调用模型';
+    nearby.onclick=async()=>{
+     if(box.childElementCount){box.replaceChildren();nearby.textContent='看前后文';return;}
+     nearby.disabled=true;
+     try{
+      const group=await api('volume-read',{contextPath:row.path,bundleId:doc.bundleId,archiveScope:$('documentScope').value});
+      if(ticket!==detailTicket||doc!==documents)return;
+      box.append(el('p',group.imported?'同批导入的主人摘录，按时间排列。原会话未核实，不代表同一件事。':'同一私聊中连续的主人原话。只展示可核对的片段。','muted'));
+      for(const part of group.rows){
+       const at=new Date(part.at).toLocaleString('zh-CN',{hour12:false});
+       const source=el('button',(part.path===row.path?'当前 · ':'')+at+' · 查看原件');
+       source.onclick=()=>showDetail(part.path);
+       box.append(source,el('blockquote',part.quote));
+      }
+     }catch{box.replaceChildren(el('p','来源已变化，请刷新后重试。'));}
+     finally{nearby.disabled=false;nearby.textContent='收起前后文';}
+    };
+    section.append(nearby,box);
+   }
+   p.append(section);
   }
   if(!article)for(const id of [target.from,target.to]){
    const file=doc.items.find(n=>n.path===id&&n.volume);

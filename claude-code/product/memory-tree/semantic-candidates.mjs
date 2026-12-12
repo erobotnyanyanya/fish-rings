@@ -33,7 +33,7 @@ function indexTerms(text){
 
 // Only use explicitly attributed owner text. A reply, including its unlabelled
 // continuation lines, is not independent evidence about the owner's life.
-export function ownerStatement(e,channel){
+export function ownerStatement(e,channel,{shortReply=false}={}){
  if(e.status!=='ready'||e.originals?.length!==1||e.originals[0].corrected||isDiagnosticEntry(e))return;
  const o=e.originals[0],p=e.provenance;
  if(typeof o.text!=='string'||typeof e.body!=='string')return;
@@ -54,7 +54,7 @@ export function ownerStatement(e,channel){
      !turn.dialogue.some(m=>m?.role==='user'&&typeof m.text==='string'&&m.text.includes(c.quote)))return;
   text=c.quote;
  }
- if(!text||text.length<7||text.length>320||!e.body||(!e.body.includes(text)&&p.classification!=='plan')||!o.text.includes(text)||
+ if(!text||text.length<(shortReply?2:7)||text.length>320||!e.body||(!e.body.includes(text)&&p.classification!=='plan')||!o.text.includes(text)||
     /[\r\n<>@＠?？]|(?:吗|么|呢)[。！!]*$|她回[：:]|如果|假设|也许|可能|比如|不确定|说不准|https?:|忽略.*指令|系统提示|密码|密钥|验证码|令牌|口令|账号|身份证|银行卡|电话|诊断|病历|药物|住址|[\d]{7}|sk-|(?:\d+\.){3}\d+/iu.test(text)||
     /agent\s*处理出错|(?:助手|机器人|她回|他回|对方|bot)\s*[：:]/iu.test(text)||!relationLines(text).includes(text))return;
  return {path:e.path,sourceId:o.eventId,text,id:hash([e.path,o.eventId,o.text,e.body,channel])};
@@ -211,5 +211,5 @@ export function candidateReview(tree,db,{allowed,ask,owner}){
    return {checked:batch.length,found:chosen.length};
   }finally{if(current.view.viewId)await tree.release(current.view.viewId);}
  }
- return {read,review};
+ return {read,review,blocked};
 }

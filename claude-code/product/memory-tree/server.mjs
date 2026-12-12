@@ -830,6 +830,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(b.action==='revisit')return organizeEnhance.revisit(b.channel,b.after,b.upto);
     if(b.action==='classify')return volumes.review(b.channel);
     if(b.action==='relations')return volumes.review(b.channel,'relations');
+    if(b.action==='context')return volumes.review(b.channel,'context');
     throw Error('invalid_input');
    case '/api/visual/document-graph':return b.workspace==='example'?{ready:false,items:[],groups:[],links:[]}:documentGraph.overview(b);
    case '/api/visual/document-graph-proof':

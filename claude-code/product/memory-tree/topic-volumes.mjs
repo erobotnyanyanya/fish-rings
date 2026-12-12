@@ -3,6 +3,7 @@ import {importedSummaryScope,importedSourceParts} from './topic-summary-plan.mjs
 import {evidencedLinks,explainEdge} from './visual-links.mjs';
 import {isDiagnosticEntry,relationLines,relationContent} from './retrieval.mjs';
 import {candidateReview} from './semantic-candidates.mjs';
+import {conversationReview} from './conversation-context.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const families={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实',local:'本机记录'};
@@ -86,7 +87,7 @@ function markdown(doc){
 
 // Documents are projections of one readable version. No second copy of the
 // private text lives in a search table, on disk or in a model response cache.
-export function volumes(entries,stored=new Map(),tags=new Map(),options={},candidates=[]){
+export function volumes(entries,stored=new Map(),tags=new Map(),options={},candidates=[],context=null){
  const filter=options.archiveScope??'all';
  if(!['all','owner','qq','emotion','local'].includes(filter))throw Error('invalid_input');
  const items=[],links=[],groups=[],docs=new Map(),edges=new Map(),byPath=new Map(),buckets=new Map();
@@ -105,7 +106,10 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={},candi
   if(!group.sections.has(row.topic))group.sections.set(row.topic,[]);
   group.sections.get(row.topic).push(row);
  }
- const id=hash([[...byPath.values()].map(r=>[r.key,r.topic,r.entry.provenance?.witnesses,r.entry.provenance?.references]),candidates.map(c=>[c.rows.map(r=>r.id),c.reason])]);
+ const spans=context?.windows.filter(w=>w.rows.every(r=>byPath.get(r.path)?.scope==='owner'))??[];
+ const nearby=new Map();
+ for(const w of spans)for(const r of w.rows)if(!nearby.has(r.path))nearby.set(r.path,w);
+ const id=hash([[...byPath.values()].map(r=>[r.key,r.topic,r.entry.provenance?.witnesses,r.entry.provenance?.references]),candidates.map(c=>[c.rows.map(r=>r.id),c.reason]),spans.map(w=>w.id)]);
  function file(group,title,rows,index){
   const path='volume/'+hash([group.key,title,index]).slice(0,24);
   const doc={path,title,scope:group.scope,rows,index};
@@ -120,7 +124,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={},candi
   links.push({from,to,kind,reason,count:1,proof});
   edges.set([from,to].join('|'),{...proof,sides});
  }
- const side=(r,quote=r.text,sourceId=r.entry.originals[0].eventId)=>({path:r.entry.path,title:r.topic,quote,sourceId,label:labelFor(r)});
+ const side=(r,quote=r.text,sourceId=r.entry.originals[0].eventId)=>({path:r.entry.path,title:r.topic,quote,sourceId,label:labelFor(r),...(nearby.has(r.entry.path)?{hasContext:true}:{})});
  for(const group of buckets.values()){
   const sections=[...group.sections.entries()].sort(([a],[b])=>a.localeCompare(b,'zh-CN'));
   const rows=sections.flatMap(([,rows])=>rows);
@@ -145,7 +149,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={},candi
    const row=byPath.get(s.path);
    return row?.scope===x.scope&&row.entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote));
   }))return;
-  const pair=hash(sides.map(s=>s.path).sort());
+  const pair=hash([sides[0].path,sides.at(-1).path].sort());
   if(seen.has(pair))return;
   seen.add(pair);
   if(suggestion)suggestions++;else pairs++;
@@ -219,8 +223,13 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={},candi
   }
  }
  return {graph:{volume:true,ready:!!items.length,bundleId:id,total:docs.size,books:buckets.size,records:byPath.size,
-  changed,pending,pairs,suggestions,items,links,groups},read({bundleId,path,from,to}){
+  changed,pending,pairs,suggestions,items,links,groups,contextRows:nearby.size,contextGroups:spans.length,
+  contextPending:spans.filter(w=>!context.done.has(w.id)).length},read({bundleId,path,from,to,contextPath}){
    if(bundleId!==id)throw Error('view_expired');
+   if(contextPath){
+    const w=nearby.get(contextPath);if(!w)throw Error('source_unavailable');
+    return {imported:w.imported,rows:w.rows.map(r=>({...side(byPath.get(r.path),r.text,r.sourceId),at:r.at}))};
+   }
    if(from&&to){
     const edge=edges.get([from,to].join('|'));
     if(!edge)throw Error('source_unavailable');
@@ -236,13 +245,18 @@ export function createVolumes(tree,db,originalTopics,{choose,allowed,ask,owner=(
  db.exec('CREATE TABLE IF NOT EXISTS volume_topics(fingerprint TEXT PRIMARY KEY,category TEXT NOT NULL)');
  const marks=()=>new Map(db.prepare('SELECT * FROM volume_topics').all().map(r=>[r.fingerprint,r.category]));
  const candidates=candidateReview(tree,db,{allowed,ask,owner});
- const build=(entries,stored,options)=>volumes(entries,stored,marks(),options,candidates.read(entries));
+ const conversations=conversationReview(tree,db,{allowed,ask,owner,blocked:candidates.blocked});
+ function build(entries,stored,options){
+  const context=conversations.read(entries);
+  return volumes(entries,stored,marks(),options,[...(context?.links??[]),...candidates.read(entries)],context);
+ }
  let busy=false;
  async function review(channel,action='classify'){
   if(!await allowed(channel)||busy)throw Error('organize_scope');
   busy=true;
   try{
    if(action==='relations')return await candidates.review(channel);
+   if(action==='context')return await conversations.review(channel);
    const current=await tree.openEntries();
    try{
     const saved=await originalTopics.projection(),marked=marks(),pending=[];
