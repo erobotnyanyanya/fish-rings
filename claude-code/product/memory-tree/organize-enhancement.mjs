@@ -1,7 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 
 const DAYS=['周一','周二','周三','周四','周五','周六','周日'];
-const OPEN=['整理中','待预览','发布中','失败待重试'];
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
 // Letta Code a3255a7 counts assistant transcript rows and consumes a snapshot
@@ -34,13 +33,42 @@ function shares(left,right){
  for(const piece of anchors(left))if(other.has(piece))return true;
  return false;
 }
-function namedDay(text,pattern){
- const matched=String(text??'').match(pattern);
- return matched?matched[1]:null;
+// Preserve the untouched quote in every citation. Only remove a complete
+// OneBot envelope for matching, never join assertions across speakers.
+function utterance(text){
+ const value=String(text??'').trim();
+ return (value.match(/^[^<>\n]*<user_message [^<>\n]+>\r?\n([^<>]+)\r?\n<\/user_message>$/u)?.[1]??value).trim();
 }
-export function correctionDay(text){
- if(typeof text!=='string'||/[？?]/u.test(text))return null;
- return namedDay(text,/(?:改成|改到|延期到)\s*(周[一二三四五六日])/u);
+function speakerOf(round){return round.userText.match(/^[^<>\n]*<user_message qq="(\d+)"/u)?.[1]??round.speaker??null;}
+function correction(text){
+ const line=utterance(text);
+ // Only a single affirmative, unqualified move can inherit the prior subject.
+ const match=line.match(/^(?:(?:后来|现在|最后|那就|还是|咱们|我们|又|再|决定|把|的|上次那件事|这件事)[，, ]*)*(.{0,36}?)(?:改成|改到|延期到)\s*(周[一二三四五六日])(?:吧|了|再去)?[。！!]?$/u);
+ if(!match||/[没不并别无非否假如若听说可能？?，,。！!]/u.test(match[1]))return null;
+ return {day:match[2],subject:match[1].replace(/(?:的计划|的约定|这件事|的时间|又|再)$/u,'').trim()};
+}
+export function correctionDay(text){return correction(text)?.day??null;}
+function evidenceChain(nodes,rounds){
+ const chain=[];
+ for(let i=0;i<rounds.length;i++){
+  const row=rounds[i],move=correction(row.userText);
+  if(!move){
+   if(/改成|改到|延期到/u.test(utterance(row.userText)))return [];
+   continue;
+  }
+  const before=rounds[i-1];if(!before||before.scope!==row.scope||speakerOf(row)!==speakerOf(before))return [];
+  const statement=utterance(before.userText);
+  if(/[？?]|没约|不去|别去|取消|无关/u.test(statement))return [];
+  const candidates=chain.length?[chain[0].node]:nodes.filter(n=>planNode(n)&&n.status!=='待确认'&&
+    DAYS.some(day=>n.text.includes(day)&&statement.includes(day))&&shares(n.text,statement));
+  if(candidates.length!==1)return [];
+  const node=candidates[0],days=node.text.match(/周[一二三四五六日]/gu)??[];
+  const subject=node.text.replace(/周[一二三四五六日]/gu,'').replace(/^(?:我们|约好|说好|一起|去|到)+/u,'').trim();
+  if(!chain.length&&(!subject||!statement.includes(subject)))return [];
+  if(days.length!==1||move.subject&&(!node.text.includes(move.subject)&&!node.title?.includes(move.subject)))return [];
+  chain.push({node,before,row,oldDay:days[0],day:move.day});
+ }
+ return chain;
 }
 function questionText(text){
  if(typeof text!=='string'||!/(?:[？?]|吗)/u.test(text))return null;
@@ -52,7 +80,7 @@ function cite(round,quote,role,nodePath){
  return {quote,role,nodePath:nodePath??null,sourceId:round.sourceId??null,at:round.observedAt??null,roundKey:round.roundKey,messageId:round.messageId??round.roundKey,speaker:round.speaker??'主人',scope:round.scope??null};
 }
 function bindQuote(quote,rounds,sourceId){
- const round=rounds.find(row=>typeof quote==='string'&&quote&&row.userText.includes(quote));
+ const round=rounds.find(row=>(!sourceId||row.sourceId===sourceId)&&typeof quote==='string'&&quote&&row.userText.includes(quote));
  if(!round||sourceId&&sourceId!==round.sourceId)throw Error('round_quote_unmatched');
  return round;
 }
@@ -61,48 +89,44 @@ export function evidenceProposal({officialNodes=[],rounds=[]}){
  const nodes=officialNodes.map(node=>({...node,sourceIds:[...(node.sourceIds??[])]}));
  const cited=[];
  const changed=[];
- const correction=rounds.find(round=>correctionDay(round.userText));
- const nextDay=correction?correctionDay(correction.userText):null;
- if(correction&&nextDay){
-  const earlier=rounds.slice(0,rounds.indexOf(correction));
-  const qualifying=nodes.filter(node=>DAYS.some(day=>day!==nextDay&&node.text.includes(day))&&earlier.some(round=>shares(node.text,round.userText)));
-  if(qualifying.length===1){
-   const node=qualifying[0];
-   const previous=earlier.find(round=>shares(node.text,round.userText));
-   const oldDay=DAYS.find(day=>day!==nextDay&&node.text.includes(day));
-   const text=node.text.replace(oldDay,nextDay);
-   if(text!==node.text){
-    const history=cite(previous,previous.userText,'history',node.path);
-    const moved=cite(correction,correction.userText,'correction',node.path);
-    if(!history.sourceId||!moved.sourceId)return {noChange:false,blocked:'round_source_missing',nodes:[],cited:[],edges:[],modelCalls:0};
-    cited.push(history,moved);
-    changed.push({...node,text,title:node.title,sourceIds:[...new Set([...node.sourceIds,history.sourceId,moved.sourceId])],provenance:{kind:'organize_enhancement',layer:'interpretation',classification:'plan',preview:true,priorKind:node.provenance?.kind??null,cited:[history,moved],transformation:'候选解释：只按同一批交出的原话提议改期。原话仍在来源里。确认前不进入正式记忆。'}});
-   }
+ const chain=evidenceChain(nodes,rounds);
+ if(chain.length){
+  const {node,before,oldDay}=chain[0],day=chain.at(-1).day;
+  if(day!==oldDay){
+   const history=cite(before,before.userText,'history',node.path);
+   cited.push(history,...chain.map(({row})=>cite(row,row.userText,'correction',node.path)));
+   if(cited.some(item=>!item.sourceId))return {noChange:false,blocked:'round_source_missing',nodes:[],cited:[],edges:[],modelCalls:0};
+   changed.push({...node,text:node.text.replace(oldDay,day),sourceIds:[...new Set([...node.sourceIds,...cited.map(c=>c.sourceId)])],
+    provenance:{kind:'organize_enhancement',layer:'interpretation',classification:'plan',preview:true,priorKind:node.provenance?.kind??null,cited:[...cited],transformation:'按同一计划的逐次改期提议。确认前不进入正式记忆。'}});
   }
  }
- const touched=new Set(changed.map(node=>node.path));
  for(const round of rounds){
-  const asked=questionText(round.userText);
+  const asked=questionText(utterance(round.userText));
   if(!asked)continue;
   if(nodes.some(node=>node.text===asked)||changed.some(node=>node.text===asked))continue;
   if(!round.sourceId)return {noChange:false,blocked:'round_source_missing',nodes:[],cited:[],edges:[],modelCalls:0};
-  const path='plans/q-'+hash(asked).slice(0,12)+'.md';
+  const plans=nodes.filter(n=>planNode(n)&&n.status!=='待确认');
+  const linked=plans.length===1&&(/^(?:那|这)(?:个|次|天|件事)?[^，。！？?]{0,18}(?:还要带|要带|带不带|还去|怎么去|几点|在哪集合|还用带)/u.test(asked)||shares(plans[0].text.replace(/周[一二三四五六日]/gu,''),asked.replace(/周[一二三四五六日]/gu,'')));
+  if(!linked&&!/约好|约定|计划|行程|集合|改期/u.test(asked))continue;
+  const path='plans/q-'+hash(JSON.stringify([round.scope,round.sourceId,asked])).slice(0,12)+'.md';
   const quote=cite(round,asked,'question',path);
   cited.push(quote);
   changed.push({path,title:asked.slice(0,80),text:asked,topic:'计划',sourceIds:[round.sourceId],status:'待确认',provenance:{kind:'organize_enhancement',layer:'question',classification:'plan',status:'待确认',preview:true,cited:[quote],transformation:'候选问题：保留追问原话。这不是决定，也不是临时心情。确认前不进入正式记忆。'}});
-  const plans=nodes.filter(planNode);
-  const anaphoric=/^(?:那|这)/u.test(asked);
-  const linked=plans.length===1&&(anaphoric||shares(plans[0].text,asked)||touched.has(plans[0].path));
   if(linked)quote.linksTo=plans[0].path;
  }
  if(!changed.length)return {noChange:true,blocked:null,nodes:[],cited:[],edges:[],modelCalls:0};
  return {noChange:false,blocked:null,nodes:changed,cited,edges:edgesFrom(changed,cited),modelCalls:0};
 }
+const historyKey=item=>'history:'+JSON.stringify([item.scope,item.nodePath,item.messageId]);
 function edgesFrom(nodes,cited){
  const edges=[];
- const correction=cited.find(item=>item.role==='correction');
- const history=cited.find(item=>item.role==='history'&&correction&&item.nodePath===correction.nodePath);
- if(correction&&history)edges.push({from:'history:'+history.messageId,to:correction.nodePath,label:'改期',quote:correction.quote,messageId:correction.messageId,sourceId:correction.sourceId,reason:'改期的依据是这句原话。'});
+ for(const item of cited.filter(c=>c.role==='history')){
+  const changes=cited.filter(c=>c.role==='correction'&&c.nodePath===item.nodePath&&c.scope===item.scope);
+  const correction=changes.at(-1),day=correctionDay(correction?.quote);
+  if(!day||!nodes.some(n=>n.path===item.nodePath&&n.text?.includes(day)))continue;
+  edges.push({from:historyKey(item),to:item.nodePath,label:'改期',...present(correction),
+   sources:[item,...changes].map(present),reason:'依据原约定和随后明确的改期原话。'});
+ }
  for(const item of cited)if(item.role==='question'&&item.linksTo)edges.push({from:item.nodePath,to:item.linksTo,label:'待确认',quote:item.quote,messageId:item.messageId,sourceId:item.sourceId,reason:'这句追问承接同一计划，还没有决定。'});
  for(const edge of edges)if(edge.from===edge.to)throw Error('organize_self_edge');
  return edges;
@@ -140,14 +164,9 @@ export function structuralCheck({cited=[],edges=[],nodes=[]}={}){
 export function projectMemory({nodes=[],cited=[]}={}){
  const current=nodes.map(node=>({id:node.path,role:'current',title:(node.text||node.title||'').split(/\r?\n/u)[0].slice(0,80),text:node.text,status:node.status??node.provenance?.status??null,topic:node.topic??null,path:node.path,
   sources:cited.filter(item=>item.nodePath===node.path).map(present)}));
- const history=cited.filter(item=>item.role==='history').map(item=>({id:'history:'+item.messageId,role:'history',title:item.quote,text:item.quote,status:null,topic:null,path:null,sources:[present(item)]}));
+ const history=cited.filter(item=>item.role==='history').map(item=>({id:historyKey(item),role:'history',title:item.quote,text:item.quote,status:null,topic:null,path:null,sources:[present(item)]}));
  const items=[...current,...history];
- const edges=[];
- const correction=cited.find(item=>item.role==='correction');
- const prior=cited.find(item=>item.role==='history'&&correction&&item.nodePath===correction.nodePath);
- const plan=current.find(item=>item.id===correction?.nodePath);
- if(correction&&prior&&plan&&plan.text.includes(correctionDay(correction.quote)||''))edges.push({from:prior&&'history:'+prior.messageId,to:plan.id,label:'改期',quote:correction.quote,messageId:correction.messageId,sourceId:correction.sourceId,speaker:correction.speaker,at:correction.at,scope:correction.scope,reason:'改期的依据是这句原话。'});
- for(const item of cited)if(item.role==='question'&&item.linksTo&&current.some(node=>node.id===item.nodePath)&&current.some(node=>node.id===item.linksTo))edges.push({from:item.nodePath,to:item.linksTo,label:'待确认',quote:item.quote,messageId:item.messageId,sourceId:item.sourceId,speaker:item.speaker,at:item.at,scope:item.scope,reason:'这句追问承接同一计划，还没有决定。'});
+ const edges=edgesFrom(nodes,cited);
  const groups=new Map();
  for(const item of current){const name=item.topic??'未分组';const ids=groups.get(name)??[];ids.push(item.id);groups.set(name,ids);}
  return {items,edges,groups:[...groups].map(([topic,ids])=>({topic,ids}))};
@@ -157,14 +176,17 @@ function present(item){return {quote:item.quote,speaker:item.speaker??'主人',a
 export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS organize_rounds(scope TEXT NOT NULL,round_key TEXT NOT NULL,idx INTEGER NOT NULL,user_text TEXT NOT NULL,assistant_text TEXT NOT NULL,observed_at INTEGER,source_id TEXT,message_id TEXT,speaker TEXT,tool_calls INTEGER NOT NULL,segments INTEGER NOT NULL,retries INTEGER NOT NULL,PRIMARY KEY(scope,round_key));
   CREATE TABLE IF NOT EXISTS organize_progress(scope TEXT PRIMARY KEY,settled INTEGER NOT NULL);
-  CREATE TABLE IF NOT EXISTS organize_batches(id TEXT PRIMARY KEY,scope TEXT NOT NULL,data TEXT NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS organize_batches(id TEXT PRIMARY KEY,scope TEXT NOT NULL,data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS organize_rounds_range ON organize_rounds(scope,idx);
+  CREATE INDEX IF NOT EXISTS organize_batches_scope ON organize_batches(scope);
+  CREATE INDEX IF NOT EXISTS organize_batches_open ON organize_batches(scope) WHERE json_extract(data,'$.label') IN ('整理中','待预览','发布中','失败待重试');`);
  const tails=new Map();
  function serial(scope,fn){
   const prior=tails.get(scope)??Promise.resolve();
   const task=prior.catch(()=>{}).then(fn);tails.set(scope,task);
   return task.finally(()=>{if(tails.get(scope)===task)tails.delete(scope);});
  }
- const roundRows=scope=>db.prepare('SELECT * FROM organize_rounds WHERE scope=? ORDER BY idx').all(scope).map(row=>({scope:row.scope,roundKey:row.round_key,idx:row.idx,userText:row.user_text,assistantText:row.assistant_text,observedAt:row.observed_at,sourceId:row.source_id,messageId:row.message_id,speaker:row.speaker,toolCalls:row.tool_calls,segments:row.segments,retries:row.retries}));
+ const roundRows=(scope,after=0,limit=-1)=>db.prepare('SELECT * FROM organize_rounds WHERE scope=? AND idx>? ORDER BY idx LIMIT ?').all(scope,after,limit).map(row=>({scope:row.scope,roundKey:row.round_key,idx:row.idx,userText:row.user_text,assistantText:row.assistant_text,observedAt:row.observed_at,sourceId:row.source_id,messageId:row.message_id,speaker:row.speaker,toolCalls:row.tool_calls,segments:row.segments,retries:row.retries}));
  const settledOf=scope=>db.prepare('SELECT settled FROM organize_progress WHERE scope=?').get(scope)?.settled??0;
  const batches=scope=>db.prepare('SELECT data FROM organize_batches WHERE scope=? ORDER BY rowid').all(scope).map(row=>JSON.parse(row.data));
  const saveBatch=batch=>db.prepare('INSERT INTO organize_batches VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(batch.id,batch.scope,JSON.stringify(batch));
@@ -174,7 +196,8 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   try{saveBatch(batch);saveSettled(batch.scope,settled);db.exec('COMMIT');}
   catch(error){if(db.inTransaction)db.exec('ROLLBACK');throw error;}
  }
- const openBatch=scope=>batches(scope).filter(batch=>batch.kind!=='doctor'&&OPEN.includes(batch.label)).at(-1)??null;
+ const openBatch=scope=>JSON.parse(db.prepare("SELECT data FROM organize_batches WHERE scope=? AND json_extract(data,'$.label') IN ('整理中','待预览','发布中','失败待重试') AND json_extract(data,'$.kind') IS NOT 'doctor' ORDER BY rowid DESC LIMIT 1").get(scope)?.data??'null');
+ const lastBatch=scope=>JSON.parse(db.prepare('SELECT data FROM organize_batches WHERE scope=? ORDER BY rowid DESC LIMIT 1').get(scope)?.data??'null');
  async function official(){
   const opened=await tree.openEntries();
   try{
@@ -187,14 +210,14 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
  }
  async function progress(scope){
   if(typeof scope!=='string'||!scope)throw Error('organize_scope');
-  const rounds=roundRows(scope),current=await official(),batch=batches(scope).at(-1)??null,settled=settledOf(scope);
+  const rounds=roundRows(scope),current=await official(),batch=lastBatch(scope),cursor=settledOf(scope),settled=rounds.filter(r=>r.idx<=cursor).length;
   return {scope,total:rounds.length,settled,remaining:rounds.length-settled,label:batch?.label??null,generation:current.generation,snapshotId:current.snapshotId,
    officialTexts:current.nodes.map(node=>node.text),
    context:contextProjection({officialTexts:current.nodes.map(node=>node.text),draftText:batch?.draftText??null}),
    rounds:rounds.map(round=>({index:round.idx,roundKey:round.roundKey,userText:round.userText,sourceId:round.sourceId,messageId:round.messageId,toolCalls:round.toolCalls,segments:round.segments,retries:round.retries})),
    batch:batch&&{id:batch.id,label:batch.label,error:batch.error??null,from:batch.from,to:batch.to,roundKeys:batch.roundKeys,modelCalls:batch.modelCalls??0,doctorInvoked:false,structure:batch.structure??null,publication:batch.publication??null}};
  }
- function chosen(scope,batch){const wanted=new Set(batch.roundKeys??[]);return roundRows(scope).filter(round=>wanted.has(round.roundKey));}
+ function chosen(scope,batch){const wanted=new Set(batch.roundKeys??[]);return roundRows(scope,batch.from-1,wanted.size).filter(round=>wanted.has(round.roundKey));}
  async function stageNodes(batch,official,changed){
   const now=await tree.current();
   if((now?.generation??0)!==official.generation||(now?.snapshotId??null)!==official.snapshotId)throw Error('base_changed');
@@ -216,7 +239,12 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const now=await tree.current();
   if((now?.generation??0)!==batch.baseGeneration||(now?.snapshotId??null)!==batch.baseSnapshotId||!batch.reviewId)throw Error('base_changed');
   batch.label='发布中';saveBatch(batch);
-  const publication=await tree.publish(batch.reviewId,batch.baseGeneration,{action:'organization',taskId:batch.id});
+  let publication;
+  try{publication=await tree.publish(batch.reviewId,batch.baseGeneration,{action:'organization',taskId:batch.id});}
+  catch(error){
+   publication=await publishedTask(batch.id);
+   if(!publication){batch.label='失败待重试';batch.error=error.message;saveBatch(batch);throw error;}
+  }
   batch.label='已更新';batch.error=null;batch.publication=publication;commitSettlement(batch,Math.max(settledOf(batch.scope),batch.to));
   return batch;
  }
@@ -238,13 +266,13 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   if(openBatch(scope))return null;
   const threshold=cfg.dreamSteps;
   if(!Number.isSafeInteger(threshold)||threshold<1)throw Error('organize_threshold');
-  const pending=roundRows(scope).filter(round=>round.idx>settledOf(scope));
+  const pending=roundRows(scope,settledOf(scope),threshold);
   if(!pending.length||!manual&&pending.length<threshold)return null;
   const slice=pending.slice(0,threshold);
   const batch={id:randomUUID(),scope,label:'整理中',from:slice[0].idx,to:slice.at(-1).idx,roundKeys:slice.map(round=>round.roundKey),error:null,modelCalls:0,doctorInvoked:false,createdAt:new Date().toISOString()};
   saveBatch(batch);
   await organize(batch,slice);
-  return batches(scope).find(item=>item.id===batch.id)??batch;
+  return batch;
  }
  async function drainReady(scope,manual){
   for(let n=0;n<8;n++){
@@ -258,7 +286,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   if(!batch||batch.label==='待预览')return;
   const existing=await publishedTask(batch.id);
   if(existing){batch.label='已更新';batch.error=null;batch.publication=existing;batch.doctorInvoked=false;commitSettlement(batch,Math.max(settledOf(scope),batch.to));return;}
-  if(batch.label==='发布中'&&batch.reviewId){try{await finishPublish(batch);}catch(error){batch.label='失败待重试';batch.error=error.message;saveBatch(batch);}return;}
+  if(['发布中','失败待重试'].includes(batch.label)&&batch.reviewId){try{await finishPublish(batch);}catch(error){batch.label='失败待重试';batch.error=error.message;saveBatch(batch);}return;}
   await organize(batch,chosen(scope,batch));
  }
  function explain(state){
@@ -273,7 +301,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
  }
  async function retryOpenOrganize(scope){
   const batch=openBatch(scope);
-  if(!batch||batch.label==='待预览'||batch.label==='发布中')return;
+  if(!batch||batch.label==='待预览'||batch.label==='发布中'||batch.reviewId)return;
   await organize(batch,chosen(scope,batch));
  }
  async function drainThreshold(scope){
@@ -281,7 +309,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    if(openBatch(scope))return;
    const threshold=(await settings()).dreamSteps;
    if(!Number.isSafeInteger(threshold)||threshold<1)throw Error('organize_threshold');
-   const pending=roundRows(scope).filter(round=>round.idx>settledOf(scope));
+   const pending=roundRows(scope,settledOf(scope),threshold);
    if(pending.length<threshold)return;
    const batch=await startOne(scope,true);
    if(!batch||batch.label!=='无变更')return;
@@ -296,15 +324,15 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    return {...state,entry:'sleep',writes:false,modelCalls:0,summary:explain(state)};
   });
  }
- async function note(round){
+ async function note(round,{detailed=true}={}){
   if(typeof round?.scope!=='string'||typeof round.roundKey!=='string'||typeof round.userText!=='string'||typeof round.assistantText!=='string'||!round.userText.trim()||!round.assistantText.trim())throw Error('round_invalid');
   return serial(round.scope,async()=>{
    const existing=db.prepare('SELECT idx FROM organize_rounds WHERE scope=? AND round_key=?').get(round.scope,round.roundKey);
-   if(existing)return {repeated:true,...await progress(round.scope)};
-   const idx=db.prepare('SELECT COUNT(*) AS n FROM organize_rounds WHERE scope=?').get(round.scope).n+1;
+   if(existing)return detailed?{repeated:true,...await progress(round.scope)}:{repeated:true};
+   const idx=Math.max(settledOf(round.scope),db.prepare('SELECT MAX(idx) AS n FROM organize_rounds WHERE scope=?').get(round.scope).n??0)+1;
    db.prepare('INSERT INTO organize_rounds VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(round.scope,round.roundKey,idx,round.userText,round.assistantText,Number.isSafeInteger(round.observedAt)?round.observedAt:null,round.sourceId??null,round.messageId??round.roundKey,round.speaker??'主人',Number.isSafeInteger(round.toolCalls)?round.toolCalls:0,Number.isSafeInteger(round.segments)?round.segments:0,Number.isSafeInteger(round.retries)?round.retries:0);
    if((await settings()).autoOrganize)await drainReady(round.scope,false);
-   return {repeated:false,...await progress(round.scope)};
+   return detailed?{repeated:false,...await progress(round.scope)}:{repeated:false};
   });
  }
  async function manual(scope){return serial(scope,async()=>{await recover(scope);await drainReady(scope,true);return progress(scope);});}
@@ -317,7 +345,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   return [...kept,...(batch?.nodes??[]).map(node=>({...node,status:node.status??(node.provenance?.status??'待预览')}))];
  }
  async function project(scope){
-  const current=await official(),batch=batches(scope).at(-1)??null;
+  const current=await official(),batch=lastBatch(scope);
   const officialView=projectMemory({nodes:current.nodes.map(node=>({...node,status:node.provenance?.status??null})),cited:current.nodes.flatMap(node=>node.provenance?.cited??[])});
   const candidate=batch?.cited?.length?{...projectMemory({nodes:overlay(current.nodes,batch),cited:batch.cited}),label:batch.label,preview:batch.label==='待预览'}:null;
   return {official:officialView,candidate,formalTexts:current.nodes.map(node=>node.text)};
@@ -329,12 +357,12 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
  async function inspect({scope,contextText,repair=false}={}){
   if(typeof scope!=='string'||!scope)throw Error('organize_scope');
   const rounds=roundRows(scope),current=await official();
-  const correction=rounds.find(round=>correctionDay(round.userText));
+  const chain=evidenceChain(current.nodes,rounds);
+  const correction=chain.at(-1)?.row;
   const quote=correction?.userText??null;
   const nextDay=quote?correctionDay(quote):null;
   const stored=quote?await originalHas(correction.sourceId,quote):false;
-  const earlier=correction?rounds.slice(0,rounds.indexOf(correction)): [];
-  const stale=nextDay?current.nodes.filter(node=>DAYS.some(day=>day!==nextDay&&node.text.includes(day))&&earlier.some(round=>shares(node.text,round.userText))):[];
+  const stale=chain.length&&chain[0].oldDay!==nextDay?[chain[0].node]:[];
   const officialText=current.nodes.map(node=>node.text).join('\n');
   const draft=batches(scope).findLast(batch=>typeof batch.draftText==='string')?.draftText??null;
   const entered=typeof contextText!=='string'?{status:'信息不足',detail:'没有这次回答所用的上下文'}:{status:'已核对',text:contextText,matchesCommitted:current.nodes.some(node=>contextText.includes(node.text)),repeatsOlderDay:!!nextDay&&DAYS.some(day=>day!==nextDay&&contextText.includes(day)&&!contextText.includes(nextDay)),usedUnpublishedDraft:!!draft&&draft!==officialText&&contextText.includes(draft)};

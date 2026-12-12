@@ -1240,7 +1240,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(await current())await journal.enqueue(channel,job.id);
    const saved=await postTurn.inspect(job.id);
    const round=handedRound('own',{channel,turnKey,observedAt,input:{rehearsal:'none',dialogue}},saved?.sourceId??null);
-   if(round)await organizeEnhance.note(round);
+   if(round)await organizeEnhance.note(round,{detailed:false});
   },
   async recallImportedOwner(query){
    if(typeof query!=='string'||!query.trim()||query.length>120)throw Error('invalid_search');
@@ -1304,7 +1304,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    if(workspace==='own'&&(hasPersonalObservation(b.input)||!job.repeated&&b.input.rehearsal==='none'))sourceId=await flow.ordinarySource(job.id,{fromChat:true});
    if(workspace==='own'&&!job.repeated)await journal.enqueue(b.channel,job.id);
    const round=handedRound(workspace,b,sourceId);
-   if(round)await organizeEnhance.note(round);
+   if(round)await organizeEnhance.note(round,{detailed:false});
    return job;
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},

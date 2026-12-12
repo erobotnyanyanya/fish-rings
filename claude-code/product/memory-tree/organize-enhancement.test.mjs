@@ -109,7 +109,15 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  assert.equal(diagnosis.layers.enteredContext.repeatsOlderDay,true);
  assert.equal((await enhance.inspect({scope:'dock',contextText:'周日去码头'})).layers.enteredContext.usedUnpublishedDraft,true);
  assert.equal((await x.tree.current()).generation,baseline);
- const published=await enhance.confirm('dock');
+ const write=x.tree.publish;
+ x.tree.publish=async()=>{throw Error('synthetic_publication_failure');};
+ await assert.rejects(enhance.confirm('dock'),/synthetic_publication_failure/);
+ const interrupted=await enhance.progress('dock');
+ assert.equal(interrupted.label,'失败待重试');
+ assert.equal(interrupted.settled,0);
+ assert.equal((await x.tree.current()).generation,baseline);
+ x.tree.publish=write;
+ const published=await enhance.retry('dock');
  assert.equal(published.label,'已更新');assert.equal(published.settled,2);assert.equal(published.remaining,1);
  assert.equal(published.officialTexts.includes('周日去码头'),true);
  const after=(await x.tree.current()).generation;
@@ -200,4 +208,41 @@ test('sleep 只整理已交出且满 N 的完成轮，确认后才发布这一�
  const diagnosis=await enhance.inspect({scope:'dock',contextText:'周六去码头',repair:true});
  assert.equal(diagnosis.writes,false);assert.equal(diagnosis.repairIgnored,true);assert.equal(diagnosis.modelCalls,0);
  assert.equal((await x.tree.current()).generation,after);
+});
+
+test('改期只跟同一说话人的同一件事，多次更正保留全部证据，多条线互不覆盖',()=>{
+ const run=(rows,n=plan)=>checkedProposal(evidenceProposal({officialNodes:[n],rounds:rows}),[n],rows);
+ for(const line of ['球赛后来改成周日，和码头的事无关。','我没说要改成周日，还是周六。','那你喜欢吃苹果吗？','球赛改成周日']){
+  assert.equal(run([earlier,{...moved,userText:line}]).noChange,true);
+ }
+ assert.equal(run([{...earlier,userText:'约好周六去看球'},moved]).noChange,true);
+ assert.equal(run([earlier,{...moved,speaker:'另一人'}]).noChange,true);
+ const chain=run([earlier,moved,{...camera,userText:'后来又改到周一'}]);
+ assert.equal(chain.nodes[0].text,'周一去码头');
+ assert.deepEqual(chain.cited.map(x=>x.quote),['约好周六去码头','后来改成周日','后来又改到周一']);
+ const park=run([{...earlier,userText:'约好周六去公园'},{...moved,userText:'后来改到周日'}],{...plan,path:'plans/park.md',title:'公园',text:'周六去公园'});
+ for(const both of [[park,chain],[chain,park]]){
+  const graph=projectMemory({nodes:both.flatMap(x=>x.nodes),cited:both.flatMap(x=>x.cited)});
+  assert.equal(graph.edges.length,2);
+  assert.equal(new Set(graph.edges.map(e=>e.from)).size,2);
+  assert.deepEqual(graph.edges.map(e=>e.sources.length).sort(),[2,3]);
+ }
+ const wrapped=run([{...earlier,userText:'<user_message qq="90001">\n约好周六去码头\n</user_message>'},{...moved,userText:'<user_message qq="90001">\n后来改成周日\n</user_message>'}]);
+ assert.equal(wrapped.nodes[0].text,'周日去码头');
+ const q=run([{...camera,userText:'<user_message qq="90001">\n那相机还要带吗\n</user_message>'}]);
+ assert.equal(q.nodes[0].title,'那相机还要带吗');assert.equal(q.edges[0].label,'待确认');
+});
+
+test('清理后旧进度不出现负数，下一轮不被跳过，完成回执不重新读取全部正文',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ let reads=0;
+ const api=createOrganizeEnhancement({openEntries:async()=>{reads++;return {entries:[]};}},db,{settings:()=>({dreamSteps:2,autoOrganize:true})});
+ const push=i=>api.note({scope:'cut',roundKey:'r'+i,userText:'合成话题'+i,assistantText:'收到'}, {detailed:false});
+ await push(1);assert.equal(reads,0);await push(2);assert.equal(reads,1);
+ db.prepare('DELETE FROM organize_rounds WHERE scope=?').run('cut');
+ const gone=await api.progress('cut');assert.deepEqual([gone.total,gone.settled,gone.remaining],[0,0,0]);
+ await push(3);assert.equal((await api.progress('cut')).remaining,1);
+ await push(4);const next=await api.progress('cut');
+ assert.deepEqual([next.total,next.settled,next.remaining],[2,2,0]);
+ assert.deepEqual(next.batch.roundKeys,['r3','r4']);
 });
