@@ -648,7 +648,7 @@
    for(const {e} of edgeElements.values()){
     const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation',preview=e.kind==='preview_topic',strong=e.kind==='preview_content'||e.kind==='plan_change';
     ink.globalAlpha=e.proof?.volume&&!connected.size?(reviewed ? .96 : preview ? .69 : .78):e.proof?.reviewId ? (lit ? .78 : .55) : lit ? .9 : connected.size ? .17 : strong ? .54 : preview ? .34 : similar ? .32 : .54;
-    ink.strokeStyle=e===selectedEdge?'#ffdaa2':strong?'#f4ce82':e.kind==='archive_source'?'#9ecaff':e.kind==='archive_suggestion'?'#c8acff':reviewed?'#d6bd88':preview?'#80dfde':similar?'#b5a477':'#91bbec';
+    ink.strokeStyle=e.kind==='archive_suggestion'?(e===selectedEdge?'#e6cbff':'#c8acff'):e===selectedEdge?'#ffdaa2':strong?'#f4ce82':e.kind==='archive_source'?'#9ecaff':reviewed?'#d6bd88':preview?'#80dfde':similar?'#b5a477':'#91bbec';
     ink.lineWidth=e===selectedEdge?2.5:e.proof?.volume?(reviewed?2.6:preview?1.45:1.8):strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(e.kind==='plan_question'?[5,4]:e.kind==='archive_suggestion'?[3,3]:preview?[5,3]:similar?[4,5]:[]);
     ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
    }
@@ -830,7 +830,7 @@
   }
   if(view.volume||model.nodes.some(n=>n.filingLine)){
    const kinds=new Set(model.edges.map(edge=>edge.kind));
-   for(const [kind,label] of [['companion','她的联系'],['progress','事项进展'],['follow-up','原话追问'],['archive-filing','档案归属'],['reviewed_relation','关联依据'],['archive_source',view.volume?'目录与出处':'档案引文'],['archive_suggestion','跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
+   for(const [kind,label] of [['companion','她的联系'],['progress','事项进展'],['follow-up','原话追问'],['archive-filing','档案归属'],['reviewed_relation','关联依据'],['archive_source',view.volume?'目录与出处':'档案引文'],['archive_suggestion',view.volume?'模型线索':'跨档案建议'],['preview_content','前后经过'],['preview_topic','同主题']]){
     if((view.volume||kind!=='archive-filing')&&!kinds.has(kind))continue;
     const sample=document.createElement('span');sample.dataset.lineKind=kind;sample.textContent=label;legend.append(sample);
    }

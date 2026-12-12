@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {importedSummaryScope,importedSourceParts} from './topic-summary-plan.mjs';
 import {evidencedLinks,explainEdge} from './visual-links.mjs';
 import {isDiagnosticEntry,relationLines,relationContent} from './retrieval.mjs';
+import {candidateReview} from './semantic-candidates.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const families={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实',local:'本机记录'};
@@ -85,7 +86,7 @@ function markdown(doc){
 
 // Documents are projections of one readable version. No second copy of the
 // private text lives in a search table, on disk or in a model response cache.
-export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
+export function volumes(entries,stored=new Map(),tags=new Map(),options={},candidates=[]){
  const filter=options.archiveScope??'all';
  if(!['all','owner','qq','emotion','local'].includes(filter))throw Error('invalid_input');
  const items=[],links=[],groups=[],docs=new Map(),edges=new Map(),byPath=new Map(),buckets=new Map();
@@ -104,7 +105,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
   if(!group.sections.has(row.topic))group.sections.set(row.topic,[]);
   group.sections.get(row.topic).push(row);
  }
- const id=hash([...byPath.values()].map(r=>[r.key,r.topic,r.entry.provenance?.witnesses,r.entry.provenance?.references]));
+ const id=hash([[...byPath.values()].map(r=>[r.key,r.topic,r.entry.provenance?.witnesses,r.entry.provenance?.references]),candidates.map(c=>[c.rows.map(r=>r.id),c.reason])]);
  function file(group,title,rows,index){
   const path='volume/'+hash([group.key,title,index]).slice(0,24);
   const doc={path,title,scope:group.scope,rows,index};
@@ -134,8 +135,8 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
  }
  // Pin two distinct excerpts to the actual source, even within one chapter.
  const seen=new Set();
- let pairs=0;
- function verified(sides,reason,eventTitle){
+ let pairs=0,suggestions=0;
+ function verified(sides,reason,eventTitle,suggestion=false){
   if(sides.length<2||!reason||sides.some(s=>!s||!relationContent(s.quote)))return;
   for(const key of ['path','sourceId'])if(new Set(sides.map(s=>s[key])).size!==sides.length)return;
   if(new Set(sides.map(s=>relationContent(s.quote))).size<2)return;
@@ -146,10 +147,11 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
   }))return;
   const pair=hash(sides.map(s=>s.path).sort());
   if(seen.has(pair))return;
-  seen.add(pair);pairs++;
-  const key='evidence/'+x.scope;
+  seen.add(pair);
+  if(suggestion)suggestions++;else pairs++;
+  const key=(suggestion?'candidate/':'evidence/')+x.scope;
   let g=groups.find(z=>z.key===key);
-  if(!g){g={key,name:'可核对的关联',family:families[x.scope],count:0};groups.push(g);}
+  if(!g){g={key,name:suggestion?'模型线索':'可核对的关联',family:families[x.scope],count:0};groups.push(g);}
   g.count+=2;
   // Two endpoints represent one event. The inspection panel keeps every
   // citation, including intermediate steps of a correction or retry.
@@ -164,7 +166,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
    connect(byPath.get(s.path).chapter,path,'archive_source','这条出处收在「'+byPath.get(s.path).topic+'」中。',[s]);
    return path;
   });
-  connect(nodes[0],nodes[1],'reviewed_relation',reason,sides);
+  connect(nodes[0],nodes[1],suggestion?'archive_suggestion':'reviewed_relation',reason,sides);
  }
  if(options.showStrong!==false){
   // A released summary shares source IDs with its imports. Resolve the
@@ -189,6 +191,11 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
    const proof=explainEdge(edge,a.entry,b.entry);
    if(proof.verified)verified(proof.sides.map(s=>side(byPath.get(s.path),s.quote,s.sourceId)),proof.reason);
   }
+  for(const c of candidates){
+   if(!c.rows.every(r=>byPath.get(r.path)?.scope==='owner'))continue;
+   const proof=c.rows.map(r=>side(byPath.get(r.path),r.text,r.sourceId));
+   verified(proof,c.reason,undefined,true);
+  }
  }
  if(options.showTopics!==false){
   const index=new Map(),degree=new Map();
@@ -212,7 +219,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
   }
  }
  return {graph:{volume:true,ready:!!items.length,bundleId:id,total:docs.size,books:buckets.size,records:byPath.size,
-  changed,pending,pairs,items,links,groups},read({bundleId,path,from,to}){
+  changed,pending,pairs,suggestions,items,links,groups},read({bundleId,path,from,to}){
    if(bundleId!==id)throw Error('view_expired');
    if(from&&to){
     const edge=edges.get([from,to].join('|'));
@@ -225,15 +232,17 @@ export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
  }};
 }
 
-export function createVolumes(tree,db,originalTopics,{choose,allowed}){
+export function createVolumes(tree,db,originalTopics,{choose,allowed,ask,owner=()=>null}){
  db.exec('CREATE TABLE IF NOT EXISTS volume_topics(fingerprint TEXT PRIMARY KEY,category TEXT NOT NULL)');
  const marks=()=>new Map(db.prepare('SELECT * FROM volume_topics').all().map(r=>[r.fingerprint,r.category]));
- const build=(entries,stored,options)=>volumes(entries,stored,marks(),options);
+ const candidates=candidateReview(tree,db,{allowed,ask,owner});
+ const build=(entries,stored,options)=>volumes(entries,stored,marks(),options,candidates.read(entries));
  let busy=false;
- async function review(channel){
-  if(busy||!await allowed(channel))throw Error('organize_scope');
+ async function review(channel,action='classify'){
+  if(!await allowed(channel)||busy)throw Error('organize_scope');
   busy=true;
   try{
+   if(action==='relations')return await candidates.review(channel);
    const current=await tree.openEntries();
    try{
     const saved=await originalTopics.projection(),marked=marks(),pending=[];

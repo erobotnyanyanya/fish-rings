@@ -200,7 +200,7 @@ export function createEventPreview(tree,db,{learning,link}){
    finally{if(view.viewId)await tree.release(view.viewId);}
    if(!plan.batches.length)throw Error('topic_summary_empty');
    const run={id:randomUUID(),snapshotId:view.snapshotId,controlHead,route:{...deepseek,reasoningEffort:'off'},effort:'high',
-    counts:plan.counts,total:entries.filter(e=>importedSummaryScope(e)).length};
+    excluded:load()?.excluded??[],counts:plan.counts,total:entries.filter(e=>importedSummaryScope(e)).length};
    if(!await valid(run))throw Error('request_stale');
    db.transaction(()=>{
     run.jobs=learning.enqueueWhole(run,plan.batches);

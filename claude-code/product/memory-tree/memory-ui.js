@@ -88,6 +88,32 @@ function renderOwnerRounds(){
   else void run(pending?'preview':'next');
  };
 }
+let reviewingRelations=false;
+function relationControl(){
+ const channel=view?.ownerRounds?.relationChannel;
+ if(!channel||workspace!=='own'||!['all','owner'].includes($('documentScope').value)||mode!=='volumes')return;
+ const button=el('button',reviewingRelations?'正在核对…':'用模型查找后续');
+ button.title='只比较主人原话。每批最多 8 对，使用当前模型 1–2 次。结果仅作线索。';
+ const current=view,box=$('linkSummary');
+ button.onclick=async()=>{
+  if(busy||reviewingRelations||view!==current||workspace!=='own')return;
+  reviewingRelations=true;button.disabled=true;button.textContent='正在核对…';
+  try{
+   const r=await api('volume-review',{channel,action:'relations'});
+   if(view!==current||workspace!=='own'||!volumeMode())return;
+   reviewingRelations=false;
+   if(r.found){$('contentLinks').checked=true;await load();}
+   if(workspace==='own'&&volumeMode())box.append(el('span',r.checked?'已比较 '+r.checked+' 对，新增 '+r.found+' 条线索':'暂时没有可比较的新原话'));
+  }catch{
+   if(view===current)box.append(el('span','未完成核对，请稍后重试'));
+  }finally{
+   reviewingRelations=false;
+   const shown=box.querySelector('[data-review-relations]');
+   if(shown){shown.disabled=busy;shown.textContent='用模型查找后续';}
+  }
+ };
+ button.dataset.reviewRelations='';box.append(button);
+}
 async function load(){
  if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();qqHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
  $('ownerRounds').hidden=true;$('ownerRounds').replaceChildren();
@@ -162,7 +188,8 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
   if(volumeMode()){
    $('results').textContent=documents.records+' 条记忆 · '+documents.books+' 份主题总览 · '+(documents.total-documents.books)+' 章';
    if(view.diagnosticsHidden)$('results').textContent+=' · 已收起 '+view.diagnosticsHidden+' 条系统报错，原件保留';
-   $('linkSummary').textContent='金线 '+documents.pairs+' 组关联 · 蓝线为目录 · 虚线为共同话题';
+   $('linkSummary').textContent='金线 '+documents.pairs+' 组关联'+(documents.suggestions?' · 紫色虚线 '+documents.suggestions+' 条模型线索':'')+' · 蓝线为目录 · 青色虚线为共同话题';
+   relationControl();
   }
   $('empty').classList.toggle('hidden',documents.items.length>0);
   $('emptyTitle').textContent='此范围暂无档案';$('emptyText').textContent='可切换到其他查看哪类档案。';
@@ -582,7 +609,8 @@ async function openVolume(target){
    showStrong:$('contentLinks').checked,showTopics:$('previewLinks').checked});
   if(ticket!==detailTicket||doc!==documents)return;
   const article=!!target.path;
-  p.replaceChildren(el('h2',article?result.title:result.kind==='reviewed_relation'?'关联依据':result.kind==='preview_topic'?'共同话题':'档案归属'));
+  const suggested=result.kind==='archive_suggestion';
+  p.replaceChildren(el('h2',article?result.title:suggested?'模型线索 · 待核对':result.kind==='reviewed_relation'?'关联依据':result.kind==='preview_topic'?'共同话题':'档案归属'));
   if(article){
    p.append(el('p',result.family+' · '+result.rows.length+' 条 · 按当前可读原话整理','muted'));
    const download=el('button','保存 Markdown');
@@ -602,11 +630,12 @@ async function openVolume(target){
    }
   }else{
    p.append(el('p',result.reason,'prose'));
+   if(suggested)p.append(el('p','模型两次判断一致，仍可能是两件事。未写入正式记忆，可分别打开原话。','muted'));
    if(result.kind==='reviewed_relation')p.append(el('p','依据共 '+result.sides.length+' 段 · 点击下方按钮核对出处','muted'));
   }
   let last;
   for(const row of result.rows??result.sides){
-   const mark=result.kind==='reviewed_relation'?(row===result.sides[0]?'A · ':row===result.sides.at(-1)?'B · ':'补充 · '):'';
+   const mark=suggested||result.kind==='reviewed_relation'?(row===result.sides[0]?'A · ':row===result.sides.at(-1)?'B · ':'补充 · '):'';
    if(row.title!==last||!article){last=row.title;p.append(el('h3',mark+row.title));}
    const section=el('section',undefined,'edge-side volume-row');
    const open=el('button',row.label==='导入摘录'?'核对导入摘录':'核对来源','file-history-button');
