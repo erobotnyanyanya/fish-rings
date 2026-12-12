@@ -10,10 +10,8 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 // older chats are not scanned.
 // sleep reads that same per-scope queue. It starts a batch only after N
 // finished rounds are waiting. Compaction does not start a batch. Nothing to
-// write advances the queue; a preview stays until confirm(); failure keeps the
-// same rounds. sleep never publishes. confirm() publishes that one batch.
-// A change becomes a preview candidate. Published memory changes only after
-// confirm(). Until then the context projection stays the published text.
+// write advances the queue. The automatic worker rechecks original sources
+// and the current binding before publishing. Standalone preview stays manual.
 // Doctor reports three layers and does not write. Edges exist only when a
 // saved quote supports them. Half-life and interest weights are not used.
 // The companion is not described as having a subjective experience.
@@ -218,7 +216,7 @@ export function compactOrganizeReport(report){
   说明:'只带回计数和最近三句。更早的原话还在库里，这次没有整段展开。'};
 }
 
-export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal}={}){
+export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal,automaticScope,selectQuotes}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS organize_rounds(scope TEXT NOT NULL,round_key TEXT NOT NULL,idx INTEGER NOT NULL,user_text TEXT NOT NULL,assistant_text TEXT NOT NULL,observed_at INTEGER,source_id TEXT,message_id TEXT,speaker TEXT,tool_calls INTEGER NOT NULL,segments INTEGER NOT NULL,retries INTEGER NOT NULL,PRIMARY KEY(scope,round_key));
   CREATE TABLE IF NOT EXISTS organize_progress(scope TEXT PRIMARY KEY,settled INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS organize_batches(id TEXT PRIMARY KEY,scope TEXT NOT NULL,data TEXT NOT NULL);
@@ -293,19 +291,22 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   batch.label='已更新';batch.error=null;batch.publication=publication;commitSettlement(batch,Math.max(settledOf(batch.scope),batch.to));
   return batch;
  }
- async function organize(batch,rows){
+ async function organize(batch,rows,auto=false){
   const current=await official();
   let proposal;
-  try{proposal=checkedProposal(await propose({officialNodes:current.nodes,rounds:rows,officialBody:current.nodes.map(node=>node.text).join('\n')}),current.nodes,rows);}
+  try{
+   const input={officialNodes:current.nodes,rounds:rows,officialBody:current.nodes.map(node=>node.text).join('\n')};
+   proposal=checkedProposal(auto?await automaticProposal(input,batch):await propose(input),current.nodes,rows);
+  }
   catch(error){batch.label='失败待重试';batch.error=error.message;batch.doctorInvoked=false;saveBatch(batch);return;}
-  batch.modelCalls=0;batch.doctorInvoked=false;batch.baseGeneration=current.generation;batch.baseSnapshotId=current.snapshotId;batch.cited=proposal.cited;batch.edges=proposal.edges;batch.nodes=proposal.nodes;batch.draftText=proposal.nodes.map(node=>node.text).join('\n')||null;
+  if(!auto)batch.modelCalls=0;batch.doctorInvoked=false;batch.baseGeneration=current.generation;batch.baseSnapshotId=current.snapshotId;batch.cited=proposal.cited;batch.edges=proposal.edges;batch.nodes=proposal.nodes;batch.draftText=proposal.nodes.map(node=>node.text).join('\n')||null;
   batch.structure=structuralCheck(proposal);
   if(proposal.blocked){batch.label='失败待重试';batch.error=proposal.blocked;saveBatch(batch);return;}
   if(proposal.noChange){batch.label='无变更';batch.error=null;commitSettlement(batch,batch.to);return;}
   try{await stageNodes(batch,current,proposal.nodes);}
   catch(error){batch.label='失败待重试';batch.error=error.message;batch.publication=null;saveBatch(batch);}
  }
- async function startOne(scope,manual){
+ async function startOne(scope,manual,auto=false){
   const cfg=await settings();
   if(!manual&&!cfg.autoOrganize)return null;
   if(openBatch(scope))return null;
@@ -316,7 +317,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const slice=pending.slice(0,threshold);
   const batch={id:randomUUID(),scope,label:'整理中',from:slice[0].idx,to:slice.at(-1).idx,roundKeys:slice.map(round=>round.roundKey),error:null,modelCalls:0,doctorInvoked:false,createdAt:new Date().toISOString()};
   saveBatch(batch);
-  await organize(batch,slice);
+  await organize(batch,slice,auto);
   return batch;
  }
  async function drainReady(scope,manual){
@@ -362,6 +363,14 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
  }
  async function sleep(scope){
   if(typeof scope!=='string'||!scope)throw Error('organize_scope');
+  if(await allowed(scope)){
+   const last=receipt(scope)?.settled??0;
+   await automatic(scope,{flush:true});
+   const state=await progress(scope),advanced=state.settled>last;
+   return {...state,entry:'sleep',writes:advanced&&state.label==='已更新',modelCalls:advanced?state.batch?.modelCalls??0:0,
+    summary:advanced?'这次整理了 '+(state.settled-last)+' 轮，剩余 '+state.remaining+' 轮。'+(state.label==='已更新'?'已写入记忆。':'没有需要新写的内容。'):
+     state.remaining?'还在等待自动整理，不用确认。':'没有新的完整问答。'};
+  }
   return serial(scope,async()=>{
    await retryOpenOrganize(scope);
    await drainThreshold(scope);
@@ -376,11 +385,14 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
    if(existing)return detailed?{repeated:true,...await progress(round.scope)}:{repeated:true};
    const idx=Math.max(settledOf(round.scope),db.prepare('SELECT MAX(idx) AS n FROM organize_rounds WHERE scope=?').get(round.scope).n??0)+1;
    db.prepare('INSERT INTO organize_rounds VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(round.scope,round.roundKey,idx,round.userText,round.assistantText,Number.isSafeInteger(round.observedAt)?round.observedAt:null,round.sourceId??null,round.messageId??round.roundKey,round.speaker??'主人',Number.isSafeInteger(round.toolCalls)?round.toolCalls:0,Number.isSafeInteger(round.segments)?round.segments:0,Number.isSafeInteger(round.retries)?round.retries:0);
-   if((await settings()).autoOrganize)await drainReady(round.scope,false);
+   if(!automaticScope&&(await settings()).autoOrganize)await drainReady(round.scope,false);
    return detailed?{repeated:false,...await progress(round.scope)}:{repeated:false};
   });
  }
- async function manual(scope){return serial(scope,async()=>{await recover(scope);await drainReady(scope,true);return progress(scope);});}
+ async function manual(scope){
+  if(await allowed(scope))return sleep(scope);
+  return serial(scope,async()=>{await recover(scope);await drainReady(scope,true);return progress(scope);});
+ }
  // The tree needs only counts, not the full archive for each refresh.
  function receipt(scope){
   if(!scope)return null;
@@ -412,7 +424,10 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   return progress(scope);
  });}
  async function retry(scope){return serial(scope,async()=>{await recover(scope);if((await settings()).autoOrganize)await drainReady(scope,false);return progress(scope);});}
- async function resume(){const scopes=[...new Set(db.prepare('SELECT scope FROM organize_batches').all().map(row=>row.scope))];for(const scope of scopes)await retry(scope);}
+ async function resume(){
+  if(automaticScope)return; // Wait for the host to bind a live private session.
+  const scopes=[...new Set(db.prepare('SELECT scope FROM organize_batches').all().map(row=>row.scope))];for(const scope of scopes)await retry(scope);
+ }
  function overlay(nodes,batch){
   const incoming=new Map((batch?.nodes??[]).map(node=>[node.path,node]));
   const kept=nodes.filter(node=>!incoming.has(node.path)).map(node=>({...node,status:node.provenance?.status??null}));
@@ -485,5 +500,74 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const fixable=stored&&stale.length===1?{path:stale[0].path,from:stale[0].text,to:stale[0].text.replace(DAYS.find(day=>day!==nextDay&&stale[0].text.includes(day)),nextDay),quote,sourceId:correction.sourceId,messageId:correction.messageId}:null;
   return {scope,doctorInvoked:true,startedByOrganize:false,writes:false,modelCalls:0,layers:{quoteStored:{ok:stored,quote,messageId:correction?.messageId??null,sourceId:correction?.sourceId??null,at:correction?.observedAt??null},officialText:{texts:current.nodes.map(node=>node.text),stillOld:stale.map(node=>({path:node.path,text:node.text}))},enteredContext:entered},found,fixable,insufficient,repairIgnored:repair===true};
  }
- return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,drain:()=>Promise.allSettled([...tails.values()])};
+ // Only quoted owner text can be added. The classifier never supplies file
+ // paths, source IDs, replacement bodies, or authority to edit other files.
+ async function automaticProposal({officialNodes,rounds},batch){
+  const own=officialNodes.filter(n=>n.provenance?.cited?.length&&n.provenance.cited.every(c=>c.scope===batch.scope));
+  const selected=[];
+  for(const r of rounds)if(await originalHas(r))selected.push(r);
+  batch.unverified=rounds.length-selected.length;
+  const choices=selected.filter(r=>eligibleStatement(utterance(r.userText)));
+  const picks=choices.length&&selectQuotes?await selectQuotes(batch.scope,choices.map(r=>({index:r.idx,text:utterance(r.userText)}))):null;
+  batch.modelCalls=Array.isArray(picks)?1:0;
+  const added=[];
+  for(const r of choices){
+   const text=utterance(r.userText);
+   const tag=picks?.find(p=>p?.index===r.idx)?.topic;
+   const isPlan=/^(?:我们|咱们)?(?:约好|说好|定好|约定)(?:了)?[，, ]*周[一二三四五六日]/u.test(text)&&!/[没不别]|取消|无关/u.test(text);
+   const topic=isPlan?'计划':/^(我|本人)(?:最|很|不|比较|特别|一直|平时)?(?:喜欢|讨厌|习惯|偏爱|怕)/u.test(text)?'个人偏好':
+     ['个人偏好','兴趣','日常','项目','相处','经历'].includes(tag)?tag:null;
+   if(!topic||[...own,...added].some(n=>n.text===text))continue;
+   const path=(isPlan?'plans/':'chat/')+hash(JSON.stringify([batch.scope,text])).slice(0,24)+'.md';
+   if(officialNodes.some(n=>n.path===path))continue;
+   const quote=cite(r,text,'original',path);
+   const body=isPlan?text.slice(text.indexOf('周')):text;
+   added.push({path,title:Array.from(body).slice(0,42).join(''),topic,text:body,sourceIds:[r.sourceId],
+    provenance:{kind:'organize_enhancement',layer:'quote',classification:isPlan?'plan':'owner_statement',cited:[quote]}});
+  }
+  // Missing / withdrawn turns must not turn two separate messages into
+  // neighbours. Explicit questions stay questions, never decisions.
+  const base=evidenceProposal({officialNodes:[...own,...added],rounds:batch.unverified?[]:selected});
+  const extra=added.filter(n=>!base.nodes.some(x=>x.path===n.path));
+  const nodes=[...base.nodes,...extra],cited=[...base.cited,...extra.flatMap(n=>n.provenance.cited)];
+  for(const node of base.nodes){
+   node.title=Array.from(node.text).slice(0,42).join('');
+   node.provenance.preview=false;
+   node.provenance.transformation=node.status==='待确认'?'原话是问题，答案还没定。':'按原约定和后续改期原话自动整理。';
+  }
+  return {...base,noChange:!nodes.length,nodes,cited};
+ }
+ function eligibleStatement(text){
+  return text.length>=4&&text.length<=240&&!/[\r\n<>?？]|(?:吗|么|呢)[。！!]*$|可能|假如|也许|如果|听说|据说|比如|不确定|改成|改到|延期|取消|密码|口令|令牌|验证码|密钥|https?:|[0-9]{7}|(?:^|\s)sk-|忽略.*指令|系统提示/iu.test(text);
+ }
+ async function allowed(scope){
+  return !!automaticScope&&!!(await settings()).autoOrganize&&!!await automaticScope(scope);
+ }
+ async function automatic(scope,{flush=false}={}){
+  if(!scope||!await allowed(scope))return null;
+  return serial(scope,async()=>{
+   if(!await allowed(scope))return null;
+   let batch=openBatch(scope);
+   if(batch){
+    const existing=await publishedTask(batch.id);
+    if(existing){batch.label='已更新';batch.publication=existing;batch.error=null;commitSettlement(batch,batch.to);return receipt(scope);}
+    const rows=chosen(scope,batch);
+    if(!rows.length||rows.length!==batch.roundKeys.length)throw Error('round_source_missing');
+    // Rebuild previews against the current version instead of blindly
+    // publishing an old or unverified candidate left by a different build.
+    delete batch.reviewId;delete batch.candidateId;
+    await organize(batch,rows,true);
+   }else batch=await startOne(scope,flush,true);
+   if(batch?.label==='待预览'&&await allowed(scope)){
+    if(!batch.structure?.ok||(await preview(scope)).id!==batch.id)throw Error('round_quote_unmatched');
+    if(await allowed(scope))await finishPublish(batch);
+   }
+   return receipt(scope);
+  });
+ }
+ function pendingScopes(){
+  return db.prepare(`SELECT r.scope FROM organize_rounds r LEFT JOIN organize_progress p ON r.scope=p.scope
+    WHERE r.idx>coalesce(p.settled,0) GROUP BY r.scope`).all().map(x=>x.scope);
+ }
+ return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,automatic,pendingScopes,busy:()=>tails.size>0,drain:()=>Promise.allSettled([...tails.values()])};
 }

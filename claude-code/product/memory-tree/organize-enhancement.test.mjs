@@ -13,6 +13,27 @@ const earlier={scope:'dock',roundKey:'r1',userText:'约好周六去码头',sourc
 const moved={scope:'dock',roundKey:'r2',userText:'后来改成周日',sourceId:'s2',messageId:'m2',observedAt:2,speaker:'主人'};
 const camera={scope:'dock',roundKey:'r3',userText:'那相机还要带吗',sourceId:'s3',messageId:'m3',observedAt:3,speaker:'主人'};
 
+test('自动整理只写入已绑定会话，满轮或空闲后结算，问题没有变成结论',async t=>{
+ const x=await createOfflineExample({dataHome:mkdtempSync(join(tmpdir(),'fr-auto-')),usePackagedSeed:false});
+ t.after(()=>x.close());
+ let enabled=true;
+ const org=createOrganizeEnhancement(x.tree,x.db,{settings:()=>({autoOrganize:enabled,dreamSteps:2}),automaticScope:s=>s==='dock',selectQuotes:async()=>[]});
+ const add=async r=>org.note({...r,assistantText:'好',sourceId:(await x.tree.appendOriginal(r.userText)).eventId},{detailed:false});
+ await add({...earlier,scope:'another'});await add(earlier);
+ assert.equal(await org.automatic('another',{flush:true}),null);
+ assert.equal((await org.automatic('dock')).settled,0);
+ await add(moved);await add(camera);
+ enabled=false;assert.equal(await org.automatic('dock'),null);
+ enabled=true;const a=await org.automatic('dock');
+ assert.equal(a.settled,2,JSON.stringify(await org.progress('dock')));
+ assert.equal((await org.automatic('dock',{flush:true})).settled,3);
+ const project=await org.project('dock');
+ assert.ok(project.official.items.some(n=>n.text==='周日去码头'));
+ assert.ok(project.official.items.some(n=>n.text===camera.userText&&n.status==='待确认'));
+ assert.equal(org.receipt('another').settled,0);
+ assert.equal((await org.automatic('dock',{flush:true})).remaining,0);
+});
+
 test('候选解释保留原话；同话题和相近说法不成改期边',()=>{
  const proposal=evidenceProposal({officialNodes:[plan],rounds:[earlier,moved]});
  assert.equal(proposal.modelCalls,0);

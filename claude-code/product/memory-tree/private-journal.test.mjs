@@ -241,6 +241,26 @@ function fixture(db=new Database(':memory:')){
 }
 const result=(phase,feelingNow,page=null,notice=null)=>({phase,feelingNow,page,notice});
 const day=(body,feeling)=>({body,feeling,wish:'绝密',quote:'合成对话。'});
+test('补写按原日期核对，校验失败不丢轮次，同一天重试不重复写',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const draft={index:1,body:'今天我很开心。',feeling:'开心',wish:'绝密',effect:'有些愉快',selfQuote:'我很开心'};
+ const replies=[draft,{},draft,{page:true,mood:true},draft,{page:false,mood:false}];
+ let at=Date.UTC(2026,11,3,6);
+ const j=privateJournal(db,{binding:()=>({hash:'a',audience:{kind:'private',key:'local-owner'}}),available:async()=>true,
+   routeReady:()=>true,clock:()=>at,model:async()=>JSON.stringify(replies.shift()),mood:()=> '平静',
+   turn:async id=>({channel:'owner',source:'src'+id,dialogue:[{role:'user',text:'合成对话。'},{role:'assistant',text:'我很开心。'}]})});
+ await j.configure('owner',true);
+ await j.enqueue('owner','one');at+=1000;await j.enqueue('owner','two');at+=86400000;await j.enqueue('owner','three');
+ db.prepare("UPDATE journal_queue SET hold='backlog'").run();
+ await assert.rejects(j.recoverDay('owner','one'),/journal_invalid/);
+ assert.equal((await j.list('owner')).held,3);
+ const res=await j.recoverDay('owner','one');
+ assert.ok(res.written&&res.grounded);assert.equal(res.settled,2);
+ assert.equal((await j.recoverDay('owner','one')).stale,true);
+ assert.equal((await j.recoverDay('owner','three')).written,false);
+ const list=await j.list('owner');assert.equal(list.held,0);assert.equal(list.items.length,1);
+ assert.equal((await j.page('owner','one',true)).quote,'合成对话。');
+});
 test('升级后保留卡住的整段队列，新发言先评，补评按原时间写且并发重试只落一次',async t=>{
  const db=new Database(':memory:');t.after(()=>db.close());
  db.exec('CREATE TABLE journal_queue(id TEXT PRIMARY KEY,scope TEXT,channel TEXT,epoch TEXT,at INTEGER,retry INTEGER NOT NULL DEFAULT 0)');

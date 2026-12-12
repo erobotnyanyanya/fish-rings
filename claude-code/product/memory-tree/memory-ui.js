@@ -44,6 +44,12 @@ function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','
 function renderOwnerRounds(){
  const box=$('ownerRounds'),state=view?.ownerRounds;
  box.replaceChildren();box.hidden=workspace!=='own'||!state?.remaining;
+ if(workspace==='own'&&state?.automatic&&state.total){
+  box.hidden=false;
+  const status=!state.remaining?'已整理完，历史里只显示实际改动。':state.label==='失败待重试'?'整理遇到问题，稍后自动重试。':state.remaining+' 轮等候自动整理，无需确认。';
+  box.append(el('span','主人私聊已收 '+state.total+' 轮 · 已整理 '+state.settled+' 轮'),el('span',status));
+  return;
+ }
  if(box.hidden)return;
  const origin=view;
  const info=el('span','主人私聊已收 '+state.total+' 轮 · 已整理 '+state.settled+' 轮');
