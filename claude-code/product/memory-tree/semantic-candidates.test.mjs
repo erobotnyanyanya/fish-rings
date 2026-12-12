@@ -39,6 +39,8 @@ test('聊天引用要求本人、同一轮、同一会话和原文一致',()=>{
  const e={status:'ready',path:'x',body:before,originals:[{eventId:'m',text:JSON.stringify(turn)}],
   provenance:{kind:'organize_enhancement',layer:'quote',classification:'owner_statement',cited:[c]}};
  assert.equal(ownerStatement(e,channel).text,before);
+ e.originals[0].text=JSON.stringify({...turn,synthetic:true});assert.equal(ownerStatement(e,channel),undefined);
+ e.originals[0].text=JSON.stringify(turn);
  assert.equal(ownerStatement(e,'group'),undefined);
  e.provenance.classification='plan';e.body='周六去北港码头拍照';
  assert.equal(ownerStatement(e,channel).text,before);
@@ -91,6 +93,19 @@ test('换库、撤权、格式错误都不能留下错误进度，随后可重�
   await assert.rejects(c.review(channel),/organize_scope|request_stale|organize_format/);
   assert.equal(calls,1);assert.equal(f.releases(),1);assert.equal(f.db.prepare('SELECT COUNT(*) n FROM volume_checks').get().n,0);
   if(why==='bad')assert.equal((await f.review.review(channel)).found,1);
+ }
+});
+test('连续中文对象被拆开也能找回，双向复核后才标注纠正、后续或结果',async()=>{
+ for(const [a,b,anchor,type] of [
+  ['我把渡轮的照片放到港口相册','其实港口相册拍到的是拖船','港口相册','clarifies'],
+  ['刚才重启了西楼打印机','西楼打印机重启后恢复正常','西楼打印机','result'],
+  ['我在准备海岛音乐节海报','后来我完成了海岛音乐节海报','海岛音乐节海报','continues']
+ ]){
+  const batch=shortlist([imported('a',a),imported('b',b)].map(e=>ownerStatement(e,channel)),new Set(),new Set());
+  assert.equal(batch.length,1);
+  assert.deepEqual(await assess(batch,()=>({links:[]})),[]);
+  const result=await assess(batch,({items})=>({links:items.map(([i,t])=>[i,t===a?0:1,type,anchor,anchor])}));
+  assert.equal(result.length,1);assert.equal(result[0].type,type);
  }
 });
 test('同时点击两次也只执行一批',async t=>{

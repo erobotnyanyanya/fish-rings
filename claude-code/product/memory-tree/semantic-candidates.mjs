@@ -15,6 +15,22 @@ function terms(text){
   .filter(s=>s.length>=2&&!ordinary.has(s)&&!s.match(date)&&!/^(\d+|星期|周末)$/u.test(s)))];
 }
 
+// Some Node/ICU versions split 港口相册 into 港口 / 相 / 册. Keep literal
+// four-character runs for discovery, never as a verdict on their own.
+function indexTerms(text){
+ const words=new Set(terms(text));
+ for(const run of text.normalize('NFKC').match(/\p{Script=Han}{4,}/gu)??[]){
+  const chars=Array.from(run);
+  for(let i=0;i+4<=chars.length;i++){
+   const span=chars.slice(i,i+4).join('');
+   if(ordinary.has(span)||span.match(date)||
+      /[我你他她它的了这那个还没不就有在吗再]|已经|之后|之前|后来|现在|改到|什么|因为|如果|好像|需要|应该|可以|怎么|知道|觉得|其实|一直|一次/u.test(span))continue;
+   words.add(span);
+  }
+ }
+ return words;
+}
+
 // Only use explicitly attributed owner text. A reply, including its unlabelled
 // continuation lines, is not independent evidence about the owner's life.
 export function ownerStatement(e,channel){
@@ -34,7 +50,7 @@ export function ownerStatement(e,channel){
   if(c?.scope!==channel||c.role!=='original'||c.sourceId!==o.eventId||typeof c.quote!=='string'||!c.roundKey)return;
   if(p.classification==='plan'?c.quote.slice(c.quote.indexOf('周'))!==e.body:c.quote!==e.body)return;
   let turn;try{turn=JSON.parse(o.text);}catch{return;}
-  if(turn?.format!=='dsh-observed-turn-v1'||turn.channel!==channel||turn.turnKey!==c.roundKey||!Array.isArray(turn.dialogue)||
+  if(turn?.format!=='dsh-observed-turn-v1'||turn.synthetic===true||turn.channel!==channel||turn.turnKey!==c.roundKey||!Array.isArray(turn.dialogue)||
      !turn.dialogue.some(m=>m?.role==='user'&&typeof m.text==='string'&&m.text.includes(c.quote)))return;
   text=c.quote;
  }
@@ -58,7 +74,7 @@ function confirmedPairs(entries){
 // Term overlap only chooses a small batch to read. It never creates a line.
 export function shortlist(rows,blocked,done,limit=8){
  const index=new Map(),pairs=new Map();
- for(const row of rows)for(const word of terms(row.text)){
+ for(const row of rows)for(const word of indexTerms(row.text)){
   const list=index.get(word)??[];if(list.length<13)list.push(row);index.set(word,list);
  }
  for(const [word,list] of index){
@@ -97,7 +113,7 @@ function decisions(batch,answer,audit){
   if(!Number.isInteger(i)||!batch[i]||result.has(i)||![0,1].includes(first)||!Object.hasOwn(types,type))throw Error('organize_format');
   const order=Number(first!==Number(audit)),rows=batch[i].rows;
   const marks=anchors.map((s,k)=>{
-   if(typeof s!=='string'||s.length>36||relationContent(s).length<2||!terms(s).length)return null;
+   if(typeof s!=='string'||s.length>36||relationContent(s).length<2||!indexTerms(s).size)return null;
    const start=rows[k===0?order:1-order].text.indexOf(s);
    return start<0?null:[start,s.length];
   });
