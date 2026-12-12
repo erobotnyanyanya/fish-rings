@@ -49,6 +49,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
       UNION ALL SELECT id,scope,anchor_id,at,read_at,1,rowid,page FROM journal_authored_pages;
     CREATE TABLE IF NOT EXISTS journal_queue(id TEXT PRIMARY KEY,scope TEXT NOT NULL,channel TEXT NOT NULL,epoch TEXT NOT NULL,at INTEGER NOT NULL,retry INTEGER NOT NULL DEFAULT 0);
   `);
+  // A pre-upgrade retry flag was a stop sign for the whole channel. Keep
+  // those turns for explicit, one-at-a-time catch-up, never a paid burst.
+  db.transaction(()=>{
+    if(!db.pragma('table_info(journal_queue)').some(col=>col.name==='hold')){
+      db.exec(`ALTER TABLE journal_queue ADD COLUMN hold TEXT;
+        UPDATE journal_queue SET hold=CASE WHEN retry=1 THEN 'interrupted' ELSE 'backlog' END
+          WHERE scope IN (SELECT scope FROM journal_queue WHERE retry=1)`);
+    }
+    db.exec("UPDATE journal_queue SET hold='interrupted' WHERE retry=1 AND hold IS NULL");
+  })();
   const tokens=new Map(), inFlight=new Map();
   const setting=s=>db.prepare('SELECT * FROM journal_settings WHERE scope=?').get(s);
   const row=id=>db.prepare('SELECT * FROM journal_turns WHERE id=?').get(id);
@@ -180,30 +190,43 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     db.prepare('INSERT OR IGNORE INTO journal_queue(id,scope,channel,epoch,at) VALUES(?,?,?,?,?)').run(id,s,c,cfg.epoch,clock());
     return true;
   }
-  async function assess(c,retry=false){
+  async function assess(c,retry=false,requestedId=null){
     const s=await scope(c);
     if(!s||!setting(s)?.enabled)return;
-    if(inFlight.has(s))return inFlight.get(s);
+    if(inFlight.has(s)){
+      if(requestedId)throw Error('journal_busy');
+      return inFlight.get(s);
+    }
     const processing=(async()=>{
       for(;;){
-        const job=db.prepare('SELECT * FROM journal_queue WHERE scope=? ORDER BY at,rowid LIMIT 1').get(s);
-        if(!job||job.retry&&!retry)return;
-        retry=false;
-        const input=await turn(job.id);
+        const job=requestedId?db.prepare('SELECT * FROM journal_queue WHERE scope=? AND id=? AND hold IS NOT NULL').get(s,requestedId)
+          :db.prepare('SELECT * FROM journal_queue WHERE scope=? AND (? OR (retry=0 AND hold IS NULL)) ORDER BY at,rowid LIMIT 1').get(s,Number(retry));
+        if(!job)return;
+        const forget=()=>db.prepare('DELETE FROM journal_queue WHERE id=? AND scope=? AND epoch=?').run(job.id,s,job.epoch);
+        const hold=reason=>db.prepare('UPDATE journal_queue SET hold=? WHERE id=? AND scope=? AND epoch=?').run(reason,job.id,s,job.epoch);
+        if(writingSource(job.id)){forget();if(retry)return;continue;}
+        if(setting(s)?.epoch!==job.epoch){hold('scope');return;}
+        try{
+        const input=await turn(job.id,false,retry);
         if(input?.pending)return;
-        const forget=()=>db.prepare('DELETE FROM journal_queue WHERE id=?').run(job.id);
-        if(!input||input.channel!==c||writingSource(job.id)||!await available(input.source)){forget();continue;}
+        if(!input||input.blocked||input.channel!==c||!await available(input.source)){
+          hold(input?.blocked==='evaluation'?'evaluation':'source');
+          return;
+        }
         if(input.sourceOnly){
           if(await scope(c)===s&&setting(s)?.epoch===job.epoch&&setting(s)?.enabled){
             db.transaction(()=>{
               db.prepare('INSERT OR IGNORE INTO journal_writing_sources VALUES(?,?,?,?,?)').run(job.id,s,input.source,job.epoch,job.at);
               forget();
             })();
-          }else forget();
+          }else hold('scope');
+          if(retry)return;
           continue;
         }
-        const before=last(s),previous=before&&await valid(before,s)?before:null;
-        const older=db.prepare("SELECT p.* FROM journal_turns p WHERE p.scope=? AND p.read_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM journal_turns n WHERE n.opened=p.id AND json_extract(n.data,'$.notice.decision') IN ('知道了就好','想聊聊')) ORDER BY p.read_at,p.rowid").all(s);
+        const before=last(s),late=!!before&&before.at>job.at;
+        const priorRow=late?db.prepare('SELECT * FROM journal_turns WHERE scope=? AND at<? ORDER BY at DESC,rowid DESC LIMIT 1').get(s,job.at):before;
+        const previous=priorRow&&await valid(priorRow,s)?priorRow:null;
+        const older=late||job.hold?[]:db.prepare("SELECT p.* FROM journal_turns p WHERE p.scope=? AND p.read_at IS NOT NULL AND p.read_at<=? AND NOT EXISTS (SELECT 1 FROM journal_turns n WHERE n.opened=p.id AND json_extract(n.data,'$.notice.decision') IN ('知道了就好','想聊聊')) ORDER BY p.read_at,p.rowid").all(s,job.at);
         let opened=null;
         for(const candidate of older){if(await valid(candidate,s)){opened=candidate;break;}}
         const prior=previous&&JSON.parse(previous.data);
@@ -212,7 +235,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
         const moodDay=dayLabel(calendarDay(job.at)), history=await moodHistory(previous,job.at,input.source,c);
         const context={ownerQuotes:quoteOptions(ownerWords),previousDialogue:turns[1]?.dialogue.slice(-2).map(({role,text})=>({role,text:text.slice(0,400)}))??[],
           contactTurns:turns,moodDay,moodHistory:history,previousLongMood:prior?.longMood?.state??null,
-          currentMood:await mood(c),previousPhase:prior?.phase??'平常',
+          currentMood:late||job.hold?null:await mood(c),previousPhase:prior?.phase??'平常',
           previousFeeling:prior?.feelingNow??null,previousOwnerQuote:prior?.page?.quote??null,
           hoursSincePrevious:previous?Math.max(0,Math.round((job.at-previous.at)/360000)/10):null,
           previousContinuityDay:previous?dayLabel(calendarDay(previous.at)):null,
@@ -220,7 +243,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           openedPage:opened?JSON.parse(opened.data).page:null,
         };
         const current=async()=>await scope(c)===s&&setting(s)?.epoch===job.epoch&&!!setting(s)?.enabled&&await available(input.source)&&(!previous||await valid(previous,s))&&(!opened||await valid(opened,s));
-        if(!await current()){forget();continue;}
+        if(!await current()){hold('source');return;}
         db.prepare('UPDATE journal_queue SET retry=1 WHERE id=?').run(job.id);
         const readWords=async messages=>{
           if(!await current())throw Error('journal_stale');
@@ -387,12 +410,16 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
           if(body)result.page.body=body;
           else result.page=null;
         }
-        if(!await current()){forget();continue;}
+        if(!await current()){hold('source');return;}
         db.transaction(()=>{
-          if(last(s)?.id!==before?.id||row(job.id))throw Error('journal_stale');
-          db.prepare('INSERT INTO journal_turns(id,scope,source,prior,opened,at,data) VALUES(?,?,?,?,?,?,?)').run(job.id,s,input.source,previous?.id??null,opened?.id??null,Math.max(job.at,before?.at??0),JSON.stringify(result));
-          forget();
+          if(last(s)?.id!==before?.id||writingSource(job.id)||forget().changes!==1)throw Error('journal_stale');
+          db.prepare('INSERT INTO journal_turns(id,scope,source,prior,opened,at,data) VALUES(?,?,?,?,?,?,?)').run(job.id,s,input.source,previous?.id??null,opened?.id??null,job.at,JSON.stringify(result));
         })();
+        if(retry)return;
+        }catch(error){
+          hold(error.message==='shared_budget_full'?'budget':error.message==='journal_stale'?'source':'review');
+          throw error;
+        }
       }
     })();
     inFlight.set(s,processing);
@@ -444,7 +471,9 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     }
     if(await scope(c)!==s)throw Error('journal_scope');
     const mood=await expression(c);
-    return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending:db.prepare('SELECT count(*) AS n FROM journal_queue WHERE scope=?').get(s).n,items,next:rows.length>20?rows[19].id:null};
+    const {pending,held}=db.prepare('SELECT count(*) pending,count(hold) held FROM journal_queue WHERE scope=?').get(s);
+    const catchUp=db.prepare('SELECT id,at,hold FROM journal_queue WHERE scope=? AND hold IS NOT NULL ORDER BY at,rowid').all(s);
+    return {available:true,feelingNow:mood?.effect,...(mood?.balance&&{balance:mood.balance}),phase:mood?.phase,contact:mood?.contact??null,longMood:mood?.longMood??null,enabled:!!setting(s)?.enabled,routeReady:routeReady(),pending,held,catchUp,items,next:rows.length>20?rows[19].id:null};
   }
   async function page(c,id,confirmed){
     const s=await scope(c),entry=indexedPage(id),r=entry&&writingSource(entry.anchor_id);
@@ -530,7 +559,7 @@ export function privateJournal(db,{binding,available,turn,mood,model,readDialogu
     return lines;
   }
   function tick(){
-    const channels=db.prepare('SELECT DISTINCT channel FROM journal_queue WHERE retry=0').all();
+    const channels=db.prepare('SELECT DISTINCT channel FROM journal_queue WHERE retry=0 AND hold IS NULL').all();
     for(const {channel} of channels)void assess(channel).catch(()=>{ /* A failed model attempt needs an explicit retry. */ });
   }
   async function cardBasis(c,id,bindingHash){

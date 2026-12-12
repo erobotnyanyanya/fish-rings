@@ -2,7 +2,7 @@
 // No model, real chat, host integration, or automatic publication policy.
 import {spawn,spawnSync} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
-import {mkdirSync,existsSync,readFileSync,writeFileSync,openSync,writeSync,fsyncSync,closeSync,renameSync} from 'node:fs';
+import {mkdirSync,existsSync,readFileSync,writeFileSync,openSync,writeSync,fsyncSync,closeSync,renameSync,statSync} from 'node:fs';
 import {deflateSync} from 'node:zlib';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import Database from 'better-sqlite3';
@@ -55,21 +55,27 @@ class Archive {
    this.buffer+=chunk;let n;
    while((n=this.buffer.indexOf('\n'))>=0){const line=this.buffer.slice(0,n);this.buffer=this.buffer.slice(n+1);if(!line.trim())continue;
     let frame;try{frame=JSON.parse(line);}catch{this.proc.kill();continue;}
-    this.recordTrace('receive',frame);
+    this.recordTrace('receive',frame,this.pending.get(frame.requestId)?.command);
     const p=this.pending.get(frame.requestId);if(p&&frame.result){clearTimeout(p.timer);this.pending.delete(frame.requestId);p.resolve(frame.result);}
    }
   });
   this.proc.stderr.on('data',b=>writeFileSync(join(root,'archive-stderr.log'),b,{flag:'a'}));
   this.proc.on('error',e=>{for(const x of this.pending.values()){clearTimeout(x.timer);x.reject(e);}this.pending.clear();});
  }
- recordTrace(direction,frame){
-  // A Windows backup can lock just the diagnostic file. Never buffer a
-  // second copy of private frames or suppress errors from the actual store.
+ recordTrace(direction,frame,command=frame.command){
+  // Keep only protocol metadata. Reads of one page may return megabytes
+  // of already archived messages. No request bodies, quotes or file paths.
+  const tag=v=>typeof v==='string'&&/^[a-zA-Z_0-9.-]{1,64}$/.test(v)?v:undefined;
+  const line=JSON.stringify({direction,requestId:tag(frame.requestId),command:tag(command),
+   status:tag(frame.result?.status),code:tag(frame.result?.code)})+'\n';
   try{
-   writeFileSync(this.trace,JSON.stringify({direction,frame})+'\n',{flag:'a'});
+   // A single rolling diagnostic file also stays inside the existing
+   // erasure/restore boundary. Never roll the database or Git history.
+   const bytes=statSync(this.trace,{throwIfNoEntry:false})?.size??0;
+   writeFileSync(this.trace,line,{flag:bytes+Buffer.byteLength(line)>4*1024*1024?'w':'a'});
    this.traceBusy=false;
   }catch(error){
-   if(error.code!=='EBUSY')throw error;
+   if(!['EBUSY','EPERM','EACCES','ENOSPC','EROFS'].includes(error.code))throw error;
    if(!this.traceBusy)process.emitWarning('诊断日志暂被占用，跳过占用期间的日志。记忆库仍照常读写。',{code:'FISH_TRACE_BUSY'});
    this.traceBusy=true;
   }
@@ -77,7 +83,7 @@ class Archive {
  call(command,trustedContext,input){
   const requestId=randomUUID(),frame={protocol:'E0-AI-01',requestId,command,trustedContext,input};
   this.recordTrace('send',frame);
-  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(requestId);reject(new Error('archive_timeout'));this.proc.kill();},15000);this.pending.set(requestId,{resolve,reject,timer});this.proc.stdin.write(JSON.stringify(frame)+'\n');});
+  return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(requestId);reject(new Error('archive_timeout'));this.proc.kill();},15000);this.pending.set(requestId,{resolve,reject,timer,command});this.proc.stdin.write(JSON.stringify(frame)+'\n');});
  }
  async close(){if(this.proc.exitCode!==null||this.proc.signalCode!==null)return;try{await this.call('close',{},{});}finally{this.proc.stdin.end();await this.exit;}}
 }

@@ -119,6 +119,7 @@ function resetJournal(){
  journalCursor=null;
  $('journalList').replaceChildren();$('journalBody').replaceChildren();
  for(const id of ['journalOlder','journalRetry','journalMode'])$(id).hidden=true;
+ if($('journalCatchUp')){$('journalCatchUp').hidden=true;$('journalCatchUp').replaceChildren();}
 }
 async function loadJournal(more=false){
  const version=journalScope, r=await api('journal/list',more?{before:journalCursor}:{});
@@ -146,7 +147,17 @@ async function loadJournal(more=false){
  }
  if(!more&&!r.items.length)list.append(el('p','还没有写下的手记。'));
  journalCursor=r.next;$('journalOlder').hidden=!journalCursor;
- $('journalRetry').hidden=!r.pending;
+ const retry=$('journalRetry');
+ let select=$('journalCatchUp');
+ if(!select){
+  select=el('select');select.id='journalCatchUp';select.setAttribute('aria-label','按时间选择一轮补评');
+  retry.before(select);
+ }
+ const reasons={interrupted:'上次未完成',backlog:'原先排队',budget:'预算不足',source:'需核对来源',scope:'会话有变',review:'上次评估未通过',evaluation:'聊天评估未通过'};
+ select.replaceChildren(...(r.catchUp??[]).map(item=>new Option(time(item.at)+' · '+(reasons[item.hold]??'待补评'),item.id)));
+ retry.textContent='只补评选中这一轮';
+ select.hidden=retry.hidden=!r.held||!r.routeReady;
+ if(r.pending)hint.textContent+=' 自动排队 '+(r.pending-r.held)+' 轮，待补评 '+r.held+' 轮。'+(r.held?'旧任务不会挡住新聊天。补评会调用模型，由小鲸鱼决定是否写成一页。':'');
 }
 async function showHandwritten(p,read,confirmed){
  const version=journalScope, out=$('journalBody'), result=await api('journal/page',{id:p.id,confirmed});
@@ -195,7 +206,15 @@ $('journalChoose').onclick=()=>act(async()=>{
  await api('talk/link-choose',{provider,model,reasoningEffort:'low'});
  await loadJournal();$('status').textContent='已保存手记与对话的模型。';
 });
-$('journalRetry').onclick=()=>act(async()=>{await api('journal/retry');await loadJournal();});
+$('journalRetry').onclick=()=>act(async()=>{
+ const id=$('journalCatchUp')?.value;
+ if(!id||!confirm('只补评这一轮，可能需要多次调用已选模型。继续吗？'))return;
+ const version=journalScope;
+ try{
+  const result=await api('journal/retry',{id});
+  if(version===journalScope)$('status').textContent=result.catchUp?.some(item=>item.id===id)?'这一轮仍需核对，原任务已保留。':'这一轮已处理，可能没有生成新手记。';
+ }finally{if(version===journalScope)await loadJournal();}
+});
 $('journalOlder').onclick=()=>act(()=>loadJournal(true));
 
 let diaryOffset=null,diaryDay=null,diaryFilter=null,priorWeek=null,diarySearchRun=0;

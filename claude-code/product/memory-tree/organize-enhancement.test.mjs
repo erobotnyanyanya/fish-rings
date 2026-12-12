@@ -174,7 +174,15 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  assert.equal((await x.tree.current()).generation,after);
  const question=await enhance.manual('dock');
  assert.equal(question.label,'待预览');assert.deepEqual(question.batch.roundKeys,['r3']);
- const asked=await enhance.confirm('dock');
+ assert.equal(enhance.receipt('other').remaining,0);
+ assert.equal(enhance.receipt('unknown'),null);
+ const inspect=await enhance.preview('dock');
+ assert.equal(inspect.state.remaining,1);
+ assert.deepEqual(inspect.refs.map(x=>x.quote),['那相机还要带吗']);
+ await assert.rejects(enhance.confirm('dock','wrong-batch'),/maintenance_confirmation/);
+ const asked=await enhance.confirm('dock',inspect.id);
+ assert.equal(enhance.receipt('dock').remaining,0);
+ await assert.rejects(enhance.confirm('dock',inspect.id),/maintenance_confirmation/);
  assert.equal(asked.officialTexts.includes('那相机还要带吗'),true);
  assert.ok(!asked.officialTexts.some(text=>text.includes('必须带')||text.includes('不用带')));
  const linked=await enhance.project('dock');

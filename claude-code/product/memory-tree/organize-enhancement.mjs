@@ -381,7 +381,36 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   });
  }
  async function manual(scope){return serial(scope,async()=>{await recover(scope);await drainReady(scope,true);return progress(scope);});}
- async function confirm(scope){return serial(scope,async()=>{const batch=batches(scope).findLast(item=>item.label==='待预览'||item.label==='发布中');if(!batch)throw Error('maintenance_confirmation');await finishPublish(batch);return progress(scope);});}
+ // The tree needs only counts, not the full archive for each refresh.
+ function receipt(scope){
+  if(!scope)return null;
+  const row=db.prepare('SELECT COUNT(*) total,COUNT(CASE WHEN idx<=? THEN 1 END) settled,MAX(observed_at) lastAt FROM organize_rounds WHERE scope=?').get(settledOf(scope),scope);
+  if(!row.total)return null;
+  const batch=openBatch(scope);
+  return {...row,remaining:row.total-row.settled,label:batch?.label??null,from:batch?.from??null,to:batch?.to??null};
+ }
+ async function preview(scope){
+  const state=receipt(scope),batch=scope&&openBatch(scope);
+  if(!state||batch?.label!=='待预览')return {state};
+  const current=tree.latest();
+  if(batch.baseGeneration!==(current?.generation??0)||batch.baseSnapshotId!==(current?.snapshot_id??null))return {state,unavailable:true};
+  const rows=chosen(scope,batch);
+  const refs=[];
+  if(!rows.length||rows.length!==batch.roundKeys.length||!batch.cited?.length)return {state,unavailable:true};
+  for(const item of batch.cited){
+   const round=rows.find(r=>r.sourceId===item.sourceId&&r.roundKey===item.roundKey&&r.userText.includes(item.quote));
+   if(!round||item.scope!==scope||!await originalHas(round))return {state,unavailable:true};
+   refs.push({index:round.idx,at:round.observedAt,quote:utterance(item.quote)});
+  }
+  return {state,id:batch.id,draft:batch.nodes.map(n=>n.text),refs};
+ }
+ async function confirm(scope,expectedId){return serial(scope,async()=>{
+  const batch=openBatch(scope);
+  if(!batch||!['待预览','发布中'].includes(batch.label))throw Error('maintenance_confirmation');
+  if(expectedId!==undefined&&(batch.id!==expectedId||(await preview(scope)).id!==expectedId))throw Error('maintenance_confirmation');
+  await finishPublish(batch);
+  return progress(scope);
+ });}
  async function retry(scope){return serial(scope,async()=>{await recover(scope);if((await settings()).autoOrganize)await drainReady(scope,false);return progress(scope);});}
  async function resume(){const scopes=[...new Set(db.prepare('SELECT scope FROM organize_batches').all().map(row=>row.scope))];for(const scope of scopes)await retry(scope);}
  function overlay(nodes,batch){
@@ -456,5 +485,5 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const fixable=stored&&stale.length===1?{path:stale[0].path,from:stale[0].text,to:stale[0].text.replace(DAYS.find(day=>day!==nextDay&&stale[0].text.includes(day)),nextDay),quote,sourceId:correction.sourceId,messageId:correction.messageId}:null;
   return {scope,doctorInvoked:true,startedByOrganize:false,writes:false,modelCalls:0,layers:{quoteStored:{ok:stored,quote,messageId:correction?.messageId??null,sourceId:correction?.sourceId??null,at:correction?.observedAt??null},officialText:{texts:current.nodes.map(node=>node.text),stillOld:stale.map(node=>({path:node.path,text:node.text}))},enteredContext:entered},found,fixable,insufficient,repairIgnored:repair===true};
  }
- return {note,progress,sleep,manual,retry,confirm,resume,project,inspect,followUp,drain:()=>Promise.allSettled([...tails.values()])};
+ return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,drain:()=>Promise.allSettled([...tails.values()])};
 }

@@ -241,6 +241,56 @@ function fixture(db=new Database(':memory:')){
 }
 const result=(phase,feelingNow,page=null,notice=null)=>({phase,feelingNow,page,notice});
 const day=(body,feeling)=>({body,feeling,wish:'绝密',quote:'合成对话。'});
+test('升级后保留卡住的整段队列，新发言先评，补评按原时间写且并发重试只落一次',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ db.exec('CREATE TABLE journal_queue(id TEXT PRIMARY KEY,scope TEXT,channel TEXT,epoch TEXT,at INTEGER,retry INTEGER NOT NULL DEFAULT 0)');
+ const s=JSON.stringify(['owner','synthetic-a']);
+ db.exec('CREATE TABLE journal_settings(scope TEXT PRIMARY KEY,enabled INTEGER,epoch TEXT)');
+ db.prepare('INSERT INTO journal_settings VALUES(?,1,?)').run(s,'old');
+ const add=db.prepare("INSERT INTO journal_queue VALUES(?,?,'owner','old',?,?)");
+ for(let i=0;i<145;i++)add.run('old-'+i,s,i-200,i===0?1:0);
+ const f=fixture(db),j=f.j;
+ await j.assess('owner');assert.equal(f.inputs.length,0);
+ assert.equal((await j.list('owner')).held,145);
+ await f.event('today',result('平常','平稳',day('今天的手记。','日常')));
+ const current=await j.expression('owner');
+ assert.deepEqual(current.evidence,['today']);
+ f.replies.push(result('想独处','有些低落',day('以前的手记。','伤心')));
+ await Promise.allSettled([j.assess('owner',true,'old-0'),j.assess('owner',true,'old-0')]);
+ const again=fixture(db);
+ await again.j.assess('owner',true,'old-0');
+ const list=await again.j.list('owner');
+ assert.equal(list.held,144);assert.equal(again.inputs.length,0);assert.equal(f.inputs.length,2);
+ assert.deepEqual(list.items.map(x=>x.id),['today','old-0']);
+ assert.equal(list.items[1].at,-200);
+ assert.deepEqual(await again.j.expression('owner'),current);
+ assert.equal(f.inputs[1].previousDialogue.length,0);
+ assert.equal(f.inputs[1].currentMood,null);
+ // Only the test recorder opts into replaying all 144 remaining turns.
+ for(let i=1;i<145;i++){
+  again.replies.push(result('平常','平稳',day('第'+i+'段合成手记。','日常')));
+  await again.j.assess('owner',true,'old-'+i);
+ }
+ const reopened=fixture(db);
+ for(let i=0;i<145;i++)await reopened.j.assess('owner',true,'old-'+i);
+ assert.equal(reopened.inputs.length,0);
+ assert.equal((await reopened.j.list('owner')).pending,0);
+ assert.deepEqual(db.prepare('SELECT id FROM journal_page_index ORDER BY at').all().map(r=>r.id),
+  [...Array.from({length:145},(_,i)=>'old-'+i),'today']);
+ assert.deepEqual(await reopened.j.expression('owner'),current);
+});
+test('一轮未通过不能阻塞后一轮，后台不重试失败请求，来源暂不可读保留原任务',async t=>{
+ const f=fixture();t.after(()=>f.db.close());const {j}=f;
+ await j.configure('owner',true);
+ await j.enqueue('owner','bad');await j.enqueue('owner','next');await j.enqueue('owner','held');
+ f.stopped.add('source-held');
+ f.replies.push({},result('平常','平稳',day('新的一页。','日常')));
+ await assert.rejects(j.assess('owner'));await j.assess('owner');await j.assess('owner');
+ assert.equal(f.inputs.length,2);
+ const list=await j.list('owner');
+ assert.deepEqual(list.items.map(x=>x.id),['next']);
+ assert.deepEqual(list.catchUp.map(x=>x.hold),['review','source']);
+});
 test('亲笔手记保留原评估，尊重分享范围、来源撤回和重复保存',async t=>{
  const f=fixture();t.after(()=>f.db.close());const {j}=f;
  await j.configure('owner',true);await f.event('first',result('平常','平稳',day('我有自己的想法。','日常')));

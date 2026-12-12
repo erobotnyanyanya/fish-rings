@@ -399,10 +399,18 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   available:async id=>{try{return !(await tree.original(id)).corrected;}catch{return false;}},
   routeReady:()=>typeof configuredLink.callBackground==='function'&&!!configuredLink.state().route,
   mood:async c=>(await agency.context(c)).mood,
-  turn:async (id,forWriting=false)=>{
+  turn:async (id,forWriting=false,catchUp=false)=>{
    const j=forWriting?await postTurn.diaryTurn(id):await postTurn.wait(id);
-   if(j.contentUnavailable||['failed','cancelled'].includes(j.status))return null;
-   if(!['completed','no_change'].includes(j.status))return {pending:true};
+   if(j.contentUnavailable||j.status==='cancelled')return null;
+   if(['failed','interrupted'].includes(j.status)){
+    // Never reuse a failed appraisal. A manual diary retry may use only
+    // the original, exactly matched dialogue after the normal source guard.
+    if(!catchUp||j.error!=='evaluation_unknown_source'||!j.sourceId)return {blocked:'evaluation'};
+    const original=await tree.original(j.sourceId);
+    const raw=JSON.parse(original.text);
+    if(original.corrected||raw.format!=='dsh-observed-turn-v1'||raw.channel!==j.channel||raw.turnKey!==j.turnKey||
+       JSON.stringify(raw.dialogue)!==JSON.stringify(j.input.dialogue))return null;
+   }else if(!['completed','no_change'].includes(j.status))return {pending:true};
    const dialogue=j.input.dialogue.filter(m=>m.role==='user'||j.input.assistantKind!=='recorder_ack').map(m=>({role:m.role,text:m.text}));
    return {channel:j.channel,source:j.sourceId,dialogue,sourceOnly:j.assessmentSkipped===true};
   },
@@ -917,7 +925,8 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     if(route.endsWith('/settings'))return journal.configure(c,b.enabled);
     if(route.endsWith('/page'))return journal.page(c,b.id,b.confirmed);
     if(route.endsWith('/shown'))return journal.shown(c,b.id,b.ticket);
-    await journal.assess(c,true);return journal.list(c);
+    if(b.id!==undefined&&(typeof b.id!=='string'||!b.id))throw Error('journal_scope');
+    await journal.assess(c,true,b.id);return journal.list(c);
    }
    case '/api/agency/state':{
     const a=await agencyFor(b),s=await a.state(b.channel);
@@ -1071,6 +1080,21 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/manage/command':return runManageCommand(b.command,b,{integrity:payload=>(maintenanceFor(b).then(page=>page.doctor(payload))),organize:organizeEnhance});
    case '/api/manage/compact-preview':return (await dshFor(b)).compactPreview(b);
    case '/api/manage/compact-apply':return (await dshFor(b)).compactApply(b);
+   case '/api/visual/owner-rounds':{
+    const scope=qqOwnerSession;
+    if(!scope||b.workspace!=='own'||(await selectedTree(b))!==tree)throw Error('organize_scope');
+    if(b.action==='confirm'){
+     if(b.confirm!==true||typeof b.id!=='string'||!b.id)throw Error('maintenance_confirmation');
+     await organizeEnhance.confirm(scope,b.id);
+    }else if(b.action==='next'){
+     const r=organizeEnhance.receipt(scope);
+     if(!r?.remaining||r.label)throw Error('maintenance_confirmation');
+     await organizeEnhance.manual(scope);
+    }else if(b.action!=='preview')throw Error('organize_scope');
+    const result=await organizeEnhance.preview(scope);
+    if(scope!==qqOwnerSession)throw Error('organize_scope');
+    return result;
+   }
    case '/api/visual/state':{
     const selected=await selectedTree(b);await expireVisual();
     const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
@@ -1079,7 +1103,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     const planLinks=view.plans?.links??[];
     if(view.plans)view.plans={items:view.plans.items,links:planLinks.map(({basis,...link})=>link)};
     if(view.viewId)visualViews.set(view.viewId,{tree:selected,time:Date.now(),edges:links,planLinks,snapshotId:view.snapshotId,topicPreviewHash});
-    return {...view,topicPreview:!!topicPreviewHash,links:links.map(({basis,checks,...edge})=>edge)};
+    return {...view,...(selected===tree&&b.workspace==='own'&&qqOwnerSession?{ownerRounds:organizeEnhance.receipt(qqOwnerSession)}:{}),topicPreview:!!topicPreviewHash,links:links.map(({basis,checks,...edge})=>edge)};
    }
    case '/api/visual/edge':{
     await expireVisual();const v=visualViews.get(b.viewId);

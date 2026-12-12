@@ -913,3 +913,9 @@ html:has(>.garden[data-fish-hosted]) { scrollbar-gutter:stable; }
   max-height:none;
  }
 }
+.owner-rounds:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:7px 12px;background:rgba(11,24,52,.75);border-left:2px solid #9bc5ff;color:#dce9ff;font-size:13px}
+.owner-rounds>span:first-child{font-weight:600}
+.owner-rounds>button{margin-inline-start:auto}
+.owner-rounds>div{width:100%;max-height:35vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+.owner-rounds blockquote{margin:6px 0 12px;padding:6px 12px;border-left:2px solid #87a6c7}
+.map-focus .owner-rounds:not([hidden]){display:none}

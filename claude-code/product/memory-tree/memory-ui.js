@@ -41,8 +41,48 @@ async function eventReview(action=''){
  }catch(e){$('eventReviewStatus').textContent=window.FishWorkspace.errorMessage(e.message);}
 }
 function resetDetail(){$('detail').replaceChildren(el('span','原话可核对','chip'),el('h2','点一条记忆，查看原话'),el('p','点图里的记忆名字，就能核对当时怎么说。','muted'));}
+function renderOwnerRounds(){
+ const box=$('ownerRounds'),state=view?.ownerRounds;
+ box.replaceChildren();box.hidden=workspace!=='own'||!state?.remaining;
+ if(box.hidden)return;
+ const origin=view;
+ const info=el('span','主人私聊已收 '+state.total+' 轮 · 已整理 '+state.settled+' 轮');
+ const pending=state.label==='待预览';
+ const after=pending?state.remaining-(state.to-state.from+1):state.remaining;
+ const note=el('span',pending?'第 '+state.from+'–'+state.to+' 轮待确认，后面还有 '+after+' 轮。右侧历史只显示已发布的改动。':after+' 轮待整理'+(state.label?' · '+state.label:''));
+ box.append(info,note);
+ if(state.label&&!pending)return;
+ const toggle=el('button',pending?'核对草稿和原话':'整理下一批'),detail=el('div');
+ detail.hidden=true;toggle.type='button';toggle.setAttribute('aria-expanded','false');box.append(toggle,detail);
+ let working=false;
+ async function run(action,id){
+  if(working||busy||view!==origin||workspace!=='own')return;
+  working=true;toggle.disabled=true;
+  try{
+   const data=await api('owner-rounds',{action,id,confirm:action==='confirm'});
+   if(view!==origin||workspace!=='own')return;
+   if(action!=='preview'){await load();return;}
+   detail.hidden=false;toggle.textContent='收起';toggle.setAttribute('aria-expanded','true');
+   if(!data.id||data.state?.from!==state.from||data.state?.to!==state.to){
+    detail.replaceChildren(el('p','草稿或原话已变化，请刷新核对。正式记忆未改。'));return;
+   }
+   detail.replaceChildren(el('strong','待确认的草稿'));
+   for(const text of data.draft)detail.append(el('p',text));
+   for(const ref of data.refs)detail.append(el('strong','第 '+ref.index+' 轮原话'+(ref.at?' · '+new Date(ref.at).toLocaleString('zh-CN'):'')),el('blockquote',ref.quote));
+   const apply=el('button','确认这一批，写入正式记忆');apply.type='button';
+   apply.onclick=()=>run('confirm',data.id);detail.append(apply);
+  }catch{
+   if(view===origin){detail.hidden=false;detail.replaceChildren(el('p','未能核实处理结果，请刷新查看当前进度。'));}
+  }finally{working=false;toggle.disabled=false;}
+ }
+ toggle.onclick=()=>{
+  if(!detail.hidden){detail.replaceChildren();detail.hidden=true;toggle.textContent=pending?'核对草稿和原话':'整理下一批';toggle.setAttribute('aria-expanded','false');}
+  else void run(pending?'preview':'next');
+ };
+}
 async function load(){
  if(busy||!leaveArchive())return;archiveDirty=false;busy=true;datedHistory.replaceChildren();qqHistory.replaceChildren();const releaseViewId=view?.viewId;view=null;selected=null;detailTicket++;
+ $('ownerRounds').hidden=true;$('ownerRounds').replaceChildren();
  for(const e of document.querySelectorAll('button,input,select'))e.disabled=true;
  $('archiveContext').classList.add('hidden');$('archiveRelated').querySelector('div').replaceChildren();
  const graph=$('graph');
@@ -73,7 +113,7 @@ async function load(){
    }
    if(!documents.ready&&!documents.hasChats){mode='radial';view=await api('state',{...raw,planMode:mode,releaseViewId:view.viewId});}
   }else view=await api('state',raw);
-  render();$('status').textContent='';
+  render();renderOwnerRounds();$('status').textContent='';
  }
  catch(e){graph.replaceChildren();$('status').textContent=window.FishWorkspace.errorMessage(e.message);$('results').textContent='本次没有读到结果，请清空后重新读取。';}
  finally{busy=false;graph.inert=false;graph.removeAttribute('aria-busy');for(const e of document.querySelectorAll('button,input,select'))e.disabled=false;}if(view?.viewId){const key=view.viewId;void showHistory().then(async()=>{if(view?.viewId!==key||historyNext===null)return;try{const rows=await api('activity',{viewId:key});if(view?.viewId===key){activity=rows;renderHistory();}}catch{/* The loaded history and explicit retry remain available. */}});}
