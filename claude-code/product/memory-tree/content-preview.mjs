@@ -1,4 +1,5 @@
 import {importedSourceParts,importedSummaryScope} from './topic-summary-plan.mjs';
+import {relationLines} from './retrieval.mjs';
 
 const segmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
 const filler=new Set('为了 所以 因为 如果 已经 这个 那个 这样 那样 这么 那么 怎么 什么 还是 然后 后来 感觉 可能 可以 确实 知道 觉得 应该 其实 自己 现在 今天 昨天 明天 一下 一个 一些 一点 谁的 他们 你们 我们 这次 那次 已经 真的 不是 没有 不用 时候 时候 主人 管理 管理员 大肥鱼 聊天 内容 记录 消息 系统 提示 记忆 功能 模型 版本 项目 问题 测试 就是 之前 之后'.split(' '));
@@ -11,7 +12,8 @@ const pairKey=(a,b)=>[a,b].sort().join('\0');
 function excerpts(entry){
  const scope=importedSummaryScope(entry);
  if(!scope||scope==='emotion'||entry.status!=='ready'||!entry.originals[0])return [];
- const {first,speaker,lines}=importedSourceParts(entry,scope);
+ const {first,speaker}=importedSourceParts(entry,scope);
+ const lines=relationLines(first.text);
  if(scope==='qq'&&!speaker)return [];
  const partition=JSON.stringify([scope,speaker]);
  const result=new Map();

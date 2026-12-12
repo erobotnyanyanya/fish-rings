@@ -334,7 +334,7 @@ export class MemoryTree {
    const manifest=this.manifest(p,{allFiles:false}),start=manifest.nodes.find(n=>n.path===path);
    const eligible=n=>n&&n.path!=='identity/companion.md'&&n.provenance?.kind!=='role_card'&&factStatus(n.validity,now).current;
    if(!eligible(start))fail('source_unavailable');
-   const reviews=(n,target)=>n.provenance?.references?.some(r=>r.kind==='reviewed_relation'&&r.path===target);
+   const reviews=(n,target)=>n.provenance?.references?.some(r=>r.kind==='reviewed_relation'&&r.relation!=='same_topic'&&r.path===target);
    const sourceIds=new Set(start.sourceIds);
    const neighbors=[];
    for(const n of manifest.nodes){

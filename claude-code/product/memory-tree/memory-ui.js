@@ -600,10 +600,14 @@ async function openVolume(target){
     for(const l of result.links){const b=el('button',l.reason,'archive-file-row');b.onclick=()=>showArchiveProof(l);list.append(b);}
     p.append(list);
    }
-  }else p.append(el('p',result.reason,'prose'));
+  }else{
+   p.append(el('p',result.reason,'prose'));
+   if(result.kind==='reviewed_relation')p.append(el('p','依据共 '+result.sides.length+' 段 · 点击下方按钮核对出处','muted'));
+  }
   let last;
   for(const row of result.rows??result.sides){
-   if(row.title!==last||!article){last=row.title;p.append(el('h3',row.title));}
+   const mark=result.kind==='reviewed_relation'?(row===result.sides[0]?'A · ':row===result.sides.at(-1)?'B · ':'补充 · '):'';
+   if(row.title!==last||!article){last=row.title;p.append(el('h3',mark+row.title));}
    const section=el('section',undefined,'edge-side volume-row');
    const open=el('button',row.label==='导入摘录'?'核对导入摘录':'核对来源','file-history-button');
    open.onclick=()=>showDetail(row.path);

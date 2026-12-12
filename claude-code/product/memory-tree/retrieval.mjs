@@ -14,6 +14,24 @@ export function isAgentReceipt(text,exported=false){
  return /^(?:@\S{1,80}\s+)?⚠\uFE0F?\s*agent\s*处理出错\s*[:：]\s*(?:DeepSeek\s+)?(?:Messages|API)\s+request failed\s*\([45]\d\d\)$/iu.test(lines.at(-1));
 }
 export const isDiagnosticEntry=e=>isAgentReceipt(e.body??e.text,e.provenance?.kind==='portable_import');
+
+// Strip the transport envelope before splitting at punctuation: a QQ nickname
+// can itself end in "！". Returned lines remain exact substrings of the source.
+export function relationLines(text){
+ if(typeof text!=='string'||isAgentReceipt(text,true))return [];
+ const lines=text.split(/\r?\n/u).map(s=>s.trim()).filter(Boolean);
+ const heading=/^[^：:\n]{1,80}[:：]\s*(.+)$/u.exec(lines[0]??'');
+ const prefix=heading?.[1].replace(/(?:…+|\.{3})$/u,'').trimEnd();
+ if(prefix&&lines.slice(1).some(s=>s.startsWith(prefix)))lines.shift();
+ return lines.map(line=>line
+  .replace(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+(?:\[[^\]\n]{1,32}\]\s*)?[^\n]{1,100}?[）)]\s*[：:]\s*/u,'')
+  .replace(/^(?:和主人|与主人|主人|[^：:\n]{1,80}(?=[：:]\s*[@＠]))[：:]\s*/u,'')
+  .replace(/^(?:[@＠][^\s，,：:]{1,80}(?:[\s，,：:]+|$))+/u,'').trim()
+ ).filter(s=>s&&!isAgentReceipt(s)&&!/(?:…|\.{3})$/u.test(s));
+}
+export function relationContent(quote){
+ return relationLines(quote).join('').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+}
 export function normalizeTopic(value=UNCLASSIFIED){
  if(typeof value!=='string')throw Error('invalid_topic');
  const parts=value.normalize('NFC').split('/').map(x=>x.trim());

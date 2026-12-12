@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {browseEntries,normalizeTopic,isDiagnosticEntry} from './retrieval.mjs';
+import {browseEntries,normalizeTopic,isDiagnosticEntry,relationLines} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {browseGroup,groupKey} from './browse-groups.mjs';
 import {evidencedLinks} from './visual-links.mjs';
@@ -68,7 +68,7 @@ export async function visualOverview(tree,options={},{getTopicPreview=null,getEv
    if(a&&b&&a.scope!==b.scope)links.splice(i,1);
   }
   if(focus){
-   const gold=links.filter(e=>['preview_content','reviewed_relation'].includes(e.kind)&&paths.has(e.from)&&paths.has(e.to));
+   const gold=links.filter(e=>(e.kind==='preview_content'||e.kind==='reviewed_relation'&&e.relation!=='same_topic')&&paths.has(e.from)&&paths.has(e.to));
    const endpoints=new Set(gold.flatMap(e=>[e.from,e.to]));
    links.splice(0,links.length,...gold);
    browse.items=browse.items.filter(e=>endpoints.has(e.path));
@@ -94,11 +94,8 @@ export async function visualOverview(tree,options={},{getTopicPreview=null,getEv
     let graphTitle=x.title;
     if(origin==='owner')graphTitle=graphTitle.replace(/^(?:和主人|与主人|主人)\s*[:：]\s*/u,'');
     if(origin==='qq'&&entry.status==='ready'&&entry.originals[0]){
-     const speaker=importedSourceParts(entry,origin).speaker;
-     if(speaker){
-      const prefix=graphTitle.match(/^([^：:]{1,40})\s*[:：]\s*/u);
-      if(prefix?.[1].trim().normalize('NFC')===speaker)graphTitle=graphTitle.slice(prefix[0].length);
-     }
+     const {first,speaker}=importedSourceParts(entry,origin);
+     if(speaker||/^[@＠]/u.test(graphTitle))graphTitle=relationLines(first.text)[0]||'群聊摘录';
     }
     if(origin)graphTitle=graphTitle.replace(/^(.{6,50})\s+\1(?=\s|$)/u,'$1');
     return {...x,graphTitle:graphTitle||x.title,browseGroupKey:lookup.get(x.path),characterCount:entry?.body?.length??0,kind:entry?.identityProfile?'identity':'memory',

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {recallQueryTerms} from './recall.mjs';
+import {relationLines,isDiagnosticEntry} from './retrieval.mjs';
 import {corroboratedCategory,topics} from './semantic-review.mjs';
 
 const hash=text=>createHash('sha256').update(text).digest('hex');
@@ -17,7 +18,7 @@ function record(entry){
  for(const original of entry.originals){
   const sourceSha256=hash(original.text);
   // Labels added by the old exporter aren't evidence about the subject.
-  const parts=original.text.split(/[\r\n。！？!?；;]+/u);
+  const parts=relationLines(original.text).flatMap(line=>line.split(/[。！？!?；;]+/u));
   for(const part of parts){
    const quote=part.trim().replace(/^和主人[：:]\s*/u,'');
    if(!quote||quote.length>320||/^(?:她回|他回|助手|机器人)[：:]/u.test(quote)||seen.has(quote))continue;
@@ -34,12 +35,12 @@ function record(entry){
  }
  const [best]=matches;
  const category=matches.size===1?{path:entry.path,topic:topics[best[0]],basis:[best[1]]}:null;
- return {entry,lines,category,scope:importScope(entry),terms:terms(entry.body.slice(0,1500))};
+ return {entry,lines,category,scope:importScope(entry),terms:terms(lines.map(l=>l.quote).join(' ').slice(0,1500))};
 }
 
 export function makeWholeReviewPlan(entries,{withBatches=false}={}){
  const imported=entries.filter(isImportedMemory);
- const records=imported.filter(n=>n.status==='ready'&&n.originals.length&&n.originals.length<=20).map(record);
+ const records=imported.filter(n=>n.status==='ready'&&!isDiagnosticEntry(n)&&n.originals.length&&n.originals.length<=20).map(record);
  const categories=[],matches=new Map(),edges=new Map();
  for(const item of records){
   if(item.category&&item.category.topic!==item.entry.topic)categories.push(item.category);

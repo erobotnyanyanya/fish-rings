@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {recallQueryTerms} from './recall.mjs';
+import {relationLines,relationContent} from './retrieval.mjs';
 import {importedSourceParts,importedSummaryScope} from './topic-summary-plan.mjs';
 
 const kinds={continues:'同一件事的后续',result:'操作与处理',rescheduled:'同一安排的改动',clarifies:'同一件事的补充或纠正'};
@@ -11,7 +12,8 @@ const key=(a,b)=>[a,b].sort().join('\0');
 function record(entry){
  const scope=importedSummaryScope(entry);
  if(!['owner','qq'].includes(scope)||entry.status!=='ready'||!entry.originals[0])return null;
- const {first,speaker,lines}=importedSourceParts(entry,scope);
+ const {first,speaker}=importedSourceParts(entry,scope);
+ const lines=relationLines(first.text);
  if(scope==='qq'&&!speaker)return null;
  const text=[...new Set(lines)].join('\n').slice(0,560);
  if(!text.trim())return null;
@@ -86,7 +88,7 @@ export function parseEventReview(request,text){
   if(!Number.isInteger(i)||!Number.isInteger(j)||i===j||!a||!b||a.sourceId===b.sourceId||!Object.hasOwn(kinds,kind))continue;
   const pair=[left,right].map(q=>typeof q==='string'?q.trim():'');
   if(![a,b].every((r,k)=>pair[k].length>=8&&pair[k].length<=120&&r.text.includes(pair[k])&&r.raw.includes(pair[k])))continue;
-  if(typeof description!=='string'||description.trim().length<10||description.length>180||normalize(pair[0])===normalize(pair[1]))continue;
+  if(typeof description!=='string'||description.trim().length<10||description.length>180||pair.some(s=>!relationContent(s))||relationContent(pair[0])===relationContent(pair[1]))continue;
   result.push({kind:'preview_content',eventKind:kind,count:1,from:a.path,to:b.path,
    reason:kinds[kind]+' · '+description.trim(),basis:[a,b].map(({sourceId},k)=>({sourceId,quote:pair[k]}))});
  }

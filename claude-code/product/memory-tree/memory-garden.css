@@ -444,6 +444,7 @@ html:has(>.garden[data-fish-hosted]) { scrollbar-gutter:stable; }
  background:#111a30f7;border-color:var(--hairline);
 }
 .garden .rail .brand { color:#f7e8d4;font-weight:680;letter-spacing:.025em; }
+.garden:not([data-fish-hosted]) .rail .brand { flex-wrap:wrap;white-space:nowrap;row-gap:4px; }
 .garden .rail .nav-group>span {
  color:#aebdd7;font-size:12px;line-height:1.65;letter-spacing:.055em;
 }

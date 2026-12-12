@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {isAgentReceipt,isDiagnosticEntry} from './retrieval.mjs';
+import {isAgentReceipt,isDiagnosticEntry,relationLines,relationContent} from './retrieval.mjs';
 const passageHash=text=>createHash('sha256').update(text).digest('hex');
 // Links describe evidence or a mechanical reading aid, never a new memory fact.
 const stop=new Set('这个 那个 他们 我们 你们 自己 什么 一个 一些 时候 可以 但是 因为 所以 还是 已经 不是 没有 真的 感觉 知道 觉得 就是 记忆 主人 用户 小鲸鱼 进行 表示 相关 本次 记录 对话 聊天 事情 使用 内容'.split(' '));
@@ -17,16 +17,17 @@ function sourceParts(original) {
 function passages(original){
  const parts=sourceParts(original);
  const found=new Set();
- for(const part of parts)for(const sentence of String(part).slice(0,12000).split(/[。！？!?\r\n]+/u)){
-  // Dated export headers and @mentions describe the envelope, not the event.
-  const quote=sentence.trim()
-   .replace(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+(?:\[[^\]\n]{1,32}\]\s*)?[^\n]{1,100}?[）)]\s*[：:]\s*/u,'')
-   .replace(/^(?:@[^\s，,：:]{1,80}[\s，,：:]*)+/u,'').trim();
+ for(const part of parts)for(const line of relationLines(part.slice(0,12000)))for(const sentence of line.split(/[。！？!?]+/u)){
+  const quote=sentence.trim();
   if(quote.length<24||quote.length>320||new Set(quote.match(/[\p{L}]/gu)).size<12||/https?:\/\/|当前时间|系统提示|聊天记录如下/.test(quote))continue;
   if(!isAgentReceipt(quote))found.add(quote);
   if(found.size===40)return found;
  }
  return found;
+}
+function usableReference(ref){
+ if(!ref.basis?.length)return true;
+ return ref.basis.every(b=>relationContent(b.quote).length>0);
 }
 export function visibleLinks(entries,{similar=false}={}){
  entries=entries.filter(e=>!isDiagnosticEntry(e));
@@ -48,7 +49,7 @@ export function visibleLinks(entries,{similar=false}={}){
  const sources=new Map(),nodeSources=new Map();for(const e of entries){const ids=new Set((e.originals??[]).map(o=>o.eventId));nodeSources.set(e.path,ids);for(const id of ids){if(!sources.has(id))sources.set(id,new Set());sources.get(id).add(e.path);}}
  // Very large shared-source cliques are represented by a chain, not O(n²) lines.
  for(const members of sources.values()){const paths=[...members];for(let i=1;i<paths.length;i++)for(let j=Math.max(0,i-(paths.length>20?1:20));j<i;j++)add(paths[j],paths[i],'shared_source');}
- for(const e of entries)for(const r of e.provenance?.references??[])if(['imported_reference','reviewed_relation'].includes(r.kind))add(e.path,r.path,r.kind,{count:1,relation:r.relation,reason:r.reason});
+ for(const e of entries)for(const r of e.provenance?.references??[])if(['imported_reference','reviewed_relation'].includes(r.kind)&&usableReference(r))add(e.path,r.path,r.kind,{count:1,relation:r.relation,reason:r.reason});
  // A sparse drawing still reports the exact intersection for an emitted pair.
  // Another common source may not have selected this pair in its display chain.
  for(const edge of links){const a=nodeSources.get(edge.from),b=nodeSources.get(edge.to);edge.sharedSourceCount=[...(a.size<b.size?a:b)].filter(id=>(a.size<b.size?b:a).has(id)).length;if(edge.sharedSourceCount){edge.count=edge.sharedSourceCount;if(!edge.evidenceKinds.includes('shared_source'))edge.evidenceKinds.push('shared_source');}}
@@ -126,6 +127,7 @@ export function explainEdge(edge,left,right) {
  } else if(edge.kind==='reviewed_relation'){
   const refs=sides.flatMap((s,i)=>(s.provenance?.references??[]).filter(r=>r.path===paths[1-i]&&r.kind==='reviewed_relation'));
   for(const r of refs){
+   if(!usableReference(r))continue;
    const choices=sides.map(s=>(r.basis??[]).filter(p=>p.quote&&sourceMatch(s,p)));
    for(const a of choices[0]){const b=choices[1].find(b=>b.sourceId!==a.sourceId||b.quote!==a.quote);if(b){excerpts=[a,b];reason=r.reason;relationKind=r.relation;verified=true;break;}}
    if(verified)break;

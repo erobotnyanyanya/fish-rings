@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {importedSummaryScope,importedSourceParts} from './topic-summary-plan.mjs';
 import {evidencedLinks,explainEdge} from './visual-links.mjs';
-import {isDiagnosticEntry,isAgentReceipt} from './retrieval.mjs';
+import {isDiagnosticEntry,relationLines,relationContent} from './retrieval.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const families={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实',local:'本机记录'};
@@ -40,7 +40,10 @@ const printable=text=>String(text??'').replace(/\s+/gu,' ').trim();
 const allowText=t=>t.length>=4&&t.length<=360&&!/密码|令牌|密钥|口令|验证码|账号|病历|药物|诊断|住址|身份证|银行卡|电话|https?:|[\w.-]+@[\w.-]+|\d{7}|sk-|(?:\d+\.){3}\d+|[<>]|忽略.*指令|系统提示/iu.test(t);
 function describe(entry,saved){
  const imported=importedSummaryScope(entry);
- const scope=imported??(entry.provenance?.kind==='organize_enhancement'?'owner':'local');
+ const p=entry.provenance;
+ const confirmed=p?.kind==='confirmed_draft_event'&&
+  (p.scope==='owner'&&p.audience==='owner-private'||p.scope==='qq'&&p.audience==='owner-review');
+ const scope=imported??(confirmed?p.scope:p?.kind==='organize_enhancement'?'owner':'local');
  const original=entry.originals[0],record=saved.get(entry.path);
  const current=record?.scope===scope&&entry.originals.some(o=>o.eventId===record.sourceId)?record:null;
  const base=current?.topic??entry.topic;
@@ -82,10 +85,10 @@ function markdown(doc){
 
 // Documents are projections of one readable version. No second copy of the
 // private text lives in a search table, on disk or in a model response cache.
-export function volumes(entries,stored=new Map(),tags=new Map(),events=[],options={}){
+export function volumes(entries,stored=new Map(),tags=new Map(),options={}){
  const filter=options.archiveScope??'all';
  if(!['all','owner','qq','emotion','local'].includes(filter))throw Error('invalid_input');
- const items=[],links=[],groups=[],docs=new Map(),edges=new Map(),bySource=new Map(),byPath=new Map(),buckets=new Map();
+ const items=[],links=[],groups=[],docs=new Map(),edges=new Map(),byPath=new Map(),buckets=new Map();
  let changed=0,pending=0;
  for(const e of entries){
   if(!readable(e))continue;
@@ -95,14 +98,13 @@ export function volumes(entries,stored=new Map(),tags=new Map(),events=[],option
   if(row.topic==='待细分')pending++;
   else if(row.topic!==row.base)changed++;
   byPath.set(e.path,row);
-  for(const o of e.originals)bySource.set(o.eventId,row);
   const family=row.topic.split('/')[0],key=row.scope+'/'+family;
   if(!buckets.has(key))buckets.set(key,{key,name:family,family:families[row.scope],scope:row.scope,sections:new Map()});
   const group=buckets.get(key);
   if(!group.sections.has(row.topic))group.sections.set(row.topic,[]);
   group.sections.get(row.topic).push(row);
  }
- const id=hash([...byPath.values()].map(r=>[r.key,r.topic]));
+ const id=hash([...byPath.values()].map(r=>[r.key,r.topic,r.entry.provenance?.witnesses,r.entry.provenance?.references]));
  function file(group,title,rows,index){
   const path='volume/'+hash([group.key,title,index]).slice(0,24);
   const doc={path,title,scope:group.scope,rows,index};
@@ -133,45 +135,59 @@ export function volumes(entries,stored=new Map(),tags=new Map(),events=[],option
  // Pin two distinct excerpts to the actual source, even within one chapter.
  const seen=new Set();
  let pairs=0;
- function verified(a,b,reason){
-  if(!a||!b||a.path===b.path||a.sourceId===b.sourceId||!a.quote||!b.quote)return;
-  if(isAgentReceipt(a.quote,true)||isAgentReceipt(b.quote,true))return;
-  const x=byPath.get(a.path),y=byPath.get(b.path);
-  if(!x||!y||x.scope!==y.scope)return;
-  if(![a,b].every(s=>byPath.get(s.path).entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote))))return;
-  const pair=hash([a.path,b.path].sort());
+ function verified(sides,reason,eventTitle){
+  if(sides.length<2||!reason||sides.some(s=>!s||!relationContent(s.quote)))return;
+  for(const key of ['path','sourceId'])if(new Set(sides.map(s=>s[key])).size!==sides.length)return;
+  if(new Set(sides.map(s=>relationContent(s.quote))).size<2)return;
+  const x=byPath.get(sides[0].path);
+  if(!x||!sides.every(s=>{
+   const row=byPath.get(s.path);
+   return row?.scope===x.scope&&row.entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote));
+  }))return;
+  const pair=hash(sides.map(s=>s.path).sort());
   if(seen.has(pair))return;
   seen.add(pair);pairs++;
   const key='evidence/'+x.scope;
   let g=groups.find(z=>z.key===key);
   if(!g){g={key,name:'可核对的关联',family:families[x.scope],count:0};groups.push(g);}
   g.count+=2;
-  const nodes=[a,b].map((s,i)=>{
+  // Two endpoints represent one event. The inspection panel keeps every
+  // citation, including intermediate steps of a correction or retry.
+  const nodes=[sides[0],sides.at(-1)].map((s,i)=>{
    const path='evidence/'+pair+'/'+i;
-   const title=printable(s.quote).replace(/^.{1,12}[:：]/u,'').slice(0,10)||s.title;
+   const name=printable(relationLines(eventTitle)[0]||relationLines(s.quote)[0]);
+   const letters=Array.from(name);
+   const short=letters.length<=9?name:letters.slice(0,5).join('')+'…'+letters.slice(-3).join('');
+   const title=short+(i?' · B':' · A');
    items.push({path,title,graphTitle:title,kind:'event_evidence',browseGroupKey:key,topic:g.name,
     volumeEvidence:s.path,scope:x.scope});
    connect(byPath.get(s.path).chapter,path,'archive_source','这条出处收在「'+byPath.get(s.path).topic+'」中。',[s]);
    return path;
   });
-  connect(nodes[0],nodes[1],'reviewed_relation',reason,[a,b]);
+  connect(nodes[0],nodes[1],'reviewed_relation',reason,sides);
  }
  if(options.showStrong!==false){
-  for(const ev of events){
-   if(!['owner','qq'].includes(ev.scope)||!ev.sources?.length)continue;
-   const proof=ev.sources.map(s=>{
-    const r=bySource.get(s.sourceId);
-    if(r?.scope===ev.scope&&s.quote&&r.entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote)))
+  // A released summary shares source IDs with its imports. Resolve the
+  // published witnesses by path AND ID, never by the last row with that ID.
+  for(const event of byPath.values()){
+   const ev=event.entry.provenance;
+   if(ev?.kind!=='confirmed_draft_event'||!['owner','qq'].includes(event.scope)||!Array.isArray(ev.witnesses))continue;
+   if(!event.entry.body?.trim()||ev.witnesses.length!==event.entry.originals.length)continue;
+   const proof=ev.witnesses.map(s=>{
+    const r=byPath.get(s?.path);
+    if(r?.imported&&r.scope===event.scope&&typeof s.quote==='string'&&
+       event.entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote)))
      return side(r,s.quote,s.sourceId);
    });
-   if(proof.every(Boolean))verified(proof[0],proof.at(-1),'旧档案串联依据 · '+ev.summary);
+   verified(proof,event.entry.title+' · '+event.entry.body,event.entry.title);
   }
   const pool=[...byPath.values()].map(r=>r.entry);
   for(const edge of evidencedLinks(pool)){
+   if(edge.kind!=='reviewed_relation'||!['continues','rescheduled','contradicts','result','clarifies'].includes(edge.relation))continue;
    const a=byPath.get(edge.from),b=byPath.get(edge.to);
    if(!a||!b||a.scope!==b.scope)continue;
    const proof=explainEdge(edge,a.entry,b.entry);
-   if(proof.verified)verified(...proof.sides.map(s=>side(byPath.get(s.path),s.quote,s.sourceId)),proof.reason);
+   if(proof.verified)verified(proof.sides.map(s=>side(byPath.get(s.path),s.quote,s.sourceId)),proof.reason);
   }
  }
  if(options.showTopics!==false){
@@ -212,8 +228,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),events=[],option
 export function createVolumes(tree,db,originalTopics,{choose,allowed}){
  db.exec('CREATE TABLE IF NOT EXISTS volume_topics(fingerprint TEXT PRIMARY KEY,category TEXT NOT NULL)');
  const marks=()=>new Map(db.prepare('SELECT * FROM volume_topics').all().map(r=>[r.fingerprint,r.category]));
- const events=()=>JSON.parse(db.prepare('SELECT data FROM topic_document_refinement WHERE slot=1').get()?.data??'null')?.eventReview??[];
- const build=(entries,stored,options)=>volumes(entries,stored,marks(),events(),options);
+ const build=(entries,stored,options)=>volumes(entries,stored,marks(),options);
  let busy=false;
  async function review(channel){
   if(busy||!await allowed(channel))throw Error('organize_scope');
