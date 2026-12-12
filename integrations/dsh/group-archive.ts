@@ -43,7 +43,13 @@ export function namedGroup(words:string,groups:Map<string,string>){
   if(!words||words.length>=200||/别查|不用查|不要查|不查|禁止|别翻|不要翻|不用翻|别搜|不要搜|转述|转发|引用|[「」“”"<>]/u.test(words))return;
   if(!/(?:查|搜|翻|找|回忆|说过|聊过|说了|约好|提过|谁说|记得|原话|群里|群中|群的)/u.test(words))return;
   const hits=new Set<string>();
-  for(const [room,name] of groups)if(words.includes(name))hits.add(room);
+  for(const [room,name] of groups){
+    const at=words.indexOf(name);
+    if(at<0)continue;
+    const before=words.slice(0,at).trimEnd();
+    if(before&&!/(?:查|查下|查一下|找|找下|找找|翻|翻翻|搜|搜搜|看|看看|记得|说到|在|问|问问|去|从|回忆|关于|[，。！？、：:])$/u.test(before))return;
+    hits.add(room);
+  }
   for(const m of words.matchAll(/(?:群(?:号)?[：:\s]*([1-9]\d{4,14})(?!\d)|(?<!\d)([1-9]\d{4,14})\s*群)/gu))hits.add('group:'+(m[1]??m[2]));
   if(hits.size===1){const [room]=hits;return groups.has(room)?room:undefined;}
 }

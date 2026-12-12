@@ -144,7 +144,9 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.ok(redirected.可选择原话.some(row=>row.id===turnSource));
  assert.equal((await api('manage/companion-note-map')).items.find(item=>item.id===draftJob.id),undefined);
  assert.equal((await api('library/work-state')).economyMode,true);
- await tool('note-select',{id:a.id,group:'另一份分类',reason:'我改了主意'});
+ const pendingMove=await tool('note-select',{id:a.id,group:'另一份分类',reason:'我改了主意'});
+ assert.equal(pendingMove.改组,false);assert.equal(pendingMove.已在,'我想接着了解');
+ await tool('note-select',{id:a.id,group:'另一份分类',reason:'从我想接着了解移出，已经看完了。'});
  const historical=await api('manage/companion-note-map',{runId:organized.lastRun.id});
  assert.equal(historical.items.find(i=>i.id===a.id).group,'我想接着了解');
  const savedRun=await tool('note-map',{runId:organized.lastRun.id});
@@ -154,6 +156,8 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.equal((await api('manage/companion-note-map')).items.find(i=>i.id===a.id).group,'另一份分类');
  await api('correct',{originalId:a.id,text:'新的猜想',operationId:crypto.randomUUID()});
  const after=await api('manage/companion-note-map');
+ await assert.rejects(tool('note-why',{id:a.id,otherId:c.id}),/source_unavailable/);
+ await assert.rejects(tool('note-split',{id:a.id,otherId:c.id}),/source_unavailable/);
  assert.ok(!after.items.some(n=>n.id===a.id));assert.ok(!after.links.some(e=>[e.from,e.to].includes(a.id)));
 
  // Interrupt after the step boundary has been persisted. Re-open while the
@@ -181,7 +185,7 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  assert.ok(recovered.lastRun.jobs.length);assert.equal(recovered.lastRun.trigger,'steps');
 });
 
-test('绑定的普通 DSH 会话按已完成助手步骤自动整理，重开保留草稿',async t=>{
+test('绑定的普通 DSH 会话按已完成问答自动整理，重开保留草稿',async t=>{
  const dataHome=await mkdtemp(join(RUNS,'ordinary-note-')),options={dataHome,root:join(dataHome,'owner'),listen:false};
  const ctx=await testHost();let app=await startWorkbench(options),ordinary=await attachOrdinary(ctx,app,{dataHome});app.setOrdinary(ordinary);
  t.after(async()=>{await ordinary.close();await app.close();await ctx.fiber.dispose();});
@@ -229,9 +233,17 @@ test('压缩、步数和手动来源可复查，整理失败保留进度，空�
  await send(3,'compaction/end',{turn:null});assert.equal((await history()).length,1);
  for(let i=4;i<=6;i++)await send(i,'step/end',{turn:1});
  await send(7,'turn/end',{reason:{kind:'completed'}});
+ assert.deepEqual((await history()).map(r=>r.trigger),['compaction']);
+ assert.equal(db.prepare('SELECT steps FROM note_steps').get().steps,1);
+ await send(7,'turn/end',{reason:{kind:'completed'}});
+ await send(8,'turn/end',{reason:{kind:'cancelled'}});
+ assert.equal(db.prepare('SELECT steps FROM note_steps').get().steps,1);
+ await send(9,'turn/end',{reason:{kind:'completed'}});
+ assert.equal((await history()).length,1);
+ await send(10,'turn/end',{reason:{kind:'completed'}});
  assert.deepEqual((await history()).map(r=>r.trigger),['steps','compaction']);
  assert.equal(db.prepare('SELECT steps FROM note_steps').get().steps,0);
- cfg={...cfg,autoOrganize:false};await send(8,'compaction/end',{turn:null});
+ cfg={...cfg,autoOrganize:false};await send(11,'compaction/end',{turn:null});
  assert.equal((await history()).length,2);
  const manual=await service.run(ctx,'doctor');assert.equal(manual.lastRun.trigger,'manual');
 });

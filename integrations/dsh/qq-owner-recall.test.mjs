@@ -37,6 +37,10 @@ test('QQ owner recall exposes only the owner archive and denies groups, unknown 
  const probe=installQqOwnerRecall(ctx,{bridgeHome,ownerQQ:'10101'},()=>app);
  t.after(()=>probe.dispose());
  const signal=new AbortController().signal;
+ await probe.sync();
+ const exact=await app.qqCompanion('private',{action:'find',query:'泡面'},async()=>true,signal,{});
+ assert.deepEqual(exact.原词.map(item=>item.标题).sort(),['moved','private']);
+ assert.ok(!JSON.stringify(exact).includes('群里关于泡面的猜测'));
  const run=id=>tool.execute({query:'泡面'},{agent:agents.get(id),signal});
  assert.equal(await gate({agent:agents.get('private')}),true);
  assert.equal(await gate({agent:{id:'private'}}),true);

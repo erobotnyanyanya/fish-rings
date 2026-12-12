@@ -1,3 +1,7 @@
+import {capabilityMap,clueRecall} from './bot-gap.mjs';
+import {billingView,daySplit,experienceLine,featureTodo,personBoard,personNote,recallStep,senseBook,senseNote,timeConflict} from './feature-board.mjs';
+import {situationHits,situationMatch} from './situation-recall.mjs';
+import {checkMoodNote,moodBoard} from './mood-board.mjs';
 import {asksAboutPhotoDays,photoDayContext,photoDayFacts,photoDayGuide} from '../companion-state/photo-days.mjs';
 import {asksOwnIdea,chatSubjectTerms} from '../companion-state/relationship-cases.mjs';
 import {createHash} from 'node:crypto';
@@ -7,8 +11,30 @@ import {datedFeelingGuide,datedFeelingSources,feelingRecallDays} from '../compan
 export const companionOperations=Object.freeze({
  'note-select':'把自己选择的一条随手记归入自拟分类，留下选择理由和依据',
  'note-link':'保存两条亲选随手记之间的关联理由',
+ 'note-why':'看这两条凭什么放在一起。只读已保存的理由',
+ 'note-split':'当场拆开一条已保存的联系。原话还在',
  'note-map':'回读自己实际保存的整理和关联',
- doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
+ doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。同时返回已交出完成轮的三层核对和有证据的连线，不写入正式记忆。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
+ 'organize-preview':'按已经交出的完成轮做候选。正式记忆不改，确认前不发布',
+ 'recall-clue':'没有相同的词时，只在已发布计划和已交出的完成轮里找，并说明缺什么依据',
+ threads:'列出分开搁置的几件事，不把它们并成一件',
+ 'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
+ 'can-do':'列出现在能调用的入口，以及还不能假装会做的事',
+ changes:'读最近发布过的记忆版本和文件名。不扫描旧聊天，也不改正式记忆',
+ 'recall-step':'换种说法时只按词和逐字原话找下一步，相似的不并成一件',
+ experience:'读一条经历已经发布的沿革。没有共同原话就不合并，也不发布',
+ people:'按人和事分开看搁置。恢复一个人不会打开另一个人',
+ 'people-note':'只搁置或恢复点名的人和那一件',
+ senses:'看这段里一个词的几种意思。别人的释义不套用',
+ 'sense-note':'用原话记下一种释义。问句不算释义，也不发布',
+ ledger:'只看调用次数。没有实际账单就不报金额',
+ conflict:'同一天有两个日子又没有改期原话时，不选哪一个算数',
+ 'day-split':'今天的打算和昨天的结果分开。问句不是完成',
+ todo:'按功能表说明这版能调用什么，以及还不能假装会做的事',
+ find:'词不一样时，在已发布记忆和已交出原话里做情境对照。不是同一句就不合成一件事',
+ trace:'一个说法要有两句原话才算沿革。只有一句就说缺第二次',
+ mood:'读心情板。此刻、延续和按天原话分开，问句和放下实物不当成心情',
+ 'mood-note':'只记下自己的一句心情。不写成主人的承诺，也不发布',
  queue:'只查看还没写成手记的回合编号，不调用模型、不写成手记',
  'note-write':'直接记下自己的喜好、与对方的约定或分歧，存为主人私聊随手记',
  notes:'按关键词或编号回读自己的私聊随手记',
@@ -33,7 +59,7 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
-export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize},channel,input,guard,verifyPrivate,signal){
+export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads,moodNotes,people,senses,ledger,visibleEntry=()=>false},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
@@ -50,6 +76,100 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
    本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
    可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
    长期记忆发布:'在待确认区由主人确认'};
+ }
+ if(action==='can-do'||action==='todo')return {...capabilityMap(),...featureTodo()};
+ if(action==='find'){
+  const opened=await tree.openEntries();
+  try{
+   const rows=(opened.entries??[]).filter(visibleEntry).map(entry=>({id:entry.path,标题:entry.title,text:entry.body??''}));
+   const progress=organize?await organize.progress(channel):{rounds:[]};
+   for(const round of progress.rounds??[])rows.push({id:round.messageId??round.roundKey,标题:'已交出原话',text:round.userText??''});
+   const query=input.query??'';
+   const exact=rows.filter(row=>query&&String(row.text).includes(query)).slice(0,3).map(row=>({编号:row.id,标题:row.标题,摘录:String(row.text).slice(0,80)}));
+   const situation=situationHits(query,rows);
+   return {原词:exact,情境:situation.条目.map(item=>({编号:item.id,标题:item.标题,摘录:String(item.text).slice(0,80),凭什么:item.凭什么})),说明:situation.说明+'不会回头扫还没交出的旧聊天。'};
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='trace'){
+  const opened=await tree.openEntries();
+  try{
+   const query=input.query??'';
+   const rows=(opened.entries??[]).filter(visibleEntry).map(entry=>({id:entry.path,text:entry.body??''}));
+   const hits=rows.filter(row=>situationMatch(query,row.text));
+   return hits.length>=2?{可沿革:true,两句:hits.slice(0,2).map(row=>({编号:row.id,摘录:String(row.text).slice(0,80)})),说明:'有两处原话沾到同一情境。确认前不是新的正式记忆。'}:{可沿革:false,找到:hits.length,说明:'只有一句或没有原话。缺第二次，不能把一次说法写成沿革。'};
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='recall-step'){
+  const opened=await tree.openEntries();
+  try{return recallStep({entries:(opened.entries??[]).filter(visibleEntry),query:input.query});}
+  finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='experience'){
+  const opened=await tree.openEntries();
+  try{
+   const versions=(opened.entries??[]).filter(visibleEntry).filter(entry=>(!input.path||entry.path===input.path)).map(entry=>({path:entry.path,title:entry.title,text:entry.body,generation:opened.view?.generation??null}));
+   return experienceLine({path:input.path,versions,quote:input.quote});
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
+ }
+ if(action==='people')return people?personBoard(people.list(channel)):{件数:0,事项:[],说明:'还没有按人分开的事。'};
+ if(action==='people-note'){
+  if(!people)throw Error('person_invalid');
+  return people.note(channel,{person:input.person,topic:input.topic,step:input.step,quote:input.quote});
+ }
+ if(action==='senses')return senseBook(senses?senses.list(channel):[],input.person==='小鲸鱼'?'小鲸鱼':'主人');
+ if(action==='sense-note'){
+  const checked=senseNote(senses?senses.list(channel):[],input);
+  if(!checked.ok)return {记下:false,...checked};
+  if(!senses)return {记下:false,说明:'这段聊天还不能留下释义。'};
+  senses.add(channel,checked.note);
+  return {记下:true,未发布:true,...checked.词条};
+ }
+ if(action==='ledger')return billingView(ledger?ledger():[]);
+ if(action==='conflict'){
+  const progress=organize?await organize.progress(channel):{rounds:[]};
+  return timeConflict((progress.rounds??[]).map(round=>({day:'已交出',text:round.userText})));
+ }
+ if(action==='day-split'){
+  const expression=await journal.expression(channel);
+  const lines=expression?await journal.publicDialogue(channel,expression,input.query??''):[];
+  return daySplit(lines);
+ }
+ if(action==='changes'){
+  const limit=Number.isInteger(input.revision)&&input.revision>=1&&input.revision<=12?input.revision:6;
+  return tree.run(()=>{
+   const rows=tree.db.prepare('SELECT * FROM publications ORDER BY generation DESC LIMIT ?').all(limit);
+   return {不发布:true,版本:rows.map(row=>{
+    let info={};
+    try{info=row.publication_info?JSON.parse(row.publication_info):{};}catch{info={};}
+    let files=[];
+    try{const manifest=tree.manifest(row);files=(manifest.nodes??[]).slice(0,8).map(node=>({路径:node.path,标题:node.title??null,主题:node.topic??null}));}catch{files=[];}
+    return {代:row.generation,时间:info.at??null,动作:info.action??null,提交:String(row.commit_sha??'').slice(0,12),文件:files};
+   }),说明:'这是已经发布的版本。没有列出的日子不代表没说过，只是这次没有读到发布记录。'};
+  });
+ }
+ if(action==='mood'){
+  const view=await agency.context(channel);
+  const expression=await journal.expression(channel);
+  const lines=expression?await journal.publicDialogue(channel,expression,typeof input.query==='string'?input.query:''):[];
+  return moodBoard({view,expression,lines,notes:moodNotes?moodNotes.list(channel):[],query:input.query??''});
+ }
+ if(action==='mood-note'){
+  const checked=checkMoodNote({feeling:input.feeling,body:input.body,quote:input.quote});
+  if(!checked.ok)return {记下:false,...checked};
+  if(!moodNotes)return {记下:false,说明:'这段聊天还不能留下心情笔记。'};
+  return {记下:true,未发布:true,...moodNotes.add(channel,checked.note)};
+ }
+ if(action==='threads')return threads?threads.list(channel):{件数:0,事项:[],说明:'这段聊天还没有分开搁置的事。'};
+ if(action==='thread-note'){
+  if(!threads)throw Error('thread_invalid');
+  return threads.note(channel,{topic:input.topic,step:input.step,quote:input.quote});
+ }
+ if(action==='recall-clue'){
+  const opened=await tree.openEntries();
+  try{
+   const progress=organize?await organize.progress(channel):{rounds:[]};
+   return clueRecall({entries:(opened.entries??[]).filter(visibleEntry),rounds:progress.rounds??[],query:input.query});
+  }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
  if(action==='queue'){
   const diary=await journal.list(channel);

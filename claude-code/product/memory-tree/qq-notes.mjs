@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {situationHits} from './situation-recall.mjs';
 
 export const qqNoteOwnerScope=ownerQQ=>createHash('sha256').update('private:'+ownerQQ).digest('hex');
 
@@ -42,9 +43,19 @@ export function createQqNotes(tree,db,originalTopics){
    items.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),正文:original.text});
    if(items.length===10)break;
   }
+  if(!items.length&&needle){
+   const rows=[];
+   for(const row of select.all(scope)){
+    let original;
+    try{original=await tree.original(row.source_id);}catch(e){if(e.message==='source_unavailable')continue;throw e;}
+    if(!original.corrected)rows.push({id:row.source_id,时间:new Date(row.recorded_at).toISOString(),text:original.text,正文:original.text});
+   }
+   for(const hit of situationHits(needle,rows).条目)items.push({id:hit.id,时间:hit.时间,正文:hit.正文,对照:hit.对照,凭什么:hit.凭什么});
+  }
   if(await tree.head()!==head)throw Error('request_stale');
   await guard();
-  return {状态:origin.ordinary?'本段 DSH 私聊的随手记':'主人私聊的随手记',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items};
+  return {状态:origin.ordinary?'本段 DSH 私聊的随手记':'主人私聊的随手记',出处:origin.ordinary?'小鲸鱼在本段 DSH 私聊亲笔记录':'小鲸鱼在主人私聊亲笔记录，猜测沿用原来的语气。',条目:items,
+   ...(items.some(item=>item.对照)?{说明:'这是情境对照，不是同一句词，也没有对上具体哪一晚。不能据此说一定是那一晚。有几条就都列出来，不替你选定。'}:{})};
  }
  return {act};
 }

@@ -812,3 +812,67 @@ html:has(>.garden[data-fish-hosted]) { scrollbar-gutter:stable; }
 .note-citation {margin:.8rem 0;padding:.65rem 1rem;border-inline-start:2px solid #97bbd9}
 .note-citation figcaption {font-size:.84rem;color:#c5d6ee}
 .note-citation blockquote {margin:.35rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* The map and the Git column share one bottom edge. Content scrolls inside. */
+@media (min-width:850px) {
+ .memory-library:not(.map-focus) .shell,
+ .memory-library[data-fish-hosted]:not(.map-focus) .shell {
+  height:auto;
+  max-height:none;
+  overflow:visible;
+ }
+ .memory-library:not(.map-focus) .main {
+  display:block;
+  height:auto;
+  overflow:visible;
+ }
+ .memory-library:not(.map-focus) .memory-canvas {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  overflow:hidden;
+ }
+ .memory-library:not(.map-focus) #graph {
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+ }
+ .memory-library:not(.map-focus) #graph > .cluster-frame,
+ .memory-library:not(.map-focus) #graph > .branch-frame {
+  flex:none;
+  height:clamp(560px,calc(100vh - 220px),780px);
+  min-height:560px;
+  max-height:none;
+ }
+ .memory-library .archive-context {margin:2px 0;gap:2px 12px;font-size:12px;line-height:1.35}
+ .memory-library .archive-context details {flex-basis:auto}
+ .memory-library .viewbar {margin-bottom:4px;padding-top:0}
+ .memory-library .map-settings {padding:2px 0 6px}
+ .memory-library:not(.map-focus) .reading-column {
+  min-height:0;
+  max-height:100%;
+  overflow:hidden;
+ }
+ .memory-library:not(.map-focus) .activity-overview {
+  flex:0 1 auto;
+  max-height:34%;
+  overflow:auto;
+ }
+ .memory-library:not(.map-focus) #historyPanel {
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+ }
+ .memory-library:not(.map-focus) .change-workspace {
+  flex:1 1 auto;
+  min-height:0;
+  overflow:auto;
+ }
+ .memory-library:not(.map-focus) #history,
+ .memory-library:not(.map-focus) .change-drawer {
+  max-height:none;
+ }
+}

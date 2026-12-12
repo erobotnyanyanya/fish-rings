@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
 import {createOfflineExample} from './offline-example.mjs';
-import {checkedProposal,contextProjection,createOrganizeEnhancement,evidenceProposal,projectMemory} from './organize-enhancement.mjs';
+import {botOrganizeReport,checkedProposal,compactOrganizeReport,contextProjection,createOrganizeEnhancement,evidenceProposal,projectMemory} from './organize-enhancement.mjs';
 
 const plan={path:'plans/dock-visit.md',title:'码头计划',topic:'计划',text:'周六去码头',sourceIds:['seed']};
 const earlier={scope:'dock',roundKey:'r1',userText:'约好周六去码头',sourceId:'s1',messageId:'m1',observedAt:1,speaker:'主人'};
@@ -137,6 +137,19 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  finally{if(identityAfter.view.viewId)await x.tree.release(identityAfter.view.viewId);}
  assert.equal((await enhance.progress('other')).settled,2);
  assert.equal((await enhance.progress('dock')).batch.doctorInvoked,false);
+ const report=await botOrganizeReport(enhance,'dock');
+ assert.equal(report.writes,false);
+ assert.equal(report.三层.quoteStored.ok,true);
+ assert.equal(report.正式连线.some(edge=>edge.label==='改期'),true);
+ assert.deepEqual((await botOrganizeReport(enhance,'other')).正式连线,[]);
+ assert.deepEqual(compactOrganizeReport(report).正式连线.find(e=>e.标签==='改期').依据.map(x=>x.原话),['约好周六去码头','后来改成周日']);
+ assert.equal(report.正式连线.some(edge=>edge.label==='待确认'),true);
+ assert.equal((await botOrganizeReport(enhance,'')).说明.includes('不会回头扫'),true);
+ const compact=compactOrganizeReport({进度:{total:8,settled:0,remaining:8,label:'待预览',rounds:Array.from({length:8},(_,i)=>({userText:'旧对话'.repeat(40),messageId:'m'+i}))},正式连线:[],候选连线:[],三层:{quoteStored:{ok:true,quote:'后来改成周日'}}});
+ assert.equal(compact.最近原话.length,3);
+ assert.equal(compact.更早未展开,5);
+ assert.equal(compact.最近原话[0].原话.length,80);
+ assert.equal(JSON.stringify(compact).includes('旧对话'.repeat(40)),false);
 });
 
 test('sleep 只整理已交出且满 N 的完成轮，确认后才发布这一批',async t=>{

@@ -150,9 +150,11 @@ export function noteOrganization(db,tree,maintenance,map){
   const previousSeq=current?.last_seq??-1;
   if(event.seq<previousSeq||event.seq===previousSeq&&!current.ready)return;
   const replay=event.seq===previousSeq;
-  const steps=(current?.steps??0)+(!replay&&event.type==='step/end'?1:0);
+  // Keep legacy field names for stored receipts. Count one completed reply, never tool steps.
+  const completed=event.type==='turn/end'&&event.data?.reason?.kind==='completed';
+  const steps=(current?.steps??0)+(!replay&&!current?.ready&&completed?1:0);
   const compacted=!!current?.compacted||event.type==='compaction/end'&&!event.data?.error&&cfg.dreamOnCompaction;
-  const boundary=event.type==='turn/end'&&event.data?.reason?.kind==='completed'||
+  const boundary=completed||
    event.type==='compaction/end'&&!event.data?.error&&event.data?.turn===null;
   const ready=!!current?.ready||boundary&&(steps>=cfg.dreamSteps||compacted);
   db.prepare('INSERT OR REPLACE INTO note_steps(scope,channel,steps,last_seq,compacted,ready) VALUES(?,?,?,?,?,?)')

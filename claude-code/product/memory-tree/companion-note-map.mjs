@@ -79,13 +79,30 @@ export function createCompanionNoteMap(tree,db,review){
   }
   if(input.action==='note-select'){
    const id=plain(input.id,160),group=plain(input.group,100),reason=plain(input.reason,800);
-   const previous=db.prepare('SELECT sources FROM companion_note_choices WHERE scope=? AND id=?').get(scope,id);
+   const previous=db.prepare('SELECT category,sources FROM companion_note_choices WHERE scope=? AND id=?').get(scope,id);
    const refs=input.sourceIds===undefined&&previous?JSON.parse(previous.sources):sourceIds(input.sourceIds);
    if(!await visible(scope,id,refs,canCite))throw Error('source_unavailable');
    await check();
+   if(previous?.category&&previous.category!==group&&!String(reason).includes(previous.category))return {改组:false,已在:previous.category,说明:'这条已经在「'+previous.category+'」。要挪走，reason 里写明原来的组名。这次没有改组。'};
    db.prepare(`INSERT INTO companion_note_choices VALUES(?,?,?,?,?) ON CONFLICT(scope,id) DO UPDATE SET
     category=excluded.category,reason=excluded.reason,sources=excluded.sources`).run(scope,id,group,reason,JSON.stringify(refs));
    return {id,group,reason,sourceIds:[...new Set([id,...refs])]};
+  }
+  if(input.action==='note-why'||input.action==='note-split'){
+   const from=plain(input.id,160),to=plain(input.otherId,160);
+   if(from===to)throw Error('invalid_input');
+   const [left,right]=[from,to].sort();
+   const row=db.prepare('SELECT reason FROM companion_note_links WHERE scope=? AND left_id=? AND right_id=?').get(scope,left,right);
+   for(const id of [left,right]){
+    const choice=db.prepare('SELECT sources FROM companion_note_choices WHERE scope=? AND id=?').get(scope,id);
+    if(!choice||!await visible(scope,id,JSON.parse(choice.sources),canCite))throw Error('source_unavailable');
+   }
+   await check();
+   if(!row)return {有联系:false,说明:'这两条没有保存过的联系。同组或相似不能当成凭什么。'};
+   if(input.action==='note-why')return {有联系:true,from:left,to:right,凭什么:row.reason,说明:'这是保存联系时写下的理由。不是自动猜的。'};
+   await check();
+   db.prepare('DELETE FROM companion_note_links WHERE scope=? AND left_id=? AND right_id=?').run(scope,left,right);
+   return {拆开:true,原来的理由:row.reason,说明:'联系已拆开。两条原话还在，没有删除。'};
   }
   if(input.action==='note-link'){
    const from=plain(input.id,160),to=plain(input.otherId,160),reason=plain(input.reason,800);

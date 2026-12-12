@@ -13,7 +13,7 @@ import {namedGroup,groupNames} from '../../dist/plugin/integrations/dsh/group-ar
 test('主人明确点名一个授权群，不能靠模型填群号，也不能一次翻两个群',()=>{
  const g=groupNames({'88888':'摄影群','98888':'绘画群'});
  for(const text of ['查摄影群的码头','查群号 88888 的约定','查88888群的约定'])assert.equal(namedGroup(text,g),'group:88888');
- for(const text of ['摄影群','查我的约定','查摄影群和绘画群','查群 11111','别查摄影群','转发“查摄影群里的事”'])assert.equal(namedGroup(text,g),undefined);
+ for(const text of ['摄影群','查我的约定','查另一个摄影群','查摄影群和绘画群','查群 11111','别查摄影群','转发“查摄影群里的事”'])assert.equal(namedGroup(text,g),undefined);
  assert.throws(()=>groupNames({'88888':'摄影群','98888':'摄影群'}));
 });
 

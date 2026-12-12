@@ -127,7 +127,7 @@ function edgesFrom(nodes,cited){
   edges.push({from:historyKey(item),to:item.nodePath,label:'改期',...present(correction),
    sources:[item,...changes].map(present),reason:'依据原约定和随后明确的改期原话。'});
  }
- for(const item of cited)if(item.role==='question'&&item.linksTo)edges.push({from:item.nodePath,to:item.linksTo,label:'待确认',quote:item.quote,messageId:item.messageId,sourceId:item.sourceId,reason:'这句追问承接同一计划，还没有决定。'});
+ for(const item of cited)if(item.role==='question'&&item.linksTo)edges.push({from:item.nodePath,to:item.linksTo,label:'待确认',...present(item),reason:'这句追问承接同一计划，还没有决定。'});
  for(const edge of edges)if(edge.from===edge.to)throw Error('organize_self_edge');
  return edges;
 }
@@ -172,6 +172,32 @@ export function projectMemory({nodes=[],cited=[]}={}){
  return {items,edges,groups:[...groups].map(([topic,ids])=>({topic,ids}))};
 }
 function present(item){return {quote:item.quote,speaker:item.speaker??'主人',at:item.at??null,scope:item.scope??null,messageId:item.messageId??null,sourceId:item.sourceId??null};}
+export async function botOrganizeReport(enhance,scope){
+ if(typeof scope!=='string'||!scope)return {writes:false,modelCalls:0,说明:'未指定这段聊天，三层核对还没有做。不会回头扫旧消息。'};
+ const progress=await enhance.progress(scope);
+ const layers=await enhance.inspect({scope,repair:false});
+ const projected=await enhance.project(scope);
+ const inScope=e=>e.scope===scope&&(!e.sources||e.sources.every(source=>source.scope===scope));
+ const officialEdges=(projected.official.edges??[]).filter(inScope);
+ const candidateEdges=projected.candidate?.preview?(projected.candidate.edges??[]).filter(inScope):[];
+ return {writes:false,modelCalls:0,进度:progress,三层:layers.layers,发现:layers.found,还不能确定:layers.insufficient,
+  正式连线:officialEdges,候选连线:candidateEdges,候选尚未发布:projected.candidate?.preview===true,
+  说明:progress.total?'只核对已经交出的完成轮。草稿不是正式记忆。同组或相似不会单独变成改期线。':'这段聊天还没有交出的完成轮。不会回头扫旧消息。'};
+}
+const clip=text=>typeof text==='string'?text.slice(0,80):null;
+export function compactOrganizeReport(report){
+ const progress=report?.进度??{};
+ const rounds=Array.isArray(progress.rounds)?progress.rounds:[];
+ const recent=rounds.slice(-3).map(round=>({原话:clip(round.userText),编号:round.messageId??round.roundKey??null}));
+ const edge=item=>({标签:item.label??null,原话:clip(item.quote),编号:item.messageId??null,依据:(item.sources??[]).slice(-4).map(x=>({原话:clip(x.quote),编号:x.messageId}))});
+ const stored=report?.三层?.quoteStored??{};
+ const entered=report?.三层?.enteredContext??{};
+ return {writes:false,modelCalls:0,记下:progress.total??0,已整理:progress.settled??0,还剩:progress.remaining??0,状态:progress.label??null,
+  最近原话:recent,更早未展开:Math.max(0,rounds.length-recent.length),
+  三层:{原话在库:stored.ok??null,原话:clip(stored.quote),正式记忆仍旧:(report?.三层?.officialText?.stillOld??[]).slice(0,2).map(item=>({路径:item.path??null,摘录:clip(item.text)})),回答用了未发布草稿:entered.usedUnpublishedDraft??null},
+  正式连线:(report?.正式连线??[]).slice(0,4).map(edge),候选连线:(report?.候选连线??[]).slice(0,4).map(edge),候选尚未发布:report?.候选尚未发布===true,
+  说明:'只带回计数和最近三句。更早的原话还在库里，这次没有整段展开。'};
+}
 
 export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrganize:true,dreamSteps:10}),propose=evidenceProposal}={}){
  db.exec(`CREATE TABLE IF NOT EXISTS organize_rounds(scope TEXT NOT NULL,round_key TEXT NOT NULL,idx INTEGER NOT NULL,user_text TEXT NOT NULL,assistant_text TEXT NOT NULL,observed_at INTEGER,source_id TEXT,message_id TEXT,speaker TEXT,tool_calls INTEGER NOT NULL,segments INTEGER NOT NULL,retries INTEGER NOT NULL,PRIMARY KEY(scope,round_key));
@@ -350,18 +376,27 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const candidate=batch?.cited?.length?{...projectMemory({nodes:overlay(current.nodes,batch),cited:batch.cited}),label:batch.label,preview:batch.label==='待预览'}:null;
   return {official:officialView,candidate,formalTexts:current.nodes.map(node=>node.text)};
  }
- async function originalHas(sourceId,quote){
-  if(!sourceId)return false;
-  try{const row=await tree.original(sourceId);return !!row&&!row.corrected&&row.text.includes(quote);}catch{return false;}
+ async function originalHas(round){
+  if(!round?.sourceId)return false;
+  try{
+   const row=await tree.original(round.sourceId);
+   if(!row||row.corrected)return false;
+   if(row.text===round.userText)return true;
+   const data=JSON.parse(row.text);
+   return data?.format==='dsh-observed-turn-v1'&&data.channel===round.scope&&data.turnKey===round.roundKey&&
+    data.dialogue.filter(item=>item.role==='user').map(item=>item.text).join('\n')===round.userText;
+  }catch{return false;}
  }
  async function inspect({scope,contextText,repair=false}={}){
   if(typeof scope!=='string'||!scope)throw Error('organize_scope');
   const rounds=roundRows(scope),current=await official();
   const chain=evidenceChain(current.nodes,rounds);
-  const correction=chain.at(-1)?.row;
+  const priorChanges=new Set(current.nodes.flatMap(n=>n.provenance?.cited??[])
+   .filter(c=>c.role==='correction'&&c.scope===scope).map(c=>c.sourceId));
+  const correction=chain.at(-1)?.row??rounds.findLast(row=>priorChanges.has(row.sourceId)&&correctionDay(row.userText));
   const quote=correction?.userText??null;
   const nextDay=quote?correctionDay(quote):null;
-  const stored=quote?await originalHas(correction.sourceId,quote):false;
+  const stored=quote?await originalHas(correction):false;
   const stale=chain.length&&chain[0].oldDay!==nextDay?[chain[0].node]:[];
   const officialText=current.nodes.map(node=>node.text).join('\n');
   const draft=batches(scope).findLast(batch=>typeof batch.draftText==='string')?.draftText??null;
@@ -373,7 +408,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const insufficient=[];
   if(!stored)insufficient.push(quote?'改期原话还不能从原件逐字核对':'没有找到改期原话');
   if(entered.status==='信息不足')insufficient.push(entered.detail);
-  if(stored&&stale.length!==1)insufficient.push('不能确定该改哪一条正式记忆');
+  if(stored&&chain.length&&stale.length!==1)insufficient.push('不能确定该改哪一条正式记忆');
   const fixable=stored&&stale.length===1?{path:stale[0].path,from:stale[0].text,to:stale[0].text.replace(DAYS.find(day=>day!==nextDay&&stale[0].text.includes(day)),nextDay),quote,sourceId:correction.sourceId,messageId:correction.messageId}:null;
   return {scope,doctorInvoked:true,startedByOrganize:false,writes:false,modelCalls:0,layers:{quoteStored:{ok:stored,quote,messageId:correction?.messageId??null,sourceId:correction?.sourceId??null,at:correction?.observedAt??null},officialText:{texts:current.nodes.map(node=>node.text),stillOld:stale.map(node=>({path:node.path,text:node.text}))},enteredContext:entered},found,fixable,insufficient,repairIgnored:repair===true};
  }
