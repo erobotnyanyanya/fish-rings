@@ -8,6 +8,14 @@ function json(value){
  if(typeof value!=='string'||value.length>256000)return null;
  try{return JSON.parse(value);}catch{return null;}
 }
+export function outgoingTexts(args){
+ let lines=args.messages??args.text??args.message;
+ if(typeof lines==='string'&&/^\s*[\["]/.test(lines)){
+  const decoded=json(lines);
+  if(typeof decoded==='string'||Array.isArray(decoded))lines=decoded;
+ }
+ return (Array.isArray(lines)?lines:[lines]).filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim());
+}
 function inboundId(row,owner){
  return row?.isSelf!==true&&row?.isOwner===true&&String(row.userId)===owner&&
   typeof row.messageId==='string'&&/^-?\d{1,20}$/.test(row.messageId)?row.messageId:null;
@@ -43,12 +51,7 @@ export function observeQqJournal(turn,event,owner){
   if(args?.key!==room)return null;
   if(turn.calls.size>=40)turn.calls.delete(turn.calls.keys().next().value);
   // Keep only the outgoing text. Bridge credentials never enter the recorded dialogue.
-  let lines=args.messages??args.text??args.message;
-  if(typeof lines==='string'&&/^\s*[\["]/.test(lines)){
-   const decoded=json(lines);
-   if(typeof decoded==='string'||Array.isArray(decoded))lines=decoded;
-  }
-  const items=(Array.isArray(lines)?lines:[lines]).filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim());
+  const items=outgoingTexts(args);
   turn.calls.set(data.callId,{name,items,ids:[...turn.ids]});
  }else if(event.type==='tool/result'){
   const message=data.message,call=turn.calls.get(message?.toolCallId);

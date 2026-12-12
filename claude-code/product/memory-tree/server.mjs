@@ -32,6 +32,7 @@ import {createOfflineExample,openOfflineExample} from './offline-example.mjs';
 import {receiveDsh,dshStatus} from '../../../integrations/dsh/client.mjs';
 import {explainEdge,citationTrail} from './visual-links.mjs';
 import {visualOverview,readableHistoryPage,activitySummary} from './visual-memory.mjs';
+import {planProof} from './plan-graph.mjs';
 import {createMaintenance,resolveCommand} from './maintenance.mjs';
 import {createCognition} from './cognition.mjs';
 import {createCognitionLink} from './cognition-link.mjs';
@@ -1073,14 +1074,21 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
    case '/api/visual/state':{
     const selected=await selectedTree(b);await expireVisual();
     const old=visualViews.get(b.releaseViewId);if(old){await old.tree.release(b.releaseViewId);visualViews.delete(b.releaseViewId);}
-    const result=await visualOverview(selected,b,selected===tree?{getTopicPreview:topicSummaries.graphPreview,getEventPreview:eventPreview.graph,getOriginalTopics:originalTopics.projection,contentPreview:true}:{});
+    const result=await visualOverview(selected,b,selected===tree?{getTopicPreview:topicSummaries.graphPreview,getEventPreview:eventPreview.graph,getOriginalTopics:originalTopics.projection,contentPreview:true,ownerSession:qqOwnerSession}:{});
     const {topicPreviewHash,links,...view}=result;
-    if(view.viewId)visualViews.set(view.viewId,{tree:selected,time:Date.now(),edges:links,snapshotId:view.snapshotId,topicPreviewHash});
+    const planLinks=view.plans?.links??[];
+    if(view.plans)view.plans={items:view.plans.items,links:planLinks.map(({basis,...link})=>link)};
+    if(view.viewId)visualViews.set(view.viewId,{tree:selected,time:Date.now(),edges:links,planLinks,snapshotId:view.snapshotId,topicPreviewHash});
     return {...view,topicPreview:!!topicPreviewHash,links:links.map(({basis,checks,...edge})=>edge)};
    }
    case '/api/visual/edge':{
     await expireVisual();const v=visualViews.get(b.viewId);
     if(!v||v.tree!==await selectedTree(b))throw Error('view_expired');v.time=Date.now();
+    if(b.plan===true){
+     const link=v.planLinks.find(e=>e.from===b.from&&e.to===b.to);
+     if(!link)throw Error('source_unavailable');
+     return v.tree.run(()=>planProof(v.tree,b.viewId,link));
+    }
     const e=v.edges.find(e=>e.from===b.from&&e.to===b.to||e.from===b.to&&e.to===b.from);
     if(!e)throw Error('source_unavailable');
     const proof=await v.tree.run(async()=>explainEdge(e,await v.tree.readEntry(b.viewId,e.from),await v.tree.readEntry(b.viewId,e.to)));
@@ -1340,7 +1348,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
   },
   async waitOrdinaryEvaluation(workspace,id){return (await postTurnFor({workspace})).wait(id);},
   ordinarySource(id){return postTurn.ordinarySource(id);},
-  async memoryMaterial(workspace,query,channel,reading,choice,checkWeekday=false){const t=await selectedTree({workspace}),head=await t.head(),options=recallSettings();
+  async memoryMaterial(workspace,query,channel,reading,choice,checkWeekday=false,allowFollowUp=false){const t=await selectedTree({workspace}),head=await t.head(),options=recallSettings();
    const revision=workspace==='own'&&channel?knowledge.languageRevision(channel):null;
    const lookup=choice?.revision===revision?choice.term+' '+query:query;
    const hints=workspace==='own'&&channel?await knowledge.languageContext(channel,lookup):[];
@@ -1378,6 +1386,10 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     material.memories=result.memories;
     material.retrieval={...material.retrieval,injectedCharacters:result.characters,unavailableReadings:result.unavailable};
     await t.validateRequest(material.snapshotId,material.controlHead,material.validUntil);
+   }
+   if(workspace==='own'&&allowFollowUp&&material.status==='ready'&&reading!=='verify'&&!material.retrieval?.planCheck){
+    const hint=await organizeEnhance.followUp(channel,query);
+    if(hint)material.planFollowUp=hint;
    }
    if((material.status==='ready'&&material.controlHead!==head)||(revision!==null&&revision!==knowledge.languageRevision(channel))||JSON.stringify(options)!==JSON.stringify(recallSettings()))throw Error('request_stale');
    return {...material,language,languageRevision:revision,window:{validUntil:material.validUntil,budgetKey:JSON.stringify(options)}};},

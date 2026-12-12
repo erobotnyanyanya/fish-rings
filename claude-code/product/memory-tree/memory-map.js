@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- function relationDescription(e){if(['companion','progress','follow-up'].includes(e.kind))return window.FishWorkspace.relationNames[e.kind]+' · '+e.reason;if(e.kind==='preview_content')return '强关联预览 · '+e.reason;if(e.kind==='preview_topic')return '同主题预览 · '+e.topic;if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
+ function relationDescription(e){if(e.proof?.plan)return e.proof.label+' · '+e.reason;if(['companion','progress','follow-up'].includes(e.kind))return window.FishWorkspace.relationNames[e.kind]+' · '+e.reason;if(e.kind==='preview_content')return '强关联预览 · '+e.reason;if(e.kind==='preview_topic')return '同主题预览 · '+e.topic;if(e.kind==='shared_quote')return '两端含有同一段引文';const parts=[];if(e.kind==='similar_words')return '词语线索（不是已确认关系）：'+(e.terms??[]).join('、');if(e.kind==='reviewed_relation')parts.push(({rescheduled:'同一计划改期',same_topic:'同一主题',continues:'后续进展',contradicts:'说法有冲突'}[e.relation]??'已核对的关联')+' · '+(e.relations?.map(r=>r.reason).join('；')||e.reason));if(e.kind==='imported_reference'||e.evidenceKinds?.includes('imported_reference'))parts.push('导出资料里已有的引用');if(e.sharedSourceCount)parts.push('共用 '+e.sharedSourceCount+' 段保存的原话');else if(e.kind==='shared_source')parts.push('共用保存的原话');return parts.join(' · ');}
  function layout(items,collapsed=new Set(),{compact=false}={}){
   const root={id:'root',label:'我们的记忆',kind:'root',depth:0,children:[]},map=new Map([['root',root]]);
   for(const item of items){
@@ -205,7 +205,8 @@
   for(const g of groups){
    g.count=g.items.length;
    const evidence=g.items.every(item=>item.kind==='event_evidence');
-   const rows=evidence?Math.ceil(g.count/2):Math.max(1,Math.round(Math.sqrt(g.count)*(.83+.44*phase('shape:'+g.key))));
+   const timeline=g.items.every(item=>item.planRole);
+   const rows=timeline&&g.count<=3?1:evidence?Math.ceil(g.count/2):Math.max(1,Math.round(Math.sqrt(g.count)*(.83+.44*phase('shape:'+g.key))));
    // Wider through the middle. Offset the rows without moving names into
    // neighbouring slots, and keep every memory in the same plane.
    const rowSizes=Array(rows).fill(evidence?2:0);
@@ -217,10 +218,12 @@
    }
    const titles=g.items.map(n=>(n.graphTitle??n.title)?.trim()||n.path.split('/').at(-1));
    g.pitch=Math.max(100,Math.min(145,Math.max(...titles.map(t=>Array.from(t).length))*13+24));
+   if(timeline)g.pitch=145;
    g.heading=(g.family&&g.family!==g.name?g.family+' · ':'')+g.name;
    g.width=Math.max(150,Math.min(24,Array.from(g.heading).length)*15+56,(Math.max(...rowSizes)+.2)*g.pitch+20);
    g.height=78+rows*62;
-   const ordered=g.items.sort((a,b)=>a.path.localeCompare(b.path));
+   const stage={'原约定':0,'当前计划':1,'待确认':2};
+   const ordered=g.items.sort((a,b)=>timeline?stage[a.planRole]-stage[b.planRole]||a.at-b.at:a.path.localeCompare(b.path));
    let index=0;
    for(const [row,rowCount] of rowSizes.entries())for(let col=0;col<rowCount;col++){
     const item=ordered[index++],jitter=phase(item.path);
@@ -228,9 +231,9 @@
     const radius=item.kind==='event_evidence'?7:!Number.isFinite(bytes)?8:bytes<512?7:bytes<2048?11:16;
     const fileKind=item.kind==='event_evidence'?'evidence':item.kind==='identity'?'identity':item.imported?'imported':
      g.family==='技能与做法'||item.topic?.split('/')[0]==='技能'?'skill':'memory';
-    const offset=rowCount>1?((row%2-.5)*.19+(jitter-.5)*.1)*g.pitch:0;
+    const offset=!timeline&&rowCount>1?((row%2-.5)*.19+(jitter-.5)*.1)*g.pitch:0;
     const tx=g.width/2+(col-(rowCount-1)/2)*g.pitch+offset;
-    const ty=84+row*62+(phase('y'+item.path)-.5)*18;
+    const ty=84+row*62+(timeline?0:(phase('y'+item.path)-.5)*18);
     const title=(item.graphTitle??item.title)?.trim()||item.path.split('/').at(-1);
     const n={id:item.path,title,item,group:g,radius,fileKind,tx,ty,vx:0,vy:0};
     g.members.push(n);nodes.push(n);
@@ -247,7 +250,7 @@
    }
   }
   const byId=new Map(nodes.map(n=>[n.id,n])),seen=new Set(),edges=[];
-  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words','preview_topic','preview_content','archive_source','archive_suggestion','companion','progress','follow-up'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,topic:edge.topic,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
+  for(const edge of view.links??[]){const a=byId.get(edge.from),b=byId.get(edge.to),key=[edge.from,edge.to].sort().join('\0');if(!['shared_source','shared_quote','imported_reference','reviewed_relation','similar_words','preview_topic','preview_content','archive_source','archive_suggestion','companion','progress','follow-up','plan_change','plan_question'].includes(edge.kind)||!a||!b||a===b||seen.has(key))continue;seen.add(key);edges.push({a,b,proof:edge.proof,from:edge.from,to:edge.to,count:edge.count,kind:edge.kind,topic:edge.topic,sharedSourceCount:edge.sharedSourceCount,evidenceKinds:edge.evidenceKinds,relations:edge.relations,terms:edge.terms??[],relation:edge.relation,reason:edge.reason});}
   return {groups,nodes,edges,width:width*spread,height:height*vertical};
  }
  function relax(model){
@@ -326,9 +329,9 @@
   const priority=e=>e.kind==='reviewed_relation'?0:e.kind==='preview_topic'?1:e.a.group!==e.b.group?2:3;
   let baseEdges=model.edges;
   if(dense){
-   baseEdges=model.edges.filter(e=>e.kind==='preview_content');
+   baseEdges=model.edges.filter(e=>e.kind==='preview_content'||e.proof?.plan);
    const limit=Math.min(96,Math.max(12,model.groups.length*5,baseEdges.length+20));
-   for(const edge of model.edges.filter(e=>e.kind!=='preview_content').sort((a,b)=>priority(a)-priority(b)||distance(a)-distance(b))){
+   for(const edge of model.edges.filter(e=>e.kind!=='preview_content'&&!e.proof?.plan).sort((a,b)=>priority(a)-priority(b)||distance(a)-distance(b))){
     const key=JSON.stringify([edge.a.group.key,edge.b.group.key].sort()),count=pairCounts.get(key)??0;
     if(count>=2)continue;
     pairCounts.set(key,count+1);baseEdges.push(edge);
@@ -345,15 +348,33 @@
    const label=e.a.title+' 与 '+e.b.title+' · '+(e.kind==='archive_suggestion'?'待核对的跨档案建议':e.kind==='archive_source'?e.reason:relationDescription(e));
    const event=e.proof?.reviewId;
    const line=s('line',{class:'memory-reference '+e.kind+(event?' reviewed-event':'')});
-   const hit=s('line',{class:'inspect-edge'+(event?' reviewed-event-hit':''),role:'button',tabindex:0,'aria-label':'核对依据：'+(event?e.proof.title:label)});
+   const hit=s(e.proof?.plan?'rect':'line',{class:'inspect-edge'+(event?' reviewed-event-hit':''),role:'button',tabindex:0,'aria-label':'核对依据：'+(event?e.proof.title:label)});
    hit.append(s('title',{},label));
    const open=()=>{cancelCamera();selectedEdge=e;emphasize();selectEdge?.(e.proof??e);};
    hit.onclick=ev=>{ev.stopPropagation();open();};
    hit.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();open();}};
-   connections.append(hit,line);edgeElements.set(e,{e,line,hit});paintEdge(e,line,hit);
+   connections.append(hit,line);
+   if(e.proof?.plan){
+    hit.classList.add('plan-hit');
+    e.caption=s('text',{class:'plan-caption '+e.kind,'text-anchor':'middle','aria-hidden':true},e.proof.label);
+    connections.append(e.caption);
+   }
+   edgeElements.set(e,{e,line,hit});paintEdge(e,line,hit);
   }
   function paintEdge(e,line,hit){
-   for(const target of [line,hit]){
+   if(e.caption){
+    const wide=Math.abs(e.a.x-e.b.x)>76;
+    e.caption.setAttribute('x',(e.a.x+e.b.x)/2);
+    e.caption.setAttribute('y',(e.a.y+e.b.y)/2-6);
+    e.caption.setAttribute('visibility',wide?'visible':'hidden');
+   }
+   if(e.caption){
+    const dx=e.b.x-e.a.x,dy=e.b.y-e.a.y;
+    hit.setAttribute('transform','translate('+e.a.x+' '+e.a.y+') rotate('+Math.atan2(dy,dx)*180/Math.PI+')');
+    hit.setAttribute('width',Math.hypot(dx,dy));
+    hit.setAttribute('y',-17);hit.setAttribute('height',34);
+   }
+   for(const target of e.caption?[line]:[line,hit]){
     target.setAttribute('x1',e.a.x);target.setAttribute('y1',e.a.y);
     target.setAttribute('x2',e.b.x);target.setAttribute('y2',e.b.y);
    }
@@ -435,6 +456,7 @@
   for(const n of model.nodes){
    const node=s('g',{class:'cluster-node '+(n.item.kind==='identity'?'identity':'memory'),role:'button',tabindex:0,'aria-pressed':'false','aria-label':n.title+'，'+n.group.heading+'，查看内容和原话'});
    node.dataset.memoryPath=n.id;node.dataset.family=n.group.family;node.dataset.fileKind=n.fileKind;
+   if(n.item.planRole)node.dataset.planRole=n.item.planRole;
    node.style.setProperty('--bead','url(#fish-bead-'+n.fileKind+')');
    const fileInfo=fileTypes[n.fileKind]+' · '+(Number.isFinite(n.item.fileBytes)?n.item.fileBytes.toLocaleString()+' 字节':'大小未提供');
    node.setAttribute('aria-description',fileInfo);
@@ -614,10 +636,10 @@
     }
    }
    for(const {e} of edgeElements.values()){
-    const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation',preview=e.kind==='preview_topic',strong=e.kind==='preview_content';
+    const lit=connected.has(e),similar=e.kind==='similar_words',reviewed=e.kind==='reviewed_relation',preview=e.kind==='preview_topic',strong=e.kind==='preview_content'||e.kind==='plan_change';
     ink.globalAlpha=e.proof?.reviewId ? (lit ? .78 : .55) : lit ? .9 : connected.size ? .17 : strong ? .54 : preview ? .34 : similar ? .32 : .54;
     ink.strokeStyle=e===selectedEdge?'#ffdaa2':strong?'#f4ce82':e.kind==='archive_source'?'#9ecaff':e.kind==='archive_suggestion'?'#c8acff':reviewed?'#d6bd88':preview?'#80dfde':similar?'#b5a477':'#91bbec';
-    ink.lineWidth=e===selectedEdge?2.5:strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(e.kind==='archive_suggestion'?[3,3]:preview?[5,3]:similar?[4,5]:[]);
+    ink.lineWidth=e===selectedEdge?2.5:strong?1.7:lit||reviewed?1.65:preview?1.15:1;ink.setLineDash(e.kind==='plan_question'?[5,4]:e.kind==='archive_suggestion'?[3,3]:preview?[5,3]:similar?[4,5]:[]);
     ink.beginPath();ink.moveTo(e.a.x*scale+tx,e.a.y*scale+ty);ink.lineTo(e.b.x*scale+tx,e.b.y*scale+ty);ink.stroke();
    }
    ink.setLineDash([]);ink.globalAlpha=1;

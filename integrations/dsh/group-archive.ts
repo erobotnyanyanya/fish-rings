@@ -5,17 +5,23 @@ import type Database from 'better-sqlite3';
 type Quote = {messageId:string; userId:string; sender?:string; plain:string; time:number; isSelf:boolean};
 export function groupArchive(db:Database.Database) {
   db.exec('CREATE TABLE IF NOT EXISTS qq_group_quotes(space TEXT NOT NULL,room TEXT NOT NULL,mid TEXT NOT NULL,uid TEXT NOT NULL,sender TEXT NOT NULL,at INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(space,room,mid)); CREATE INDEX IF NOT EXISTS qq_group_quotes_at ON qq_group_quotes(space,room,at DESC)');
-  const insert=db.prepare('INSERT OR IGNORE INTO qq_group_quotes(space,room,mid,uid,sender,at,body) VALUES(?,?,?,?,?,?,?)');
-  const search=db.prepare('SELECT mid AS 消息编号,uid AS 发言人编号,sender AS 发言人,at AS 时间,body AS 原话 FROM qq_group_quotes WHERE space=? AND room=? AND instr(body,?)>0 ORDER BY at DESC,rowid DESC LIMIT 9 OFFSET ?');
-  const write=db.transaction((space:string,room:string,rows:Quote[])=>{
+  // Old rows always came from other members, regardless of their nickname.
+  if(!db.prepare("SELECT 1 FROM pragma_table_info('qq_group_quotes') WHERE name='sent_by_bot'").get()){
+    db.exec('ALTER TABLE qq_group_quotes ADD COLUMN sent_by_bot INTEGER NOT NULL DEFAULT 0');
+  }
+  const insert=db.prepare('INSERT OR IGNORE INTO qq_group_quotes(space,room,mid,uid,sender,at,body,sent_by_bot) VALUES(?,?,?,?,?,?,?,?)');
+  const search=db.prepare(`SELECT mid AS 消息编号,uid AS 发言人编号,sender AS 发言人,at AS 时间,body AS 原话,
+    CASE sent_by_bot WHEN 1 THEN '小鲸鱼已发送' ELSE '群成员' END AS 来源
+    FROM qq_group_quotes WHERE space=? AND room=? AND instr(body,?)>0 ORDER BY at DESC,rowid DESC LIMIT 9 OFFSET ?`);
+  const save=db.transaction((space:string,room:string,rows:Quote[],self:boolean)=>{
     let saved=0;
     for(const r of rows){
       // The bridge truncates plain at 200. Do not turn a clipped sentence into a quote.
-      if(!r||r.isSelf!==false||!/^[-]?[1-9]\d{0,19}$/.test(String(r.messageId))||
+      if(!r||r.isSelf!==self||!/^[-]?[1-9]\d{0,19}$/.test(String(r.messageId))||
          !/^[1-9]\d{0,15}$/.test(String(r.userId))||!Number.isSafeInteger(r.time)||r.time<=0||
          typeof r.plain!=='string'||!r.plain.trim()||r.plain.length>=200)continue;
       saved+=insert.run(space,room,String(r.messageId),String(r.userId),
-        typeof r.sender==='string'?r.sender.slice(0,64):'',r.time,r.plain).changes;
+        typeof r.sender==='string'?r.sender.slice(0,64):'',r.time,r.plain,self?1:0).changes;
     }
     return saved;
   });
@@ -24,7 +30,11 @@ export function groupArchive(db:Database.Database) {
     const matches=search.all(space,room,query.trim(),(page-1)*8);
     return {页码:page,还有更多:matches.length>8,摘录:matches.slice(0,8)};
   }
-  return {write,find};
+  return {
+    write:(space:string,room:string,rows:Quote[])=>save(space,room,rows,false),
+    writeConfirmedReply:(space:string,room:string,rows:Quote[])=>save(space,room,rows,true),
+    find
+  };
 }
 
 export function groupNames(config:unknown){

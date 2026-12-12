@@ -345,7 +345,15 @@ export async function attachOrdinary(ctx,app,{dataHome,channelBinding,stoppedSou
     if(decision.messages.some(m=>m.source?.kind===MEMORY_SOURCE))throw Error('ordinary_duplicate_hook');
     frame.retired=retire(agent,turn,step);
     if(binding.enabled){
-     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id,frame.reading,frame.wordChoice,localReading&&!channelBinding);signal.throwIfAborted();
+     const allowFollowUp=!!owner&&frame.rehearsal==='none'&&human.length===1&&!channel?.image;
+     const material=await app.memoryMaterial(binding.workspace,frame.searchQuery??queries.get(agent.id)??'',agent.id,frame.reading,frame.wordChoice,localReading&&!channelBinding,allowFollowUp);signal.throwIfAborted();
+     const hint=material.planFollowUp;
+     if(hint&&allowFollowUp){
+      const previousWords=agent.session.deriveMessages().filter(m=>isHuman(m)&&!frame.userIds.includes(m.id)).slice(-2).map(m=>text(m));
+      if(previousWords.length===2&&previousWords.every((word,i)=>word===hint.words[i])){
+       frame.planFollowUp={sourceIds:hint.sourceIds,day:hint.day};
+      }
+     }
      if(continuing&&previous.snapshotId){await app.validateMemory(binding.workspace,previous.snapshotId,previous.controlHead,agent.id,previous.languageRevision,previous.window);if(material.snapshotId!==previous.snapshotId||material.controlHead!==previous.controlHead||material.languageRevision!==previous.languageRevision)throw Error('request_stale');}
      frame.window=material.window;
      if(material.reflection)frame.reflection=material.reflection;

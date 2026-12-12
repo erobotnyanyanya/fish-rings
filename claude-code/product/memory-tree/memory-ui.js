@@ -13,6 +13,7 @@ document.body.classList.toggle('motion-paused',!motionEnabled);
 let readerRevision=0,historyNext=0,historyLoaded=false,historyBusy=null,historyRows=[],historyDate=null;
 const $=id=>document.getElementById(id);let workspace=window.FishWorkspace?.initial??'own',view=null,documents=null,topic='',mode='radial',offset=0,busy=false,selected=null,detailTicket=0;const collapsed=new Set();
 const isDocumentMode=()=>['archiveGraph','archiveFiles'].includes(mode)&&workspace==='own';
+const archiveHistory=()=>mode==='archiveGraph'&&documents?.ready&&!documents.onlyPlans;
 const documentOptions=()=>({archiveScope:$('documentScope').value,showTopics:$('previewLinks').checked,showStrong:mode==='archiveGraph'&&$('contentLinks').checked});
 let archiveDirty=false;
 const leaveArchive=()=>!archiveDirty||confirm('这份 Markdown 有未保存的编辑。放下这些改动？');
@@ -54,12 +55,23 @@ async function load(){
  activity=null;historyRows=[];historyDate=null;historyPath=null;$('historyDateLabel').textContent='已加载的所有改动';$('clearHistoryDate').classList.add('hidden');$('historyStatus').textContent='';$('olderHistory').classList.add('hidden');$('count').textContent='—';$('version').textContent='—';$('topicCount').textContent='—';$('results').textContent='正在读取…';resetDetail();reader('history');$('status').textContent='正在读取记忆…';
  try{
   const raw={query:$('search').value,related:$('related').checked,topic,group:browseGroup,offset,releaseViewId,includeHistory:false,graphLimit,
+   planMode:mode,archiveScope:$('documentScope').value,planSession:$('archiveChat').value,
    similarLinks:$('similarLinks').checked,topicPreview:$('previewLinks').checked,contentPreview:$('contentLinks').checked,
    sourceGroups:$('sourceGroups').checked,contentFocus:$('contentFocus').checked};
   if(isDocumentMode()){
    [view,documents]=await Promise.all([api('state',{...raw,topic:'',offset:0,graphLimit:50,similarLinks:false,topicPreview:false,contentPreview:false,contentFocus:false}),
                                       readArchive()]);
-   if(!documents.ready&&!documents.hasChats){mode='radial';view=await api('state',{...raw,releaseViewId:view.viewId});}
+   if(mode==='archiveGraph'&&view.plans?.links.length){
+    documents.onlyPlans=!documents.items.length;
+    documents=withPlans(documents);
+    documents.ready=true;
+    if(documents.onlyPlans){
+     if(!documents.hasChats)$('archiveChat').labels[0].hidden=$('archiveChat').hidden=true;
+     const recent=documents.items.reduce((latest,n)=>Math.max(latest,n.at??0),0);
+     $('archivePeriod').textContent=recent?'最近一次 · '+archiveTime(recent):'';
+    }
+   }
+   if(!documents.ready&&!documents.hasChats){mode='radial';view=await api('state',{...raw,planMode:mode,releaseViewId:view.viewId});}
   }else view=await api('state',raw);
   render();$('status').textContent='';
  }
@@ -88,7 +100,7 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
   $('importedMapOptions').classList.add('hidden');
   $('contentLinkOption').classList.remove('hidden');$('previewLinkOption').classList.remove('hidden');
   $('linkSummary').textContent=mode==='archiveGraph'?documents.links.length+' 条连线':'';
-  $('results').textContent=[(documents.total??0)+' 份档案',documents.noteCount?documents.noteCount+' 条对话记忆':''].filter(Boolean).join(' · ');
+  $('results').textContent=[documents.total?documents.total+' 份档案':'',documents.noteCount?documents.noteCount+' 条对话记忆':'',documents.planCount?documents.planCount+' 项计划':''].filter(Boolean).join(' · ')||'暂无档案';
   $('count').textContent=view.visibleTotal??0;$('version').textContent=view.generation??'—';
   $('empty').classList.toggle('hidden',documents.items.length>0);
   $('emptyTitle').textContent='此范围暂无档案';$('emptyText').textContent='可切换到其他查看哪类档案。';
@@ -104,6 +116,7 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
  $('previewLinkOption').classList.toggle('hidden',!view.topicPreview);
  if(view.topicPreview&&$('previewLinks').checked&&!$('contentFocus').checked)counts.push(preview+' 条主题预览');
  if($('similarLinks').checked)counts.push(similar+' 条词语线索');
+ if(view.plans?.links.length)counts.unshift(view.plans.links.length+' 条计划连线');
  $('linkSummary').textContent=counts.join(' · ')+(view.total>items.length?' · 当前范围内':'');$('count').textContent=view.visibleTotal??0;$('topicCount').textContent=view.topics.filter(t=>t.depth===1).length;$('version').textContent=view.generation??'—';$('results').textContent=view.total?`找到 ${view.total} 条 · 当前 ${offset+1}–${offset+items.length} 条`:'还没有符合条件的记忆';
  const topics=$('topics');topics.replaceChildren();for(const t of [{path:'',label:'全部',count:view.visibleTotal??0},...view.topics]){const b=el('button');b.append(el('span',t.label),el('span',String(t.count),'topic-count'));b.className='depth-'+(t.depth??0);b.setAttribute('aria-pressed',String(topic===t.path));b.onclick=()=>{topic=t.path;browseGroup='';offset=0;load();};topics.append(b);}
  $('empty').classList.toggle('hidden',items.length>0);$('emptyTitle').textContent=view.status==='empty'?'第一圈年轮，从这里开始':'没有找到这条记忆';$('emptyText').textContent=view.status==='empty'?'先确认伙伴是谁，再挑选你愿意让它记住的资料。每次发布前都能预览。':'试试更短的关键词，或点“清空”查看全部主题。没有找到，不等于从未发生。';$('previous').classList.toggle('hidden',offset===0);$('next').classList.toggle('hidden',view.nextOffset==null);
@@ -205,20 +218,82 @@ function setMode(m){
  }
  cards.append(fragment);
 }
+// Only the graph gets a historical marker. The list, search and history
+// continue to count the one published version of the plan.
+function withPlans(graph){
+ const plans=view.plans;
+ if(!plans?.links.length)return graph;
+ const byPath=new Map(graph.items.map(item=>[item.path,item])),groups=[...graph.groups];
+ const current=plans.items.filter(item=>item.planRole==='当前计划');
+ for(const item of current)groups.push({key:'timeline:'+item.path,family:'计划',name:item.graphTitle});
+ for(const item of plans.items){
+  const prior=byPath.get(item.path);
+  byPath.set(item.path,{kind:'memory',title:item.graphTitle,...prior,...item,browseGroupKey:'timeline:'+item.planGroup});
+ }
+ return {...graph,planCount:current.length,items:[...byPath.values()],groups,links:[...plans.links,...graph.links]};
+}
+function planSelection(id){
+ const links=view.plans?.links;
+ const link=links?.find(e=>e.from===id)||links?.find(e=>e.to===id);
+ if(!link)return false;
+ void showPlan(link.proof,id);
+ return true;
+}
+async function showPlan(link,node=null){
+ if(busy||!leaveArchive())return;
+ archiveDirty=false;
+ const v=view,ticket=++detailTicket,p=$('detail');
+ selected=node;historyPath=null;
+ if(node)renderGraph();
+ document.body.classList.remove('map-focus');$('focusMap').setAttribute('aria-pressed','false');$('focusMap').textContent='展开图谱';
+ $('graph').querySelector('.map-proof')?.remove();
+ reader('detail');p.replaceChildren(el('p','正在核对原话…'));p.scrollTop=0;
+ if(innerWidth<=900)p.focus();
+ try{
+  const proof=await api('edge',{viewId:v.viewId,plan:true,from:link.from,to:link.to});
+  if(view!==v||ticket!==detailTicket)return;
+  const question=proof.kind==='plan_question';
+  const head=el('div',undefined,'plan-head');
+  head.append(el('small',question?'追问 · 待确认':'改期 · 当前计划'),el('h2',proof.title),el('p',proof.reason));
+  p.replaceChildren(head);
+  for(const [i,row] of proof.sources.entries()){
+   const block=el('section',undefined,'plan-step');
+   block.dataset.role=row.role;
+   const meta=el('div',undefined,'plan-meta');
+   const label=row.role==='history'?'原约定':row.role==='question'?'待确认':i===1?'改期':'再次改期';
+   meta.append(el('strong',label),el('span',[row.speaker,row.at!=null?formatTime(row.at):null].filter(Boolean).join(' · ')));
+   const location=el('details'),mid=String(row.messageId??'');
+   location.append(el('summary',/^-?\d+$/u.test(mid)?'消息 #'+mid:'查看消息编号'),
+    el('p','会话 '+proof.scope),el('p','消息 '+mid),el('p','来源 '+row.sourceId));
+   block.append(meta,el('blockquote',row.quote),location);p.append(block);
+  }
+  const nav=el('div',undefined,'plan-actions');
+  for(const other of v.plans.links.filter(e=>e.to===link.to&&e.from!==link.from)){
+   const title=v.plans.items.find(row=>row.path===other.from)?.graphTitle;
+   const b=el('button',other.kind==='plan_change'?'回看改期':('待确认 · '+title));
+   b.onclick=()=>showPlan(other.proof,other.from);nav.append(b);
+  }
+  if(!archiveHistory()){
+   const b=el('button','打开当前记忆');b.onclick=()=>showDetail(link.to);nav.append(b);
+  }
+  p.append(nav);
+ }catch{if(view===v&&ticket===detailTicket)p.replaceChildren(el('p','原话已变更或暂时无法核对，请刷新记忆树。'));}
+}
 function renderGraph(){
  if(['list','archiveFiles'].includes(mode)||!view)return;
  $('graph').querySelector('.map-proof')?.remove();
  if(isDocumentMode()&&documents?.ready){
   FishMemoryMap.render($('graph'),documents,{select:id=>{
+   if(planSelection(id))return;
    const item=documents.items.find(row=>row.path===id);
    if(item?.noteId)showNoteSelection({id:item.noteId});
    else if(item?.firstSource?.id)showEventSource(item);
    else showArchiveFile(id);
-  },selectEdge:edge=>edge.noteLink?showNoteSelection(edge):showArchiveProof(edge),leaveDetail:closeGraphDetail,
+  },selectEdge:edge=>edge.plan?showPlan(edge):edge.noteLink?showNoteSelection(edge):showArchiveProof(edge),leaveDetail:closeGraphDetail,
    selected,collapsed,shape:'radial',motion:motionEnabled});
   return;
  }
- FishMemoryMap.render($('graph'),view,{select:showDetail,selectEdge:edge=>showEdge(edge,$('graph').querySelector('.cluster-frame')),leaveDetail:closeGraphDetail,selectTopic:path=>{browseGroup='';topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});
+ FishMemoryMap.render($('graph'),mode==='radial'?withPlans(view):view,{select:id=>planSelection(id)||showDetail(id),selectEdge:edge=>edge.plan?showPlan(edge):showEdge(edge,$('graph').querySelector('.cluster-frame')),leaveDetail:closeGraphDetail,selectTopic:path=>{browseGroup='';topic=path;offset=0;load();},selected,collapsed,shape:mode==='radial'?'radial':'tree',motion:motionEnabled});
 }
 async function scopedRequest(path,body={}){
  const response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Memfs-Token':token},body:JSON.stringify({...body,workspace})});
@@ -640,7 +715,7 @@ $('motionToggle').onclick=()=>{
 };
 $('focusMap').onclick=()=>{const focus=document.body.classList.toggle('map-focus');$('focusMap').setAttribute('aria-pressed',String(focus));$('focusMap').textContent=focus?'收回图谱':'展开图谱';};
 
-$('detailTab').onclick=()=>reader('detail');$('historyTab').onclick=()=>{reader('history');renderHistory();showFirstMatchingChange();showHistory();showDatedChanges();};$('olderHistory').onclick=()=>{reader('history');showHistory(true);};
+$('detailTab').onclick=()=>reader('detail');$('historyTab').onclick=()=>{reader('history');renderHistory();if(!archiveHistory())showFirstMatchingChange();showHistory();showDatedChanges();};$('olderHistory').onclick=()=>{reader('history');showHistory(true);};
 if(location.hash==="#map")setMode("graph");
 
 const datedHistory=el('section');
@@ -733,7 +808,7 @@ async function showHistory(more=false){
  if(busy)return;if(!view?.viewId){$('history').replaceChildren(el('p','发布后，这里会留下可查看的变化。','muted'));return;}
  const key=view.viewId;if(historyBusy===key||historyLoaded&&!more)return;const space=workspace;historyBusy=key;$('olderHistory').disabled=true;$('historyStatus').textContent='正在读取变化记录…';
  try{const result=await api('history',{viewId:key,offset:more?historyNext:0,limit:more?3:6});if(view?.viewId!==key||workspace!==space)return;
-  if(!more)historyRows=[];for(const h of result.history)if(!historyRows.some(old=>old.generation===h.generation))historyRows.push(h);historyRows.sort((a,b)=>b.generation-a.generation);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(historyRows.length&&$('changeDialog').classList.contains('hidden')&&$('historyTab').getAttribute('aria-pressed')==='true')showFirstMatchingChange();
+  if(!more)historyRows=[];for(const h of result.history)if(!historyRows.some(old=>old.generation===h.generation))historyRows.push(h);historyRows.sort((a,b)=>b.generation-a.generation);historyLoaded=true;historyNext=result.nextOffset;renderHistory();if(!archiveHistory()&&historyRows.length&&$('changeDialog').classList.contains('hidden')&&$('historyTab').getAttribute('aria-pressed')==='true')showFirstMatchingChange();
  }catch(e){if(view?.viewId===key&&workspace===space){$('historyStatus').textContent=window.FishWorkspace.errorMessage(e.message)+' 请重新打开「修改记录」。';historyLoaded=false;}}
  finally{if(historyBusy===key){historyBusy=null;$('olderHistory').disabled=false;}}
 }
@@ -801,12 +876,12 @@ function renderArchiveHistory(){
  for(const item of items){
   const b=el('button',undefined,'history-item');b.disabled=false;b.dataset.path=item.path;
   b.setAttribute('aria-current',String(item.path===selected));
-  b.append(el('span',item.graphTitle||item.title),el('small',item.noteId?'对话记忆':item.kind==='event_evidence'?'串联预览':'档案'));
-  b.onclick=()=>showArchiveChange(item);$('history').append(b);
+  b.append(el('span',item.graphTitle||item.title),el('small',item.planRole||(item.noteId?'对话记忆':item.kind==='event_evidence'?'串联预览':'档案')));
+  b.onclick=()=>planSelection(item.path)||showArchiveChange(item);$('history').append(b);
  }
 }
 function renderHistory(){
- if(mode==='archiveGraph'&&documents?.ready){
+ if(archiveHistory()){
   if(!$('historyPanel').classList.contains('hidden'))renderArchiveHistory();
   return;
  }
@@ -824,5 +899,5 @@ function renderHistory(){
 }
 $('clearHistoryDate').onclick=()=>{historyDate=null;renderHistory();showFirstMatchingChange();};
 
-$('completeActivity').onclick=async()=>{if(mode==='archiveGraph'&&documents?.ready){$('historyStatus').textContent='档案图的改动在每条档案自己的记录里。';return;}if(historyBusy||busy)return;reader('history');renderHistory();const key=view?.viewId;if(!key)return;$('completeActivity').disabled=true;try{if(!historyLoaded)await showHistory();for(let i=0;i<20&&historyNext!==null&&view?.viewId===key;i++){const before=historyNext;await showHistory(true);if(historyNext===before)break;}}finally{$('completeActivity').disabled=false;}if(view?.viewId===key)$('historyStatus').textContent=historyNext===null?'已载入这个浏览版本的全部可读变化。':'本次最多补入 60 个版本；可以继续补全，已读部分保留。';};
+$('completeActivity').onclick=async()=>{if(archiveHistory()){$('historyStatus').textContent='档案图的改动在每条档案自己的记录里。';return;}if(historyBusy||busy)return;reader('history');renderHistory();const key=view?.viewId;if(!key)return;$('completeActivity').disabled=true;try{if(!historyLoaded)await showHistory();for(let i=0;i<20&&historyNext!==null&&view?.viewId===key;i++){const before=historyNext;await showHistory(true);if(historyNext===before)break;}}finally{$('completeActivity').disabled=false;}if(view?.viewId===key)$('historyStatus').textContent=historyNext===null?'已载入这个浏览版本的全部可读变化。':'本次最多补入 60 个版本；可以继续补全，已读部分保留。';};
 load();

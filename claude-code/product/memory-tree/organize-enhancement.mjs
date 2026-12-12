@@ -35,7 +35,7 @@ function shares(left,right){
 }
 // Preserve the untouched quote in every citation. Only remove a complete
 // OneBot envelope for matching, never join assertions across speakers.
-function utterance(text){
+export function utterance(text){
  const value=String(text??'').trim();
  return (value.match(/^[^<>\n]*<user_message [^<>\n]+>\r?\n([^<>]+)\r?\n<\/user_message>$/u)?.[1]??value).trim();
 }
@@ -59,7 +59,8 @@ function evidenceChain(nodes,rounds){
   const before=rounds[i-1];if(!before||before.scope!==row.scope||speakerOf(row)!==speakerOf(before))return [];
   const statement=utterance(before.userText);
   if(/[？?]|没约|不去|别去|取消|无关/u.test(statement))return [];
-  const candidates=chain.length?[chain[0].node]:nodes.filter(n=>planNode(n)&&n.status!=='待确认'&&
+  if(chain.length&&chain[0].row.scope!==row.scope)return [];
+  const candidates=chain.length?[chain[0].node]:nodes.filter(n=>planInScope(n,row.scope)&&
     DAYS.some(day=>n.text.includes(day)&&statement.includes(day))&&shares(n.text,statement));
   if(candidates.length!==1)return [];
   const node=candidates[0],days=node.text.match(/周[一二三四五六日]/gu)??[];
@@ -75,7 +76,14 @@ function questionText(text){
  if(/必须带|不用带|不要带/u.test(text)&&!/要带吗|还要带吗/u.test(text))return null;
  return text;
 }
+function followUpQuestion(text){
+ return !!questionText(text)&&/^(?:那|这)(?:个|次|天|件事)?[^，。！？?]{0,18}(?:还要带|要带|带不带|还去|怎么去|几点|在哪集合|还用带)/u.test(text);
+}
 function planNode(node){return node.path.startsWith('plans/')||node.topic==='计划'||node.topic?.startsWith('计划/');}
+function planInScope(node,scope){
+ return planNode(node)&&node.status!=='待确认'&&node.provenance?.status!=='待确认'&&
+  (!node.provenance?.cited?.length||node.provenance.cited.every(c=>c.scope===scope));
+}
 function cite(round,quote,role,nodePath){
  return {quote,role,nodePath:nodePath??null,sourceId:round.sourceId??null,at:round.observedAt??null,roundKey:round.roundKey,messageId:round.messageId??round.roundKey,speaker:round.speaker??'主人',scope:round.scope??null};
 }
@@ -105,8 +113,8 @@ export function evidenceProposal({officialNodes=[],rounds=[]}){
   if(!asked)continue;
   if(nodes.some(node=>node.text===asked)||changed.some(node=>node.text===asked))continue;
   if(!round.sourceId)return {noChange:false,blocked:'round_source_missing',nodes:[],cited:[],edges:[],modelCalls:0};
-  const plans=nodes.filter(n=>planNode(n)&&n.status!=='待确认');
-  const linked=plans.length===1&&(/^(?:那|这)(?:个|次|天|件事)?[^，。！？?]{0,18}(?:还要带|要带|带不带|还去|怎么去|几点|在哪集合|还用带)/u.test(asked)||shares(plans[0].text.replace(/周[一二三四五六日]/gu,''),asked.replace(/周[一二三四五六日]/gu,'')));
+  const plans=nodes.filter(n=>planInScope(n,round.scope));
+  const linked=plans.length===1&&(followUpQuestion(asked)||shares(plans[0].text.replace(/周[一二三四五六日]/gu,''),asked.replace(/周[一二三四五六日]/gu,'')));
   if(!linked&&!/约好|约定|计划|行程|集合|改期/u.test(asked))continue;
   const path='plans/q-'+hash(JSON.stringify([round.scope,round.sourceId,asked])).slice(0,12)+'.md';
   const quote=cite(round,asked,'question',path);
@@ -118,12 +126,21 @@ export function evidenceProposal({officialNodes=[],rounds=[]}){
  return {noChange:false,blocked:null,nodes:changed,cited,edges:edgesFrom(changed,cited),modelCalls:0};
 }
 const historyKey=item=>'history:'+JSON.stringify([item.scope,item.nodePath,item.messageId]);
-function edgesFrom(nodes,cited){
+function citationsByPath(cited){
+ const groups=new Map();
+ for(const item of cited){
+  if(!groups.has(item.nodePath))groups.set(item.nodePath,[]);
+  groups.get(item.nodePath).push(item);
+ }
+ return groups;
+}
+function edgesFrom(nodes,cited,byPath=citationsByPath(cited)){
  const edges=[];
+ const plans=new Map(nodes.map(node=>[node.path,node]));
  for(const item of cited.filter(c=>c.role==='history')){
-  const changes=cited.filter(c=>c.role==='correction'&&c.nodePath===item.nodePath&&c.scope===item.scope);
+  const changes=byPath.get(item.nodePath).filter(c=>c.role==='correction'&&c.scope===item.scope);
   const correction=changes.at(-1),day=correctionDay(correction?.quote);
-  if(!day||!nodes.some(n=>n.path===item.nodePath&&n.text?.includes(day)))continue;
+  if(!day||!plans.get(item.nodePath)?.text?.includes(day))continue;
   edges.push({from:historyKey(item),to:item.nodePath,label:'改期',...present(correction),
    sources:[item,...changes].map(present),reason:'依据原约定和随后明确的改期原话。'});
  }
@@ -162,11 +179,12 @@ export function structuralCheck({cited=[],edges=[],nodes=[]}={}){
  return {ok:!issues.length,issues,doctor:false};
 }
 export function projectMemory({nodes=[],cited=[]}={}){
+ const byPath=citationsByPath(cited);
  const current=nodes.map(node=>({id:node.path,role:'current',title:(node.text||node.title||'').split(/\r?\n/u)[0].slice(0,80),text:node.text,status:node.status??node.provenance?.status??null,topic:node.topic??null,path:node.path,
-  sources:cited.filter(item=>item.nodePath===node.path).map(present)}));
+  sources:(byPath.get(node.path)??[]).map(present)}));
  const history=cited.filter(item=>item.role==='history').map(item=>({id:historyKey(item),role:'history',title:item.quote,text:item.quote,status:null,topic:null,path:null,sources:[present(item)]}));
  const items=[...current,...history];
- const edges=edgesFrom(nodes,cited);
+ const edges=edgesFrom(nodes,cited,byPath);
  const groups=new Map();
  for(const item of current){const name=item.topic??'未分组';const ids=groups.get(name)??[];ids.push(item.id);groups.set(name,ids);}
  return {items,edges,groups:[...groups].map(([topic,ids])=>({topic,ids}))};
@@ -194,7 +212,8 @@ export function compactOrganizeReport(report){
  const entered=report?.三层?.enteredContext??{};
  return {writes:false,modelCalls:0,记下:progress.total??0,已整理:progress.settled??0,还剩:progress.remaining??0,状态:progress.label??null,
   最近原话:recent,更早未展开:Math.max(0,rounds.length-recent.length),
-  三层:{原话在库:stored.ok??null,原话:clip(stored.quote),正式记忆仍旧:(report?.三层?.officialText?.stillOld??[]).slice(0,2).map(item=>({路径:item.path??null,摘录:clip(item.text)})),回答用了未发布草稿:entered.usedUnpublishedDraft??null},
+  三层:{原话在库:stored.ok??null,原话:clip(stored.quote),正式记忆仍旧:(report?.三层?.officialText?.stillOld??[]).slice(0,2).map(item=>({路径:item.path??null,摘录:clip(item.text)})),
+   输入含改期原话:entered.includesCorrection??null,输入含这条正式计划的正文:entered.matchesCommitted??null,输入含未发布草稿的正文:entered.usedUnpublishedDraft??null},
   正式连线:(report?.正式连线??[]).slice(0,4).map(edge),候选连线:(report?.候选连线??[]).slice(0,4).map(edge),候选尚未发布:report?.候选尚未发布===true,
   说明:'只带回计数和最近三句。更早的原话还在库里，这次没有整段展开。'};
 }
@@ -387,6 +406,20 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
     data.dialogue.filter(item=>item.role==='user').map(item=>item.text).join('\n')===round.userText;
   }catch{return false;}
  }
+ // Refer only to adjacent user messages already in the current conversation.
+ // Never feed draft wording to chat, even while a batch awaits confirmation.
+ async function followUp(scope,query){
+  if(!scope||!followUpQuestion(query))return null;
+  const end=db.prepare('SELECT MAX(idx) AS n FROM organize_rounds WHERE scope=?').get(scope).n;
+  if(!end||end<2)return null;
+  const [first,next]=roundRows(scope,end-2,2);
+  if(!next||speakerOf(first)!==speakerOf(next)||first.sourceId===next.sourceId)return null;
+  const move=correction(next.userText),original=utterance(first.userText);
+  if(!move||move.subject&&!original.includes(move.subject)||!/(?:约好|说好|计划|约定|一起去)/u.test(original)||
+    (original.match(/周[一二三四五六日]/gu)??[]).length!==1||/[，,。；;、？?]|取消|不去|没有|没约|另外|无关/u.test(original.replace(/。$/u,'')))return null;
+  if(!await originalHas(first)||!await originalHas(next))return null;
+  return {words:[first.userText,next.userText],sourceIds:[first.sourceId,next.sourceId],day:move.day};
+ }
  async function inspect({scope,contextText,repair=false}={}){
   if(typeof scope!=='string'||!scope)throw Error('organize_scope');
   const rounds=roundRows(scope),current=await official();
@@ -398,13 +431,24 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const nextDay=quote?correctionDay(quote):null;
   const stored=quote?await originalHas(correction):false;
   const stale=chain.length&&chain[0].oldDay!==nextDay?[chain[0].node]:[];
-  const officialText=current.nodes.map(node=>node.text).join('\n');
-  const draft=batches(scope).findLast(batch=>typeof batch.draftText==='string')?.draftText??null;
-  const entered=typeof contextText!=='string'?{status:'信息不足',detail:'没有这次回答所用的上下文'}:{status:'已核对',text:contextText,matchesCommitted:current.nodes.some(node=>contextText.includes(node.text)),repeatsOlderDay:!!nextDay&&DAYS.some(day=>day!==nextDay&&contextText.includes(day)&&!contextText.includes(nextDay)),usedUnpublishedDraft:!!draft&&draft!==officialText&&contextText.includes(draft)};
+  const committed=chain.length?[chain[0].node]:current.nodes.filter(node=>correction&&planInScope(node,scope)&&
+   node.provenance?.cited?.some(c=>c.role==='correction'&&c.sourceId===correction.sourceId));
+  const plan=stored&&committed.length===1?committed[0]:null;
+  const batch=batches(scope).at(-1);
+  const draft=plan&&batch?.label==='待预览'?batch.nodes?.find(node=>node.path===plan.path)?.text:null;
+  // The input can contain the same wording via chat history. A text match
+  // cannot tell which channel supplied it, much less how the model used it.
+  const entered=typeof contextText!=='string'||!contextText.trim()?{status:'信息不足',detail:'没有这次回答所用的上下文'}:{
+   status:'已核对',text:contextText,includesCorrection:stored?contextText.includes(utterance(quote)):null,
+   matchesCommitted:plan?contextText.includes(plan.text):null,
+   repeatsOlderDay:!!plan&&!!nextDay&&!contextText.includes(nextDay)&&DAYS.some(day=>day!==nextDay&&
+    contextText.includes(plan.text.replace(/周[一二三四五六日]/u,day))),
+   usedUnpublishedDraft:!!draft&&draft!==plan.text&&contextText.includes(draft)
+  };
   const found=[];
   if(stored&&stale.length)found.push({kind:'正式记忆仍是旧说法',path:stale[0].path,text:stale[0].text,quote,messageId:correction.messageId,sourceId:correction.sourceId});
-  if(entered.status==='已核对'&&entered.usedUnpublishedDraft)found.push({kind:'回答用了尚未提交的草稿'});
-  if(entered.status==='已核对'&&entered.repeatsOlderDay&&!stale.length)found.push({kind:'回答没有使用已提交的新说法'});
+  if(entered.usedUnpublishedDraft)found.push({kind:'输入含待预览计划的正文，需核对来源'});
+  if(entered.repeatsOlderDay&&!stale.length)found.push({kind:'输入中只找到旧计划的日期'});
   const insufficient=[];
   if(!stored)insufficient.push(quote?'改期原话还不能从原件逐字核对':'没有找到改期原话');
   if(entered.status==='信息不足')insufficient.push(entered.detail);
@@ -412,5 +456,5 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   const fixable=stored&&stale.length===1?{path:stale[0].path,from:stale[0].text,to:stale[0].text.replace(DAYS.find(day=>day!==nextDay&&stale[0].text.includes(day)),nextDay),quote,sourceId:correction.sourceId,messageId:correction.messageId}:null;
   return {scope,doctorInvoked:true,startedByOrganize:false,writes:false,modelCalls:0,layers:{quoteStored:{ok:stored,quote,messageId:correction?.messageId??null,sourceId:correction?.sourceId??null,at:correction?.observedAt??null},officialText:{texts:current.nodes.map(node=>node.text),stillOld:stale.map(node=>({path:node.path,text:node.text}))},enteredContext:entered},found,fixable,insufficient,repairIgnored:repair===true};
  }
- return {note,progress,sleep,manual,retry,confirm,resume,project,inspect,drain:()=>Promise.allSettled([...tails.values()])};
+ return {note,progress,sleep,manual,retry,confirm,resume,project,inspect,followUp,drain:()=>Promise.allSettled([...tails.values()])};
 }

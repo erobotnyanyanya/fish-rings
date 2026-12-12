@@ -175,9 +175,11 @@
 .memory-library { background-color:#0b1424; }
 .memory-library .shell { min-height:100dvh; }
 .memory-library .reading-column { display:flex;flex-direction:column; }
-.memory-library .reading-column:not(:has(#historyTab[aria-pressed=true])) .activity-overview {
- margin-top:20px;padding-top:12px;border-top:1px solid var(--line);
-}
+.memory-library .reading-column:has(#detailTab[aria-pressed=true]) .activity-overview { display:none; }
+.memory-library .reading-column #detail:not(.hidden) { min-height:0;overflow:auto;overflow-wrap:anywhere; }
+.memory-library .memory-canvas .viewbar { flex-wrap:wrap;row-gap:6px; }
+.memory-library .memory-canvas .viewbar #results { flex:none;max-width:100%; }
+.memory-library .memory-canvas .viewbar .switch { max-width:100%;margin-inline-start:auto; }
 .memory-library .reader-tabs { margin-bottom:12px; }
 .memory-library .topic-picker>summary { width:fit-content;padding:8px 12px;border:1px solid #405973;border-radius:8px;background:#132236;color:#dbe9f9;cursor:pointer; }
 .memory-library .cluster-frame .inspect-edge { outline:none;stroke:transparent;stroke-width:12;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:pointer; }
@@ -207,6 +209,29 @@
 .cluster-frame .camera-surface.zoom-hit-map { will-change:transform; }
 .zoom-hit-map .map-world>g:not(.glass-surfaces) { opacity:0; }
 .memory-library .memory-reference.reviewed_relation { stroke:#d6bd88;stroke-width:1.65;stroke-dasharray:none; }
+.memory-library .cluster-frame .plan-hit { fill:transparent;stroke:none;pointer-events:all; }
+.memory-library .cluster-frame .memory-reference.plan_change { stroke:#ffd397;stroke-width:2;stroke-opacity:.93;stroke-dasharray:none; }
+.memory-library .cluster-frame .memory-reference.plan_question { stroke:#8ae6e1;stroke-width:1.8;stroke-opacity:.9;stroke-dasharray:5 4; }
+.memory-library .cluster-frame .plan-caption { pointer-events:none;fill:#ffe1b2;font-size:12px;font-weight:600;paint-order:stroke;stroke:#112441;stroke-width:3;stroke-linejoin:round; }
+.memory-library .cluster-frame .plan-caption.plan_question { fill:#a1f2ee; }
+.memory-library .cluster-frame .plan-hit:is(:focus-visible,:hover) + line { stroke:white;stroke-width:3; }
+.memory-library .cluster-node[data-plan-role="原约定"] .cluster-dot { fill:#36486c;stroke:#ffd397;stroke-width:1.6; }
+.memory-library .cluster-node[data-plan-role="待确认"] .cluster-dot { fill:#243955;stroke:#8ae6e1;stroke-width:2;stroke-dasharray:4 2; }
+.memory-library .plan-head small,.memory-library .plan-meta strong { color:#ffda99; }
+.memory-library .plan-head h2 { margin:5px 0; }
+.memory-library .plan-head p { margin:0 0 1em;color:#c3d4ed;line-height:1.7; }
+.memory-library .plan-step { position:relative;margin:0 0 0 5px;padding:0 0 20px 20px;overflow-wrap:anywhere; }
+.memory-library .plan-step:before { content:"";position:absolute;left:-4px;top:.5em;width:7px;height:7px;background:#ffda99;border-radius:50%; }
+.memory-library .plan-step:has(+ .plan-step):after { content:"";position:absolute;left:-1px;top:calc(.5em + 10px);bottom:-.2em;border-left:1px solid #889fc375; }
+.memory-library .plan-step[data-role="question"]:before { background:#8ae6e1; }
+.memory-library .plan-step[data-role="question"] strong { color:#8ae6e1; }
+.memory-library .plan-meta { display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:13px;color:#bbd0e9; }
+.memory-library #detail .plan-step blockquote { margin:6px 0;padding:0;border:0;background:none;color:#f3f7fe;font-size:17px;line-height:1.6;white-space:pre-wrap; }
+.memory-library #detail .plan-step details { margin:0;background:none;border:none;padding:0; }
+.memory-library #detail .plan-step summary { padding:0;min-height:0;font-size:12px;color:#adc9e8;cursor:pointer; }
+.memory-library #detail .plan-step details p { margin:5px 0;font-size:12px; }
+.memory-library .plan-actions { display:flex;flex-wrap:wrap;gap:8px; }
+.memory-library .plan-actions button { white-space:normal;overflow-wrap:anywhere; }
 .memory-library .memory-reference.shared_source,.memory-library .memory-reference.shared_quote { stroke-dasharray:none; }
 .memory-library .memory-reference.preview_topic { stroke:#80dfde;stroke-width:1.15;stroke-opacity:.34;stroke-dasharray:5 3; }
 .memory-library .memory-reference.preview_topic.connected { stroke-opacity:.85; }
@@ -859,7 +884,7 @@ html:has(>.garden[data-fish-hosted]) { scrollbar-gutter:stable; }
   max-height:34%;
   overflow:auto;
  }
- .memory-library:not(.map-focus) #historyPanel {
+ .memory-library:not(.map-focus) #historyPanel:not(.hidden) {
   flex:1 1 auto;
   min-height:0;
   display:flex;

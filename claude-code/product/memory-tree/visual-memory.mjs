@@ -3,12 +3,13 @@ import {browseEntries,normalizeTopic} from './retrieval.mjs';
 import {relatedEntries} from './recall.mjs';
 import {browseGroup,groupKey} from './browse-groups.mjs';
 import {evidencedLinks} from './visual-links.mjs';
+import {publishedPlans} from './plan-graph.mjs';
 import {contentPreviewLinks} from './content-preview.mjs';
 import {importedSourceParts,importedSummaryScope} from './topic-summary-plan.mjs';
 
 // Current control checks apply to every historical node too. The graph only
 // represents topic membership and shared readable sources, never guessed links.
-export async function visualOverview(tree,options={},{getTopicPreview=null,getEventPreview=null,getOriginalTopics=null,contentPreview=false}={}){
+export async function visualOverview(tree,options={},{getTopicPreview=null,getEventPreview=null,getOriginalTopics=null,contentPreview=false,ownerSession=null}={}){
  const focus=contentPreview&&options.contentFocus===true;
  const graphLimit=focus?2000:options.graphLimit??50;if(![50,250,1000,2000].includes(graphLimit))throw Error('invalid_input');
  const {view,entries}=await tree.openEntries();
@@ -76,7 +77,15 @@ export async function visualOverview(tree,options={},{getTopicPreview=null,getEv
   for(const edge of links){edge.fromTitle=titles.get(edge.from);edge.toTitle=titles.get(edge.to);edge.fromGroup=lookup.get(edge.from);edge.toGroup=lookup.get(edge.to);}
   const history=options.includeHistory===false?[]:await readableHistory(tree,{viewId:view.viewId});
   const selectedByPath=new Map(selected.map(e=>[e.path,e]));
-  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,contentPreview,topicPreviewHash:preview?.hash,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
+  // Build both maps from this read handle. Do not fetch another full tree
+  // (or the pending batch) when switching the graph to the archive layout.
+  let plans;
+  if(contentPreview&&!focus&&options.planMode==='radial')plans=publishedPlans(selected);
+  if(contentPreview&&options.planMode==='archiveGraph'&&['all','owner'].includes(options.archiveScope)){
+   const scope=options.planSession||ownerSession;
+   if(scope||options.archiveScope==='all')plans=publishedPlans(entries,{scope});
+  }
+  return {...browse,status:'ready',viewId:view.viewId,generation:view.generation,snapshotId:view.snapshotId,links,plans,contentPreview,topicPreviewHash:preview?.hash,history,graphLimit,groups:[...groups.values()].sort((a,b)=>a.family.localeCompare(b.family,'zh-CN')||b.count-a.count),group:options.group??'',
    items:browse.items.map(x=>{
     const entry=selectedByPath.get(x.path),source=entry?.provenance,origin=entry&&importedSummaryScope(entry);
     let graphTitle=x.title;

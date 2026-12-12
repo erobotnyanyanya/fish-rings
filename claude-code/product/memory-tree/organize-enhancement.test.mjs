@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import Database from 'better-sqlite3';
 import {createOfflineExample} from './offline-example.mjs';
+import {publishedPlans,planProof} from './plan-graph.mjs';
 import {botOrganizeReport,checkedProposal,compactOrganizeReport,contextProjection,createOrganizeEnhancement,evidenceProposal,projectMemory} from './organize-enhancement.mjs';
 
 const plan={path:'plans/dock-visit.md',title:'码头计划',topic:'计划',text:'周六去码头',sourceIds:['seed']};
@@ -41,6 +42,39 @@ test('候选解释保留原话；同话题和相近说法不成改期边',()=>{
  assert.equal(ambiguous.noChange,true);
  const blocked=evidenceProposal({officialNodes:[plan],rounds:[{...earlier,sourceId:null},moved]});
  assert.equal(blocked.blocked,'round_source_missing');
+});
+
+test('图中改期和追问可核对同场原话，移除证据、换会话或仅有回复时撤线',async()=>{
+ const rounds=[earlier,moved,camera].map((r,i)=>({...r,userText:
+  '[15:54] <user_message qq="7101" nickname="合成主人" mid="'+(401+i)+'">\n'+r.userText+'\n</user_message>'}));
+ const {nodes}=evidenceProposal({officialNodes:[plan],rounds});
+ const entries=nodes.map(n=>({...n,status:'ready',body:n.text,originals:n.provenance.cited.map(c=>({
+  eventId:c.sourceId,text:JSON.stringify({format:'dsh-observed-turn-v1',turnKey:c.roundKey,channel:c.scope,
+   dialogue:[{role:'user',text:rounds.find(r=>r.sourceId===c.sourceId).userText}]})
+ }))}));
+ const {items,links}=publishedPlans(entries,{scope:'dock'});
+ assert.deepEqual(items.map(i=>i.planRole),['原约定','当前计划','待确认']);
+ assert.deepEqual(items.map(i=>i.graphTitle),[earlier.userText,'周日去码头',camera.userText]);
+ assert.deepEqual(links.map(l=>l.kind),['plan_change','plan_question']);
+ const tree={async readEntry(id,path){assert.equal(id,'view');return entries.find(e=>e.path===path);}};
+ const change=await planProof(tree,'view',links[0]),question=await planProof(tree,'view',links[1]);
+ assert.deepEqual(change.sources.map(s=>s.quote),[earlier.userText,moved.userText]);
+ assert.deepEqual(question.sources.map(s=>s.messageId),['401','402','403']);
+ assert.equal(question.sources.at(-1).quote,camera.userText);
+ assert.equal(question.label,'待确认');
+ assert.equal(publishedPlans(entries,{scope:'other'}).links.length,0);
+ assert.equal(publishedPlans([entries[0]]).links.length,1);
+ assert.equal(publishedPlans([{...entries[0],originals:entries[0].originals.slice(1)},entries[1]]).links.length,0);
+ const correction=entries[0].originals[1],raw=JSON.parse(correction.text);
+ for(const wrong of [{channel:'other'},{turnKey:'r1'},{dialogue:[{...raw.dialogue[0],role:'assistant'}]}]){
+  correction.text=JSON.stringify({...raw,...wrong});
+  assert.equal(publishedPlans(entries).links.length,0);
+  await assert.rejects(planProof(tree,'view',links[1]),/source_unavailable/);
+ }
+ correction.text=JSON.stringify(raw);correction.corrected=true;
+ await assert.rejects(planProof(tree,'view',links[0]),/source_unavailable/);
+ const foreign={...plan,provenance:{cited:[{scope:'other'}]}};
+ assert.equal(evidenceProposal({officialNodes:[foreign],rounds}).noChange,true);
 });
 
 test('预览确认后才写入正式记忆；失败不推进，检查不改写',async t=>{
@@ -82,9 +116,14 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  assert.equal(failed.label,'失败待重试');assert.equal(failed.settled,0);assert.equal(failed.officialTexts.includes('周六去码头'),true);
  assert.equal((await x.tree.current()).generation,baseline);
  fail=false;
+ assert.deepEqual(await enhance.followUp('dock',camera.userText),{day:'周日',words:[earlier.userText,moved.userText],
+  sourceIds:[sourceId[earlier.userText],sourceId[moved.userText]]});
+ assert.equal(await enhance.followUp('other',camera.userText),null);
+ assert.equal(await enhance.followUp('dock','我买了新相机。'),null);
  const third=enhance.note(dock({key:'r3',text:'那相机还要带吗',at:3}));
  const recovered=await enhance.retry('dock');
  await third;
+ assert.equal(await enhance.followUp('dock',camera.userText),null);
  assert.equal(recovered.label,'待预览');assert.equal(recovered.settled,0);assert.deepEqual(recovered.batch.roundKeys,['r1','r2']);
  assert.equal(recovered.context.entered.includes('周六去码头'),true);assert.equal(recovered.context.entered.includes('周日去码头'),false);
  assert.equal(recovered.context.ignoredDraft.includes('周日去码头'),true);
@@ -107,6 +146,11 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  assert.equal(diagnosis.layers.officialText.stillOld[0].text,'周六去码头');
  assert.equal(diagnosis.fixable.to,'周日去码头');
  assert.equal(diagnosis.layers.enteredContext.repeatsOlderDay,true);
+ assert.equal(diagnosis.layers.enteredContext.matchesCommitted,true);
+ const otherContext=await enhance.inspect({scope:'dock',contextText:'周六去公园\n后来改成周日'});
+ assert.equal(otherContext.layers.enteredContext.matchesCommitted,false);
+ assert.equal(otherContext.layers.enteredContext.includesCorrection,true);
+ assert.equal(otherContext.layers.enteredContext.usedUnpublishedDraft,false);
  assert.equal((await enhance.inspect({scope:'dock',contextText:'周日去码头'})).layers.enteredContext.usedUnpublishedDraft,true);
  assert.equal((await x.tree.current()).generation,baseline);
  const write=x.tree.publish;
@@ -120,6 +164,10 @@ test('预览确认后才写入正式记忆；失败不推进，检查不改写',
  const published=await enhance.retry('dock');
  assert.equal(published.label,'已更新');assert.equal(published.settled,2);assert.equal(published.remaining,1);
  assert.equal(published.officialTexts.includes('周日去码头'),true);
+ const released=(await enhance.inspect({scope:'dock',contextText:'周日去码头'})).layers.enteredContext;
+ assert.equal(released.matchesCommitted,true);assert.equal(released.usedUnpublishedDraft,false);
+ const unrelated=(await enhance.inspect({scope:'dock',contextText:'周六去公园'})).layers.enteredContext;
+ assert.equal(unrelated.repeatsOlderDay,false);assert.equal(unrelated.matchesCommitted,false);
  const after=(await x.tree.current()).generation;
  assert.equal(after,baseline+1);
  await assert.rejects(enhance.confirm('dock'),/maintenance_confirmation/);

@@ -218,6 +218,7 @@ export function memoryContext(frame){
  if(frame.currentDialogue?.some(l=>/短片|放映|试放|最后一格|剪辑/u.test(l.text)))content+='\n剪片、放片和在旁边看各是一次具体动作。按公开发言逐次对齐人和事；调过一格只能说明调过。把节目单的结果、决定撤档的人和放片人分别对上原话；询问缘由也要留意自己是否已经认定是谁决定。主人今天想起昨天见过的事，可以只聊他想起了什么。记录里没有新的目击，今天实际做没做都留白。主人今天又看见她动手了，这一次也可以直接说。只回应这次谈到的事，用自己的日常话说，省去无关的核实项目。肯定做过的事可以自然讲，拿不准是否试放也可以直说。谁有没有看到、是否打听过、器材去了哪里，都各有自己的依据。确认一次动作时不必补写操作手法、设备、现场声音或旁人做过什么。';
  if(frame.currentDialogue?.some(l=>/节目单|排片表|场次表/u.test(l.text)))content+='\n主人告诉你名单上的消息时，可以自然说是听他讲的，自己是否到场留白。若主人亲眼看见你去看这张单子，那次亲历可以认。回忆哪一次看片和今天看节目单分别按原话说。';
  if(planAdvice)content+='\n约定核对：'+planAdvice;
+ if(frame.planFollowUp)content+='\n这句可能在追问同一件事。对照这段聊天前两次用户发言，先有约定，随后改到'+frame.planFollowUp.day+'。只按聊过的内容回答，追问本身不能当作决定。指代有歧义时先问清。';
  if(frame.journalExpression&&(frame.publicDialogue?.length||frame.currentDialogue?.length)){
   const entries=[];
   const ordered=[...(frame.publicDialogue??[]).map(line=>({...line,when:line.when??'之前'})),
