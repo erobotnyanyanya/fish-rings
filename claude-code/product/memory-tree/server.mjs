@@ -377,13 +377,13 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     return {attempt,quote:quote?.trim()??null,provider:selected.provider,model:selected.model,...(task?.kind==='tradition'?{willing}:{})};
    }
  const qqKeepsakes=createQqKeepsakes(db,tree,invite);
- async function readBackground(messages){
+ async function readBackground(messages,contextReview=false){
    if(!configuredLink.state().route)throw Error('link_route_missing');
    const done=scheduler.begin('evaluation');
    if(!done)throw Error('shared_budget_full');
    let ok=false;
    try{
-    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',wire:{messages}},AbortSignal.timeout(90000));
+    const id=randomUUID(),response=await configuredLink.callBackground({id,receiptKey:randomBytes(32).toString('hex'),effort:'journal',contextReview,wire:{messages}},AbortSignal.timeout(90000));
     if(!response?.ok||typeof response.text!=='string')throw Error(['model_timeout','model_failed','incomplete_output'].includes(response?.code)?response.code:'journal_model');
     ok=true;return response.text;
    }finally{done(ok);}
@@ -447,9 +447,9 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
  const ownerReviewAllowed=async channel=>!!channel&&channel===qqOwnerSession&&!!configuredLink.state().route&&
   !scheduler.economyMode()&&!!await journal.enabledEpoch(channel)&&(await maintenance.settings()).autoOrganize;
  const volumes=createVolumes(tree,db,originalTopics,{allowed:ownerReviewAllowed,owner:()=>qqOwnerSession,
-  ask:async({instructions,items})=>{
+  ask:async({instructions,items,contextReview})=>{
    const raw=await readBackground([{role:'system',content:[{type:'text',text:instructions}]},
-    {role:'user',content:[{type:'text',text:JSON.stringify(items)}]}]);
+    {role:'user',content:[{type:'text',text:JSON.stringify(items)}]}],contextReview);
    try{return JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,''));}
    catch{throw Error('organize_format');}
   },choose:async(labels,rows)=>{

@@ -74,7 +74,7 @@ test('只用当前私聊有连续轮号、来源和原话的记录，跳过缺�
 test('大批量分段受字数限制，空判断不复读，第二次只看初选通过的组',async()=>{
  const windows=contextWindows(imported(Array.from({length:90},(_,i)=>'今天在港口散步'+i)),channel);
  const batch=contextBatch(windows,new Set());
- assert.ok(batch.length<=12&&batch.reduce((s,w)=>s+w.rows.length,0)<=48);
+ assert.ok(batch.length<=8&&batch.reduce((s,w)=>s+w.rows.length,0)<=28);
  assert.equal(contextBatch(windows,new Set(windows.map(w=>w.id))).length,0);
  const huge=contextWindows(imported(Array.from({length:5},(_,i)=>'码头'.repeat(153)+i)),channel);
  assert.ok(contextBatch(huge,new Set()).flatMap(w=>w.rows).reduce((s,r)=>s+r.text.length,0)<=900);

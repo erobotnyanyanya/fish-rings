@@ -3,6 +3,18 @@ import test from 'node:test';
 import Database from 'better-sqlite3';
 import {nativeLink} from '../dsh-plugin/native-link.mjs';
 
+test('只有旧上下文复查使用紧凑输出，日记和其他模型沿用原档位',async t=>{
+ const db=new Database(':memory:');t.after(()=>db.close());
+ const routes=['deepseek-flash','other'].map(model=>({provider:'deepseek-official',model,reasoningEffort:'low'}));
+ const link=nativeLink(db,{models:async()=>({routes})},{dispatch:async req=>[req.reasoningEffort,req.maxTokens]});
+ const job={id:'x',effort:'journal',wire:{messages:[]}};
+ await link.choose(routes[0]);
+ assert.deepEqual(await link.callBackground({...job,contextReview:true}),['off',1200]);
+ assert.deepEqual(await link.callBackground(job),['low',8192]);
+ await link.choose(routes[1]);
+ assert.deepEqual(await link.callBackground({...job,contextReview:true}),['low',8192]);
+});
+
 test('a private chat waits for a running review and goes before another background call',async t=>{
  const db=new Database(':memory:');t.after(()=>db.close());
  const route={provider:'test',model:'test'};

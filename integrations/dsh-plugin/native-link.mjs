@@ -47,8 +47,9 @@ export function nativeLink(db,bridge,billing=modelBilling(db)){
   async callBackground(a,signal){
    const selected=a.route??route();if(!selected||!['journal','high','max'].includes(a.effort))throw Error('link_route_missing');
    const {provider,model}=selected;
-   const reasoningEffort=a.route?.reasoningEffort??(a.effort==='journal'?(selected.reasoningEffort??'high'):a.effort);
-   return paid({attemptId:a.id,receiptKey:a.receiptKey,provider,model,reasoningEffort,maxTokens:a.maxTokens??8192,messages:a.wire.messages,tools:[]},signal,false,a.route?undefined:selected);
+   const compact=a.contextReview===true&&!a.route&&a.effort==='journal'&&provider==='deepseek-official'&&model==='deepseek-flash';
+   const reasoningEffort=compact?'off':a.route?.reasoningEffort??(a.effort==='journal'?(selected.reasoningEffort??'high'):a.effort);
+   return paid({attemptId:a.id,receiptKey:a.receiptKey,provider,model,reasoningEffort,maxTokens:a.maxTokens??(compact?1200:8192),messages:a.wire.messages,tools:[]},signal,false,a.route?undefined:selected);
   },
   callForSession,
   async call(a,signal){if(JSON.stringify(route())!==JSON.stringify(a.route))throw Error('link_route_changed');

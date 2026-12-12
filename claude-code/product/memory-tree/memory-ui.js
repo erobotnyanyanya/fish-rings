@@ -95,7 +95,7 @@ function relationControl(){
  const context=documents.contextPending>0;
  const label=context?'结合上下文找后续':'用模型查找后续';
  const button=el('button',reviewingRelations?'正在核对…':label);
- button.title=context?'按顺序读主人原话，每批最多 12 段、900 字，使用当前模型 1–2 次。只加线索。':'只比较主人原话。每批最多 8 对，使用当前模型 1–2 次。结果仅作线索。';
+ button.title=context?'按顺序读主人原话，每批最多 8 段、28 句、900 字，使用当前模型 1–2 次。只加线索。':'只比较主人原话。每批最多 8 对，使用当前模型 1–2 次。结果仅作线索。';
  const current=view,box=$('linkSummary');
  button.onclick=async()=>{
   if(busy||reviewingRelations||view!==current||workspace!=='own')return;
