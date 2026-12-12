@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {importedSummaryScope,importedSourceParts} from './topic-summary-plan.mjs';
 import {evidencedLinks,explainEdge} from './visual-links.mjs';
+import {isDiagnosticEntry,isAgentReceipt} from './retrieval.mjs';
 
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const families={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实',local:'本机记录'};
@@ -66,7 +67,7 @@ function classify(row,tag){
  if(fallback[row.base])return fallback[row.base];
  return '待细分';
 }
-const readable=e=>e.status==='ready'&&e.originals?.length&&e.originals.every(x=>!x.corrected);
+const readable=e=>e.status==='ready'&&e.originals?.length&&e.originals.every(x=>!x.corrected)&&!isDiagnosticEntry(e);
 const labelFor=(row)=>row.imported?'导入摘录':'记忆内容';
 const mdText=t=>String(t).replace(/[\r\n]+/g,' ').replace(/([\\\[\]*_<>!#|])/g,'\\$1');
 function markdown(doc){
@@ -134,6 +135,7 @@ export function volumes(entries,stored=new Map(),tags=new Map(),events=[],option
  let pairs=0;
  function verified(a,b,reason){
   if(!a||!b||a.path===b.path||a.sourceId===b.sourceId||!a.quote||!b.quote)return;
+  if(isAgentReceipt(a.quote,true)||isAgentReceipt(b.quote,true))return;
   const x=byPath.get(a.path),y=byPath.get(b.path);
   if(!x||!y||x.scope!==y.scope)return;
   if(![a,b].every(s=>byPath.get(s.path).entry.originals.some(o=>o.eventId===s.sourceId&&o.text.includes(s.quote))))return;

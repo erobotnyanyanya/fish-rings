@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {recallQueryTerms} from './recall.mjs';
+import {isDiagnosticEntry} from './retrieval.mjs';
 import {corroboratedCategory,topics} from './semantic-review.mjs';
 
 export const SUMMARY_SCOPES={owner:'主人私聊',qq:'群聊导出',emotion:'归属待核实'};
@@ -26,7 +27,7 @@ const labels=new Set([...semantic.keys(),...Object.keys(extraAnchors)]);
 const modelTopics=[...labels,'日常/购物与用品','日常/身体与健康','兴趣/音乐与演出','兴趣/影视与阅读','相处/称呼与关系','相处/消息往来','设备/账号与服务','项目/工具使用'];
 
 export function importedSummaryScope(entry){
- if(entry.provenance?.kind!=='portable_import'||entry.provenance.exportLibrary!=='fish-memory-store')return null;
+ if(entry.provenance?.kind!=='portable_import'||entry.provenance.exportLibrary!=='fish-memory-store'||isDiagnosticEntry(entry))return null;
  const label=entry.provenance.semanticReview?.importTopic??entry.topic;
  return label==='owner'||label==='qq'?label:'emotion';
 }

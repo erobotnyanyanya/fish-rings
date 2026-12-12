@@ -1,5 +1,19 @@
 // A deterministic view over already-authorized entries. No independent truth store.
 export const UNCLASSIFIED='未分类';
+// QQ exports may put "nickname: truncated message…" above the actual line.
+// Only accept this wrapper if the next line repeats the prefix. Keep questions,
+// explanations and multi-message records even when they mention the same error.
+export function isAgentReceipt(text,exported=false){
+ if(typeof text!=='string'||!text.includes('处理出错'))return false;
+ const lines=text.trim().split(/\r?\n/u).map(s=>s.trim()).filter(Boolean);
+ if(lines.length===2&&exported){
+  const header=/^[^:：\r\n]{1,80}[:：]\s*(.+)$/u.exec(lines[0]);
+  const prefix=header?.[1].replace(/(?:…+|\.{3})$/u,'').trimEnd();
+  if(!prefix||!prefix.includes('处理出错')||!lines[1].startsWith(prefix))return false;
+ }else if(lines.length!==1)return false;
+ return /^(?:@\S{1,80}\s+)?⚠\uFE0F?\s*agent\s*处理出错\s*[:：]\s*(?:DeepSeek\s+)?(?:Messages|API)\s+request failed\s*\([45]\d\d\)$/iu.test(lines.at(-1));
+}
+export const isDiagnosticEntry=e=>isAgentReceipt(e.body??e.text,e.provenance?.kind==='portable_import');
 export function normalizeTopic(value=UNCLASSIFIED){
  if(typeof value!=='string')throw Error('invalid_topic');
  const parts=value.normalize('NFC').split('/').map(x=>x.trim());
@@ -19,6 +33,7 @@ function excerpt(text,tokens){
  return (start?'…':'')+text.slice(start,start+150)+(text.length>start+150?'…':'');
 }
 export function browseEntries(entries,options,{resultLimit}={}){
+ entries=entries.filter(e=>!isDiagnosticEntry(e));
  const o=browseOptions(options),counts=new Map(),found=[];
  const pageSize=resultLimit??o.limit;
  if(!Number.isInteger(pageSize)||pageSize<1||pageSize>2000)throw Error('invalid_search');

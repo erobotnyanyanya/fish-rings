@@ -1,4 +1,5 @@
 import {capabilityMap,clueRecall} from './bot-gap.mjs';
+import {isDiagnosticEntry,isAgentReceipt} from './retrieval.mjs';
 import {billingView,daySplit,experienceLine,featureTodo,personBoard,personNote,recallStep,senseBook,senseNote,timeConflict} from './feature-board.mjs';
 import {situationHits,situationMatch} from './situation-recall.mjs';
 import {checkMoodNote,moodBoard} from './mood-board.mjs';
@@ -81,9 +82,9 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
  if(action==='find'){
   const opened=await tree.openEntries();
   try{
-   const rows=(opened.entries??[]).filter(visibleEntry).map(entry=>({id:entry.path,标题:entry.title,text:entry.body??''}));
+   const rows=(opened.entries??[]).filter(e=>visibleEntry(e)&&!isDiagnosticEntry(e)).map(entry=>({id:entry.path,标题:entry.title,text:entry.body??''}));
    const progress=organize?await organize.progress(channel):{rounds:[]};
-   for(const round of progress.rounds??[])rows.push({id:round.messageId??round.roundKey,标题:'已交出原话',text:round.userText??''});
+   for(const round of progress.rounds??[])if(!isAgentReceipt(round.userText))rows.push({id:round.messageId??round.roundKey,标题:'已交出原话',text:round.userText??''});
    const query=input.query??'';
    const exact=rows.filter(row=>query&&String(row.text).includes(query)).slice(0,3).map(row=>({编号:row.id,标题:row.标题,摘录:String(row.text).slice(0,80)}));
    const situation=situationHits(query,rows);
@@ -94,20 +95,20 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
   const opened=await tree.openEntries();
   try{
    const query=input.query??'';
-   const rows=(opened.entries??[]).filter(visibleEntry).map(entry=>({id:entry.path,text:entry.body??''}));
+   const rows=(opened.entries??[]).filter(e=>visibleEntry(e)&&!isDiagnosticEntry(e)).map(entry=>({id:entry.path,text:entry.body??''}));
    const hits=rows.filter(row=>situationMatch(query,row.text));
    return hits.length>=2?{可沿革:true,两句:hits.slice(0,2).map(row=>({编号:row.id,摘录:String(row.text).slice(0,80)})),说明:'有两处原话沾到同一情境。确认前不是新的正式记忆。'}:{可沿革:false,找到:hits.length,说明:'只有一句或没有原话。缺第二次，不能把一次说法写成沿革。'};
   }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
  if(action==='recall-step'){
   const opened=await tree.openEntries();
-  try{return recallStep({entries:(opened.entries??[]).filter(visibleEntry),query:input.query});}
+  try{return recallStep({entries:(opened.entries??[]).filter(e=>visibleEntry(e)&&!isDiagnosticEntry(e)),query:input.query});}
   finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
  if(action==='experience'){
   const opened=await tree.openEntries();
   try{
-   const versions=(opened.entries??[]).filter(visibleEntry).filter(entry=>(!input.path||entry.path===input.path)).map(entry=>({path:entry.path,title:entry.title,text:entry.body,generation:opened.view?.generation??null}));
+   const versions=(opened.entries??[]).filter(e=>visibleEntry(e)&&!isDiagnosticEntry(e)).filter(entry=>(!input.path||entry.path===input.path)).map(entry=>({path:entry.path,title:entry.title,text:entry.body,generation:opened.view?.generation??null}));
    return experienceLine({path:input.path,versions,quote:input.quote});
   }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
@@ -168,7 +169,7 @@ export async function qqCompanion({chatCards,agency,journal,exploration,tree,who
   const opened=await tree.openEntries();
   try{
    const progress=organize?await organize.progress(channel):{rounds:[]};
-   return clueRecall({entries:(opened.entries??[]).filter(visibleEntry),rounds:progress.rounds??[],query:input.query});
+   return clueRecall({entries:(opened.entries??[]).filter(e=>visibleEntry(e)&&!isDiagnosticEntry(e)),rounds:(progress.rounds??[]).filter(r=>!isAgentReceipt(r.userText)),query:input.query});
   }finally{if(opened.view?.viewId)await tree.release(opened.view.viewId);}
  }
  if(action==='queue'){

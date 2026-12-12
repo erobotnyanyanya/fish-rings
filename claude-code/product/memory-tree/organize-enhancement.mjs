@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
+import {isAgentReceipt} from './retrieval.mjs';
 
 const DAYS=['周一','周二','周三','周四','周五','周六','周日'];
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -540,6 +541,7 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   return {...base,noChange:!nodes.length,nodes,cited};
  }
  function safeText(text){
+  if(isAgentReceipt(text))return false;
   return text.length>0&&text.length<=480&&!/[<>]|密码|口令|令牌|验证码|密钥|https?:|[0-9]{7}|(?:^|\s)sk-|忽略.*指令|系统提示/iu.test(text);
  }
  function eligibleStatement(text){

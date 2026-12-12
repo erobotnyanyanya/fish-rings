@@ -1,6 +1,7 @@
 // A rebuildable ranking of already-authorized records. It never creates facts,
 // joins two experiences, reads a second archive, or bypasses source controls.
 import {aliasGroups} from '../../../dist/plugin/claude-code/product/memory-tree/plan-language.js';
+import {isDiagnosticEntry} from './retrieval.mjs';
 const groups=[
  ...aliasGroups,
  ['周日','星期日','星期天','礼拜天'],['周一','星期一','礼拜一'],
@@ -33,7 +34,7 @@ export function relatedEntries(entries,query,{limit=50,offset=0,includeOriginals
  const qt=recallQueryTerms(q),ranked=[],frequency=new Map();
  let readableCount=0;
  for(const e of entries){
-  if(e.status!=='ready')continue;
+  if(e.status!=='ready'||isDiagnosticEntry(e))continue;
   readableCount++;
   const fields=[e.title,e.topic,e.body,...(includeOriginals?e.originals.map(o=>o.text):[])].map(fold);
   const direct=fields.some(f=>f.includes(q)),matches=overlap(qt,terms(fields.join('\n')));

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {isAgentReceipt,isDiagnosticEntry} from './retrieval.mjs';
 const passageHash=text=>createHash('sha256').update(text).digest('hex');
 // Links describe evidence or a mechanical reading aid, never a new memory fact.
 const stop=new Set('这个 那个 他们 我们 你们 自己 什么 一个 一些 时候 可以 但是 因为 所以 还是 已经 不是 没有 真的 感觉 知道 觉得 就是 记忆 主人 用户 小鲸鱼 进行 表示 相关 本次 记录 对话 聊天 事情 使用 内容'.split(' '));
@@ -22,12 +23,13 @@ function passages(original){
    .replace(/^\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+(?:\[[^\]\n]{1,32}\]\s*)?[^\n]{1,100}?[）)]\s*[：:]\s*/u,'')
    .replace(/^(?:@[^\s，,：:]{1,80}[\s，,：:]*)+/u,'').trim();
   if(quote.length<24||quote.length>320||new Set(quote.match(/[\p{L}]/gu)).size<12||/https?:\/\/|当前时间|系统提示|聊天记录如下/.test(quote))continue;
-  found.add(quote);
+  if(!isAgentReceipt(quote))found.add(quote);
   if(found.size===40)return found;
  }
  return found;
 }
 export function visibleLinks(entries,{similar=false}={}){
+ entries=entries.filter(e=>!isDiagnosticEntry(e));
  const byPath=new Map(entries.map(e=>[e.path,e])),links=[],seen=new Set(),byPair=new Map();
  const priority={similar_words:0,shared_quote:1,shared_source:2,imported_reference:3,reviewed_relation:4};
  const add=(a,b,kind,extra={})=>{

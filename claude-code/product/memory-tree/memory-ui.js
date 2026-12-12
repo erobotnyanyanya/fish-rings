@@ -161,6 +161,7 @@ function render(){const items=view.items,paths=new Set(items.map(i=>i.path));
   $('count').textContent=view.visibleTotal??0;$('version').textContent=view.generation??'—';
   if(volumeMode()){
    $('results').textContent=documents.records+' 条记忆 · '+documents.books+' 份主题总览 · '+(documents.total-documents.books)+' 章';
+   if(view.diagnosticsHidden)$('results').textContent+=' · 已收起 '+view.diagnosticsHidden+' 条系统报错，原件保留';
    $('linkSummary').textContent='金线 '+documents.pairs+' 组关联 · 蓝线为目录 · 虚线为共同话题';
   }
   $('empty').classList.toggle('hidden',documents.items.length>0);

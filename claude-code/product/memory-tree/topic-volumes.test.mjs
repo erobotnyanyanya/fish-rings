@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {volumes} from './topic-volumes.mjs';
+import {browseEntries,isAgentReceipt} from './retrieval.mjs';
+import {relatedEntries} from './recall.mjs';
+import {evidencedLinks} from './visual-links.mjs';
+import {visualOverview} from './visual-memory.mjs';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -11,6 +15,48 @@ function entry(path,text,topic='owner'){
 }
 const food=entry('a','我在码头吃饭，带着相机。'),photo=entry('b','拍照要用相机。'),health=entry('c','我今天胃疼去了医院。');
 const peer=entry('d','我也带了相机。','qq');
+const warning='⚠️ agent 处理出错：DeepSeek Messages request failed (400)';
+test('旧群聊重复的系统报错不入卷、不串联、不召回，保留原件与正常排障',async()=>{
+ const rows=Array.from({length:6},(_,i)=>{
+  const prefix=i===5?'@伙伴 ':'';
+  return entry('notice'+i,'同事'+i+'：'+prefix+warning.slice(0,18)+'…\n'+prefix+warning,'qq');
+ });
+ const real=entry('real','我在检查 DeepSeek 的消息格式，'+warning+' 是什么意思？','qq');
+ const mixed=entry('mixed',warning+'\n换了参数以后就能用了。','qq');
+ rows.push(real,mixed);
+ const before=structuredClone(rows);
+ const bundle=volumes(rows);
+ assert.equal(bundle.graph.records,2);
+ assert.equal(bundle.graph.pairs,0);
+ assert.equal(evidencedLinks(rows).length,0);
+ assert.equal(browseEntries(rows,{query:'DeepSeek'}).visibleTotal,2);
+ assert.equal(relatedEntries(rows,'DeepSeek').total,2);
+ const tree={openEntries:async()=>({view:{status:'ready',viewId:'v'},entries:rows}),release:async()=>{}};
+ const view=await visualOverview(tree,{includeHistory:false});
+ assert.equal(view.diagnosticsHidden,6);
+ assert.equal(view.total,2);
+ assert.deepEqual(rows,before);
+});
+test('只识别独立错误回执，聊天中的提问、引用和不相符的摘要继续保留',()=>{
+ assert.ok(isAgentReceipt(warning));
+ assert.ok(isAgentReceipt('⚠ agent 处理出错: API request failed (503)'));
+ for(const text of ['为什么'+warning,warning+'？',warning+'\n我来查一下','引用：'+warning,'同事：另一个问题…\n'+warning]){
+  assert.equal(isAgentReceipt(text,true),false);
+ }
+});
+test('自动整理的上下文排除纯报错，同轮真实排障仍交给整理器',async t=>{
+ const x=await createOfflineExample({dataHome:mkdtempSync(join(tmpdir(),'fr-receipts-')),usePackagedSeed:false});
+ t.after(()=>x.close());
+ const seen=[];
+ const org=createOrganizeEnhancement(x.tree,x.db,{settings:()=>({autoOrganize:true,dreamSteps:2}),
+  automaticScope:()=>true,selectQuotes:async(s,choices)=>{seen.push(...choices.map(c=>c.text));return []}});
+ const human='今天我修好了请求参数。';
+ for(const [i,userText] of [warning,human].entries()){
+  await org.note({scope:'me',roundKey:'r'+i,userText,assistantText:'收到',sourceId:(await x.tree.appendOriginal(userText)).eventId},{detailed:false});
+ }
+ await org.automatic('me');
+ assert.deepEqual(seen,[human]);assert.equal(org.receipt('me').settled,2);
+});
 const events=[{scope:'owner',summary:'同一次约定',sources:[{sourceId:'a',quote:'在码头吃饭'},{sourceId:'b',quote:'拍照要用相机'}]}];
 const saved=new Map([['a',{scope:'owner',sourceId:'a',topic:'日常/饮食'}]]);
 test('主题档案可整卷阅读，跨章相同话题不作事件，群聊不混入私聊',()=>{
