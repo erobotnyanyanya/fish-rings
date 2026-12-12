@@ -55,16 +55,28 @@ class Archive {
    this.buffer+=chunk;let n;
    while((n=this.buffer.indexOf('\n'))>=0){const line=this.buffer.slice(0,n);this.buffer=this.buffer.slice(n+1);if(!line.trim())continue;
     let frame;try{frame=JSON.parse(line);}catch{this.proc.kill();continue;}
-    writeFileSync(this.trace,JSON.stringify({direction:'receive',frame})+'\n',{flag:'a'});
+    this.recordTrace('receive',frame);
     const p=this.pending.get(frame.requestId);if(p&&frame.result){clearTimeout(p.timer);this.pending.delete(frame.requestId);p.resolve(frame.result);}
    }
   });
   this.proc.stderr.on('data',b=>writeFileSync(join(root,'archive-stderr.log'),b,{flag:'a'}));
   this.proc.on('error',e=>{for(const x of this.pending.values()){clearTimeout(x.timer);x.reject(e);}this.pending.clear();});
  }
+ recordTrace(direction,frame){
+  // A Windows backup can lock just the diagnostic file. Never buffer a
+  // second copy of private frames or suppress errors from the actual store.
+  try{
+   writeFileSync(this.trace,JSON.stringify({direction,frame})+'\n',{flag:'a'});
+   this.traceBusy=false;
+  }catch(error){
+   if(error.code!=='EBUSY')throw error;
+   if(!this.traceBusy)process.emitWarning('诊断日志暂被占用，跳过占用期间的日志。记忆库仍照常读写。',{code:'FISH_TRACE_BUSY'});
+   this.traceBusy=true;
+  }
+ }
  call(command,trustedContext,input){
   const requestId=randomUUID(),frame={protocol:'E0-AI-01',requestId,command,trustedContext,input};
-  writeFileSync(this.trace,JSON.stringify({direction:'send',frame})+'\n',{flag:'a'});
+  this.recordTrace('send',frame);
   return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(requestId);reject(new Error('archive_timeout'));this.proc.kill();},15000);this.pending.set(requestId,{resolve,reject,timer});this.proc.stdin.write(JSON.stringify(frame)+'\n');});
  }
  async close(){if(this.proc.exitCode!==null||this.proc.signalCode!==null)return;try{await this.call('close',{},{});}finally{this.proc.stdin.end();await this.exit;}}
