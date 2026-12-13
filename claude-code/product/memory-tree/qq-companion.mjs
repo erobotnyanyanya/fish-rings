@@ -16,7 +16,7 @@ export const companionOperations=Object.freeze({
  'note-split':'当场拆开一条已保存的联系。原话还在',
  'note-map':'回读自己实际保存的整理和关联',
  doctor:'检查来源并为当前范围的亲选内容生成可回看的整理草稿。同时返回已交出完成轮的三层核对和有证据的连线，不写入正式记忆。返回的可选择原话才能拿去 note-select，草稿任务编号不能当随手记编号',
- 'organize-preview':'按已经交出的完成轮做候选。正式记忆不改，确认前不发布',
+ 'organize-preview':'自动整理开启时只看聊天进度，手动模式下可生成待确认的候选',
  'recall-clue':'没有相同的词时，只在已发布计划和已交出的完成轮里找，并说明缺什么依据',
  threads:'列出分开搁置的几件事，不把它们并成一件',
  'thread-note':'只搁置或恢复点名的那一件，不影响其他事',
@@ -60,23 +60,47 @@ export const companionOperations=Object.freeze({
  'trial-card':'用试读页的原话保存一张带出处的探索卡',
 });
 
+async function chatStatus(organize,channel){
+ if(!organize)return {状态:'未接入'};
+ try{
+  const auto=await organize.automaticEnabled(channel);
+  const {total,settled,remaining,label}=organize.receipt(channel)??{total:0,settled:0,remaining:0};
+  const state=label??(!total?'暂无聊天轮次':!remaining?'已完成':auto?'等待自动整理':'待手动整理');
+  return {记下:total,已整理:settled,还剩:remaining,状态:state,模式:auto?'自动':'手动',
+   说明:auto?'后台核对原话后自动写入，无需手动确认。':'手动整理生成的候选需在整理页确认后写入。'};
+ }catch{return {状态:'暂时查不到进度'};}
+}
+
+async function libraryStatus(wholeReview){
+ try{
+  const review=await wholeReview.summary();
+  const {status,generation,currentGeneration,progress}=review;
+  if(status==='stale'){
+   const changed=Number.isInteger(currentGeneration)&&Number.isInteger(generation)&&currentGeneration!==generation;
+   return {状态:'旧方案已过期',方案基于版本:generation,当前版本:currentGeneration,
+    说明:(changed?'记忆库已有新版本。':'整理依据已变化。')+'旧方案不能直接应用，不影响日常聊天整理。需要全库复查时可重新生成方案。'};
+  }
+  const labels={empty:'暂无方案',working:'整理中',incomplete:'部分批次未通过',preview:'可预览',published:'已发布',cancelled:'已取消'};
+  return {状态:labels[status]??'未知',方案基于版本:generation,总批数:progress?.batches,通过:progress?.ready,失败:progress?.failed};
+ }catch{return {状态:'暂时查不到方案'};}
+}
+
 export async function qqCompanion({chatCards,agency,journal,exploration,tree,wholeReview,postTurn,readExternal,privateQuestions,notes,origin,organize,threads,moodNotes,people,senses,ledger,visibleEntry=()=>false},channel,input,guard,verifyPrivate,signal){
  const {action,key,id,url}=input;
  await guard();
  if(action==='status'){
   const diary=await journal.list(channel);
   const state=await agency.state(channel);
-  const review=await wholeReview.status({});
-  let rounds=null;
-  if(organize){try{const progress=await organize.progress(channel);rounds={记下:progress.total,已整理:progress.settled,还剩:progress.remaining,状态:progress.label??null,说明:'满轮数后的整理只出候选，确认前不进入正式记忆。'};}catch{rounds=null;}}
+  const rounds=await chatStatus(organize,channel);
+  const review=await libraryStatus(wholeReview);
   const waiting=diary.pending??0;
   const oldest=journal.queuePreview?await journal.queuePreview(channel):[];
   return {手记:{开启:diary.enabled===true,模型就绪:diary.routeReady===true,排队:waiting,最早:oldest,排队说明:waiting?'这些回合还没写成手记，不挡住随手记归类、连线或 doctor。用 queue 只查看，不会调用模型。':'没有积压的手记。'},
-   聊天整理:rounds,
+   聊天整理:rounds,全库整理:review,
    轮后评估:postTurn.list(channel).slice(0,3).map(j=>({状态:j.status,模式:j.mode})),
-   本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,整理:{状态:review.status,总批数:review.progress?.batches,通过:review.progress?.ready,失败:review.progress?.failed},
+   本地活动开启:state.settings.localActivities,主动暂停:state.settings.paused,
    可用操作:Object.entries(companionOperations).map(([name,label])=>name+' '+label),
-   长期记忆发布:'在待确认区由主人确认'};
+   随手记发布:'随手记需由主人确认后才成为正式记忆。'};
  }
  if(action==='can-do'||action==='todo')return {...capabilityMap(),...featureTodo()};
  if(action==='find'){

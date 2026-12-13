@@ -53,6 +53,10 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  const early=await tool('status');
  assert.match(early.手记.排队说明,/不挡住/);
  assert.equal(early.聊天整理.记下,3);
+ assert.equal(early.全库整理.状态,'暂无方案');
+ assert.equal(early.聊天整理.模式,'手动');
+ assert.equal(early.聊天整理.状态,'待手动整理');
+ assert.match(early.聊天整理.说明,/确认后写入/);
  assert.equal(early.手记.排队,3);
  assert.equal(early.手记.最早.length,3);
  const queued=await tool('queue');
@@ -163,6 +167,11 @@ test('私人条目、两端理由、整理草稿和实际 DSH 工具回执可重
  // Interrupt after the step boundary has been persisted. Re-open while the
  // bridge is still pointing elsewhere, then resume only in the verified room.
  await api('manage/settings',{autoOrganize:true,dreamSteps:1});
+ const auto=await tool('status');
+ assert.equal(auto.聊天整理.模式,'自动');
+ assert.match(auto.聊天整理.说明,/自动写入，无需手动确认/);
+ assert.match(auto.可用操作.find(s=>s.startsWith('organize-preview ')),/自动整理开启时只看聊天进度/);
+ assert.equal((await tool('organize-preview')).writes,false);
  const scope=qqNoteOwnerScope('12345'),mapping=join(bridge,'state','sessions.json');
  const restore=()=>writeFile(mapping,JSON.stringify({sessions:{'private:12345':'owner','group:67890':'other'}}));
  const checkRoom=async()=>{if(await adapter.sync()!=='owner')throw Error('qq_recall_audience_denied');};

@@ -49,7 +49,7 @@ export function capabilityMap(){
  'mood 读心情板：此刻、延续、按天原话分开',
  'mood-note 只记自己的心情，不写成主人的承诺，不发布',
  'doctor 三层核对，不发布',
-  'organize-preview 出候选，不发布',
+  'organize-preview 自动模式看聊天进度，手动模式出候选',
   'notes note-write note-select note-link note-map 随手记和亲手连线',
   'self diary interests plans explore read 心情、手记、兴趣、安排和公开阅读'
  ],先不要假装能做:[

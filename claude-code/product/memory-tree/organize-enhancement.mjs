@@ -599,5 +599,5 @@ export function createOrganizeEnhancement(tree,db,{settings=async()=>({autoOrgan
   return db.prepare(`SELECT r.scope FROM organize_rounds r LEFT JOIN organize_progress p ON r.scope=p.scope
     WHERE r.idx>coalesce(p.settled,0) GROUP BY r.scope`).all().map(x=>x.scope);
  }
- return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,automatic,revisit,pendingScopes,busy:()=>tails.size>0,drain:()=>Promise.allSettled([...tails.values()])};
+ return {note,progress,receipt,preview,sleep,manual,retry,confirm,resume,project,inspect,followUp,automatic,automaticEnabled:allowed,revisit,pendingScopes,busy:()=>tails.size>0,drain:()=>Promise.allSettled([...tails.values()])};
 }

@@ -522,7 +522,7 @@ async function openWorkbench({root=join(RUNS,'workbench-local'),port=0,dataHome=
     用法:'归类请用可选择原话的 id 调用 note-select。草稿任务编号不能当随手记编号。范围外的来源仍会拒绝。问线的理由先看整理里的正式连线和候选连线；links 为空只说明还没有亲手记下的联系。这次检查不写入正式记忆。',published:false};
   }
   if(input.action==='organize-preview'){
-   if(automaticScope(channel)&&(await maintenance.settings()).autoOrganize){
+   if(await organizeEnhance.automaticEnabled(channel)){
     const state=organizeEnhance.receipt(channel);
     return {published:false,writes:false,modelCalls:0,label:state?.label??null,整理:state,
      说明:'已开启自动整理，原话核对后自动写入，无需确认。本次只查看进度。'};

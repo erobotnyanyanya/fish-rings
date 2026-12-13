@@ -107,17 +107,19 @@ export function createWholeReview(tree,db,{knowledge,learning,link}){
    section,items,offset,next:offset+items.length<selected.length?offset+items.length:null};
  }
 
- async function status(page){
+ async function status(page,summaryOnly=false){
   const run=load();if(!run)return {status:'empty'};
   const view={id:run.id,mode:run.mode,model:run.route?.label??null,generation:run.generation,total:run.total,eligible:run.eligible};
   const publication=run.publication??(run.applying?await receipt(run):null);
   if(publication)return {...view,status:'published',publication};
   if(run.cancelled)return {...view,status:'cancelled'};
-  if(!await valid(run))return {...view,status:'stale'};
+  if(!await valid(run))return {...view,status:'stale',currentGeneration:(await tree.current())?.generation??null};
   const jobs=learning.wholeProgress(run.jobs),ready=jobs.filter(j=>j.status==='ready'),failed=jobs.filter(j=>terminal.has(j.status)&&j.status!=='ready');
   const progress={batches:jobs.length,ready:ready.length,failed:failed.length,running:jobs.some(j=>j.status==='running'),
    waiting:jobs.some(j=>j.status==='running')?null:learning.wholeWaiting(),errors:[...new Set(failed.map(j=>j.error??j.status))]};
   if(jobs.some(j=>!terminal.has(j.status)))return {...view,status:'working',progress};
+  // A chat status check needs counts only, never all proposals and their quotes.
+  if(summaryOnly)return {...view,status:failed.length?'incomplete':'preview',progress};
   const proposals=suggestions(run,ready);
   const scopes=new Map(run.entries.map(e=>[e.path,JSON.parse(e.scope)[1]]));
   const questions=ready.flatMap(j=>knowledge.wholeProposal(j.result.proposalId,run.id).questions.map(text=>({text,scope:scopes.get(j.firstPath)})));
@@ -175,5 +177,5 @@ export function createWholeReview(tree,db,{knowledge,learning,link}){
    return {status:'published',publication:run.publication};
   }finally{applying=false;}
  }
- return {start,status,models,cancel,retry,apply,busy:()=>startPending||applying};
+ return {start,status,summary:()=>status(undefined,true),models,cancel,retry,apply,busy:()=>startPending||applying};
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdirSync,mkdtempSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import Database from 'better-sqlite3';
@@ -7,8 +7,49 @@ import {MemoryTree,RUNS} from './index.mjs';
 import {createKnowledge} from './knowledge.mjs';
 import {createLearningJobs} from './learning-jobs.mjs';
 import {createWholeReview} from './whole-review.mjs';
+import {createOrganizeEnhancement} from './organize-enhancement.mjs';
+import {qqCompanion} from './qq-companion.mjs';
 import {evidencedLinks} from './visual-links.mjs';
 import {reviewReferences} from './review-references.mjs';
+
+test.before(()=>mkdirSync(RUNS,{recursive:true}));
+
+test('私聊状态区分已结算的 99 轮、日记队列和过期的全库方案，查询不重跑整理',async t=>{
+ const db=new Database(':memory:');
+ t.after(()=>db.close());
+ let current=20;
+ const tree={validateRequest:async()=>{throw Error('request_stale');},current:async()=>({generation:current})};
+ const wholeReview=createWholeReview(tree,db,{learning:{wholeProgress:()=>[]}});
+ const organize=createOrganizeEnhancement(tree,db,{automaticScope:s=>s==='owner'});
+ const run={id:'prior',generation:12,snapshotId:'older',controlHead:1,jobs:[]};
+ db.prepare('INSERT INTO whole_memory_review VALUES(1,?)').run(JSON.stringify(run));
+ const insert=db.prepare("INSERT INTO organize_rounds(scope,round_key,idx,user_text,assistant_text,tool_calls,segments,retries) VALUES('owner',?,?,'原话','回复',0,1,0)");
+ for(let i=1;i<=99;i++)insert.run('round'+i,i);
+ db.prepare("INSERT INTO organize_progress VALUES('owner',99)").run();
+ const deps={organize,wholeReview,agency:{state:async()=>({settings:{}})},postTurn:{list:()=>[]},journal:{list:async()=>({pending:0,enabled:true})}};
+ const status=()=>qqCompanion(deps,'owner',{action:'status'},async()=>{});
+ const changes=()=>db.prepare('SELECT total_changes() AS n').get().n;
+ const before=changes(),r=await status();
+ assert.equal(r.手记.排队,0);
+ assert.equal(r.聊天整理.状态,'已完成');
+ assert.equal(r.聊天整理.模式,'自动');
+ assert.deepEqual([r.聊天整理.记下,r.聊天整理.已整理,r.聊天整理.还剩],[99,99,0]);
+ assert.equal(r.全库整理.状态,'旧方案已过期');
+ assert.deepEqual([r.全库整理.方案基于版本,r.全库整理.当前版本],[12,20]);
+ assert.match(r.全库整理.说明,/不影响日常聊天整理/);
+ assert.doesNotMatch(JSON.stringify(r),/stale|等待重新生成|确认前不进入/);
+ assert.equal((await wholeReview.status()).status,'stale');
+ await assert.rejects(wholeReview.apply({id:run.id,confirm:true}),/knowledge_stale/);
+ current=12; // A control change can invalidate the same published generation.
+ assert.match((await status()).全库整理.说明,/依据已变化/);
+ assert.equal(changes(),before);
+ insert.run('round100',100);
+ db.prepare("INSERT INTO organize_batches VALUES ('retry','owner',?)").run(JSON.stringify({label:'失败待重试'}));
+ const retry=await status();
+ assert.equal(retry.聊天整理.状态,'失败待重试');
+ assert.equal(retry.聊天整理.还剩,1);
+ assert.equal(retry.全库整理.状态,'旧方案已过期');
+});
 
 test('model reference numbers resolve to exact source text and reject unknown IDs',()=>{
  const r=reviewReferences({nodes:[{path:'memories/old.md',sourceIds:['old']}],
@@ -68,6 +109,10 @@ test('reviews an imported library in one snapshot and publishes only the confirm
  const draft=await tree.draft(nodes,null),checked=await tree.review(draft.candidateId);
  await tree.publish(checked.reviewId,0);
  const local=await review.start({mode:'local'});
+ const brief=await review.summary();
+ assert.equal(brief.status,local.status);
+ assert.deepEqual(brief.progress,local.progress);
+ assert.ok(!('items' in brief)&&!('previewHash' in brief));
  assert.equal(local.eligible,23);
  assert.equal(local.categories,23);
  assert.equal(local.relations,1,'identical words across imported source scopes must stay unlinked');
@@ -88,6 +133,7 @@ test('reviews an imported library in one snapshot and publishes only the confirm
  assert.equal((await tree.current()).generation,1);
  const published=await review.apply({id:preview.id,previewHash:preview.previewHash,confirm:true});
  assert.equal(published.publication.generation,2);
+ assert.equal((await review.summary()).status,'published');
  assert.equal((await review.apply({id:preview.id,previewHash:preview.previewHash,confirm:true})).publication.generation,2);
  const {view,entries}=await tree.openEntries();
  try{
