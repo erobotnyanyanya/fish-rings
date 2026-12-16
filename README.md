@@ -65,7 +65,9 @@
 
 ## 怎么装？稳定版 `0.59.67` 上手与三分钟零密钥试玩
 
-首个稳定版 **`0.59.67`** 跟维护者我日常挂着跑的那只 Bot **用的是同一个安装包**——不是特供演示版，我自己每天就在吃这口狗粮。Windows 的 **DSH Web `0.2.2-rc.5`** 已经从纯空环境实装通过（喜欢尝鲜的朋友也可以留意旁边的 [`0.59.68-preview.1` 预览版](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.59.68-preview.1)）。
+第一次装，建议先跟着下面的步骤用稳定版 **`0.59.67`**。这版在全新的 Windows **DSH Web `0.2.2-rc.5`** 里从头装过一遍。
+
+> 🐳 **想尝鲜？** 我自己的小鲸鱼已经在用 [`0.62.0-preview.15` 预览版](https://github.com/erobotnyanyanya/fish-rings/releases/tag/v0.62.0-preview.15) 了。她能自动整理私聊，点开记忆图上的“改期”，还能对照前后两句原话。升级前记得先备份。预览版直接下载 [`dsh-fish-rings-0.62.0-preview.15.tgz`](https://github.com/erobotnyanyanya/fish-rings/releases/download/v0.62.0-preview.15/dsh-fish-rings-0.62.0-preview.15.tgz)，不用解压，跳到下面第 3 步。
 
 ### 第一步：下载并把插件塞进 DSH
 
